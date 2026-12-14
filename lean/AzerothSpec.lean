@@ -67,3 +67,5 @@ import AzerothSpec.DerivedCore
 import AzerothSpec.PlayerStats
 import AzerothSpec.CreatureStats
 import AzerothSpec.Mitigation
+import AzerothSpec.DerivedTheorems
+import AzerothSpec.DerivedAxiomAudit

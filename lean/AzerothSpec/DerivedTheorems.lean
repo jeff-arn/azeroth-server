@@ -1,0 +1,4200 @@
+import Mathlib.Tactic
+import AzerothSpec.DerivedCore
+import AzerothSpec.PlayerStats
+import AzerothSpec.CreatureStats
+import AzerothSpec.Mitigation
+import AzerothSpec.CombatTheorems
+
+/-!
+Derived-stats theorems (derived-stats seam JEF-333, slice
+JEF-445) — proven properties of the model in
+`AzerothSpec.DerivedCore`, `AzerothSpec.PlayerStats`,
+`AzerothSpec.CreatureStats`, and `AzerothSpec.Mitigation`
+(reqs P-DRV-1..P-DRV-27, `docs/spec-mapping.md`).
+
+Every theorem here is about the Lean model only. No result
+assumes anything about Rust or C++ code: fidelity of the
+model to the Rust stat paths is established by the
+JEF-446 vector DRT, not by extra assumptions in this file.
+CBT-8/9/10 results are reused BY REFERENCE from
+`AzerothSpec.CombatTheorems` (imported above), never
+re-proven or re-pinned. The audit for every theorem below
+lives in `AzerothSpec.DerivedAxiomAudit` (`#print
+axioms`); this file contains zero stub proofs.
+
+Centerpieces, per the slice brief:
+
+* Bounds and caps: every capped quantity is proven inside
+  its cap — the armor fraction in `[0, 3/4]`, the armor
+  damage floor at 1, the `i16` AP halves in
+  `[-32768, 32767]`, player/creature maxima at their
+  floors (health ≥ 1, mana ≥ 0), the percentage fields
+  non-negative with block exactly 0.
+* Modifier order: the 4-register composition is pinned
+  register by register (base sum, then base percent, then
+  total value, then total percent, zeroed when the total
+  percent is non-positive); percent apply/remove are
+  exact inverses (`applyPercentModFloatVar_undo`), value
+  registers undo additively, and the display halves
+  inherit both inverse laws.
+* Rounding at the truncation points: each field write is
+  characterized against its exact `Rat` value (the
+  written integer is the truncation, within one of the
+  exact value, on the correct side), so the armor field
+  reads the POST-TRUNCATION agility and the maxima
+  truncate only after the percent scaling.
+* E-operator: `expectedResistFraction` lies in
+  `[-3/4, 3/4]`, is sign-symmetric
+  (`expectedResistFraction_neg`), vanishes at chance 0,
+  and takes the exact cap values 11/16 (direct) and 3/40
+  (DoT tenth) at chance 3/4 — strictly below the 3/4 cap,
+  because the CBT-9 row-30 buckets leave roll 99
+  unresisted. Monotonicity in the chance is FALSE in the
+  model (the row-28 bucket sum dips), pinned as a
+  counterexample, not smoothed.
+* Cap inventory (P-DRV-27): `armorFraction_eq_cap_iff`
+  proves the armor cap is reached exactly at
+  `armorForCap L = 255*L + 1200` (16500 at level 60), and
+  `rustResistChance_at_resistForCap` proves the resist
+  cap is reached at `resistForCap L = 5*L` (300 at
+  level 60, the last CBT-9 row).
+
+Named exceptions stay named, never closed. Where Rust
+and the C++ oracle diverge (EXC-DRV-1..EXC-DRV-32), the
+theorems pin the modeled Rust side only and say so at
+the theorem; the unapplied C++ contrast definitions
+(`excDrv1*`, `excDrv2*`, `excDrv3*`, `excDrv21*`,
+`excDrv25*`) get contrast pins showing the two sides
+differ on reachable inputs. The two SEVERE divergences
+are pinned with exact values: EXC-DRV-3 (a curse-driven
+negative read amplifies to -1/4 where the C++ field
+clamp gives 0) and EXC-DRV-4 (the vulnerability divisor
+is the victim's raw level, so the negative arm is
+provably independent of the caster level).
+
+Proof methods are decidable/Nat automation (`omega`,
+`split_ifs`, `interval_cases`) plus
+`norm_num`/`linarith`/`nlinarith` for the `Rat`
+arithmetic that kernel reduction cannot evaluate
+(precedent: `AzerothSpec.CoeffTheorems`). The model
+files stay import-free; only this proofs file depends on
+Mathlib tactics. Concrete pins are proven by `drv_eval`
+below (`norm_num` over the model definitions), never by
+kernel evaluation shortcuts. Plain `decide` appears only
+for closed `Nat`/`Bool` table facts, as in
+`AzerothSpec.CombatTheorems`.
+-/
+namespace AzerothSpec.Derived
+
+open AzerothSpec.DerivedCore AzerothSpec.PlayerStats
+  AzerothSpec.CreatureStats AzerothSpec.Mitigation
+
+/-- Test modifier group: base 3, base-pct 3/2, total 4,
+total-pct 2 — every register off identity. -/
+def gTest : StatModGroup := ⟨3, 3 / 2, 4, 2⟩
+
+/-- Test item row: a main-hand sword (+5 strength,
++3 stamina, 10 armor, 4 fire resist, damage 5..9,
+delay 2000). -/
+def rowSword : ItemRow :=
+  { inEquipRange := true, broken := false,
+    stats := [⟨4, 5⟩, ⟨7, 3⟩], armor := 10, block := 0,
+    holyRes := 0, fireRes := 4, natureRes := 0, frostRes := 0,
+    shadowRes := 0, arcaneRes := 0, itemClass := 2,
+    inventoryType := 13, slot := 15, damageMin0 := 5,
+    damageMax0 := 9, delay := 2000 }
+
+/-- The same sword, broken. -/
+def rowBroken : ItemRow := { rowSword with broken := true }
+
+/-- Test health flat aura (+50, aura 34). -/
+def auraHp : AuraAmount := ⟨34, 0, 50⟩
+
+/-- Test health percent aura (+20, aura 133). -/
+def auraHpPct : AuraAmount := ⟨133, 0, 20⟩
+
+/-- Test mana flat aura (+30 on power 0, aura 35). -/
+def auraPow : AuraAmount := ⟨35, 0, 30⟩
+
+/-- Evaluation tactic for concrete pins: `norm_num` with
+every model definition of the four derived-stats files
+plus the fixtures below unfolded. -/
+macro "drv_eval" : tactic =>
+  `(tactic| norm_num [maxStats, statStrength, statAgility,
+    statStamina, statIntellect, statSpirit, auraModStat,
+    auraModPercentStat, auraModTotalStatPercentage,
+    auraModIncreaseHealth, auraModIncreaseEnergy,
+    auraModIncreaseEnergyPercent,
+    auraModIncreaseHealthPercent, floorRatToInt,
+    truncRatToInt, truncRatToNat, clampRat, roundRatToNat,
+    applyPercentModFloatVar, statModGroupDefault,
+    handleStatModifier, totalStatValue, statRead,
+    statMatches, statAuraKind, statAuraApplies,
+    applyStatAuraToGroup, statAuraDisplay, applyStatBuffMod,
+    applyStatPercentBuffMod, healthModifierGroups,
+    powerModifierGroups, preservePercentTrunc, powerMana,
+    maxSpellSchool, schoolHoly, equipmentSlotEnd,
+    dualWieldSpellId, parrySpellId, statVecZero, statVecAt,
+    statVecAdd, resistVecZero, resistVecAt, resistVecAdd,
+    equippedBonusesDefault, equippedAddStat, applyItemStat,
+    weaponAttackSlot, setWeaponDamage, setAttackTime,
+    applyItemRow, equippedBonusesOf, playerStatField,
+    composedStatField, playerArmorField,
+    playerResistanceField, healthBonusFromStamina,
+    manaBonusFromIntellect, playerMaxHealth, createPower,
+    playerMaxPower, attackPowerFromStats, toI16Saturating,
+    apBucketsZero, applyAttackPowerMod, apModFields,
+    attackPowerField, totalAttackPower, weaponRangeOf,
+    attackTimeOf, calculateMinMaxDamage, playerOffhandGate,
+    botOffhandGate, pctClassBase, dodgeRate, critRate,
+    agiInterp, combatPercentages, playerBlockValue,
+    levelUpHealthGain, levelUpManaGain, reportedManaGain,
+    levelUpStatGain, playerRefreshOrder, powerRage,
+    powerEnergy, rankIndex, rateByRank, setPercent,
+    spawnPowerType, spawnMaxHealth, createHealth,
+    spawnMaxMana, spawnCurrent, damageAverage, weaponRange,
+    offhandRange, createArmor, nakedField,
+    creatureResistanceField, excDrv25CppResistanceField,
+    clsAttackPowerField, creatureStatField,
+    creatureMaxHealth, creatureMaxMana, creatureArmorField,
+    creatureApAfterRefresh, creatureApNow, excDrv21CppApNow,
+    creatureApFactor, scaledRange, fallbackRanges,
+    creatureBlockValue, schoolNormal, executeSpellId,
+    executeTriggeredId, armorFractionRaw, armorFraction,
+    armorReducedDamage, excDrv1CppArmorReducedDamage,
+    excDrv2CppArmorReducedU32, meleeArmorStep,
+    excDrv23CppMeleeArmors, spellArmorApplies,
+    spellArmorStep, armorReduced100, reconstitutedAmount,
+    executeTakesTriggered, rustResistanceRead,
+    excDrv3CppClampedResistance, rustVictimSkillMax,
+    rustResistChance, partialResistApplies, resistedProduct,
+    armorCapFraction, vulnerabilityFloor, skillFloor,
+    armorForCap, resistForCap,
+    AzerothSpec.Combat.unitResistance,
+    AzerothSpec.Combat.spellResistChance,
+    AzerothSpec.Combat.clampRat, AzerothSpec.Combat.ratTrunc,
+    AzerothSpec.Combat.ratFloor, gTest, rowSword,
+    rowBroken, auraHp, auraHpPct, auraPow])
+
+/-! ## Substrate: floors, truncations, rounding, clamps -/
+
+/-- The core floor is the rational floor. -/
+theorem floorRatToInt_eq_floor (q : Rat) :
+    floorRatToInt q = Rat.floor q := by
+  unfold floorRatToInt Rat.floor
+  split_ifs with h
+  · rw [h]; simp
+  · rfl
+
+/-- Floor lower bound: the floor never exceeds its input. -/
+theorem floorRatToInt_le (q : Rat) :
+    (floorRatToInt q : Rat) ≤ q := by
+  rw [floorRatToInt_eq_floor]; exact Rat.floor_le q
+
+/-- Floor upper bound: the input is below floor plus one. -/
+theorem lt_floorRatToInt_add_one (q : Rat) :
+    q < (floorRatToInt q : Rat) + 1 := by
+  rw [floorRatToInt_eq_floor]
+  have h := Rat.lt_floor_add_one q
+  push_cast at h
+  exact h
+
+/-- The floor of a non-negative input is non-negative. -/
+theorem floorRatToInt_nonneg {q : Rat} (h : 0 ≤ q) :
+    0 ≤ floorRatToInt q := by
+  by_contra hc
+  have h1 : floorRatToInt q ≤ -1 := by omega
+  have h2 : (floorRatToInt q : Rat) ≤ -1 := by exact_mod_cast h1
+  have h3 := lt_floorRatToInt_add_one q
+  linarith
+
+/-- The floor is monotone. -/
+theorem floorRatToInt_mono {a b : Rat} (h : a ≤ b) :
+    floorRatToInt a ≤ floorRatToInt b := by
+  have h1 : (floorRatToInt a : Rat)
+      < (floorRatToInt b : Rat) + 1 :=
+    lt_of_le_of_lt (floorRatToInt_le a)
+      (lt_of_le_of_lt h (lt_floorRatToInt_add_one b))
+  by_contra hc
+  have h2 : floorRatToInt b + 1 ≤ floorRatToInt a := by omega
+  have h3 : (floorRatToInt b : Rat) + 1
+      ≤ (floorRatToInt a : Rat) := by exact_mod_cast h2
+  linarith
+
+/-- The floor of an integer is that integer. -/
+theorem floorRatToInt_intCast (n : Int) :
+    floorRatToInt (n : Rat) = n := by
+  have h1 : (floorRatToInt (n : Rat) : Rat) ≤ (n : Rat) :=
+    floorRatToInt_le _
+  have h2 : (n : Rat) < (floorRatToInt (n : Rat) : Rat) + 1 :=
+    lt_floorRatToInt_add_one _
+  have h3 : floorRatToInt (n : Rat) ≤ n := by exact_mod_cast h1
+  have h4 : n < floorRatToInt (n : Rat) + 1 := by
+    have h5 : (n : Rat)
+        < ((floorRatToInt (n : Rat) + 1 : Int) : Rat) := by
+      push_cast
+      exact h2
+    exact_mod_cast h5
+  omega
+
+/-- The floor of a natural is that natural as an integer. -/
+theorem floorRatToInt_natCast (n : Nat) :
+    floorRatToInt (n : Rat) = (n : Int) := by
+  rw [← Int.cast_natCast]
+  exact floorRatToInt_intCast (n : Int)
+
+/-- Truncation of a non-negative input is its floor. -/
+theorem truncRatToInt_of_nonneg {q : Rat} (h : 0 ≤ q) :
+    truncRatToInt q = floorRatToInt q := by
+  unfold truncRatToInt; rw [ite_eq_left h]
+
+/-- Truncation of a negative input negates the mirrored
+floor (toward zero, not down). -/
+theorem truncRatToInt_of_neg {q : Rat} (h : q < 0) :
+    truncRatToInt q = -floorRatToInt (-q) := by
+  unfold truncRatToInt
+  rw [ite_eq_right (by linarith : ¬ q ≥ 0)]
+
+/-- Truncation is odd: negating the input negates the
+truncation. This is the toward-zero symmetry the floor
+lacks, and it is what the field writes rely on for
+negative stats. -/
+theorem truncRatToInt_neg (q : Rat) :
+    truncRatToInt (-q) = -truncRatToInt q := by
+  rcases (lt_or_ge q 0).symm with h | h
+  · rcases eq_or_lt_of_le h with rfl | hlt
+    · have hz : floorRatToInt (0 : Rat) = 0 := by
+        simpa using floorRatToInt_intCast (0 : Int)
+      simp [truncRatToInt_of_nonneg le_rfl, hz]
+    · rw [truncRatToInt_of_neg (by linarith : -q < 0),
+        truncRatToInt_of_nonneg h]
+      simp
+  · rw [truncRatToInt_of_nonneg (by linarith : 0 ≤ -q),
+      truncRatToInt_of_neg h]
+    simp
+
+/-- Truncation error is below one in absolute value: the
+written integer and the exact value differ by less than
+one, on the toward-zero side. -/
+theorem truncRatToInt_sub_lt_one (q : Rat) :
+    |(truncRatToInt q : Rat) - q| < 1 := by
+  rcases (lt_or_ge q 0).symm with h | h
+  · rw [truncRatToInt_of_nonneg h]
+    have h1 := floorRatToInt_le q
+    have h2 := lt_floorRatToInt_add_one q
+    rw [abs_sub_lt_iff]; constructor <;> linarith
+  · have hneg := truncRatToInt_neg (-q)
+    simp only [neg_neg] at hneg
+    have h1 : (truncRatToInt (-q) : Rat) ≤ -q := by
+      rw [truncRatToInt_of_nonneg (by linarith : 0 ≤ -q)]
+      exact floorRatToInt_le _
+    have h2 : -q < (truncRatToInt (-q) : Rat) + 1 := by
+      rw [truncRatToInt_of_nonneg (by linarith : 0 ≤ -q)]
+      exact lt_floorRatToInt_add_one _
+    rw [hneg]
+    push_cast
+    rw [abs_sub_lt_iff]; constructor <;> linarith
+
+/-- A non-negative input truncates to a non-negative
+integer below or at the input. -/
+theorem truncRatToInt_le_of_nonneg {q : Rat} (h : 0 ≤ q) :
+    (truncRatToInt q : Rat) ≤ q := by
+  rw [truncRatToInt_of_nonneg h]; exact floorRatToInt_le q
+
+/-- A negative input truncates to a non-positive integer
+above or at the input (toward zero from below). -/
+theorem le_truncRatToInt_of_neg {q : Rat} (h : q < 0) :
+    q ≤ (truncRatToInt q : Rat) := by
+  rw [truncRatToInt_of_neg h]
+  have h1 := floorRatToInt_le (-q)
+  push_cast
+  linarith
+
+/-- Truncation is monotone. -/
+theorem truncRatToInt_mono {a b : Rat} (h : a ≤ b) :
+    truncRatToInt a ≤ truncRatToInt b := by
+  rcases (lt_or_ge b 0).symm with hb | hb
+  · rcases (lt_or_ge a 0).symm with ha | ha
+    · rw [truncRatToInt_of_nonneg ha, truncRatToInt_of_nonneg hb]
+      exact floorRatToInt_mono h
+    · have h1 : truncRatToInt a ≤ 0 := by
+        rw [truncRatToInt_of_neg ha]
+        have := floorRatToInt_nonneg (by linarith : 0 ≤ -a)
+        omega
+      have h2 : 0 ≤ truncRatToInt b := by
+        rw [truncRatToInt_of_nonneg hb]
+        exact floorRatToInt_nonneg hb
+      omega
+  · have ha : a < 0 := lt_of_le_of_lt h hb
+    rw [truncRatToInt_of_neg ha, truncRatToInt_of_neg hb]
+    have := floorRatToInt_mono (by linarith : -b ≤ -a)
+    omega
+
+/-- Truncation of an integer is that integer. -/
+theorem truncRatToInt_intCast (n : Int) :
+    truncRatToInt (n : Rat) = n := by
+  rcases (lt_or_ge n 0).symm with h | h
+  · rw [truncRatToInt_of_nonneg (by exact_mod_cast h),
+      floorRatToInt_intCast]
+  · rw [truncRatToInt_of_neg (by exact_mod_cast h)]
+    have : floorRatToInt ((-(n : Rat))) = -n := by
+      rw [← Int.cast_neg]; exact floorRatToInt_intCast _
+    rw [this]; simp
+
+/-- Truncation pins on both sides of zero: 7/2 truncates
+down to 3, -7/2 truncates up to -3 (never -4), and a
+sub-one negative truncates to 0. -/
+theorem truncRatToInt_pins :
+    truncRatToInt (7 / 2 : Rat) = 3 ∧
+      truncRatToInt (-7 / 2 : Rat) = -3 ∧
+        truncRatToInt (-1 / 2 : Rat) = 0 ∧
+          truncRatToInt (0 : Rat) = 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The Nat truncation of a non-positive input is 0
+(the saturating `as u32` cast). -/
+theorem truncRatToNat_of_nonpos {q : Rat} (h : q ≤ 0) :
+    truncRatToNat q = 0 := by
+  unfold truncRatToNat
+  rcases eq_or_lt_of_le h with rfl | hlt
+  · have hz : floorRatToInt (0 : Rat) = 0 :=
+      floorRatToInt_intCast 0
+    rw [hz]; rfl
+  · have h1 : floorRatToInt q ≤ -1 := by
+      by_contra hc
+      have hnn : 0 ≤ floorRatToInt q := by omega
+      have h2 : (0 : Rat) ≤ (floorRatToInt q : Rat) := by
+        exact_mod_cast hnn
+      have h3 := floorRatToInt_le q
+      linarith
+    simp [Int.toNat_of_nonpos (by omega : floorRatToInt q ≤ 0)]
+
+/-- On non-negative inputs the Nat truncation is the
+floor read back as a natural. -/
+theorem truncRatToNat_of_nonneg {q : Rat} (h : 0 ≤ q) :
+    (truncRatToNat q : Rat) = (floorRatToInt q : Rat) := by
+  unfold truncRatToNat
+  have hnn : 0 ≤ floorRatToInt q := floorRatToInt_nonneg h
+  rw [← Int.cast_natCast, Int.toNat_of_nonneg hnn]
+
+/-- The Nat truncation never exceeds a non-negative
+input. -/
+theorem truncRatToNat_cast_le {q : Rat} (h : 0 ≤ q) :
+    (truncRatToNat q : Rat) ≤ q := by
+  rw [truncRatToNat_of_nonneg h]; exact floorRatToInt_le q
+
+/-- The input is below its Nat truncation plus one. -/
+theorem lt_truncRatToNat_add_one {q : Rat} (h : 0 ≤ q) :
+    q < (truncRatToNat q : Rat) + 1 := by
+  rw [truncRatToNat_of_nonneg h]
+  exact lt_floorRatToInt_add_one q
+
+/-- Nat truncation is monotone on non-negative inputs. -/
+theorem truncRatToNat_mono {a b : Rat}
+    (h : a ≤ b) : truncRatToNat a ≤ truncRatToNat b := by
+  unfold truncRatToNat
+  have hm := floorRatToInt_mono h
+  omega
+
+/-- Nat truncation of a natural is that natural. -/
+theorem truncRatToNat_natCast (n : Nat) :
+    truncRatToNat (n : Rat) = n := by
+  unfold truncRatToNat
+  rw [floorRatToInt_natCast]
+  simp
+
+/-- Nat truncation pins: halves floor, negatives
+saturate. -/
+theorem truncRatToNat_pins :
+    truncRatToNat (7 / 2 : Rat) = 3 ∧
+      truncRatToNat (-7 / 2 : Rat) = 0 ∧
+        truncRatToNat (5 : Rat) = 5 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Rounding (half away from zero, Nat arm) of a
+non-positive input is 0. -/
+theorem roundRatToNat_of_nonpos {q : Rat} (h : q ≤ 0) :
+    roundRatToNat q = 0 := by
+  unfold roundRatToNat
+  rcases eq_or_lt_of_le h with rfl | hlt
+  · rw [ite_eq_left le_rfl]
+    have : floorRatToInt ((0 : Rat) + 1 / 2) = 0 := by drv_eval
+    rw [this]; rfl
+  · rw [ite_eq_right (by linarith : ¬ (0 : Rat) ≤ q)]
+
+/-- Rounding error is at most one half on non-negative
+inputs: the rounded value lies in `[q - 1/2, q + 1/2]`. -/
+theorem roundRatToNat_bounds {q : Rat} (h : 0 ≤ q) :
+    q - 1 / 2 ≤ (roundRatToNat q : Rat) ∧
+      (roundRatToNat q : Rat) ≤ q + 1 / 2 := by
+  unfold roundRatToNat
+  rw [ite_eq_left h]
+  have hnn : 0 ≤ floorRatToInt (q + 1 / 2) :=
+    floorRatToInt_nonneg (by linarith)
+  rw [← Int.cast_natCast, Int.toNat_of_nonneg hnn]
+  have h1 := floorRatToInt_le (q + 1 / 2)
+  have h2 := lt_floorRatToInt_add_one (q + 1 / 2)
+  constructor <;> linarith
+
+/-- Rounding is monotone on non-negative inputs. -/
+theorem roundRatToNat_mono {a b : Rat} (ha : 0 ≤ a)
+    (h : a ≤ b) : roundRatToNat a ≤ roundRatToNat b := by
+  unfold roundRatToNat
+  rw [ite_eq_left ha, ite_eq_left (le_trans ha h)]
+  have hm := floorRatToInt_mono
+    (by linarith : a + 1 / 2 ≤ b + 1 / 2)
+  omega
+
+/-- Rounding pins: the half rounds up (away from zero),
+below-half rounds down. -/
+theorem roundRatToNat_pins :
+    roundRatToNat (5 / 2 : Rat) = 3 ∧
+      roundRatToNat (12 / 5 : Rat) = 2 ∧
+        roundRatToNat (1 / 2 : Rat) = 1 ∧
+          roundRatToNat (4 : Rat) = 4 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The clamp lands inside its interval. -/
+theorem clampRat_bounds {lo hi q : Rat} (h : lo ≤ hi) :
+    lo ≤ clampRat lo hi q ∧ clampRat lo hi q ≤ hi := by
+  unfold clampRat
+  constructor
+  · exact le_min (le_max_right q lo) h
+  · exact min_le_right _ _
+
+/-- An input already inside the interval is unchanged. -/
+theorem clampRat_of_mem {lo hi q : Rat} (h1 : lo ≤ q)
+    (h2 : q ≤ hi) : clampRat lo hi q = q := by
+  unfold clampRat
+  rw [max_eq_left h1, min_eq_left h2]
+
+/-- An input below the interval clamps to the low end,
+one above clamps to the high end. -/
+theorem clampRat_of_outside {lo hi q : Rat} (h : lo ≤ hi) :
+    (q ≤ lo → clampRat lo hi q = lo) ∧
+      (hi ≤ q → clampRat lo hi q = hi) := by
+  unfold clampRat
+  constructor
+  · intro hq; rw [max_eq_right hq, min_eq_left h]
+  · intro hq
+    rw [max_eq_left (le_trans h hq), min_eq_right hq]
+
+/-- The clamp is monotone in its input. -/
+theorem clampRat_mono {lo hi a b : Rat} (h : a ≤ b) :
+    clampRat lo hi a ≤ clampRat lo hi b := by
+  unfold clampRat
+  exact min_le_min (max_le_max h le_rfl) le_rfl
+
+/-! ## P-DRV-1/2/5: percent register, modifier order, stat read -/
+
+/-- The percent factor denominator never vanishes: the
+`-100 -> -99.99` rewrite is exactly what keeps the
+remove division defined. -/
+theorem percentDenominator_ne_zero (val : Rat) :
+    (100 : Rat) + (if val = -100 then -9999 / 100 else val)
+      ≠ 0 := by
+  split_ifs with h
+  · norm_num
+  · intro hc; apply h; linarith
+
+/-- P-DRV-1 apply equation, rewrite point included
+(the amount that reaches the factor is -99.99 exactly
+when the incoming amount is -100). -/
+theorem applyPercentModFloatVar_apply_general
+    (var val : Rat) :
+    applyPercentModFloatVar var val true
+      = var * (100 + (if val = -100 then -9999 / 100
+          else val)) / 100 := rfl
+
+/-- P-DRV-1 remove equation, rewrite point included. -/
+theorem applyPercentModFloatVar_remove_general
+    (var val : Rat) :
+    applyPercentModFloatVar var val false
+      = var * 100 / (100 + (if val = -100 then -9999 / 100
+          else val)) := rfl
+
+/-- P-DRV-1 apply equation away from the rewrite point. -/
+theorem applyPercentModFloatVar_apply_eq {var val : Rat}
+    (h : val ≠ -100) :
+    applyPercentModFloatVar var val true
+      = var * (100 + val) / 100 := by
+  rw [applyPercentModFloatVar_apply_general, ite_eq_right h]
+
+/-- P-DRV-1 remove equation away from the rewrite point. -/
+theorem applyPercentModFloatVar_remove_eq {var val : Rat}
+    (h : val ≠ -100) :
+    applyPercentModFloatVar var val false
+      = var * 100 / (100 + val) := by
+  rw [applyPercentModFloatVar_remove_general, ite_eq_right h]
+
+/-- P-DRV-1 at the rewrite point: applying -100 divides
+by 10000 (the register keeps one hundredth of a percent),
+it does not zero the register. -/
+theorem applyPercentModFloatVar_neg100_apply (var : Rat) :
+    applyPercentModFloatVar var (-100) true = var / 10000 := by
+  rw [applyPercentModFloatVar_apply_general]
+  norm_num
+  ring
+
+/-- P-DRV-1 at the rewrite point, remove side: removing
+-100 multiplies by 10000, the exact inverse of the apply
+above (a raw -100 remove would divide by zero). -/
+theorem applyPercentModFloatVar_neg100_remove (var : Rat) :
+    applyPercentModFloatVar var (-100) false = var * 10000 := by
+  rw [applyPercentModFloatVar_remove_general]
+  norm_num
+  ring
+
+/-- A zero percent amount leaves the register unchanged
+on both arms. -/
+theorem applyPercentModFloatVar_zero_amount (var : Rat)
+    (ap : Bool) : applyPercentModFloatVar var 0 ap = var := by
+  cases ap
+  · rw [applyPercentModFloatVar_remove_general]; norm_num
+  · rw [applyPercentModFloatVar_apply_general]; norm_num
+
+/-- A zero register stays zero under any percent write. -/
+theorem applyPercentModFloatVar_zero_var (val : Rat)
+    (ap : Bool) : applyPercentModFloatVar 0 val ap = 0 := by
+  cases ap <;> simp [applyPercentModFloatVar_apply_general,
+    applyPercentModFloatVar_remove_general]
+
+/-- P-DRV-1 centerpiece: remove exactly undoes apply,
+for every amount including -100. Percent auras therefore
+leave no residue when they fade. -/
+theorem applyPercentModFloatVar_undo (var val : Rat) :
+    applyPercentModFloatVar
+        (applyPercentModFloatVar var val true) val false
+      = var := by
+  have key : ∀ (x w : Rat), w ≠ 0
+      → x * w / 100 * 100 / w = x := by
+    intro x w hw
+    field_simp
+  rw [applyPercentModFloatVar_apply_general,
+    applyPercentModFloatVar_remove_general]
+  exact key var _ (percentDenominator_ne_zero val)
+
+/-- P-DRV-1 centerpiece, other order: apply exactly
+undoes remove. -/
+theorem applyPercentModFloatVar_undo' (var val : Rat) :
+    applyPercentModFloatVar
+        (applyPercentModFloatVar var val false) val true
+      = var := by
+  have key : ∀ (x w : Rat), w ≠ 0
+      → x * 100 / w * w / 100 = x := by
+    intro x w hw
+    field_simp
+  rw [applyPercentModFloatVar_remove_general,
+    applyPercentModFloatVar_apply_general]
+  exact key var _ (percentDenominator_ne_zero val)
+
+/-- Percent writes preserve positivity of the register
+when the amount stays above -100 (apply arm). -/
+theorem applyPercentModFloatVar_apply_pos {var val : Rat}
+    (hv : 0 < var) (ha : -100 < val) :
+    0 < applyPercentModFloatVar var val true := by
+  rw [applyPercentModFloatVar_apply_eq (by linarith : val ≠ -100)]
+  apply div_pos _ (by norm_num : (0 : Rat) < 100)
+  exact mul_pos hv (by linarith)
+
+/-- Percent writes preserve positivity (remove arm). -/
+theorem applyPercentModFloatVar_remove_pos {var val : Rat}
+    (hv : 0 < var) (ha : -100 < val) :
+    0 < applyPercentModFloatVar var val false := by
+  rw [applyPercentModFloatVar_remove_eq (by linarith : val ≠ -100)]
+  apply div_pos _ (by linarith : (0 : Rat) < 100 + val)
+  exact mul_pos hv (by norm_num)
+
+/-- Percent apply is monotone in the register when the
+amount stays above -100. -/
+theorem applyPercentModFloatVar_apply_mono {a b val : Rat}
+    (ha : -100 < val) (h : a ≤ b) :
+    applyPercentModFloatVar a val true
+      ≤ applyPercentModFloatVar b val true := by
+  rw [applyPercentModFloatVar_apply_eq (by linarith : val ≠ -100),
+    applyPercentModFloatVar_apply_eq (by linarith : val ≠ -100)]
+  apply div_le_div_of_nonneg_right _ (by norm_num : (0 : Rat) ≤ 100)
+  exact mul_le_mul_of_nonneg_right h (by linarith)
+
+/-- Percent pins: +100 doubles, -50 halves, and the
+remove arms invert both on the nose. -/
+theorem applyPercentModFloatVar_pins :
+    applyPercentModFloatVar 50 100 true = 100 ∧
+      applyPercentModFloatVar 50 (-50) true = 25 ∧
+        applyPercentModFloatVar 100 100 false = 50 ∧
+          applyPercentModFloatVar 25 (-50) false = 50 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Identity group fields (values 0, percents 1). -/
+theorem statModGroupDefault_fields :
+    statModGroupDefault.baseValue = 0 ∧
+      statModGroupDefault.basePct = 1 ∧
+        statModGroupDefault.totalValue = 0 ∧
+          statModGroupDefault.totalPct = 1 :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+/-- A base-value write touches only the base-value
+register: apply adds, remove subtracts, the other three
+registers are untouched. -/
+theorem handleStatModifier_baseValue (g : StatModGroup)
+    (a : Rat) :
+    (handleStatModifier g .baseValue a true).baseValue
+        = g.baseValue + a ∧
+      (handleStatModifier g .baseValue a false).baseValue
+        = g.baseValue - a ∧
+      (handleStatModifier g .baseValue a true).basePct
+        = g.basePct ∧
+      (handleStatModifier g .baseValue a true).totalValue
+        = g.totalValue ∧
+      (handleStatModifier g .baseValue a true).totalPct
+        = g.totalPct := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  refine ⟨rfl, ?_, rfl, rfl, rfl⟩
+  change bv + -a = bv - a
+  ring
+
+/-- A total-value write touches only the total-value
+register. -/
+theorem handleStatModifier_totalValue (g : StatModGroup)
+    (a : Rat) :
+    (handleStatModifier g .totalValue a true).totalValue
+        = g.totalValue + a ∧
+      (handleStatModifier g .totalValue a false).totalValue
+        = g.totalValue - a ∧
+      (handleStatModifier g .totalValue a true).baseValue
+        = g.baseValue ∧
+      (handleStatModifier g .totalValue a true).totalPct
+        = g.totalPct := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  refine ⟨rfl, ?_, rfl, rfl⟩
+  change tv + -a = tv - a
+  ring
+
+/-- Percent writes route through the percent update on
+their own register only. -/
+theorem handleStatModifier_percent_fields (g : StatModGroup)
+    (a : Rat) (ap : Bool) :
+    (handleStatModifier g .basePct a ap).basePct
+        = applyPercentModFloatVar g.basePct a ap ∧
+      (handleStatModifier g .totalPct a ap).totalPct
+        = applyPercentModFloatVar g.totalPct a ap ∧
+      (handleStatModifier g .basePct a ap).totalValue
+        = g.totalValue ∧
+      (handleStatModifier g .totalPct a ap).baseValue
+        = g.baseValue := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Value-register remove undoes apply on the whole
+group (base value). -/
+theorem handleStatModifier_baseValue_undo (g : StatModGroup)
+    (a : Rat) :
+    handleStatModifier
+        (handleStatModifier g .baseValue a true)
+        .baseValue a false = g := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  change (⟨bv + a + -a, bp, tv, tp⟩ : StatModGroup)
+    = ⟨bv, bp, tv, tp⟩
+  congr 1
+  ring
+
+/-- Value-register remove undoes apply (total value). -/
+theorem handleStatModifier_totalValue_undo
+    (g : StatModGroup) (a : Rat) :
+    handleStatModifier
+        (handleStatModifier g .totalValue a true)
+        .totalValue a false = g := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  change (⟨bv, bp, tv + a + -a, tp⟩ : StatModGroup)
+    = ⟨bv, bp, tv, tp⟩
+  congr 1
+  ring
+
+/-- Percent-register remove undoes apply on the whole
+group (base percent), via the P-DRV-1 inverse law. -/
+theorem handleStatModifier_basePct_undo (g : StatModGroup)
+    (a : Rat) :
+    handleStatModifier
+        (handleStatModifier g .basePct a true)
+        .basePct a false = g := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  change (⟨bv, applyPercentModFloatVar
+      (applyPercentModFloatVar bp a true) a false, tv, tp⟩ :
+      StatModGroup) = ⟨bv, bp, tv, tp⟩
+  rw [applyPercentModFloatVar_undo]
+
+/-- Percent-register remove undoes apply (total percent). -/
+theorem handleStatModifier_totalPct_undo (g : StatModGroup)
+    (a : Rat) :
+    handleStatModifier
+        (handleStatModifier g .totalPct a true)
+        .totalPct a false = g := by
+  obtain ⟨bv, bp, tv, tp⟩ := g
+  change (⟨bv, bp, tv, applyPercentModFloatVar
+      (applyPercentModFloatVar tp a true) a false⟩ :
+      StatModGroup) = ⟨bv, bp, tv, tp⟩
+  rw [applyPercentModFloatVar_undo]
+
+/-- Modifier order, register independence: writes to
+different registers commute on the group (base value vs
+total percent shown; each write touches one field). -/
+theorem handleStatModifier_commute (g : StatModGroup)
+    (a b : Rat) (ap bp : Bool) :
+    handleStatModifier
+        (handleStatModifier g .baseValue a ap)
+        .totalPct b bp
+      = handleStatModifier
+          (handleStatModifier g .totalPct b bp)
+          .baseValue a ap := by
+  obtain ⟨bv, bpc, tv, tp⟩ := g
+  simp only [handleStatModifier]
+
+/-- P-DRV-2 zero arm: a non-positive total percent
+zeroes the whole composition, whatever the other
+registers hold. -/
+theorem totalStatValue_of_totalPct_nonpos
+    {create itemBase : Rat} {g : StatModGroup}
+    (h : g.totalPct ≤ 0) :
+    totalStatValue create itemBase g = 0 := by
+  unfold totalStatValue; rw [ite_eq_left h]
+
+/-- P-DRV-2 composition equation on the live arm: base
+sum first, then base percent, then total value added,
+then total percent — in that order. -/
+theorem totalStatValue_of_pos {create itemBase : Rat}
+    {g : StatModGroup} (h : 0 < g.totalPct) :
+    totalStatValue create itemBase g
+      = ((create + itemBase + g.baseValue) * g.basePct
+        + g.totalValue) * g.totalPct := by
+  unfold totalStatValue
+  rw [ite_eq_right (by linarith : ¬ g.totalPct ≤ 0)]
+
+/-- At the identity group the total is create plus item
+base, nothing else. -/
+theorem totalStatValue_default (create itemBase : Rat) :
+    totalStatValue create itemBase statModGroupDefault
+      = create + itemBase := by
+  rw [totalStatValue_of_pos (by drv_eval : (0 : Rat)
+    < statModGroupDefault.totalPct)]
+  simp [statModGroupDefault]
+
+/-- Full-order pin on the test group: ((10+5+3)*3/2+4)*2
+= 62 — the Rust unit-test composition value. -/
+theorem totalStatValue_test_pin :
+    totalStatValue 10 5 gTest = 62 := by drv_eval
+
+/-- Modifier order matters: swapping the base percent
+and the total percent changes the result (62 vs 60 on
+the same register multiset), so the order in
+`totalStatValue_of_pos` is load-bearing. -/
+theorem totalStatValue_order_matters :
+    totalStatValue 10 5 ⟨3, 3 / 2, 4, 2⟩ = 62 ∧
+      totalStatValue 10 5 ⟨3, 2, 4, 3 / 2⟩ = 60 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Single-register arms: base percent scales the base
+sum only, total value adds after it, total percent
+scales everything. -/
+theorem totalStatValue_single_regs (c i : Rat) :
+    totalStatValue c i ⟨0, 2, 0, 1⟩ = (c + i) * 2 ∧
+      totalStatValue c i ⟨0, 1, 7, 1⟩ = c + i + 7 ∧
+        totalStatValue c i ⟨0, 1, 0, 3⟩ = (c + i) * 3 ∧
+          totalStatValue c i ⟨5, 1, 0, 1⟩ = c + i + 5 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+    (rw [totalStatValue_of_pos (by norm_num)]; ring)
+
+/-- EXC-DRV-31 (modeled Rust side pinned, not closed):
+the base-value register and the item-base parameter
+enter the formula through the same sum — folding the
+register into the item channel changes nothing. In Rust
+the register has zero writers and `itemBase` is the live
+channel; the formula keeps both, as modeled. -/
+theorem totalStatValue_baseValue_channel
+    (create itemBase : Rat) (g : StatModGroup) :
+    totalStatValue create itemBase g
+      = totalStatValue create (itemBase + g.baseValue)
+          { g with baseValue := 0 } := by
+  by_cases h : g.totalPct ≤ 0
+  · rw [totalStatValue_of_totalPct_nonpos h,
+      totalStatValue_of_totalPct_nonpos
+        (g := { g with baseValue := (0 : Rat) }) h]
+  · have hpos : 0 < g.totalPct := by linarith
+    rw [totalStatValue_of_pos hpos,
+      totalStatValue_of_pos
+        (g := { g with baseValue := (0 : Rat) }) hpos]
+    change ((create + itemBase + g.baseValue) * g.basePct
+        + g.totalValue) * g.totalPct
+      = ((create + (itemBase + g.baseValue) + 0) * g.basePct
+        + g.totalValue) * g.totalPct
+    ring
+
+/-- The composition is monotone in the create value
+when both percent registers are non-negative (the
+reachable shape: percents start at 1 and stay positive
+above -100 amounts). -/
+theorem totalStatValue_mono_create {c1 c2 itemBase : Rat}
+    {g : StatModGroup} (hbp : 0 ≤ g.basePct) (h : c1 ≤ c2) :
+    totalStatValue c1 itemBase g
+      ≤ totalStatValue c2 itemBase g := by
+  by_cases htp : g.totalPct ≤ 0
+  · rw [totalStatValue_of_totalPct_nonpos htp,
+      totalStatValue_of_totalPct_nonpos htp]
+  · rw [totalStatValue_of_pos (by linarith),
+      totalStatValue_of_pos (by linarith)]
+    have h1 : (c1 + itemBase + g.baseValue) * g.basePct
+        ≤ (c2 + itemBase + g.baseValue) * g.basePct :=
+      mul_le_mul_of_nonneg_right (by linarith) hbp
+    have h2 : (c1 + itemBase + g.baseValue) * g.basePct
+          + g.totalValue
+        ≤ (c2 + itemBase + g.baseValue) * g.basePct
+          + g.totalValue := by linarith
+    exact mul_le_mul_of_nonneg_right h2 (by linarith)
+
+/-- The composition is monotone in the total-value
+register on the live arm. -/
+theorem totalStatValue_mono_totalValue
+    {create itemBase : Rat} {g : StatModGroup} {t : Rat}
+    (ht : g.totalValue ≤ t) :
+    totalStatValue create itemBase g
+      ≤ totalStatValue create itemBase
+          { g with totalValue := t } := by
+  by_cases htp : g.totalPct ≤ 0
+  · rw [totalStatValue_of_totalPct_nonpos htp,
+      totalStatValue_of_totalPct_nonpos
+        (g := { g with totalValue := t }) htp]
+  · have hpos : 0 < g.totalPct := by linarith
+    rw [totalStatValue_of_pos hpos,
+      totalStatValue_of_pos
+        (g := { g with totalValue := t }) hpos]
+    change ((create + itemBase + g.baseValue) * g.basePct
+        + g.totalValue) * g.totalPct
+      ≤ ((create + itemBase + g.baseValue) * g.basePct
+        + t) * g.totalPct
+    apply mul_le_mul_of_nonneg_right _ (le_of_lt hpos)
+    linarith
+
+/-- Non-negative inputs compose to a non-negative
+total. -/
+theorem totalStatValue_nonneg {create itemBase : Rat}
+    {g : StatModGroup} (hc : 0 ≤ create)
+    (hi : 0 ≤ itemBase) (hbv : 0 ≤ g.baseValue)
+    (hbp : 0 ≤ g.basePct) (htv : 0 ≤ g.totalValue) :
+    0 ≤ totalStatValue create itemBase g := by
+  by_cases htp : g.totalPct ≤ 0
+  · rw [totalStatValue_of_totalPct_nonpos htp]
+  · rw [totalStatValue_of_pos (by linarith)]
+    exact mul_nonneg
+      (add_nonneg
+        (mul_nonneg (add_nonneg (add_nonneg hc hi) hbv) hbp)
+        htv)
+      (by linarith)
+
+/-- P-DRV-5: the stat read is the stored word as a
+rational, verbatim. -/
+theorem statRead_eq (w : Nat) : statRead w = (w : Rat) := rfl
+
+/-- P-DRV-5: reads are non-negative and monotone in the
+word — including the huge read-back of a word written
+from a negative stat. -/
+theorem statRead_nonneg_mono {a b : Nat} (h : a ≤ b) :
+    0 ≤ statRead a ∧ statRead a ≤ statRead b := by
+  rw [statRead_eq, statRead_eq]
+  exact ⟨by positivity, by exact_mod_cast h⟩
+
+/-- P-DRV-5 huge-read-back pin: the word `2^32 - 5` (a
+-5 stat through a raw setter) reads back as itself,
+not as -5. -/
+theorem statRead_huge_pin :
+    statRead 4294967291 = 4294967291 := by drv_eval
+
+/-! ## P-DRV-3/4: stat-aura routing and display halves -/
+
+/-- Misc matching: a negative misc matches every stat,
+otherwise the misc must equal the stat. -/
+theorem statMatches_iff (m : Int) (s : Nat) :
+    statMatches m s = true ↔ m < 0 ∨ m = (s : Int) := by
+  simp [statMatches]
+
+/-- Misc -1 (all stats) matches every stat index, and a
+stat misc matches only its own stat. -/
+theorem statMatches_pins :
+    statMatches (-1) 0 = true ∧ statMatches (-1) 4 = true ∧
+      statMatches 2 2 = true ∧ statMatches 2 3 = false ∧
+        statMatches (-7) 3 = true := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Register routing by aura id: 29 to total value,
+80 to base percent, 137 to total percent, anything else
+nowhere. -/
+theorem statAuraKind_table :
+    statAuraKind 29 = some .totalValue ∧
+      statAuraKind 80 = some .basePct ∧
+        statAuraKind 137 = some .totalPct ∧
+          statAuraKind 0 = none ∧
+            statAuraKind 30 = none := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- No aura outside the three routed ids has a register. -/
+theorem statAuraKind_eq_none {a : Nat} (h1 : a ≠ 29)
+    (h2 : a ≠ 80) (h3 : a ≠ 137) : statAuraKind a = none := by
+  unfold statAuraKind
+  simp [auraModStat, auraModPercentStat,
+    auraModTotalStatPercentage, h1, h2, h3]
+
+/-- Display routing by aura id: 29 writes the flat
+halves, 137 percent-scales them, 80 (and everything
+else) writes neither. -/
+theorem statAuraDisplay_table :
+    statAuraDisplay 29 = .buff ∧
+      statAuraDisplay 137 = .percentBuff ∧
+        statAuraDisplay 80 = .none ∧
+          statAuraDisplay 0 = .none := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-3 aura-29 gate: misc in [-2, 4] and matching
+the stat. EXC-DRV-27 (modeled Rust side pinned, not
+closed): the C++ Scorpid Sting override branch is
+deferred in Rust, so this gate — with no spell-id input
+— is the whole modeled surface. -/
+theorem statAuraApplies_29 (m : Int) (p : Bool) (s : Nat) :
+    statAuraApplies 29 m p s
+      = ((-2 ≤ m && m ≤ 4) && statMatches m s) := by
+  simp [statAuraApplies, auraModStat]
+
+/-- P-DRV-3 aura-80 gate: players only, misc in
+[-1, 4], matching the stat. -/
+theorem statAuraApplies_80 (m : Int) (p : Bool) (s : Nat) :
+    statAuraApplies 80 m p s
+      = ((p && -1 ≤ m && m ≤ 4) && statMatches m s) := by
+  simp [statAuraApplies, auraModStat, auraModPercentStat,
+    Bool.and_assoc]
+
+/-- P-DRV-3 aura-137 gate: misc in [-1, 4], matching
+the stat, any unit kind. -/
+theorem statAuraApplies_137 (m : Int) (p : Bool) (s : Nat) :
+    statAuraApplies 137 m p s
+      = ((-1 ≤ m && m ≤ 4) && statMatches m s) := by
+  simp [statAuraApplies, auraModStat, auraModPercentStat,
+    auraModTotalStatPercentage]
+
+/-- Aura 80 never applies to a non-player, whatever the
+misc and stat. -/
+theorem statAuraApplies_80_creature (m : Int) (s : Nat) :
+    statAuraApplies 80 m false s = false := by
+  rw [statAuraApplies_80]; simp
+
+/-- No unrouted aura id ever applies. -/
+theorem statAuraApplies_other {a : Nat} (h1 : a ≠ 29)
+    (h2 : a ≠ 80) (h3 : a ≠ 137) (m : Int) (p : Bool)
+    (s : Nat) : statAuraApplies a m p s = false := by
+  unfold statAuraApplies
+  simp [auraModStat, auraModPercentStat,
+    auraModTotalStatPercentage, h1, h2, h3]
+
+/-- Gate range edges: aura 29 accepts misc -2 (all
+stats) where 80/137 reject it, and every aura rejects
+misc 5 and misc -3. -/
+theorem statAuraApplies_range_pins :
+    statAuraApplies 29 (-2) false 3 = true ∧
+      statAuraApplies 80 (-2) true 3 = false ∧
+        statAuraApplies 137 (-2) false 3 = false ∧
+          statAuraApplies 29 5 true 4 = false ∧
+            statAuraApplies 137 (-3) true 0 = false ∧
+              statAuraApplies 137 4 false 4 = true ∧
+                statAuraApplies 137 4 false 3 = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- A failed gate leaves the group untouched. -/
+theorem applyStatAuraToGroup_of_not_applies
+    (g : StatModGroup) {a : Nat} {m : Int} {p : Bool}
+    {s : Nat} (h : statAuraApplies a m p s = false)
+    (amt : Rat) (ap : Bool) :
+    applyStatAuraToGroup g a m p s amt ap = g := by
+  unfold applyStatAuraToGroup
+  simp [h]
+
+/-- A passing aura-29 gate writes the total-value
+register. -/
+theorem applyStatAuraToGroup_29 (g : StatModGroup)
+    {m : Int} {p : Bool} {s : Nat}
+    (h : statAuraApplies 29 m p s = true) (amt : Rat)
+    (ap : Bool) :
+    applyStatAuraToGroup g 29 m p s amt ap
+      = handleStatModifier g .totalValue amt ap := by
+  unfold applyStatAuraToGroup
+  rw [ite_eq_left h]
+  have hk : statAuraKind 29 = some .totalValue :=
+    statAuraKind_table.1
+  rw [hk]
+
+/-- A passing aura-80 gate writes the base-percent
+register. -/
+theorem applyStatAuraToGroup_80 (g : StatModGroup)
+    {m : Int} {s : Nat}
+    (h : statAuraApplies 80 m true s = true) (amt : Rat)
+    (ap : Bool) :
+    applyStatAuraToGroup g 80 m true s amt ap
+      = handleStatModifier g .basePct amt ap := by
+  unfold applyStatAuraToGroup
+  rw [ite_eq_left h]
+  have hk : statAuraKind 80 = some .basePct :=
+    statAuraKind_table.2.1
+  rw [hk]
+
+/-- A passing aura-137 gate writes the total-percent
+register. -/
+theorem applyStatAuraToGroup_137 (g : StatModGroup)
+    {m : Int} {p : Bool} {s : Nat}
+    (h : statAuraApplies 137 m p s = true) (amt : Rat)
+    (ap : Bool) :
+    applyStatAuraToGroup g 137 m p s amt ap
+      = handleStatModifier g .totalPct amt ap := by
+  unfold applyStatAuraToGroup
+  rw [ite_eq_left h]
+  have hk : statAuraKind 137 = some .totalPct :=
+    statAuraKind_table.2.2.1
+  rw [hk]
+
+/-- Routed-write pin: a +10 aura-29 on strength lands
+entirely in the total value of the strength group. -/
+theorem applyStatAuraToGroup_pin :
+    (applyStatAuraToGroup statModGroupDefault 29 0 true 0
+      10 true).totalValue = 10 ∧
+      (applyStatAuraToGroup statModGroupDefault 29 0 true 0
+        10 true).basePct = 1 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-4 flat display, positive amount on apply:
+the positive half grows, the negative half is kept. -/
+theorem applyStatBuffMod_of_pos_apply {p n a : Rat}
+    (h : 0 < a) :
+    applyStatBuffMod p n a true = (p + a, n) := by
+  simp [applyStatBuffMod, h]
+
+/-- P-DRV-4 flat display, positive amount on remove:
+the positive half shrinks by the amount. -/
+theorem applyStatBuffMod_of_pos_remove {p n a : Rat}
+    (h : 0 < a) :
+    applyStatBuffMod p n a false = (p + -a, n) := by
+  simp [applyStatBuffMod, h]
+
+/-- P-DRV-4 flat display, non-positive amount on apply:
+the NEGATIVE half moves (zero included — the sign test
+is strict). -/
+theorem applyStatBuffMod_of_nonpos_apply {p n a : Rat}
+    (h : a ≤ 0) :
+    applyStatBuffMod p n a true = (p, n + a) := by
+  simp [applyStatBuffMod,
+    show ¬ (0 : Rat) < a by linarith]
+
+/-- P-DRV-4 flat display, non-positive amount on
+remove: the negative half moves back. -/
+theorem applyStatBuffMod_of_nonpos_remove {p n a : Rat}
+    (h : a ≤ 0) :
+    applyStatBuffMod p n a false = (p, n + -a) := by
+  simp [applyStatBuffMod,
+    show ¬ (0 : Rat) < a by linarith]
+
+/-- Flat display pins across the sign test: +3 grows
+the positive half, -3 shrinks the negative half, and a
+zero amount writes the negative half (invisibly). -/
+theorem applyStatBuffMod_pins :
+    applyStatBuffMod 5 (-2) 3 true = (8, -2) ∧
+      applyStatBuffMod 5 (-2) (-3) true = (5, -5) ∧
+        applyStatBuffMod 5 (-2) 0 true = (5, -2) ∧
+          applyStatBuffMod 8 (-2) 3 false = (5, -2) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Flat display remove undoes apply on both halves,
+on either side of the sign test. -/
+theorem applyStatBuffMod_undo (p n a : Rat) :
+    applyStatBuffMod (applyStatBuffMod p n a true).1
+        (applyStatBuffMod p n a true).2 a false
+      = (p, n) := by
+  by_cases h : 0 < a
+  · rw [applyStatBuffMod_of_pos_apply h,
+      applyStatBuffMod_of_pos_remove h]
+    congr 1
+    ring
+  · have h' : a ≤ 0 := by linarith
+    rw [applyStatBuffMod_of_nonpos_apply h',
+      applyStatBuffMod_of_nonpos_remove h']
+    congr 1
+    ring
+
+/-- P-DRV-4 percent display: both halves go through
+the percent update with the same amount. -/
+theorem applyStatPercentBuffMod_eq (p n a : Rat)
+    (ap : Bool) :
+    applyStatPercentBuffMod p n a ap
+      = (applyPercentModFloatVar p a ap,
+        applyPercentModFloatVar n a ap) := rfl
+
+/-- Percent display remove undoes apply on both
+halves, by the P-DRV-1 inverse law componentwise. -/
+theorem applyStatPercentBuffMod_undo (p n a : Rat) :
+    applyStatPercentBuffMod
+        (applyStatPercentBuffMod p n a true).1
+        (applyStatPercentBuffMod p n a true).2 a false
+      = (p, n) := by
+  change (applyPercentModFloatVar
+      (applyPercentModFloatVar p a true) a false,
+      applyPercentModFloatVar
+        (applyPercentModFloatVar n a true) a false)
+    = (p, n)
+  rw [applyPercentModFloatVar_undo,
+    applyPercentModFloatVar_undo]
+
+/-! ## Modifier sums and the percent preserve (feeds P-DRV-10/20) -/
+
+/-- No health auras: flat 0, percent 1. -/
+theorem healthModifierGroups_nil :
+    healthModifierGroups [] = (0, 1) := rfl
+
+/-- Health sum pins: aura 34 adds flat, aura 133
+multiplies the percent, other auras are ignored, and
+percents compose multiplicatively (two +20s give 36/25,
+not 7/5). -/
+theorem healthModifierGroups_pins :
+    healthModifierGroups [auraHp] = (50, 1) ∧
+      healthModifierGroups [auraHpPct] = (0, 6 / 5) ∧
+        healthModifierGroups [auraHp, auraHpPct]
+          = (50, 6 / 5) ∧
+          healthModifierGroups [auraHpPct, auraHpPct]
+            = (0, 36 / 25) ∧
+            healthModifierGroups [⟨99, 0, 7⟩] = (0, 1) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The health percent product stays positive while
+every percent amount stays above -100 (each factor
+`(100 + a)/100` is positive), at any starting
+accumulator. -/
+theorem healthFold_snd_pos :
+    ∀ (l : List AuraAmount) (acc : Rat × Rat),
+      0 < acc.2 →
+      (∀ e ∈ l, e.auraType = auraModIncreaseHealthPercent
+        → (-100 : Rat) < (e.amount : Rat)) →
+      0 < (l.foldl
+        (fun acc e =>
+          if e.auraType = auraModIncreaseHealth then
+            (acc.1 + (e.amount : Rat), acc.2)
+          else if e.auraType
+              = auraModIncreaseHealthPercent then
+            (acc.1, acc.2 * (100 + (e.amount : Rat)) / 100)
+          else acc) acc).2 := by
+  intro l
+  induction l with
+  | nil =>
+      intro acc hacc _
+      simpa using hacc
+  | cons e l ih =>
+      intro acc hacc hall
+      rw [List.foldl_cons]
+      apply ih
+      · show 0 < ((if e.auraType = auraModIncreaseHealth
+            then (acc.1 + (e.amount : Rat), acc.2)
+          else if e.auraType
+              = auraModIncreaseHealthPercent then
+            (acc.1, acc.2 * (100 + (e.amount : Rat)) / 100)
+          else acc) : Rat × Rat).2
+        split_ifs with h1 h2
+        · exact hacc
+        · have hamt := hall e (by simp) h2
+          exact div_pos (mul_pos hacc (by linarith))
+            (by norm_num)
+        · exact hacc
+      · intro x hx hxt
+        exact hall x (List.mem_cons_of_mem e hx) hxt
+
+/-- The health-modifier percent is positive whenever
+every 133 amount exceeds -100 — so the max-health
+scaling in P-DRV-10 never flips sign on reachable aura
+sets. -/
+theorem healthModifierGroups_snd_pos (l : List AuraAmount)
+    (h : ∀ e ∈ l,
+      e.auraType = auraModIncreaseHealthPercent
+        → (-100 : Rat) < (e.amount : Rat)) :
+    0 < (healthModifierGroups l).2 := by
+  unfold healthModifierGroups
+  exact healthFold_snd_pos l (0, 1) (by norm_num) h
+
+/-- No power auras: flat 0, percent 1, for every power. -/
+theorem powerModifierGroups_nil (power : Nat) :
+    powerModifierGroups [] power = (0, 1) := rfl
+
+/-- Power sum pins: the misc must equal the power —
+aura 35 on misc 0 feeds power 0 only, aura 132 scales
+its own power, and a wrong-misc aura is ignored even
+with the right id. -/
+theorem powerModifierGroups_pins :
+    powerModifierGroups [auraPow] 0 = (30, 1) ∧
+      powerModifierGroups [auraPow] 1 = (0, 1) ∧
+        powerModifierGroups [⟨132, 3, 50⟩] 3 = (0, 3 / 2) ∧
+          powerModifierGroups [⟨35, 1, 30⟩] 0 = (0, 1) ∧
+            powerModifierGroups [auraPow, ⟨132, 0, 50⟩] 0
+              = (30, 3 / 2) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- If no effect targets the power, its groups stay at
+the identity, at any starting accumulator shape the
+fold preserves. -/
+theorem powerFold_misc_ne :
+    ∀ (l : List AuraAmount) (power : Nat)
+      (acc : Rat × Rat),
+      (∀ e ∈ l, e.miscValue ≠ (power : Int)) →
+      l.foldl
+        (fun acc e =>
+          if e.miscValue ≠ (power : Int) then acc
+          else if e.auraType = auraModIncreaseEnergy then
+            (acc.1 + (e.amount : Rat), acc.2)
+          else if e.auraType
+              = auraModIncreaseEnergyPercent then
+            (acc.1, acc.2 * (100 + (e.amount : Rat)) / 100)
+          else acc) acc = acc := by
+  intro l
+  induction l with
+  | nil => intro power acc _; rfl
+  | cons e l ih =>
+      intro power acc hall
+      rw [List.foldl_cons]
+      have he : e.miscValue ≠ (power : Int) :=
+        hall e (by simp)
+      have hstep : (if e.miscValue ≠ (power : Int)
+            then acc
+          else if e.auraType = auraModIncreaseEnergy then
+            (acc.1 + (e.amount : Rat), acc.2)
+          else if e.auraType
+              = auraModIncreaseEnergyPercent then
+            (acc.1, acc.2 * (100 + (e.amount : Rat)) / 100)
+          else acc) = acc := by
+        rw [ite_eq_left he]
+      simp only [hstep]
+      exact ih power acc
+        (fun x hx => hall x (List.mem_cons_of_mem e hx))
+
+/-- A power with no targeted effects keeps identity
+modifier groups. -/
+theorem powerModifierGroups_misc_ne (l : List AuraAmount)
+    (power : Nat)
+    (h : ∀ e ∈ l, e.miscValue ≠ (power : Int)) :
+    powerModifierGroups l power = (0, 1) := by
+  unfold powerModifierGroups
+  exact powerFold_misc_ne l power (0, 1) h
+
+/-- The preserve rescale is the truncating product, by
+definition. -/
+theorem preservePercentTrunc_eq (newMax oldHp oldMax : Rat) :
+    preservePercentTrunc newMax oldHp oldMax
+      = truncRatToNat (newMax * (oldHp / oldMax)) := rfl
+
+/-- EXC-DRV-26 (modeled Rust side pinned, not closed):
+the preserved current truncates with NO min-1 floor —
+1 HP of 1000 at a new max of 10 preserves to 0, where
+the C++ `SetHealthPercent` floor keeps 1. -/
+theorem preservePercentTrunc_no_floor_pin :
+    preservePercentTrunc 10 1 1000 = 0 := by drv_eval
+
+/-- At full health the preserve is the truncated new
+max exactly. -/
+theorem preservePercentTrunc_full {newMax x : Rat}
+    (hx : x ≠ 0) :
+    preservePercentTrunc newMax x x
+      = truncRatToNat newMax := by
+  unfold preservePercentTrunc
+  rw [div_self hx, mul_one]
+
+/-- The preserved current never exceeds the new max
+when the old fraction is a genuine fraction. -/
+theorem preservePercentTrunc_le {newMax oldHp oldMax : Rat}
+    (hnew : 0 ≤ newMax) (hhp : 0 ≤ oldHp)
+    (hle : oldHp ≤ oldMax) (hmax : 0 < oldMax) :
+    (preservePercentTrunc newMax oldHp oldMax : Rat)
+      ≤ newMax := by
+  unfold preservePercentTrunc
+  have hfrac : oldHp / oldMax ≤ 1 := by
+    rw [div_le_one hmax]; exact hle
+  have hnn : 0 ≤ newMax * (oldHp / oldMax) :=
+    mul_nonneg hnew (div_nonneg hhp (le_of_lt hmax))
+  refine le_trans (truncRatToNat_cast_le hnn) ?_
+  have := mul_le_mul_of_nonneg_left hfrac hnew
+  rwa [mul_one] at this
+
+/-- A zero new max preserves to zero. -/
+theorem preservePercentTrunc_zero_max (oldHp oldMax : Rat) :
+    preservePercentTrunc 0 oldHp oldMax = 0 := by
+  unfold preservePercentTrunc
+  rw [zero_mul]
+  exact truncRatToNat_of_nonpos le_rfl
+
+/-! ## P-DRV-6: item accumulation -/
+
+/-- Stat-vector reads by index, with out-of-range
+indexes reading the spirit slot. -/
+theorem statVecAt_pins :
+    statVecAt ⟨1, 2, 3, 4, 5⟩ 0 = 1 ∧
+      statVecAt ⟨1, 2, 3, 4, 5⟩ 1 = 2 ∧
+        statVecAt ⟨1, 2, 3, 4, 5⟩ 2 = 3 ∧
+          statVecAt ⟨1, 2, 3, 4, 5⟩ 3 = 4 ∧
+            statVecAt ⟨1, 2, 3, 4, 5⟩ 4 = 5 ∧
+              statVecAt ⟨1, 2, 3, 4, 5⟩ 9 = 5 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Adding to a stat component and reading it back:
+same-index reads see the sum, other indexes are
+untouched. -/
+theorem statVecAdd_at (v : StatVec) (x : Rat) :
+    statVecAt (statVecAdd v 0 x) 0 = v.strength + x ∧
+      statVecAt (statVecAdd v 1 x) 1 = v.agility + x ∧
+        statVecAt (statVecAdd v 2 x) 2 = v.stamina + x ∧
+          statVecAt (statVecAdd v 3 x) 3 = v.intellect + x ∧
+            statVecAt (statVecAdd v 4 x) 4 = v.spirit + x ∧
+              statVecAt (statVecAdd v 0 x) 1 = v.agility ∧
+                statVecAt (statVecAdd v 2 x) 0 = v.strength :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Stat-vector adds on different indexes commute. -/
+theorem statVecAdd_commute (v : StatVec) (x y : Rat) :
+    statVecAdd (statVecAdd v 0 x) 2 y
+      = statVecAdd (statVecAdd v 2 y) 0 x := by
+  obtain ⟨a, b, c, d, e⟩ := v
+  rfl
+
+/-- Resistance-vector reads by school, with
+out-of-range schools reading arcane. -/
+theorem resistVecAt_pins :
+    resistVecAt ⟨0, 1, 2, 3, 4, 5, 6⟩ 0 = 0 ∧
+      resistVecAt ⟨0, 1, 2, 3, 4, 5, 6⟩ 1 = 1 ∧
+        resistVecAt ⟨0, 1, 2, 3, 4, 5, 6⟩ 5 = 5 ∧
+          resistVecAt ⟨0, 1, 2, 3, 4, 5, 6⟩ 6 = 6 ∧
+            resistVecAt ⟨0, 1, 2, 3, 4, 5, 6⟩ 42 = 6 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Resistance adds land on their own school only. -/
+theorem resistVecAdd_at (v : ResistVec) (x : Rat) :
+    resistVecAt (resistVecAdd v 2 x) 2 = v.fire + x ∧
+      resistVecAt (resistVecAdd v 2 x) 1 = v.holy ∧
+        resistVecAt (resistVecAdd v 0 x) 0 = v.normal + x :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- Default aggregates: fists (1, 2), 2000 attack times,
+no offhand weapon, zero bases. -/
+theorem equippedBonusesDefault_fields :
+    equippedBonusesDefault.weaponMain = (1, 2) ∧
+      equippedBonusesDefault.weaponOff = (1, 2) ∧
+        equippedBonusesDefault.attackTimeMain = 2000 ∧
+          equippedBonusesDefault.attackTimeRanged = 2000 ∧
+            equippedBonusesDefault.hasOffhandWeapon
+              = false ∧
+              equippedBonusesDefault.healthBase = 0 ∧
+                equippedBonusesDefault.armorBase = 0 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- With no prototype table the accumulation is the
+default, whatever rows claim. -/
+theorem equippedBonusesOf_no_table (rows : List ItemRow) :
+    equippedBonusesOf rows false
+      = equippedBonusesDefault := rfl
+
+/-- No rows accumulate to the default. -/
+theorem equippedBonusesOf_nil :
+    equippedBonusesOf [] true
+      = equippedBonusesDefault := rfl
+
+/-- A broken row contributes nothing. -/
+theorem equippedBonusesOf_broken_skip :
+    equippedBonusesOf [rowBroken] true
+      = equippedBonusesDefault := by drv_eval
+
+/-- An out-of-equip-range row contributes nothing. -/
+theorem equippedBonusesOf_range_skip :
+    equippedBonusesOf
+        [{ rowSword with inEquipRange := false }] true
+      = equippedBonusesDefault := by drv_eval
+
+/-- A zero-valued prototype stat entry is skipped
+entirely, at any stat type. -/
+theorem applyItemStat_zero_skip (b : EquippedBonuses)
+    (ty : Nat) : applyItemStat b ⟨ty, 0⟩ = b := by
+  unfold applyItemStat
+  simp
+
+/-- Prototype stat routing on the default aggregates:
+types 0/1 feed mana/health, 4 feeds strength (base and
+sign half together), unlisted types drop. -/
+theorem applyItemStat_routing_pins :
+    (applyItemStat equippedBonusesDefault ⟨0, 7⟩).manaBase
+        = 7 ∧
+      (applyItemStat equippedBonusesDefault
+          ⟨1, 7⟩).healthBase = 7 ∧
+        (applyItemStat equippedBonusesDefault
+            ⟨4, 5⟩).statBase.strength = 5 ∧
+          (applyItemStat equippedBonusesDefault
+              ⟨4, 5⟩).posStat.strength = 5 ∧
+            (applyItemStat equippedBonusesDefault
+                ⟨4, -5⟩).negStat.strength = -5 ∧
+              applyItemStat equippedBonusesDefault ⟨2, 9⟩
+                = equippedBonusesDefault ∧
+                applyItemStat equippedBonusesDefault ⟨99, 9⟩
+                  = equippedBonusesDefault := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Item stat adds split into the sign-picked display
+half immediately (the item half of P-DRV-4): a negative
+stat never touches the positive half. -/
+theorem equippedAddStat_sign_pins :
+    (equippedAddStat equippedBonusesDefault 0 6).posStat
+        = ⟨6, 0, 0, 0, 0⟩ ∧
+      (equippedAddStat equippedBonusesDefault 0 (-6)).posStat
+          = statVecZero ∧
+        (equippedAddStat equippedBonusesDefault 0 (-6)).negStat
+            = ⟨-6, 0, 0, 0, 0⟩ ∧
+          (equippedAddStat equippedBonusesDefault 0 (-6)).statBase
+              = ⟨-6, 0, 0, 0, 0⟩ := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Weapon attack-slot routing: slot 17 is ranged only
+for bow/gun/wand inventory types, slot 16 is offhand,
+everything else is main. -/
+theorem weaponAttackSlot_table :
+    weaponAttackSlot 17 15 = 2 ∧
+      weaponAttackSlot 17 25 = 2 ∧
+        weaponAttackSlot 17 26 = 2 ∧
+          weaponAttackSlot 17 13 = 0 ∧
+            weaponAttackSlot 16 15 = 1 ∧
+              weaponAttackSlot 15 15 = 0 ∧
+                weaponAttackSlot 0 0 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Weapon damage stores by ATTACK slot, attack time
+by EQUIPMENT slot — a slot-17 melee weapon writes its
+range to main but its delay to ranged. -/
+theorem setWeaponDamage_attackTime_pins :
+    (setWeaponDamage equippedBonusesDefault 1
+        (3, 7)).weaponOff = (3, 7) ∧
+      (setWeaponDamage equippedBonusesDefault 2
+          (3, 7)).weaponRanged = (3, 7) ∧
+        (setWeaponDamage equippedBonusesDefault 5
+            (3, 7)).weaponMain = (3, 7) ∧
+          (setAttackTime equippedBonusesDefault 16
+              1500).attackTimeOff = 1500 ∧
+            (setAttackTime equippedBonusesDefault 17
+                1500).attackTimeRanged = 1500 ∧
+              setAttackTime equippedBonusesDefault 3 1500
+                = equippedBonusesDefault := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- One full sword row: stats, armor, fire resist,
+main-hand range, and delay all land; no offhand flag. -/
+theorem applyItemRow_sword_pins :
+    (applyItemRow equippedBonusesDefault
+        rowSword).statBase = ⟨5, 0, 3, 0, 0⟩ ∧
+      (applyItemRow equippedBonusesDefault
+          rowSword).armorBase = 10 ∧
+        (applyItemRow equippedBonusesDefault
+            rowSword).resistBase.fire = 4 ∧
+          (applyItemRow equippedBonusesDefault
+              rowSword).weaponMain = (5, 9) ∧
+            (applyItemRow equippedBonusesDefault
+                rowSword).hasOffhandWeapon = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- A row-0 max of zero leaves the weapon range at
+fists but still writes the delay; and on slot 16 the
+offhand flag sets even with a zero max. EXC-DRV-17
+(modeled Rust side pinned, not closed): only damage
+row 0 is ever read — there is no second damage row an
+input could supply. -/
+theorem applyItemRow_zero_max_pins :
+    (applyItemRow equippedBonusesDefault
+        { rowSword with damageMax0 := 0, delay := 1500 }).weaponMain
+        = (1, 2) ∧
+      (applyItemRow equippedBonusesDefault
+          { rowSword with damageMax0 := 0, delay := 1500 }).attackTimeMain
+          = 1500 ∧
+        (applyItemRow equippedBonusesDefault
+            { rowSword with slot := 16, damageMax0 := 0 }).hasOffhandWeapon
+            = true ∧
+          (applyItemRow equippedBonusesDefault
+              { rowSword with slot := 16, damageMax0 := 0 }).weaponOff
+              = (1, 2) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Non-weapon rows (item class other than 2) never
+touch the weapon fields, even with damage numbers
+present. -/
+theorem applyItemRow_nonweapon_pins :
+    (applyItemRow equippedBonusesDefault
+        { rowSword with itemClass := 4 }).weaponMain
+        = (1, 2) ∧
+      (applyItemRow equippedBonusesDefault
+          { rowSword with itemClass := 4 }).hasOffhandWeapon
+          = false ∧
+        (applyItemRow equippedBonusesDefault
+            { rowSword with itemClass := 4 }).armorBase
+            = 10 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-6 end to end on one row: the fold over the
+sword reproduces the row pins through the public
+entry. EXC-DRV-16 (modeled Rust side pinned, not
+closed): enchantment, equip-spell, ammo, and set
+channels have no `ItemRow` field — this fold over the
+row fields is the entire modeled accumulation. -/
+theorem equippedBonusesOf_sword_pins :
+    (equippedBonusesOf [rowSword] true).armorBase = 10 ∧
+      (equippedBonusesOf [rowSword] true).statBase
+          = ⟨5, 0, 3, 0, 0⟩ ∧
+        (equippedBonusesOf [rowSword, rowSword]
+            true).armorBase = 20 ∧
+          (equippedBonusesOf [rowBroken, rowSword]
+              true).armorBase = 10 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-7/8/9: field writes and truncation points -/
+
+/-- P-DRV-7: the stat field is the truncating cast of
+the exact total, nothing more. -/
+theorem playerStatField_eq (total : Rat) :
+    playerStatField total = truncRatToInt total := rfl
+
+/-- Rounding at the P-DRV-7 truncation point: the
+written field is within one of the exact total, on the
+toward-zero side. -/
+theorem playerStatField_error_lt_one (total : Rat) :
+    |(playerStatField total : Rat) - total| < 1 := by
+  rw [playerStatField_eq]
+  exact truncRatToInt_sub_lt_one total
+
+/-- The composed field truncates the P-DRV-2 total:
+composition first, truncation last. -/
+theorem composedStatField_eq (create itemBase : Rat)
+    (g : StatModGroup) :
+    composedStatField create itemBase g
+      = truncRatToInt (totalStatValue create itemBase g) :=
+  rfl
+
+/-- Composed field pins: integer totals write whole, a
+half total truncates toward zero before anything reads
+it back. -/
+theorem composedStatField_pins :
+    composedStatField 20 5 statModGroupDefault = 25 ∧
+      composedStatField (21 / 2) 5 statModGroupDefault
+        = 15 ∧
+        composedStatField 10 5 gTest = 62 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-8: the armor field truncates
+`armorBase + agility * 2`. EXC-DRV-12 (modeled Rust
+side pinned, not closed): no aura-182 intellect term
+and no resistance group reach this write — the two
+inputs shown are all it can see. -/
+theorem playerArmorField_eq (armorBase agility : Rat) :
+    playerArmorField armorBase agility
+      = truncRatToInt (armorBase + agility * 2) := rfl
+
+/-- Rounding at the P-DRV-8 truncation point, and the
+write order it implies: armor reads the POST-WRITE
+(truncated) agility field — agility total 21/2 truncates
+to field 10 first, so armor is 120, where reading the
+untruncated agility would give 121. -/
+theorem playerArmorField_after_stat_write_pin :
+    playerArmorField 100
+        ((playerStatField (21 / 2) : Int) : Rat) = 120 ∧
+      playerArmorField 100 (21 / 2) = 121 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- The armor field is monotone in both inputs
+(truncation preserves the underlying order). -/
+theorem playerArmorField_mono {a1 a2 g1 g2 : Rat}
+    (ha : a1 ≤ a2) (hg : g1 ≤ g2) :
+    playerArmorField a1 g1 ≤ playerArmorField a2 g2 := by
+  rw [playerArmorField_eq, playerArmorField_eq]
+  exact truncRatToInt_mono (by linarith)
+
+/-- P-DRV-9: holy always writes 0, whatever the item
+base says. -/
+theorem playerResistanceField_holy (base : Rat) :
+    playerResistanceField 1 base = 0 := by drv_eval
+
+/-- P-DRV-9: every other school writes the truncating
+item base. EXC-DRV-28 (modeled Rust side pinned, not
+closed): the C++ resist display stores are never
+written in Rust — this field write is the whole
+resistance-field surface. EXC-DRV-12 rides here too:
+aura slots 83/142/101 never reach the base. -/
+theorem playerResistanceField_other {school : Nat}
+    (h : school ≠ 1) (base : Rat) :
+    playerResistanceField school base
+      = truncRatToInt base := by
+  unfold playerResistanceField
+  have h' : school ≠ schoolHoly := h
+  rw [ite_eq_right h']
+
+/-- Resistance field pins: a fractional base truncates
+toward zero, and a NEGATIVE base writes a negative
+field (which the unclamped read later amplifies —
+EXC-DRV-3, pinned in the mitigation section). -/
+theorem playerResistanceField_pins :
+    playerResistanceField 2 (25 / 2) = 12 ∧
+      playerResistanceField 2 (-25 / 2) = -12 ∧
+        playerResistanceField 0 30 = 30 ∧
+          playerResistanceField 6 (-7) = -7 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-10: stamina/intellect bonuses and maxima -/
+
+/-- Below 20 stamina the health bonus is the stamina
+itself (first-20-count-once arm). -/
+theorem healthBonusFromStamina_of_lt {s : Rat}
+    (h : s < 20) : healthBonusFromStamina s = s := by
+  unfold healthBonusFromStamina
+  rw [ite_eq_left h]
+  change s + (s - s) * 10 = s
+  ring
+
+/-- At or above 20 the bonus is 20 plus ten per point
+past 20. -/
+theorem healthBonusFromStamina_of_ge {s : Rat}
+    (h : 20 ≤ s) :
+    healthBonusFromStamina s = 20 + (s - 20) * 10 := by
+  unfold healthBonusFromStamina
+  rw [ite_eq_right (by linarith : ¬ s < 20)]
+
+/-- The two arms agree at 20: the bonus is continuous
+there, value 20. -/
+theorem healthBonusFromStamina_at_20 :
+    healthBonusFromStamina 20 = 20 := by drv_eval
+
+/-- The health bonus is monotone in stamina across the
+20 kink. -/
+theorem healthBonusFromStamina_mono {a b : Rat}
+    (h : a ≤ b) :
+    healthBonusFromStamina a ≤ healthBonusFromStamina b := by
+  by_cases hb : b < 20
+  · rw [healthBonusFromStamina_of_lt (lt_of_le_of_lt h hb),
+      healthBonusFromStamina_of_lt hb]
+    exact h
+  · by_cases ha : a < 20
+    · rw [healthBonusFromStamina_of_lt ha,
+        healthBonusFromStamina_of_ge (by linarith)]
+      linarith
+    · rw [healthBonusFromStamina_of_ge (by linarith),
+        healthBonusFromStamina_of_ge (by linarith)]
+      linarith
+
+/-- The health bonus is at least the stamina (equal
+below 20, strictly above beyond it), and non-negative
+on non-negative stamina. -/
+theorem healthBonusFromStamina_ge_self (s : Rat) :
+    s ≤ healthBonusFromStamina s := by
+  by_cases h : s < 20
+  · rw [healthBonusFromStamina_of_lt h]
+  · rw [healthBonusFromStamina_of_ge (by linarith)]
+    linarith
+
+/-- Health bonus pin: 100 stamina gives 820 health. -/
+theorem healthBonusFromStamina_pin :
+    healthBonusFromStamina 100 = 820 ∧
+      healthBonusFromStamina 10 = 10 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Below 20 intellect the mana bonus is the intellect
+itself. -/
+theorem manaBonusFromIntellect_of_lt {s : Rat}
+    (h : s < 20) : manaBonusFromIntellect s = s := by
+  unfold manaBonusFromIntellect
+  rw [ite_eq_left h]
+  change s + (s - s) * 15 = s
+  ring
+
+/-- At or above 20: 20 plus fifteen per point past 20. -/
+theorem manaBonusFromIntellect_of_ge {s : Rat}
+    (h : 20 ≤ s) :
+    manaBonusFromIntellect s = 20 + (s - 20) * 15 := by
+  unfold manaBonusFromIntellect
+  rw [ite_eq_right (by linarith : ¬ s < 20)]
+
+/-- The mana bonus is monotone in intellect across the
+20 kink. -/
+theorem manaBonusFromIntellect_mono {a b : Rat}
+    (h : a ≤ b) :
+    manaBonusFromIntellect a ≤ manaBonusFromIntellect b := by
+  by_cases hb : b < 20
+  · rw [manaBonusFromIntellect_of_lt (lt_of_le_of_lt h hb),
+      manaBonusFromIntellect_of_lt hb]
+    exact h
+  · by_cases ha : a < 20
+    · rw [manaBonusFromIntellect_of_lt ha,
+        manaBonusFromIntellect_of_ge (by linarith)]
+      linarith
+    · rw [manaBonusFromIntellect_of_ge (by linarith),
+        manaBonusFromIntellect_of_ge (by linarith)]
+      linarith
+
+/-- Mana bonus pin: 100 intellect gives 1220 mana. -/
+theorem manaBonusFromIntellect_pin :
+    manaBonusFromIntellect 100 = 1220 ∧
+      manaBonusFromIntellect 20 = 20 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-10 floor: player max health is at least 1 on
+every input, including negative bases and percents. -/
+theorem playerMaxHealth_ge_one (hb c tv tp s : Rat) :
+    1 ≤ playerMaxHealth hb c tv tp s := by
+  change 1 ≤ (if (hb + c + tv + healthBonusFromStamina s)
+        * tp < 1 then 1
+      else truncRatToNat
+        ((hb + c + tv + healthBonusFromStamina s) * tp))
+  split_ifs with h
+  · exact le_rfl
+  · have h1 : (0 : Rat)
+        ≤ (hb + c + tv + healthBonusFromStamina s) * tp := by
+      linarith
+    have h2 := lt_truncRatToNat_add_one h1
+    by_contra hc
+    have hz : truncRatToNat
+        ((hb + c + tv + healthBonusFromStamina s) * tp)
+        = 0 := by omega
+    rw [hz] at h2
+    norm_num at h2
+    linarith
+
+/-- On the live arm max health is the truncation of
+the scaled sum — percent scaling happens BEFORE the
+truncation, not after. -/
+theorem playerMaxHealth_eq_of_ge {hb c tv tp s : Rat}
+    (h : 1 ≤ (hb + c + tv + healthBonusFromStamina s)
+      * tp) :
+    playerMaxHealth hb c tv tp s
+      = truncRatToNat
+          ((hb + c + tv + healthBonusFromStamina s) * tp) := by
+  change (if (hb + c + tv + healthBonusFromStamina s) * tp < 1
+        then 1
+      else truncRatToNat
+        ((hb + c + tv + healthBonusFromStamina s) * tp))
+    = truncRatToNat
+        ((hb + c + tv + healthBonusFromStamina s) * tp)
+  rw [ite_eq_right (by linarith : ¬ (hb + c + tv
+    + healthBonusFromStamina s) * tp < 1)]
+
+/-- Below the floor the write is exactly 1. -/
+theorem playerMaxHealth_eq_one_of_lt {hb c tv tp s : Rat}
+    (h : (hb + c + tv + healthBonusFromStamina s) * tp < 1) :
+    playerMaxHealth hb c tv tp s = 1 := by
+  change (if (hb + c + tv + healthBonusFromStamina s) * tp < 1
+        then 1
+      else truncRatToNat
+        ((hb + c + tv + healthBonusFromStamina s) * tp)) = 1
+  rw [ite_eq_left h]
+
+/-- Max-health pins: the plain sum at percent 1, the
+scaled sum at 6/5 (truncated after scaling), and the
+floor under a negative percent. -/
+theorem playerMaxHealth_pins :
+    playerMaxHealth 0 100 0 1 30 = 220 ∧
+      playerMaxHealth 0 100 0 (6 / 5) 30 = 264 ∧
+        playerMaxHealth 0 100 0 (-1) 30 = 1 ∧
+          playerMaxHealth 0 0 0 1 0 = 1 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Max health is monotone in stamina when the total
+percent is non-negative (bonus monotonicity through
+the scaling and the floor). -/
+theorem playerMaxHealth_mono_stamina {hb c tv tp : Rat}
+    (htp : 0 ≤ tp) {s1 s2 : Rat} (h : s1 ≤ s2) :
+    playerMaxHealth hb c tv tp s1
+      ≤ playerMaxHealth hb c tv tp s2 := by
+  have hv : (hb + c + tv + healthBonusFromStamina s1) * tp
+      ≤ (hb + c + tv + healthBonusFromStamina s2) * tp :=
+    mul_le_mul_of_nonneg_right
+      (by linarith [healthBonusFromStamina_mono h]) htp
+  by_cases h2 : (hb + c + tv + healthBonusFromStamina s2)
+      * tp < 1
+  · rw [playerMaxHealth_eq_one_of_lt (lt_of_le_of_lt hv h2),
+      playerMaxHealth_eq_one_of_lt h2]
+  · by_cases h1 : (hb + c + tv + healthBonusFromStamina s1)
+        * tp < 1
+    · rw [playerMaxHealth_eq_one_of_lt h1]
+      exact playerMaxHealth_ge_one hb c tv tp s2
+    · rw [playerMaxHealth_eq_of_ge (by linarith),
+        playerMaxHealth_eq_of_ge (by linarith)]
+      exact truncRatToNat_mono hv
+
+/-- Create-power table: mana takes the create mana,
+rage is 1000, energy is 100, everything else 0. -/
+theorem createPower_table (cm : Nat) :
+    createPower 0 cm = cm ∧ createPower 1 cm = 1000 ∧
+      createPower 3 cm = 100 ∧ createPower 2 cm = 0 ∧
+        createPower 9 cm = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-10 non-mana arm: no intellect bonus reaches
+a non-mana power, whatever the intellect. -/
+theorem playerMaxPower_of_nonmana {p : Nat}
+    (hp : p ≠ powerMana) (b : Rat) (c : Nat)
+    (tv tp i : Rat) :
+    playerMaxPower p b c tv tp i
+      = truncRatToNat ((b + (c : Rat) + tv) * tp) := by
+  change truncRatToNat ((b + (c : Rat) + tv
+      + (if p = powerMana && c > 0
+        then manaBonusFromIntellect i else 0)) * tp)
+    = truncRatToNat ((b + (c : Rat) + tv) * tp)
+  rw [ite_eq_right (by simp [hp])]
+  congr 1
+  ring
+
+/-- P-DRV-10 mana arm: with positive create mana the
+intellect bonus joins the sum before scaling. -/
+theorem playerMaxPower_mana (b : Rat) {c : Nat}
+    (hc : 0 < c) (tv tp i : Rat) :
+    playerMaxPower 0 b c tv tp i
+      = truncRatToNat
+          ((b + (c : Rat) + tv + manaBonusFromIntellect i)
+            * tp) := by
+  change truncRatToNat ((b + (c : Rat) + tv
+      + (if (0 : Nat) = powerMana && c > 0
+        then manaBonusFromIntellect i else 0)) * tp)
+    = truncRatToNat
+        ((b + (c : Rat) + tv + manaBonusFromIntellect i)
+          * tp)
+  rw [ite_eq_left (by simp [powerMana, hc])]
+
+/-- Zero create mana kills the intellect bonus even on
+the mana power. -/
+theorem playerMaxPower_mana_zero_create (b tv tp i : Rat) :
+    playerMaxPower 0 b 0 tv tp i
+      = truncRatToNat ((b + tv) * tp) := by
+  change truncRatToNat ((b + ((0 : Nat) : Rat) + tv
+      + (if (0 : Nat) = powerMana && (0 : Nat) > 0
+        then manaBonusFromIntellect i else 0)) * tp)
+    = truncRatToNat ((b + tv) * tp)
+  rw [ite_eq_right (by simp)]
+  congr 1
+  norm_num
+
+/-- EXC-DRV-24 (modeled Rust side pinned, not closed):
+a negative max-power product saturates to 0 under the
+Rust `as u32` cast, where C++ wraps huge — the modeled
+value here is 0, and in general any non-positive
+non-mana product saturates. -/
+theorem playerMaxPower_saturates_pin :
+    playerMaxPower 1 0 0 (-50) 1 0 = 0 ∧
+      playerMaxPower 0 0 100 0 1 30 = 270 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Saturation in general on the non-mana arm. -/
+theorem playerMaxPower_of_nonpos {p : Nat}
+    (hp : p ≠ powerMana) (b : Rat) (c : Nat)
+    (tv tp i : Rat)
+    (h : (b + (c : Rat) + tv) * tp ≤ 0) :
+    playerMaxPower p b c tv tp i = 0 := by
+  rw [playerMaxPower_of_nonmana hp]
+  exact truncRatToNat_of_nonpos h
+
+/-! ## P-DRV-11/12: attack power from stats, fields, total -/
+
+/-- Melee warrior/paladin arm: level*3 + strength*2 - 20. -/
+theorem attackPowerFromStats_warrior (L S A : Rat) :
+    attackPowerFromStats 1 L S A false = L * 3 + S * 2 - 20
+      ∧ attackPowerFromStats 2 L S A false
+        = L * 3 + S * 2 - 20 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Melee rogue/hunter arm: level*2 + strength +
+agility - 20. -/
+theorem attackPowerFromStats_rogue_hunter (L S A : Rat) :
+    attackPowerFromStats 4 L S A false
+        = L * 2 + S + A - 20 ∧
+      attackPowerFromStats 3 L S A false
+        = L * 2 + S + A - 20 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Melee shaman arm. -/
+theorem attackPowerFromStats_shaman (L S A : Rat) :
+    attackPowerFromStats 7 L S A false
+      = L * 2 + S * 2 - 20 := by drv_eval
+
+/-- Melee druid arm as modeled: strength*2 - 20, the
+caster-form default. EXC-DRV-19 (modeled Rust side
+pinned, not closed): the C++ form arms and Predatory
+Strikes are absent — no form input exists that could
+select another value, at any level or agility. -/
+theorem attackPowerFromStats_druid (L S A : Rat) :
+    attackPowerFromStats 11 L S A false = S * 2 - 20 := by
+  drv_eval
+
+/-- Melee caster arms (priest/mage/warlock):
+strength - 10. -/
+theorem attackPowerFromStats_casters (L S A : Rat) :
+    attackPowerFromStats 5 L S A false = S - 10 ∧
+      attackPowerFromStats 8 L S A false = S - 10 ∧
+        attackPowerFromStats 9 L S A false = S - 10 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- An unlisted melee class gets 0 attack power from
+stats. -/
+theorem attackPowerFromStats_unknown (L S A : Rat) :
+    attackPowerFromStats 0 L S A false = 0 ∧
+      attackPowerFromStats 6 L S A false = 0 ∧
+        attackPowerFromStats 10 L S A false = 0 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Ranged arms: hunter double-counts level and
+agility, rogue/warrior single-count, everyone else
+(including druid — EXC-DRV-19 again) takes
+agility - 10. -/
+theorem attackPowerFromStats_ranged_arms (L S A : Rat) :
+    attackPowerFromStats 3 L S A true
+        = L * 2 + A * 2 - 10 ∧
+      attackPowerFromStats 4 L S A true = L + A - 10 ∧
+        attackPowerFromStats 1 L S A true = L + A - 10 ∧
+          attackPowerFromStats 11 L S A true = A - 10 ∧
+            attackPowerFromStats 8 L S A true = A - 10 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Warrior pin (model probe value): level 60, 100
+strength gives 360 melee AP. -/
+theorem attackPowerFromStats_warrior_pin :
+    attackPowerFromStats 1 60 100 50 false = 360 := by
+  drv_eval
+
+/-- Melee AP is monotone in strength on the warrior
+arm (coefficient 2, through the arm equation). -/
+theorem attackPowerFromStats_warrior_mono_str
+    {L S1 S2 A : Rat} (h : S1 ≤ S2) :
+    attackPowerFromStats 1 L S1 A false
+      ≤ attackPowerFromStats 1 L S2 A false := by
+  have e1 := (attackPowerFromStats_warrior L S1 A).1
+  have e2 := (attackPowerFromStats_warrior L S2 A).1
+  rw [e1, e2]
+  linarith
+
+/-- The `i16` field cast, unfolded: truncate, then
+saturate to [-32768, 32767]. -/
+theorem toI16Saturating_eq (q : Rat) :
+    toI16Saturating q
+      = (if truncRatToInt q < -32768 then -32768
+        else if truncRatToInt q > 32767 then 32767
+        else truncRatToInt q) := rfl
+
+/-- The saturated cast always lands in the `i16`
+range. -/
+theorem toI16Saturating_bounds (q : Rat) :
+    -32768 ≤ toI16Saturating q ∧ toI16Saturating q ≤ 32767 := by
+  rw [toI16Saturating_eq]
+  split_ifs <;> omega
+
+/-- Inside the range the cast is the plain truncation:
+saturation bites only outside it (the rounding-at-
+truncation characterization for the AP halves). -/
+theorem toI16Saturating_of_mem {q : Rat}
+    (h1 : -32768 ≤ truncRatToInt q)
+    (h2 : truncRatToInt q ≤ 32767) :
+    toI16Saturating q = truncRatToInt q := by
+  rw [toI16Saturating_eq,
+    ite_eq_right (by omega : ¬ truncRatToInt q < -32768),
+    ite_eq_right (by omega : ¬ truncRatToInt q > 32767)]
+
+/-- Saturation pins at and past both rails. -/
+theorem toI16Saturating_pins :
+    toI16Saturating 40000 = 32767 ∧
+      toI16Saturating (-40000) = -32768 ∧
+        toI16Saturating 100 = 100 ∧
+          toI16Saturating (201 / 2) = 100 ∧
+            toI16Saturating 32767 = 32767 ∧
+              toI16Saturating (-32768) = -32768 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The saturated cast is monotone (truncation, then a
+clamp — both monotone). -/
+theorem toI16Saturating_mono {a b : Rat} (h : a ≤ b) :
+    toI16Saturating a ≤ toI16Saturating b := by
+  have hm := truncRatToInt_mono h
+  rw [toI16Saturating_eq, toI16Saturating_eq]
+  split_ifs <;> omega
+
+/-- P-DRV-12 bucket write: the holder-sign bucket
+moves by exactly the amount (apply adds, remove
+subtracts), the other bucket is untouched.
+EXC-DRV-10 and EXC-DRV-11 (modeled Rust side
+pinned, not closed):
+only these melee buckets exist — no ranged bucket can
+move — and the amount lands UNSCALED, with no
+spellmod input that could scale it. -/
+theorem applyAttackPowerMod_fields (b : ApBuckets)
+    (amt : Int) :
+    (applyAttackPowerMod b true amt true).positive
+        = b.positive + (amt : Rat) ∧
+      (applyAttackPowerMod b true amt false).positive
+        = b.positive + -(amt : Rat) ∧
+      (applyAttackPowerMod b false amt true).negative
+        = b.negative + (amt : Rat) ∧
+      (applyAttackPowerMod b true amt true).negative
+        = b.negative ∧
+      (applyAttackPowerMod b false amt true).positive
+        = b.positive := by
+  obtain ⟨p, n⟩ := b
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Bucket remove undoes bucket apply exactly. -/
+theorem applyAttackPowerMod_undo (b : ApBuckets)
+    (sign : Bool) (amt : Int) :
+    applyAttackPowerMod
+        (applyAttackPowerMod b sign amt true) sign amt false
+      = b := by
+  obtain ⟨p, n⟩ := b
+  cases sign
+  · change (⟨p, n + (amt : Rat) + -(amt : Rat)⟩ : ApBuckets)
+      = ⟨p, n⟩
+    congr 1
+    ring
+  · change (⟨p + (amt : Rat) + -(amt : Rat), n⟩ : ApBuckets)
+      = ⟨p, n⟩
+    congr 1
+    ring
+
+/-- The field halves are the saturated buckets. -/
+theorem apModFields_eq (b : ApBuckets) :
+    apModFields b
+      = (toI16Saturating b.positive,
+        toI16Saturating b.negative) := rfl
+
+/-- Both field halves stay in `i16` range, with
+saturation visible on overflow buckets. -/
+theorem apModFields_bounds_pins (b : ApBuckets) :
+    (-32768 ≤ (apModFields b).1 ∧ (apModFields b).1 ≤ 32767
+      ∧ -32768 ≤ (apModFields b).2
+        ∧ (apModFields b).2 ≤ 32767) ∧
+      apModFields ⟨40000, -40000⟩ = (32767, -32768) := by
+  refine ⟨⟨(toI16Saturating_bounds _).1,
+    (toI16Saturating_bounds _).2,
+    (toI16Saturating_bounds _).1,
+    (toI16Saturating_bounds _).2⟩, ?_⟩
+  drv_eval
+
+/-- The base AP field truncates. -/
+theorem attackPowerField_eq (ap : Rat) :
+    attackPowerField ap = truncRatToInt ap := rfl
+
+/-- P-DRV-12 total, unfolded: floor the field sum at
+0, then scale by `1 + mult`. -/
+theorem totalAttackPower_unfold (B P N : Int) (m : Rat) :
+    totalAttackPower B P N m
+      = (if B + P + N < 0 then 0
+        else ((B + P + N : Int) : Rat) * (1 + m)) := rfl
+
+/-- A negative field sum totals to 0 — the multiplier
+never sees it. -/
+theorem totalAttackPower_of_neg {B P N : Int} (m : Rat)
+    (h : B + P + N < 0) : totalAttackPower B P N m = 0 := by
+  rw [totalAttackPower_unfold, ite_eq_left h]
+
+/-- A non-negative sum scales by `1 + mult` as one
+product (floor first, then multiply — the order is
+visible at negative mults below -1 in the pin set). -/
+theorem totalAttackPower_of_nonneg {B P N : Int} (m : Rat)
+    (h : 0 ≤ B + P + N) :
+    totalAttackPower B P N m
+      = ((B + P + N : Int) : Rat) * (1 + m) := by
+  rw [totalAttackPower_unfold, ite_eq_right (by omega)]
+
+/-- The total is non-negative whenever `1 + mult` is. -/
+theorem totalAttackPower_nonneg (B P N : Int) {m : Rat}
+    (hm : -1 ≤ m) : 0 ≤ totalAttackPower B P N m := by
+  rw [totalAttackPower_unfold]
+  split_ifs with h
+  · exact le_rfl
+  · exact mul_nonneg (by exact_mod_cast (by omega :
+        0 ≤ B + P + N)) (by linarith)
+
+/-- Total pins: plain sum, scaled sum, floored sum. -/
+theorem totalAttackPower_pins :
+    totalAttackPower 360 10 (-5) 0 = 365 ∧
+      totalAttackPower 360 10 (-5) (1 / 10) = 803 / 2 ∧
+        totalAttackPower 10 0 (-20) 0 = 0 ∧
+          totalAttackPower 0 0 0 5 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The total is monotone in the multiplier on a
+non-negative sum. -/
+theorem totalAttackPower_mono_mult {B P N : Int}
+    (h : 0 ≤ B + P + N) {m1 m2 : Rat} (hm : m1 ≤ m2) :
+    totalAttackPower B P N m1 ≤ totalAttackPower B P N m2 := by
+  rw [totalAttackPower_of_nonneg _ h,
+    totalAttackPower_of_nonneg _ h]
+  exact mul_le_mul_of_nonneg_left (by linarith)
+    (by exact_mod_cast h)
+
+/-- Weapon range and attack-time selection: slot 1 is
+offhand, 2 is ranged, and every other index (including
+out-of-range ones) reads the MAIN slot. -/
+theorem weaponRangeOf_attackTimeOf_pins :
+    weaponRangeOf (applyItemRow equippedBonusesDefault
+        rowSword) 0 = (5, 9) ∧
+      weaponRangeOf (applyItemRow equippedBonusesDefault
+          rowSword) 1 = (1, 2) ∧
+        weaponRangeOf (applyItemRow equippedBonusesDefault
+            rowSword) 7 = (5, 9) ∧
+          attackTimeOf (applyItemRow equippedBonusesDefault
+              rowSword) 0 = 2000 ∧
+            attackTimeOf equippedBonusesDefault 2
+              = 2000 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-13/14: weapon damage and offhand gating -/
+
+/-- P-DRV-13 components: each end is the AP term plus
+the weapon end. EXC-DRV-18 (modeled Rust side pinned,
+not closed): the damage aura groups contribute their
+identities — there is no group input that could move
+either end off this formula. -/
+theorem calculateMinMaxDamage_components
+    (ap t wmin wmax : Rat) :
+    (calculateMinMaxDamage ap t wmin wmax).1
+        = ap / 14 * (t / 1000) + wmin ∧
+      (calculateMinMaxDamage ap t wmin wmax).2
+        = ap / 14 * (t / 1000) + wmax := ⟨rfl, rfl⟩
+
+/-- The AP term shifts both ends together: the weapon
+gap is preserved exactly. -/
+theorem calculateMinMaxDamage_gap (ap t wmin wmax : Rat) :
+    (calculateMinMaxDamage ap t wmin wmax).2
+        - (calculateMinMaxDamage ap t wmin wmax).1
+      = wmax - wmin := by
+  have c := calculateMinMaxDamage_components ap t wmin wmax
+  rw [c.1, c.2]
+  ring
+
+/-- Ordered weapon ends stay ordered after the AP
+shift. -/
+theorem calculateMinMaxDamage_ordered {ap t wmin wmax : Rat}
+    (h : wmin ≤ wmax) :
+    (calculateMinMaxDamage ap t wmin wmax).1
+      ≤ (calculateMinMaxDamage ap t wmin wmax).2 := by
+  have hg := calculateMinMaxDamage_gap ap t wmin wmax
+  linarith
+
+/-- Both ends are monotone in attack power at
+non-negative attack time. -/
+theorem calculateMinMaxDamage_mono_ap {t wmin wmax : Rat}
+    (ht : 0 ≤ t) {ap1 ap2 : Rat} (h : ap1 ≤ ap2) :
+    (calculateMinMaxDamage ap1 t wmin wmax).1
+        ≤ (calculateMinMaxDamage ap2 t wmin wmax).1 ∧
+      (calculateMinMaxDamage ap1 t wmin wmax).2
+        ≤ (calculateMinMaxDamage ap2 t wmin wmax).2 := by
+  have c1 := calculateMinMaxDamage_components ap1 t wmin wmax
+  have c2 := calculateMinMaxDamage_components ap2 t wmin wmax
+  rw [c1.1, c1.2, c2.1, c2.2]
+  have hm : ap1 / 14 * (t / 1000) ≤ ap2 / 14 * (t / 1000) := by
+    apply mul_le_mul_of_nonneg_right _ (by positivity)
+    exact div_le_div_of_nonneg_right h (by norm_num)
+  exact ⟨by linarith, by linarith⟩
+
+/-- Damage pin: AP 140 at 2000 ms adds exactly 20 to
+each end. -/
+theorem calculateMinMaxDamage_pin :
+    calculateMinMaxDamage 140 2000 5 9 = (25, 29) := by
+  drv_eval
+
+/-- Zero AP leaves the weapon range untouched. -/
+theorem calculateMinMaxDamage_zero_ap (t wmin wmax : Rat) :
+    calculateMinMaxDamage 0 t wmin wmax = (wmin, wmax) := by
+  change (0 / 14 * (t / 1000) + wmin,
+      0 / 14 * (t / 1000) + wmax) = (wmin, wmax)
+  norm_num
+
+/-- P-DRV-14: the player offhand gate is exactly
+learned-674 AND an offhand weapon. -/
+theorem playerOffhandGate_iff (k w : Bool) :
+    playerOffhandGate k w = true ↔ k = true ∧ w = true := by
+  simp [playerOffhandGate]
+
+/-- P-DRV-14: the bot offhand gate is exactly
+offhand-weapon AND bot-knows-674. -/
+theorem botOffhandGate_iff (k w : Bool) :
+    botOffhandGate k w = true ↔ w = true ∧ k = true := by
+  simp [botOffhandGate]
+
+/-- EXC-DRV-32 (modeled Rust side pinned, not closed):
+the two 674 checks read different spell-knowledge
+sources, so on the same unit with an offhand weapon
+the player gate can pass while the bot gate fails —
+and conversely. Neither gate is smoothed into the
+other. -/
+theorem offhandGates_disagree_pins :
+    playerOffhandGate true true = true ∧
+      botOffhandGate false true = false ∧
+        playerOffhandGate false true = false ∧
+          botOffhandGate true true = true := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Without an offhand weapon both gates fail,
+whatever either knowledge source says. -/
+theorem offhandGates_no_weapon (k : Bool) :
+    playerOffhandGate k false = false ∧
+      botOffhandGate k false = false := by
+  cases k <;> exact ⟨rfl, rfl⟩
+
+/-! ## P-DRV-15/16/17/18: percentages, block, level-up, refresh -/
+
+/-- Class base additions, row for row. -/
+theorem pctClassBase_table :
+    pctClassBase 11 = 9 / 10 ∧ pctClassBase 8 = 16 / 5 ∧
+      pctClassBase 2 = 7 / 10 ∧ pctClassBase 5 = 3 ∧
+        pctClassBase 7 = 17 / 10 ∧ pctClassBase 9 = 2 ∧
+          pctClassBase 1 = 0 ∧ pctClassBase 3 = 0 ∧
+            pctClassBase 4 = 0 ∧ pctClassBase 0 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    drv_eval
+
+/-- Dodge divisors at levels 1 and 60, row for row
+(the (0, 0) row is the unlisted-class default). -/
+theorem dodgeRate_table :
+    dodgeRate 2 = (23 / 5, 20) ∧ dodgeRate 4 = (11 / 10, 29 / 2) ∧
+      dodgeRate 3 = (9 / 5, 53 / 2) ∧ dodgeRate 8 = (129 / 10, 20) ∧
+        dodgeRate 1 = (39 / 10, 20) ∧ dodgeRate 0 = (0, 0) ∧
+          dodgeRate 6 = (0, 0) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Crit divisors split from dodge exactly at rogue
+(4) and hunter (3). -/
+theorem critRate_split_pins :
+    critRate 4 = (11 / 5, 29) ∧ critRate 3 = (7 / 2, 53) ∧
+      critRate 4 ≠ dodgeRate 4 ∧ critRate 3 ≠ dodgeRate 3 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Every class besides rogue and hunter reuses its
+dodge row for melee crit. -/
+theorem critRate_eq_dodgeRate {c : Nat} (h3 : c ≠ 3)
+    (h4 : c ≠ 4) : critRate c = dodgeRate c := by
+  unfold critRate
+  split <;> simp_all
+
+/-- The interpolation is 0 on the zero rate row (the
+unlisted classes), whatever the agility and level. -/
+theorem agiInterp_zero_row (agi lvl : Rat) :
+    agiInterp agi lvl (0, 0) = 0 := by
+  simp [agiInterp]
+
+/-- At level 1 the lerp is exactly the level-1 rate:
+the quotient is agility over r1. -/
+theorem agiInterp_level_one {rates : Rat × Rat}
+    (hr : rates.1 ≠ 0) (agi : Rat) :
+    agiInterp agi 1 rates = agi / rates.1 := by
+  unfold agiInterp
+  rw [ite_eq_right (by simp [hr])]
+  have e : rates.1 * (60 - (1 : Rat)) / 59
+      + rates.2 * (1 - 1) / 59 = rates.1 := by ring
+  rw [e]
+
+/-- At level 60 the lerp is exactly the level-60
+rate. -/
+theorem agiInterp_level_sixty {rates : Rat × Rat}
+    (hr : rates.2 ≠ 0) (agi : Rat) :
+    agiInterp agi 60 rates = agi / rates.2 := by
+  unfold agiInterp
+  rw [ite_eq_right (by simp [hr])]
+  have e : rates.1 * (60 - (60 : Rat)) / 59
+      + rates.2 * (60 - 1) / 59 = rates.2 := by ring
+  rw [e]
+
+/-- Zero agility interpolates to zero on either row
+kind. -/
+theorem agiInterp_zero_agi (lvl : Rat) (rates : Rat × Rat) :
+    agiInterp 0 lvl rates = 0 := by
+  unfold agiInterp
+  split_ifs <;> simp
+
+/-- P-DRV-15 dodge/crit equations: class base plus the
+lerped agility quotient, floored at 0. -/
+theorem combatPercentages_dodge_crit_eq (c : Nat)
+    (lvl agi : Rat) (k : Bool) :
+    (combatPercentages c lvl agi k).dodge
+        = max (pctClassBase c
+          + agiInterp agi lvl (dodgeRate c)) 0 ∧
+      (combatPercentages c lvl agi k).crit
+        = max (pctClassBase c
+          + agiInterp agi lvl (critRate c)) 0 := ⟨rfl, rfl⟩
+
+/-- Dodge and crit are floored at 0 — a negative
+agility quotient can never make them negative. -/
+theorem combatPercentages_nonneg (c : Nat) (lvl agi : Rat)
+    (k : Bool) :
+    0 ≤ (combatPercentages c lvl agi k).dodge ∧
+      0 ≤ (combatPercentages c lvl agi k).crit ∧
+        0 ≤ (combatPercentages c lvl agi k).rangedCrit :=
+  ⟨le_max_right _ _, le_max_right _ _, le_max_right _ _⟩
+
+/-- EXC-DRV-6 (modeled Rust side pinned, not closed):
+player block percent is always exactly 0. -/
+theorem combatPercentages_block_zero (c : Nat)
+    (lvl agi : Rat) (k : Bool) :
+    (combatPercentages c lvl agi k).block = 0 := rfl
+
+/-- Parry is 5 exactly when the passive is known, 0
+otherwise (U-DRV-1: the spell id behind this flag is
+unverified; the flag is the input). -/
+theorem combatPercentages_parry (c : Nat) (lvl agi : Rat) :
+    (combatPercentages c lvl agi true).parry = 5 ∧
+      (combatPercentages c lvl agi false).parry = 0 :=
+  ⟨rfl, rfl⟩
+
+/-- Ranged crit copies melee crit verbatim. -/
+theorem combatPercentages_ranged_eq (c : Nat)
+    (lvl agi : Rat) (k : Bool) :
+    (combatPercentages c lvl agi k).rangedCrit
+      = (combatPercentages c lvl agi k).crit := rfl
+
+/-- Production pin: a level-60 warrior (class 1, base
+0, rate 20 at 60) with 200 agility fields 10 dodge and
+10 crit, no parry without the passive, 0 block.
+EXC-DRV-5, EXC-DRV-13, and EXC-DRV-14 (modeled Rust
+side pinned, not closed): this materialize is the ONLY write these
+fields ever take — no aura sum or spell-crit store
+reaches the definition. -/
+theorem combatPercentages_warrior_pin :
+    combatPercentages 1 60 200 false = ⟨10, 0, 0, 10, 10⟩ ∧
+      (combatPercentages 1 60 200 true).parry = 5 ∧
+        combatPercentages 0 60 200 false
+          = ⟨0, 0, 0, 0, 0⟩ := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Rogue crit splits from dodge at production too:
+level 60, 290 agility gives dodge 20 (rate 29/2) but
+crit 10 (rate 29). -/
+theorem combatPercentages_rogue_pin :
+    (combatPercentages 4 60 290 false).dodge = 20 ∧
+      (combatPercentages 4 60 290 false).crit = 10 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-16 player block value, live arm: the
+truncation of `flat + strength/20 - 1`. EXC-DRV-15
+(modeled Rust side pinned, not closed): no PCT
+multiplier input exists on this value. -/
+theorem playerBlockValue_eq_of_nonneg {flat str : Rat}
+    (h : 0 ≤ flat + str / 20 - 1) :
+    playerBlockValue flat str
+      = truncRatToNat (flat + str / 20 - 1) := by
+  change (if flat + str / 20 - 1 < 0 then 0
+      else truncRatToNat (flat + str / 20 - 1))
+    = truncRatToNat (flat + str / 20 - 1)
+  rw [ite_eq_right (by linarith : ¬ flat + str / 20 - 1 < 0)]
+
+/-- Below zero the block value writes 0 (the guard is
+on the exact value, before truncation). -/
+theorem playerBlockValue_of_neg {flat str : Rat}
+    (h : flat + str / 20 - 1 < 0) :
+    playerBlockValue flat str = 0 := by
+  change (if flat + str / 20 - 1 < 0 then 0
+      else truncRatToNat (flat + str / 20 - 1)) = 0
+  rw [ite_eq_left h]
+
+/-- Block pins across the guard edge: strength 19
+with no flat is still 0 (19/20 - 1 < 0), strength 20
+with flat 1 gives exactly 1. -/
+theorem playerBlockValue_pins :
+    playerBlockValue 10 200 = 19 ∧
+      playerBlockValue 0 0 = 0 ∧
+        playerBlockValue 0 19 = 0 ∧
+          playerBlockValue 1 20 = 1 ∧
+            playerBlockValue 0 40 = 1 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Block value is monotone in strength through the
+guard and the truncation. -/
+theorem playerBlockValue_mono_str {flat : Rat}
+    {s1 s2 : Rat} (h : s1 ≤ s2) :
+    playerBlockValue flat s1 ≤ playerBlockValue flat s2 := by
+  have hv : flat + s1 / 20 - 1 ≤ flat + s2 / 20 - 1 := by
+    linarith
+  by_cases h2 : flat + s2 / 20 - 1 < 0
+  · rw [playerBlockValue_of_neg (lt_of_le_of_lt hv h2),
+      playerBlockValue_of_neg h2]
+  · by_cases h1 : flat + s1 / 20 - 1 < 0
+    · rw [playerBlockValue_of_neg h1]
+      exact Nat.zero_le _
+    · rw [playerBlockValue_eq_of_nonneg (by linarith),
+        playerBlockValue_eq_of_nonneg (by linarith)]
+      exact truncRatToNat_mono hv
+
+/-- P-DRV-17: without info rows both gains are 0. -/
+theorem levelUpGains_no_rows (a b : Int) (x y : Rat) :
+    levelUpHealthGain false a b x y = 0 ∧
+      levelUpManaGain false a b x y = 0 := ⟨rfl, rfl⟩
+
+/-- P-DRV-17 health gain equation: create delta plus
+the TRUNCATED stamina-bonus delta (rounding at this
+truncation point: bonus difference first, cast last). -/
+theorem levelUpHealthGain_eq (nb ch : Int) (ns cs : Rat) :
+    levelUpHealthGain true nb ch ns cs
+      = (nb - ch) + truncRatToInt
+          (healthBonusFromStamina ns
+            - healthBonusFromStamina cs) := by
+  simp [levelUpHealthGain]
+
+/-- P-DRV-17 mana gain equation (the intellect mirror). -/
+theorem levelUpManaGain_eq (nb ch : Int) (ns cs : Rat) :
+    levelUpManaGain true nb ch ns cs
+      = (nb - ch) + truncRatToInt
+          (manaBonusFromIntellect ns
+            - manaBonusFromIntellect cs) := by
+  simp [levelUpManaGain]
+
+/-- The reported mana gain survives only on mana
+power types. -/
+theorem reportedManaGain_arms (g : Int) :
+    reportedManaGain true g = g ∧
+      reportedManaGain false g = 0 := ⟨rfl, rfl⟩
+
+/-- P-DRV-17 stat gain: no row, no gain; with a row,
+new create minus the truncated old create.
+EXC-DRV-30 (modeled Rust side pinned, not closed):
+no refill or pet-sync step exists in the modeled
+level-up surface. -/
+theorem levelUpStatGain_arms (nc : Int) (c : Rat) :
+    levelUpStatGain false nc c = 0 ∧
+      levelUpStatGain true nc c
+        = nc - truncRatToInt c := by
+  refine ⟨rfl, ?_⟩
+  simp [levelUpStatGain]
+
+/-- Gain pins hand-computed from the bonus curves:
+health 100 (create +50, stamina 25→30 bonus +50), mana
+175 (create +100, intellect 25→30 bonus +75). -/
+theorem levelUpGains_pins :
+    levelUpHealthGain true 150 100 30 25 = 100 ∧
+      levelUpManaGain true 200 100 30 25 = 175 ∧
+        reportedManaGain false 175 = 0 ∧
+          levelUpStatGain true 35 (65 / 2) = 3 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-18 refresh order, as data: stat totals,
+max health, max powers, weapon state, weapon damage
+fields — in that order, five phases, no repeats.
+EXC-DRV-5 and EXC-DRV-14 (modeled Rust side
+pinned, not closed):
+there is no percentage, spell-crit, or regen phase in
+this list. -/
+theorem playerRefreshOrder_eq :
+    playerRefreshOrder
+      = [.statTotals, .maxHealth, .maxPowers, .weaponState,
+        .weaponDamageFields] := rfl
+
+/-- The refresh has five phases, starts at stat
+totals, and repeats none. -/
+theorem playerRefreshOrder_shape :
+    playerRefreshOrder.length = 5 ∧
+      playerRefreshOrder.head? = some .statTotals ∧
+        playerRefreshOrder.Nodup := by
+  refine ⟨rfl, rfl, ?_⟩
+  decide
+
+/-! ## P-DRV-19: creature spawn create values -/
+
+/-- Rank-to-rate index: 0 normal, 2 rare-elite,
+3 world boss, 4 rare, everything else the elite slot. -/
+theorem rankIndex_table :
+    rankIndex 0 = 0 ∧ rankIndex 1 = 1 ∧ rankIndex 2 = 2 ∧
+      rankIndex 3 = 3 ∧ rankIndex 4 = 4 ∧ rankIndex 5 = 1 ∧
+        rankIndex 99 = 1 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Rate selection reads the indexed explicit rate. -/
+theorem rateByRank_selects (r0 r1 r2 r3 r4 : Rat) :
+    rateByRank r0 r1 r2 r3 r4 0 = r0 ∧
+      rateByRank r0 r1 r2 r3 r4 1 = r1 ∧
+        rateByRank r0 r1 r2 r3 r4 2 = r2 ∧
+          rateByRank r0 r1 r2 r3 r4 3 = r3 ∧
+            rateByRank r0 r1 r2 r3 r4 4 = r4 ∧
+              rateByRank r0 r1 r2 r3 r4 7 = r1 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The percent-of-max shape truncates
+`max * percent / 100`. -/
+theorem setPercent_eq (m : Nat) (p : Rat) :
+    setPercent m p = truncRatToNat ((m : Rat) * p / 100) :=
+  rfl
+
+/-- At percent 100 the set-percent is the max itself. -/
+theorem setPercent_100 (m : Nat) : setPercent m 100 = m := by
+  unfold setPercent
+  have e : (m : Rat) * 100 / 100 = (m : Rat) := by ring
+  rw [e]
+  exact truncRatToNat_natCast m
+
+/-- At percents up to 100 the set-percent never
+exceeds the max. -/
+theorem setPercent_le (m : Nat) {p : Rat} (h : p ≤ 100) :
+    setPercent m p ≤ m := by
+  unfold setPercent
+  by_cases hp : 0 ≤ (m : Rat) * p / 100
+  · have hle : (truncRatToNat ((m : Rat) * p / 100) : Rat)
+        ≤ (m : Rat) := by
+      refine le_trans (truncRatToNat_cast_le hp) ?_
+      have hm : (0 : Rat) ≤ (m : Rat) := by positivity
+      have := mul_le_mul_of_nonneg_left h hm
+      rw [div_le_iff₀ (by norm_num : (0 : Rat) < 100)]
+      linarith
+    exact_mod_cast hle
+  · have hz : truncRatToNat ((m : Rat) * p / 100) = 0 :=
+      truncRatToNat_of_nonpos (by linarith)
+    rw [hz]
+    exact Nat.zero_le m
+
+/-- Spawn power type: any CLS mana keeps mana.
+U-DRV-3: the C++ power-type oracle is unread; this
+Rust rule is pinned alone. -/
+theorem spawnPowerType_of_mana {cm : Nat} (h : 0 < cm)
+    (c : Nat) : spawnPowerType cm c = 0 := by
+  unfold spawnPowerType
+  rw [ite_eq_left h]
+
+/-- Power-type pins: mana row to 0, rogue (class 4)
+to energy 3, everything else to rage 1. -/
+theorem spawnPowerType_pins :
+    spawnPowerType 10 1 = 0 ∧ spawnPowerType 0 4 = 3 ∧
+      spawnPowerType 0 1 = 1 ∧ spawnPowerType 0 0 = 1 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Spawn and create health floor at 1. -/
+theorem spawnCreateHealth_ge_one (a b c : Rat) :
+    1 ≤ spawnMaxHealth a b c ∧ 1 ≤ createHealth a b :=
+  ⟨le_max_right _ _, le_max_right _ _⟩
+
+/-- Rounding at the spawn point: products round half
+away from zero (101 * 1/2 = 50.5 spawns 51), and a zero
+product still floors to 1. -/
+theorem spawnMaxHealth_pins :
+    spawnMaxHealth 1 100 1 = 100 ∧
+      spawnMaxHealth (1 / 2) 101 1 = 51 ∧
+        spawnMaxHealth 0 100 5 = 1 ∧
+          createHealth 1 80 = 80 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Spawn mana has NO floor: zero CLS mana spawns
+zero max mana at any multiplier. -/
+theorem spawnMaxMana_zero (m : Rat) :
+    spawnMaxMana 0 m = 0 := by
+  unfold spawnMaxMana
+  rw [zero_mul]
+  exact roundRatToNat_of_nonpos le_rfl
+
+/-- Rounding error at spawn mana is at most one half
+(the round-at-create characterization). -/
+theorem spawnMaxMana_error_le {cm m : Rat} (hcm : 0 ≤ cm)
+    (hm : 0 ≤ m) :
+    |(spawnMaxMana cm m : Rat) - cm * m| ≤ 1 / 2 := by
+  change |(roundRatToNat (cm * m) : Rat) - cm * m| ≤ 1 / 2
+  have h := roundRatToNat_bounds (mul_nonneg hcm hm)
+  rw [abs_sub_le_iff]
+  constructor <;> linarith [h.1, h.2]
+
+/-- Spawn current at percent 100 is the full max. -/
+theorem spawnCurrent_100 (m : Nat) :
+    spawnCurrent m 100 = m := by
+  unfold spawnCurrent
+  rw [ite_eq_left rfl]
+
+/-- Spawn current never exceeds the max at percents
+up to 100. -/
+theorem spawnCurrent_le (m : Nat) {p : Rat} (h : p ≤ 100) :
+    spawnCurrent m p ≤ m := by
+  unfold spawnCurrent
+  split_ifs with hp
+  · exact le_rfl
+  · exact setPercent_le m h
+
+/-- Spawn current pin at half health. -/
+theorem spawnCurrent_pin : spawnCurrent 200 50 = 100 := by
+  drv_eval
+
+/-- Melee average damage is the triple product. -/
+theorem damageAverage_eq (a b c : Rat) :
+    damageAverage a b c = a * b * c := rfl
+
+/-- Weapon range components around the average. -/
+theorem weaponRange_components (avg var : Rat) :
+    (weaponRange avg var).1 = avg - avg * var ∧
+      (weaponRange avg var).2 = avg + avg * var :=
+  ⟨rfl, rfl⟩
+
+/-- The range is symmetric about the average: the
+ends average back to it, and the width is twice the
+variance term. -/
+theorem weaponRange_symmetric (avg var : Rat) :
+    (weaponRange avg var).1 + (weaponRange avg var).2
+        = 2 * avg ∧
+      (weaponRange avg var).2 - (weaponRange avg var).1
+        = 2 * (avg * var) := by
+  have c := weaponRange_components avg var
+  rw [c.1, c.2]
+  exact ⟨by ring, by ring⟩
+
+/-- The offhand range is the main range halved at
+both ends. -/
+theorem offhandRange_eq_half (avg var : Rat) :
+    offhandRange avg var
+      = ((weaponRange avg var).1 / 2,
+        (weaponRange avg var).2 / 2) := rfl
+
+/-- Create armor is the exact product (truncation
+waits for the naked projection). -/
+theorem createArmor_eq (a m : Rat) :
+    createArmor a m = a * m := rfl
+
+/-- The naked spawn projection truncates. -/
+theorem nakedField_eq (create : Rat) :
+    nakedField create = truncRatToInt create := rfl
+
+/-- Creature resistance at spawn truncates the
+template value for EVERY school — including holy. -/
+theorem creatureResistanceField_eq (t : Rat) :
+    creatureResistanceField t = truncRatToInt t := rfl
+
+/-- EXC-DRV-25 contrast (C++ side NOT applied, not
+closed): the C++ field forces holy to 0 where the Rust
+field writes the template value; off holy the two
+agree on every input. -/
+theorem excDrv25_contrast {school : Nat} (h : school ≠ 1)
+    (t : Rat) :
+    excDrv25CppResistanceField 1 t = 0 ∧
+      excDrv25CppResistanceField school t
+        = creatureResistanceField t := by
+  refine ⟨rfl, ?_⟩
+  unfold excDrv25CppResistanceField
+  rw [ite_eq_right h]
+  rfl
+
+/-- EXC-DRV-25 numeric divergence: template holy 25.5
+writes 25 in Rust, 0 under the C++ rule. -/
+theorem excDrv25_holy_pin :
+    creatureResistanceField (51 / 2) = 25 ∧
+      excDrv25CppResistanceField 1 (51 / 2) = 0 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- EXC-DRV-8 (modeled Rust side pinned, not closed):
+the spawn/pet AP field is the CLS value verbatim —
+there is no strength input (the C++ pet `2*str - 20`
+has no argument to arrive through). -/
+theorem clsAttackPowerField_eq (v : Int) :
+    clsAttackPowerField v = v := rfl
+
+/-! ## P-DRV-20/21: creature refresh and the 30% rule -/
+
+/-- Refreshed creature stats compose with item base 0
+and truncate (the creature half of P-DRV-2 at its
+truncation point). -/
+theorem creatureStatField_eq (create : Rat) (g : StatModGroup) :
+    creatureStatField create g
+      = truncRatToInt (totalStatValue create 0 g) := rfl
+
+/-- At the identity group the refreshed field is the
+truncated create value (refresh over spawn bases is a
+no-op until auras move the registers). -/
+theorem creatureStatField_default (create : Rat) :
+    creatureStatField create statModGroupDefault
+      = truncRatToInt create := by
+  change truncRatToInt (totalStatValue create 0
+      statModGroupDefault) = truncRatToInt create
+  rw [totalStatValue_default, add_zero]
+
+/-- P-DRV-20 floor: refreshed creature max health is
+at least 1 on every input. -/
+theorem creatureMaxHealth_ge_one (sm tv tp sf cs : Rat) :
+    1 ≤ creatureMaxHealth sm tv tp sf cs := by
+  change 1 ≤ (if (sm + tv + (sf - cs) * 10) * tp < 1 then 1
+      else truncRatToNat ((sm + tv + (sf - cs) * 10) * tp))
+  split_ifs with h
+  · exact le_rfl
+  · have h1 : (0 : Rat) ≤ (sm + tv + (sf - cs) * 10) * tp := by
+      linarith
+    have h2 := lt_truncRatToNat_add_one h1
+    by_contra hc
+    have hz : truncRatToNat ((sm + tv + (sf - cs) * 10) * tp)
+        = 0 := by omega
+    rw [hz] at h2
+    norm_num at h2
+    linarith
+
+/-- On the live arm the refreshed max health is the
+truncation of the scaled sum with the ten-per-point
+stamina delta. -/
+theorem creatureMaxHealth_eq_of_ge {sm tv tp sf cs : Rat}
+    (h : 1 ≤ (sm + tv + (sf - cs) * 10) * tp) :
+    creatureMaxHealth sm tv tp sf cs
+      = truncRatToNat ((sm + tv + (sf - cs) * 10) * tp) := by
+  change (if (sm + tv + (sf - cs) * 10) * tp < 1 then 1
+      else truncRatToNat ((sm + tv + (sf - cs) * 10) * tp))
+    = truncRatToNat ((sm + tv + (sf - cs) * 10) * tp)
+  rw [ite_eq_right (by linarith : ¬ (sm + tv + (sf - cs)
+    * 10) * tp < 1)]
+
+/-- Refreshed-health pins: the stamina delta counts
+ten per point (40→50 adds 100), and at the create
+stamina the delta vanishes. -/
+theorem creatureMaxHealth_pins :
+    creatureMaxHealth 1000 0 1 50 40 = 1100 ∧
+      creatureMaxHealth 1000 50 1 40 40 = 1050 ∧
+        creatureMaxHealth 0 0 0 0 0 = 1 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-20 mana clamp: a negative refreshed value
+writes 0 — clamped, not floored at 1 like health. -/
+theorem creatureMaxMana_of_neg {sm tv tp sf cs : Rat}
+    (h : (sm + tv + (sf - cs) * 15) * tp < 0) :
+    creatureMaxMana sm tv tp sf cs = 0 := by
+  change (if (sm + tv + (sf - cs) * 15) * tp < 0 then 0
+      else truncRatToNat ((sm + tv + (sf - cs) * 15) * tp))
+    = 0
+  rw [ite_eq_left h]
+
+/-- On the live arm refreshed max mana truncates the
+scaled sum with the fifteen-per-point intellect delta. -/
+theorem creatureMaxMana_eq_of_nonneg {sm tv tp sf cs : Rat}
+    (h : 0 ≤ (sm + tv + (sf - cs) * 15) * tp) :
+    creatureMaxMana sm tv tp sf cs
+      = truncRatToNat ((sm + tv + (sf - cs) * 15) * tp) := by
+  change (if (sm + tv + (sf - cs) * 15) * tp < 0 then 0
+      else truncRatToNat ((sm + tv + (sf - cs) * 15) * tp))
+    = truncRatToNat ((sm + tv + (sf - cs) * 15) * tp)
+  rw [ite_eq_right (by linarith : ¬ (sm + tv + (sf - cs)
+    * 15) * tp < 0)]
+
+/-- Refreshed-mana pins: the fifteen-per-point delta,
+and the zero clamp where health would floor at 1. -/
+theorem creatureMaxMana_pins :
+    creatureMaxMana 500 0 1 60 40 = 800 ∧
+      creatureMaxMana 0 (-50) 1 0 0 = 0 ∧
+        creatureMaxMana 500 0 1 40 40 = 500 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- EXC-DRV-7 (modeled Rust side pinned, not closed):
+the refreshed creature armor is the naked projection
+of the spawn create armor — there is no agility input
+that could move it, where C++ adds 1x agility per
+refresh. -/
+theorem creatureArmorField_eq (create : Rat) :
+    creatureArmorField create = truncRatToInt create := rfl
+
+/-- The spawn-to-refresh armor chain: CLS armor times
+multiplier at spawn, truncated only at the projection
+(150 from 100 * 3/2), unchanged by refresh. -/
+theorem creatureArmorField_spawn_pin :
+    creatureArmorField (createArmor 100 (3 / 2)) = 150 := by
+  drv_eval
+
+/-- EXC-DRV-9 (modeled Rust side pinned, not closed):
+AP after a stat refresh is the spawn CLS value
+verbatim — no stat-delta input reaches it. -/
+theorem creatureApAfterRefresh_eq (ap : Int) :
+    creatureApAfterRefresh ap = ap := rfl
+
+/-- Current AP for the 30% rule is the plain bucket
+sum, multiplier omitted. -/
+theorem creatureApNow_eq (b p n : Rat) :
+    creatureApNow b p n = b + p + n := rfl
+
+/-- The unapplied C++ contrast, unfolded: floor the
+sum at 0, then scale by `1 + mult`. -/
+theorem excDrv21CppApNow_unfold (b p n m : Rat) :
+    excDrv21CppApNow b p n m
+      = (if b + p + n < 0 then 0
+        else (b + p + n) * (1 + m)) := rfl
+
+/-- EXC-DRV-21 contrast (C++ side NOT applied, not
+closed): at multiplier 0 the two agree on non-negative
+sums; at multiplier 1/10 they differ by exactly the
+scaling the Rust sum omits (132 vs 120). -/
+theorem excDrv21_contrast_pins :
+    excDrv21CppApNow 100 20 0 0 = creatureApNow 100 20 0 ∧
+      excDrv21CppApNow 100 20 0 (1 / 10) = 132 ∧
+        creatureApNow 100 20 0 = 120 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-21: a non-positive base takes factor 1 (no
+scaling), whatever the current AP. -/
+theorem creatureApFactor_of_nonpos {base now : Rat}
+    (h : base ≤ 0) : creatureApFactor base now = 1 := by
+  unfold creatureApFactor
+  rw [ite_eq_right (by linarith : ¬ (0 : Rat) < base)]
+
+/-- P-DRV-21 live arm: `7/10 + 3/10 * (now/base)`.
+EXC-DRV-20 (no disarm 0.4 input) and EXC-DRV-29 (no
+pet happiness input) ride here: the two AP numbers are
+the factor's entire input surface. -/
+theorem creatureApFactor_of_pos {base now : Rat}
+    (h : 0 < base) :
+    creatureApFactor base now
+      = 7 / 10 + 3 / 10 * (now / base) := by
+  unfold creatureApFactor
+  rw [ite_eq_left h]
+
+/-- At current AP equal to the base, the factor is
+exactly 1: the 30% rule is anchored at the spawn AP. -/
+theorem creatureApFactor_at_base {base : Rat} (h : 0 < base) :
+    creatureApFactor base base = 1 := by
+  rw [creatureApFactor_of_pos h, div_self (ne_of_gt h)]
+  norm_num
+
+/-- At zero current AP 70% of the range remains; at
+double AP the factor is 13/10. -/
+theorem creatureApFactor_scale_pins {base : Rat}
+    (h : 0 < base) :
+    creatureApFactor base 0 = 7 / 10 ∧
+      creatureApFactor base (2 * base) = 13 / 10 := by
+  refine ⟨?_, ?_⟩
+  · rw [creatureApFactor_of_pos h]
+    norm_num
+  · rw [creatureApFactor_of_pos h]
+    have e : (2 * base) / base = 2 := by
+      rw [mul_div_assoc, div_self (ne_of_gt h), mul_one]
+    rw [e]
+    norm_num
+
+/-- The factor is monotone in current AP at a positive
+base (the 3/10 slope). -/
+theorem creatureApFactor_mono_now {base : Rat}
+    (h : 0 < base) {n1 n2 : Rat} (hn : n1 ≤ n2) :
+    creatureApFactor base n1 ≤ creatureApFactor base n2 := by
+  rw [creatureApFactor_of_pos h, creatureApFactor_of_pos h]
+  have hd : n1 / base ≤ n2 / base :=
+    div_le_div_of_nonneg_right hn (le_of_lt h)
+  linarith
+
+/-- Range scaling moves both ends by the factor, and
+factor 1 is the identity. -/
+theorem scaledRange_components (r : Rat × Rat) (f : Rat) :
+    (scaledRange r f).1 = r.1 * f ∧
+      (scaledRange r f).2 = r.2 * f := ⟨rfl, rfl⟩
+
+/-- Factor 1 leaves the range unchanged. -/
+theorem scaledRange_one (r : Rat × Rat) :
+    scaledRange r 1 = r := by
+  obtain ⟨a, b⟩ := r
+  change (a * 1, b * 1) = (a, b)
+  simp
+
+/-- The scaled gap is the gap times the factor. -/
+theorem scaledRange_gap (r : Rat × Rat) (f : Rat) :
+    (scaledRange r f).2 - (scaledRange r f).1
+      = (r.2 - r.1) * f := by
+  obtain ⟨a, b⟩ := r
+  change b * f - a * f = (b - a) * f
+  ring
+
+/-- Fallback ranges without a creature record: main
+and ranged (1, 2), offhand halved. -/
+theorem fallbackRanges_pin :
+    fallbackRanges = ((1, 2), (1 / 2, 1), (1, 2)) := rfl
+
+/-- P-DRV-16 creature block: integer-halved level
+plus the truncated strength twentieth. -/
+theorem creatureBlockValue_eq (lvl : Nat) (str : Rat) :
+    creatureBlockValue lvl str
+      = lvl / 2 + truncRatToNat (str / 20) := rfl
+
+/-- Creature block pins: level 60/strength 200 gives
+40, and an odd level halves by integer division
+(61 gives 30, not 30.5 — the rounding point here is
+Nat division). -/
+theorem creatureBlockValue_pins :
+    creatureBlockValue 60 200 = 40 ∧
+      creatureBlockValue 61 0 = 30 ∧
+        creatureBlockValue 0 0 = 0 ∧
+          creatureBlockValue 1 19 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Creature block is at least the halved level, and
+monotone in both level and strength. -/
+theorem creatureBlockValue_bounds_mono {l1 l2 : Nat}
+    (hl : l1 ≤ l2) {s1 s2 : Rat} (hs : s1 ≤ s2) (str : Rat) :
+    l1 / 2 ≤ creatureBlockValue l1 str ∧
+      creatureBlockValue l1 str ≤ creatureBlockValue l2 str ∧
+        creatureBlockValue l1 s1
+          ≤ creatureBlockValue l1 s2 := by
+  refine ⟨Nat.le_add_right _ _, ?_, ?_⟩
+  · exact Nat.add_le_add_right (Nat.div_le_div_right hl) _
+  · exact Nat.add_le_add_left
+      (truncRatToNat_mono
+        (div_le_div_of_nonneg_right hs (by norm_num))) _
+
+/-! ## P-DRV-22: the armor fraction and its cap -/
+
+/-- The armor curve shape: `t/(1+t)` is non-negative
+on non-negative `t`. -/
+theorem tmpFraction_nonneg {t : Rat} (h : 0 ≤ t) :
+    0 ≤ t / (1 + t) :=
+  div_nonneg h (by linarith)
+
+/-- The armor curve never reaches 1: `t/(1+t) < 1` for
+every finite non-negative `t` (the 3/4 clamp is a cap
+on a curve already below 1, not a rescue from above). -/
+theorem tmpFraction_lt_one {t : Rat} (h : 0 ≤ t) :
+    t / (1 + t) < 1 := by
+  rw [div_lt_one (by linarith : (0 : Rat) < 1 + t)]
+  linarith
+
+/-- The armor curve is monotone in `t`. -/
+theorem tmpFraction_mono {s t : Rat} (hs : 0 ≤ s)
+    (h : s ≤ t) : s / (1 + s) ≤ t / (1 + t) := by
+  have h1s : (0 : Rat) < 1 + s := by linarith
+  have h1t : (0 : Rat) < 1 + t := by linarith
+  have es : s / (1 + s) = 1 - 1 / (1 + s) := by
+    rw [eq_sub_iff_add_eq, ← add_div,
+      show s + 1 = 1 + s by ring, div_self (ne_of_gt h1s)]
+  have et : t / (1 + t) = 1 - 1 / (1 + t) := by
+    rw [eq_sub_iff_add_eq, ← add_div,
+      show t + 1 = 1 + t by ring, div_self (ne_of_gt h1t)]
+  rw [es, et]
+  have hdiv := one_div_le_one_div_of_le h1s
+    (by linarith : (1 : Rat) + s ≤ 1 + t)
+  linarith
+
+/-- The curve hits 3/4 exactly at `t = 3` — the
+algebraic heart of `armorForCap`. -/
+theorem tmpFraction_eq_cap_iff {t : Rat} (h : 0 ≤ t) :
+    t / (1 + t) = 3 / 4 ↔ t = 3 := by
+  rw [div_eq_iff (by linarith : (1 : Rat) + t ≠ 0)]
+  constructor <;> intro he <;> linarith
+
+/-- The curve is at or past 3/4 exactly from `t = 3`
+on. -/
+theorem tmpFraction_ge_cap_iff {t : Rat} (h : 0 ≤ t) :
+    3 / 4 ≤ t / (1 + t) ↔ 3 ≤ t := by
+  rw [le_div_iff₀ (by linarith : (0 : Rat) < 1 + t)]
+  constructor <;> intro he <;> linarith
+
+/-- The level denominator `8.5*L + 40` is at least 40,
+hence positive at every attacker level. -/
+theorem armorDenominator_pos (lvl : Nat) :
+    (0 : Rat) < (17 / 2) * (lvl : Rat) + 40 := by
+  have h : (0 : Rat) ≤ (lvl : Rat) := by positivity
+  linarith
+
+/-- The tmp value inside the armor fraction is
+non-negative (armor is floored at 0 first). -/
+theorem armorTmp_nonneg (armor : Int) (lvl : Nat) :
+    0 ≤ (1 / 10 : Rat) * max (armor : Rat) 0
+      / ((17 / 2) * (lvl : Rat) + 40) :=
+  div_nonneg (mul_nonneg (by norm_num) (le_max_right _ _))
+    (le_of_lt (armorDenominator_pos lvl))
+
+/-- The raw fraction, unfolded to curve-of-tmp form. -/
+theorem armorFractionRaw_eq (armor : Int) (lvl : Nat) :
+    armorFractionRaw armor lvl
+      = ((1 / 10 : Rat) * max (armor : Rat) 0
+          / ((17 / 2) * (lvl : Rat) + 40))
+        / (1 + (1 / 10 : Rat) * max (armor : Rat) 0
+          / ((17 / 2) * (lvl : Rat) + 40)) := rfl
+
+/-- The raw (pre-clamp) armor fraction lies in
+[0, 1). -/
+theorem armorFractionRaw_bounds (armor : Int) (lvl : Nat) :
+    0 ≤ armorFractionRaw armor lvl ∧
+      armorFractionRaw armor lvl < 1 := by
+  rw [armorFractionRaw_eq]
+  exact ⟨tmpFraction_nonneg (armorTmp_nonneg armor lvl),
+    tmpFraction_lt_one (armorTmp_nonneg armor lvl)⟩
+
+/-- More armor never lowers the raw fraction. -/
+theorem armorFractionRaw_mono_armor {a1 a2 : Int}
+    (h : a1 ≤ a2) (lvl : Nat) :
+    armorFractionRaw a1 lvl ≤ armorFractionRaw a2 lvl := by
+  rw [armorFractionRaw_eq, armorFractionRaw_eq]
+  apply tmpFraction_mono (armorTmp_nonneg a1 lvl)
+  apply div_le_div_of_nonneg_right _
+    (le_of_lt (armorDenominator_pos lvl))
+  apply mul_le_mul_of_nonneg_left _ (by norm_num : (0 : Rat)
+    ≤ 1 / 10)
+  exact max_le_max (by exact_mod_cast h) le_rfl
+
+/-- A higher attacker level never raises the raw
+fraction (the denominator grows with level). -/
+theorem armorFractionRaw_antitone_level (armor : Int)
+    {l1 l2 : Nat} (h : l1 ≤ l2) :
+    armorFractionRaw armor l2
+      ≤ armorFractionRaw armor l1 := by
+  rw [armorFractionRaw_eq, armorFractionRaw_eq]
+  apply tmpFraction_mono (armorTmp_nonneg armor l2)
+  have hl : (l1 : Rat) ≤ (l2 : Rat) := by exact_mod_cast h
+  apply div_le_div_of_nonneg_left
+    (mul_nonneg (by norm_num) (le_max_right _ _))
+    (armorDenominator_pos l1)
+  linarith
+
+/-- Non-positive armor gives the zero fraction (the
+floor at 0 inside the formula). -/
+theorem armorFractionRaw_of_nonpos {armor : Int}
+    (h : armor ≤ 0) (lvl : Nat) :
+    armorFractionRaw armor lvl = 0 := by
+  rw [armorFractionRaw_eq]
+  have h0 : max (armor : Rat) 0 = 0 :=
+    max_eq_right (by exact_mod_cast h)
+  rw [h0]
+  norm_num
+
+/-- Positive armor gives a positive fraction. -/
+theorem armorFractionRaw_pos {armor : Int} (h : 0 < armor)
+    (lvl : Nat) : 0 < armorFractionRaw armor lvl := by
+  rw [armorFractionRaw_eq]
+  apply div_pos _ (by linarith [armorTmp_nonneg armor lvl])
+  apply div_pos _ (armorDenominator_pos lvl)
+  apply mul_pos (by norm_num)
+  rw [max_eq_left (by exact_mod_cast le_of_lt h :
+    (0 : Rat) ≤ (armor : Rat))]
+  exact_mod_cast h
+
+/-- The raw fraction is zero exactly at non-positive
+armor. -/
+theorem armorFractionRaw_eq_zero_iff (armor : Int)
+    (lvl : Nat) :
+    armorFractionRaw armor lvl = 0 ↔ armor ≤ 0 := by
+  constructor
+  · intro hz
+    by_contra hc
+    have hpos : 0 < armor := by omega
+    have := armorFractionRaw_pos hpos lvl
+    linarith
+  · exact armorFractionRaw_of_nonpos (lvl := lvl)
+
+/-- P-DRV-22/27 cap: the clamped fraction always lies
+in [0, 3/4]. -/
+theorem armorFraction_bounds (armor : Int) (lvl : Nat) :
+    0 ≤ armorFraction armor lvl ∧
+      armorFraction armor lvl ≤ 3 / 4 := by
+  unfold armorFraction
+  exact clampRat_bounds (by norm_num)
+
+/-- The clamped fraction inherits armor monotonicity
+and level antitonicity through the clamp. -/
+theorem armorFraction_mono (armor1 : Int)
+    {a2 : Int} {l1 l2 : Nat} (ha : armor1 ≤ a2)
+    (hl : l1 ≤ l2) :
+    armorFraction armor1 l2 ≤ armorFraction a2 l1 := by
+  unfold armorFraction
+  apply clampRat_mono
+  exact le_trans (armorFractionRaw_antitone_level armor1 hl)
+    (armorFractionRaw_mono_armor ha l1)
+
+/-- Fraction pins: no armor, the half point at
+tmp = 1 (armor 5500 vs level 60), the cap point, and
+constancy past the cap. -/
+theorem armorFraction_pins :
+    armorFraction 0 60 = 0 ∧
+      armorFraction (-100) 60 = 0 ∧
+        armorFraction 5500 60 = 1 / 2 ∧
+          armorFraction 16500 60 = 3 / 4 ∧
+            armorFraction 99999 60 = 3 / 4 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-27 cap inventory, centerpiece: at level 60
+the cap needs exactly 16500 armor, and in general the
+clamped fraction equals the cap 3/4 exactly when the
+armor reaches `armorForCap L = 255*L + 1200`. -/
+theorem armorFraction_eq_cap_iff (A L : Nat) :
+    armorFraction (A : Int) L = 3 / 4
+      ↔ armorForCap L ≤ A := by
+  have hraw0 := (armorFractionRaw_bounds (A : Int) L).1
+  have hmax : max ((A : Int) : Rat) 0 = (A : Rat) := by
+    rw [Int.cast_natCast]
+    exact max_eq_left (by positivity)
+  have htmp : (0 : Rat) ≤ (1 / 10) * (A : Rat)
+      / ((17 / 2) * (L : Rat) + 40) := by
+    rw [← hmax]
+    exact armorTmp_nonneg (A : Int) L
+  have hcap : armorFraction (A : Int) L = 3 / 4
+      ↔ 3 / 4 ≤ armorFractionRaw (A : Int) L := by
+    unfold armorFraction clampRat
+    rw [max_eq_left hraw0]
+    constructor
+    · intro he
+      have := min_le_left (armorFractionRaw (A : Int) L)
+        (3 / 4 : Rat)
+      linarith
+    · intro he
+      exact min_eq_right he
+  rw [hcap, armorFractionRaw_eq, hmax,
+    tmpFraction_ge_cap_iff htmp,
+    le_div_iff₀ (armorDenominator_pos L)]
+  constructor
+  · intro he
+    have he2 : (255 : Rat) * (L : Rat) + 1200 ≤ (A : Rat) := by
+      linarith
+    have hcast : ((armorForCap L : Nat) : Rat)
+        = 255 * (L : Rat) + 1200 := by
+      unfold armorForCap
+      push_cast
+      ring
+    rw [← hcast] at he2
+    exact_mod_cast he2
+  · intro he
+    have hcast : ((armorForCap L : Nat) : Rat)
+        = 255 * (L : Rat) + 1200 := by
+      unfold armorForCap
+      push_cast
+      ring
+    have he2 : (255 : Rat) * (L : Rat) + 1200 ≤ (A : Rat) := by
+      rw [← hcast]
+      exact_mod_cast he
+    linarith
+
+/-- At exactly `armorForCap` the RAW fraction is
+already 3/4 (tmp = 3 there), so the cap point is where
+the curve itself reaches the clamp. -/
+theorem armorFractionRaw_at_cap (L : Nat) :
+    armorFractionRaw (armorForCap L : Int) L = 3 / 4 := by
+  have hD : ((17 / 2 : Rat) * (L : Rat) + 40) ≠ 0 :=
+    ne_of_gt (armorDenominator_pos L)
+  have hmax : max (((armorForCap L : Int)) : Rat) 0
+      = ((armorForCap L : Nat) : Rat) := by
+    rw [Int.cast_natCast]
+    exact max_eq_left (by positivity)
+  have ht : (1 / 10 : Rat) * ((armorForCap L : Nat) : Rat)
+      / ((17 / 2) * (L : Rat) + 40) = 3 := by
+    rw [div_eq_iff hD]
+    unfold armorForCap
+    push_cast
+    ring
+  rw [armorFractionRaw_eq, hmax, ht]
+  norm_num
+
+/-- The cap value and its level-60 instance. -/
+theorem armorForCap_pins :
+    armorForCap 60 = 16500 ∧ armorForCap 0 = 1200 ∧
+      armorForCap 1 = 1455 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-22 damage as a max: the min-1 test is
+exactly `max reduced 1`. -/
+theorem armorReducedDamage_eq_max (d : Rat) (armor : Int)
+    (lvl : Nat) :
+    armorReducedDamage d armor lvl
+      = max (d - d * armorFraction armor lvl) 1 := by
+  change (if d - d * armorFraction armor lvl > 1
+      then d - d * armorFraction armor lvl else 1)
+    = max (d - d * armorFraction armor lvl) 1
+  split_ifs with h
+  · exact (max_eq_left (le_of_lt h)).symm
+  · exact (max_eq_right (by linarith)).symm
+
+/-- Armor-reduced damage is at least 1, always (the
+P-DRV-27 min-1 inventory entry). -/
+theorem armorReducedDamage_ge_one (d : Rat) (armor : Int)
+    (lvl : Nat) : 1 ≤ armorReducedDamage d armor lvl := by
+  rw [armorReducedDamage_eq_max]
+  exact le_max_right _ _
+
+/-- For non-negative damage the result lies between a
+quarter of the damage (at the cap) and the damage
+itself, lifted to at least the damage-or-1 envelope:
+`d/4 ≤ result ≤ max d 1`. -/
+theorem armorReducedDamage_bounds {d : Rat} (hd : 0 ≤ d)
+    (armor : Int) (lvl : Nat) :
+    d / 4 ≤ armorReducedDamage d armor lvl ∧
+      armorReducedDamage d armor lvl ≤ max d 1 := by
+  have hf := armorFraction_bounds armor lvl
+  have hred_lo : d / 4 ≤ d - d * armorFraction armor lvl := by
+    have hm : d * (1 / 4 : Rat)
+        ≤ d * (1 - armorFraction armor lvl) :=
+      mul_le_mul_of_nonneg_left (by linarith [hf.2]) hd
+    linarith
+  have hred_hi : d - d * armorFraction armor lvl ≤ d := by
+    have hnn : 0 ≤ d * armorFraction armor lvl :=
+      mul_nonneg hd hf.1
+    linarith
+  rw [armorReducedDamage_eq_max]
+  exact ⟨le_trans hred_lo (le_max_left _ _),
+    max_le (le_trans hred_hi (le_max_left _ _))
+      (le_max_right _ _)⟩
+
+/-- Reduced damage is monotone in the incoming damage
+and antitone in armor (for non-negative damage). -/
+theorem armorReducedDamage_mono_antitone {d1 d2 : Rat}
+    (hd : d1 ≤ d2) (lvl : Nat) {a1 a2 : Int}
+    (ha : a1 ≤ a2) (hd1 : 0 ≤ d1) :
+    armorReducedDamage d1 a2 lvl
+      ≤ armorReducedDamage d2 a1 lvl := by
+  have hf1 := armorFraction_bounds a1 lvl
+  have hf2 := armorFraction_bounds a2 lvl
+  have hfm : armorFraction a1 lvl ≤ armorFraction a2 lvl :=
+    armorFraction_mono a1 ha le_rfl
+  have hd2 : 0 ≤ d2 := le_trans hd1 hd
+  have hred : d1 - d1 * armorFraction a2 lvl
+      ≤ d2 - d2 * armorFraction a1 lvl := by
+    have k1 : d1 * (1 - armorFraction a2 lvl)
+        ≤ d2 * (1 - armorFraction a2 lvl) :=
+      mul_le_mul_of_nonneg_right hd (by linarith [hf2.2])
+    have k2 : d2 * (1 - armorFraction a2 lvl)
+        ≤ d2 * (1 - armorFraction a1 lvl) :=
+      mul_le_mul_of_nonneg_left (by linarith [hfm]) hd2
+    linarith [k1, k2]
+  rw [armorReducedDamage_eq_max, armorReducedDamage_eq_max]
+  exact max_le_max hred le_rfl
+
+/-- At non-positive armor the reduction is the plain
+min-1 envelope of the damage. -/
+theorem armorReducedDamage_of_nonpos_armor (d : Rat)
+    {armor : Int} (h : armor ≤ 0) (lvl : Nat) :
+    armorReducedDamage d armor lvl = max d 1 := by
+  have hf : armorFraction armor lvl = 0 := by
+    unfold armorFraction
+    rw [armorFractionRaw_of_nonpos h]
+    exact clampRat_of_mem le_rfl (by norm_num)
+  rw [armorReducedDamage_eq_max, hf]
+  simp
+
+/-- At cap armor the reduction is exactly
+`max (d/4) 1` — the 75% cap as a damage statement. -/
+theorem armorReducedDamage_at_cap (d : Rat) (L : Nat) :
+    armorReducedDamage d (armorForCap L : Int) L
+      = max (d / 4) 1 := by
+  rw [armorReducedDamage_eq_max,
+    (armorFraction_eq_cap_iff (armorForCap L) L).mpr le_rfl]
+  have e : d - d * (3 / 4 : Rat) = d / 4 := by ring
+  rw [e]
+
+/-- Reduced-damage pins: cap quarters 100 to 25, no
+armor passes damage through, sub-1 damage floors to 1. -/
+theorem armorReducedDamage_pins :
+    armorReducedDamage 100 16500 60 = 25 ∧
+      armorReducedDamage 50 0 60 = 50 ∧
+        armorReducedDamage (1 / 2) 0 60 = 1 ∧
+          armorReducedDamage 100 5500 60 = 50 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- EXC-DRV-1 (C++ contrast NOT applied, not closed):
+the contrast is the same formula at armor plus
+penetration. -/
+theorem excDrv1CppArmorReducedDamage_eq (d : Rat)
+    (armor pen : Int) (lvl : Nat) :
+    excDrv1CppArmorReducedDamage d armor pen lvl
+      = armorReducedDamage d (armor + pen) lvl := rfl
+
+/-- EXC-DRV-1 direction: a non-positive penetration
+can only raise the C++-side damage over the modeled
+Rust value (less effective armor), never lower it. -/
+theorem excDrv1_cpp_ge_rust {d : Rat} (hd : 0 ≤ d)
+    (armor pen : Int) (hpen : pen ≤ 0) (lvl : Nat) :
+    armorReducedDamage d armor lvl
+      ≤ excDrv1CppArmorReducedDamage d armor pen lvl := by
+  rw [excDrv1CppArmorReducedDamage_eq]
+  exact armorReducedDamage_mono_antitone le_rfl lvl
+    (by omega) hd
+
+/-- EXC-DRV-1 numeric divergence: penetrating away
+exactly cap armor restores full damage in the
+contrast (100) where the modeled Rust value is 25. -/
+theorem excDrv1_pin :
+    excDrv1CppArmorReducedDamage 100 16500 (-16500) 60
+        = 100 ∧
+      armorReducedDamage 100 16500 60 = 25 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- EXC-DRV-2 direction (contrast NOT applied, not
+closed): the truncating C++ value never exceeds the
+modeled Rust float value. -/
+theorem excDrv2_cpp_le_rust {d : Rat} (hd : 0 ≤ d)
+    (armor : Int) (lvl : Nat) :
+    (excDrv2CppArmorReducedU32 d armor lvl : Rat)
+      ≤ armorReducedDamage d armor lvl := by
+  have hf := armorFraction_bounds armor lvl
+  have hred : 0 ≤ d - d * armorFraction armor lvl := by
+    have hm : d * (1 / 4 : Rat)
+        ≤ d * (1 - armorFraction armor lvl) :=
+      mul_le_mul_of_nonneg_left (by linarith [hf.2]) hd
+    linarith [mul_nonneg hd (by norm_num : (0 : Rat) ≤ 1 / 4)]
+  change ((if truncRatToNat (d - d * armorFraction armor lvl)
+        > 1
+      then truncRatToNat (d - d * armorFraction armor lvl)
+      else 1 : Nat) : Rat)
+    ≤ armorReducedDamage d armor lvl
+  split_ifs with h
+  · rw [armorReducedDamage_eq_max]
+    exact le_trans (truncRatToNat_cast_le hred)
+      (le_max_left _ _)
+  · exact armorReducedDamage_ge_one d armor lvl
+
+/-- EXC-DRV-2 numeric divergence at the truncation
+point: damage 3/2 with no armor stays 3/2 in the Rust
+float pipeline, but the C++ u32 truncation makes it 1
+(and 1 is not > 1, so the floor writes 1 again). -/
+theorem excDrv2_pin :
+    excDrv2CppArmorReducedU32 (3 / 2) 0 60 = 1 ∧
+      armorReducedDamage (3 / 2) 0 60 = 3 / 2 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-23/24/25: armor sites and reconstitution -/
+
+/-- P-DRV-23: the melee site is the armor formula at
+the attacker level, verbatim. EXC-DRV-23 (modeled
+Rust side pinned, not closed): there is NO school
+input — elemental-school mob melee armors exactly like
+physical melee in the model, where C++ checks the
+NORMAL mask (the contrast gate below is never wired
+in). -/
+theorem meleeArmorStep_eq (rolled : Rat) (armor : Int)
+    (lvl : Nat) :
+    meleeArmorStep rolled armor lvl
+      = armorReducedDamage rolled armor lvl := rfl
+
+/-- The unapplied C++ melee gate is the identity on
+its school flag (contrast shape only). -/
+theorem excDrv23CppMeleeArmors_eq (b : Bool) :
+    excDrv23CppMeleeArmors b = b := rfl
+
+/-- Melee site pin at cap armor, attacker level 60. -/
+theorem meleeArmorStep_pin :
+    meleeArmorStep 100 16500 60 = 25 := by drv_eval
+
+/-- P-DRV-24 gate, exactly: positive damage, NORMAL
+school, direct only. EXC-DRV-22 (modeled Rust side
+pinned, not closed): no ignore-armor flag reaches
+this gate. -/
+theorem spellArmorApplies_iff (d : Rat) (n dot : Bool) :
+    spellArmorApplies d n dot = true
+      ↔ 0 < d ∧ n = true ∧ dot = false := by
+  simp [spellArmorApplies, and_assoc]
+
+/-- On a passing gate the spell site armors at the
+CASTER level. -/
+theorem spellArmorStep_of_applies (d : Rat)
+    {n dot : Bool} (h : spellArmorApplies d n dot = true)
+    (armor : Int) (lvl : Nat) :
+    spellArmorStep d n dot armor lvl
+      = armorReducedDamage d armor lvl := by
+  unfold spellArmorStep
+  rw [ite_eq_left h]
+
+/-- On a failing gate the damage passes through
+untouched (periodic damage stays armor-free). -/
+theorem spellArmorStep_of_not (d : Rat) {n dot : Bool}
+    (h : spellArmorApplies d n dot = false) (armor : Int)
+    (lvl : Nat) :
+    spellArmorStep d n dot armor lvl = d := by
+  unfold spellArmorStep
+  rw [ite_eq_right (by simp [h])]
+
+/-- Spell site pins: direct NORMAL at cap quarters,
+the DoT and off-school arms bypass, zero damage
+bypasses. -/
+theorem spellArmorStep_pins :
+    spellArmorStep 100 true false 16500 60 = 25 ∧
+      spellArmorStep 100 true true 16500 60 = 100 ∧
+        spellArmorStep 100 false false 16500 60 = 100 ∧
+          spellArmorStep 0 true false 16500 60 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-25 divisor bounds: the reduced-100 sits in
+[1, 100] — positive (the reconstitution division
+never divides by zero on reachable inputs) and at
+most 100. -/
+theorem armorReduced100_bounds (armor : Int) (lvl : Nat) :
+    1 ≤ armorReduced100 armor lvl ∧
+      armorReduced100 armor lvl ≤ 100 := by
+  unfold armorReduced100
+  refine ⟨armorReducedDamage_ge_one 100 armor lvl, ?_⟩
+  have h := (armorReducedDamage_bounds (by norm_num :
+    (0 : Rat) ≤ 100) armor lvl).2
+  rwa [max_eq_left (by norm_num : (1 : Rat) ≤ 100)] at h
+
+/-- At no armor the divisor is the full 100; at cap
+armor it is 25. -/
+theorem armorReduced100_pins (lvl : Nat) :
+    armorReduced100 0 lvl = 100 ∧
+      armorReduced100 16500 60 = 25 := by
+  refine ⟨?_, ?_⟩
+  · unfold armorReduced100
+    rw [armorReducedDamage_of_nonpos_armor 100 le_rfl]
+    exact max_eq_left (by norm_num)
+  · drv_eval
+
+/-- The reconstituted amount, by definition. -/
+theorem reconstitutedAmount_eq (amt red : Rat) :
+    reconstitutedAmount amt red = amt * 100 / red := rfl
+
+/-- Reconstitution never shrinks a non-negative
+amount: dividing by at most 100 after scaling by 100
+only undoes armor. -/
+theorem reconstitutedAmount_ge {amt : Rat} (h : 0 ≤ amt)
+    (armor : Int) (lvl : Nat) :
+    amt ≤ reconstitutedAmount amt
+      (armorReduced100 armor lvl) := by
+  have hb := armorReduced100_bounds armor lvl
+  unfold reconstitutedAmount
+  rw [le_div_iff₀ (by linarith : (0 : Rat)
+    < armorReduced100 armor lvl)]
+  exact mul_le_mul_of_nonneg_left hb.2 h
+
+/-- Against an unarmored original victim the
+reconstitution is exact: amount back unchanged. -/
+theorem reconstitutedAmount_no_armor (amt : Rat)
+    (lvl : Nat) :
+    reconstitutedAmount amt (armorReduced100 0 lvl)
+      = amt := by
+  rw [(armorReduced100_pins lvl).1]
+  unfold reconstitutedAmount
+  field_simp
+
+/-- At cap armor the reconstitution exactly inverts
+the quartering: 25 dealt recounts to 100. -/
+theorem reconstitutedAmount_cap_pin :
+    reconstitutedAmount 25 (armorReduced100 16500 60)
+      = 100 := by drv_eval
+
+/-- Execute ids: proc 20647, triggered 26654, NORMAL
+school 0. -/
+theorem mitigation_id_pins :
+    executeSpellId = 20647 ∧ executeTriggeredId = 26654 ∧
+      schoolNormal = 0 := ⟨rfl, rfl, rfl⟩
+
+/-- P-DRV-25 Execute arm, exactly: the Execute proc,
+victim at or below 20%, second target above 20%. -/
+theorem executeTakesTriggered_iff (pid : Nat)
+    (v s : Rat) :
+    executeTakesTriggered pid v s = true
+      ↔ pid = 20647 ∧ v ≤ 20 ∧ 20 < s := by
+  by_cases hp : pid = 20647 <;>
+    simp [executeTakesTriggered, executeSpellId, hp]
+
+/-- Execute boundary pins: victim exactly 20 counts,
+second target exactly 20 does not (strict above). -/
+theorem executeTakesTriggered_pins :
+    executeTakesTriggered 20647 20 21 = true ∧
+      executeTakesTriggered 20647 21 100 = false ∧
+        executeTakesTriggered 20647 10 20 = false ∧
+          executeTakesTriggered 1234 10 100 = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-26: the resist chain by reference -/
+
+/-- The Rust read is field plus aura-22 sum,
+unclamped (CBT-10 by reference). -/
+theorem rustResistanceRead_eq (f a : Int) :
+    rustResistanceRead f a = f + a := rfl
+
+/-- The Rust vulnerability divisor input is the
+victim's raw level times 5. -/
+theorem rustVictimSkillMax_eq (lvl : Nat) :
+    rustVictimSkillMax lvl = lvl * 5 := rfl
+
+/-- P-DRV-27 skill floor: at least 100, and always one
+of the two ends. -/
+theorem skillFloor_bounds (s : Nat) :
+    100 ≤ skillFloor s ∧ (skillFloor s = 100 ∨ skillFloor s = s) :=
+  ⟨le_max_right _ _, (max_choice s 100).symm⟩
+
+/-- Skill-floor pins. -/
+theorem skillFloor_pins :
+    skillFloor 50 = 100 ∧ skillFloor 300 = 300 ∧
+      skillFloor 100 = 100 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-26/27 chance bounds, by reference to CBT-8:
+the Rust-wired chance stays in [-3/4, 3/4] (the cap
+and the vulnerability floor). -/
+theorem rustResistChance_bounds (f a : Int) (vl cl : Nat)
+    (ir vp : Bool) (diff : Int) :
+    -3 / 4 ≤ rustResistChance f a vl cl ir vp diff ∧
+      rustResistChance f a vl cl ir vp diff ≤ 3 / 4 :=
+  AzerothSpec.Combat.spellResistChance_bounds _ _ _ _ _ _ _
+
+/-- EXC-DRV-3 SEVERE (modeled Rust side pinned, not
+closed): a -35 curse sum on a 10 field reads -25
+straight through the unclamped read. -/
+theorem excDrv3_read_pin :
+    rustResistanceRead 10 (-35) = -25 := by drv_eval
+
+/-- EXC-DRV-3 SEVERE, the amplification: that read
+reaches the vulnerability arm and gives chance -1/4
+(25% MORE damage on average at the outcome stage),
+where the C++ field clamp below zeroes it. -/
+theorem excDrv3_amplify_pin :
+    rustResistChance 10 (-35) 20 60 false false 0
+      = -1 / 4 := by drv_eval
+
+/-- The unapplied C++ field clamp at the same numbers:
+composed -25 with a non-negative create floors to 0. -/
+theorem excDrv3_cpp_clamp_pin :
+    excDrv3CppClampedResistance 10 ⟨0, 1, -35, 1⟩ = 0 ∧
+      excDrv3CppClampedResistance (-5) ⟨0, 1, 0, 1⟩
+        = -5 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- The C++ clamp in general: from a non-negative
+create resistance the composed field can never go
+negative (the 1.9 floor Rust lacks). -/
+theorem excDrv3CppClampedResistance_nonneg
+    {create : Rat} (hc : 0 ≤ create) (g : StatModGroup) :
+    0 ≤ excDrv3CppClampedResistance create g := by
+  by_cases htp : g.totalPct ≤ 0
+  · simp [excDrv3CppClampedResistance, htp]
+  · by_cases hv : ((create + g.baseValue) * g.basePct
+        + g.totalValue) * g.totalPct < 0
+    · simp [excDrv3CppClampedResistance, htp, hv, hc]
+    · simp only [excDrv3CppClampedResistance, htp, hv,
+        decide_eq_true_eq, Bool.and_eq_true, ite_false,
+        false_and]
+      exact le_of_not_gt hv
+
+/-- EXC-DRV-4 SEVERE (modeled Rust side pinned, not
+closed): on the negative arm the Rust chance is
+provably INDEPENDENT of the caster level — the
+divisor is built from the victim's raw level alone,
+where C++ uses the caster's effective level for the
+victim. -/
+theorem excDrv4_caster_irrelevant {f a : Int}
+    {vl c1 c2 : Nat} (ir vp : Bool) (diff : Int)
+    (h : rustResistanceRead f a < 0) :
+    rustResistChance f a vl c1 ir vp diff
+      = rustResistChance f a vl c2 ir vp diff := by
+  have hr : ((rustResistanceRead f a : Int) : Rat) < 0 := by
+    exact_mod_cast h
+  unfold rustResistChance AzerothSpec.Combat.spellResistChance
+  simp [hr, show ¬((rustResistanceRead f a : Rat) ≥ 0) by
+    linarith]
+
+/-- EXC-DRV-4 divisor actually varies with the
+VICTIM: at fixed caster 60, a -50 read gives -1/2
+against a level-10 victim (divisor floored to 100) but
+-1/6 against a level-60 victim (divisor 300). -/
+theorem excDrv4_victim_divisor_pins :
+    rustResistChance (-50) 0 10 60 false false 0
+        = -1 / 2 ∧
+      rustResistChance (-50) 0 60 60 false false 0
+        = -1 / 6 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-26 gate, exactly: positive damage,
+non-NORMAL school, and (resistible or a negative
+chance). -/
+theorem partialResistApplies_iff (dp n b i : Bool)
+    (c : Rat) :
+    partialResistApplies dp n b i c = true
+      ↔ dp = true ∧ n = false
+        ∧ ((b = false ∧ i = false) ∨ c < 0) := by
+  simp [partialResistApplies]
+  tauto
+
+/-- A negative chance reaches the gate even on the
+unresistible arms (binary or ignore-resistances) —
+this is the door EXC-DRV-3 amplifies through. -/
+theorem partialResistApplies_negative_bypass_pins :
+    partialResistApplies true false true true (-1 / 4)
+        = true ∧
+      partialResistApplies true false true true (1 / 4)
+        = false ∧
+        partialResistApplies true true false false (-1 / 4)
+          = false ∧
+          partialResistApplies false false false false
+            (-1 / 4) = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- NORMAL-school damage never partial-resists. -/
+theorem partialResistApplies_normal (dp b i : Bool)
+    (c : Rat) :
+    partialResistApplies dp true b i c = false := by
+  simp [partialResistApplies]
+
+/-- The pre-dither resisted product is plain
+multiplication of damage by the CBT-9 multiplier
+(by reference). -/
+theorem resistedProduct_eq (d m : Rat) :
+    resistedProduct d m = d * m := rfl
+
+/-! ## P-DRV-26/27: the expectation operator and cap inventory -/
+
+/-- Fold bound: a fold of terms each in [-B, B] stays
+within `length * B` of its seed. -/
+theorem foldl_add_bounds (l : List Nat) (f : Nat → Rat)
+    (B : Rat) (h : ∀ r ∈ l, -B ≤ f r ∧ f r ≤ B) :
+    ∀ a : Rat,
+      a - (l.length : Rat) * B
+        ≤ l.foldl (fun acc r => acc + f r) a ∧
+      l.foldl (fun acc r => acc + f r) a
+        ≤ a + (l.length : Rat) * B := by
+  induction l with
+  | nil => intro a; simp
+  | cons x l ih =>
+      intro a
+      rw [List.foldl_cons]
+      have hx := h x (by simp)
+      have hrec := ih (fun r hr =>
+        h r (List.mem_cons_of_mem x hr)) (a + f x)
+      simp only [List.length_cons]
+      push_cast
+      constructor <;> linarith [hrec.1, hrec.2, hx.1, hx.2]
+
+/-- Fold of non-negative terms from a non-negative
+seed stays non-negative. -/
+theorem foldl_add_nonneg (l : List Nat) (f : Nat → Rat)
+    (h : ∀ r ∈ l, 0 ≤ f r) :
+    ∀ a : Rat, 0 ≤ a
+      → 0 ≤ l.foldl (fun acc r => acc + f r) a := by
+  induction l with
+  | nil => intro a ha; simpa using ha
+  | cons x l ih =>
+      intro a ha
+      rw [List.foldl_cons]
+      apply ih (fun r hr => h r (List.mem_cons_of_mem x hr))
+      have hx := h x (by simp)
+      linarith
+
+/-- Fold of a constant term: seed plus length times
+the constant (the bucket-counting lemma). -/
+theorem foldl_add_const (l : List Nat) (f : Nat → Rat)
+    (v : Rat) (h : ∀ r ∈ l, f r = v) :
+    ∀ a : Rat, l.foldl (fun acc r => acc + f r) a
+      = a + (l.length : Rat) * v := by
+  induction l with
+  | nil => intro a; simp
+  | cons x l ih =>
+      intro a
+      rw [List.foldl_cons,
+        ih (fun r hr => h r (List.mem_cons_of_mem x hr))]
+      rw [h x (by simp)]
+      simp only [List.length_cons]
+      push_cast
+      ring
+
+/-- Fold negation: folding the negated terms negates
+the fold (mirrored seed). -/
+theorem foldl_add_neg (l : List Nat) (f g : Nat → Rat)
+    (h : ∀ r, g r = -f r) :
+    ∀ a : Rat, l.foldl (fun acc r => acc + g r) a
+      = -(l.foldl (fun acc r => acc + f r) (-a)) := by
+  induction l with
+  | nil => intro a; simp
+  | cons x l ih =>
+      intro a
+      simp only [List.foldl_cons]
+      rw [ih (a + g x)]
+      have e : -(a + g x) = -a + f x := by
+        rw [h x]; ring
+      rw [e]
+
+/-- At chance 0 every roll resists nothing (row 0 has
+all-zero buckets; the roll never goes below 0). -/
+theorem partialResistOutcome_zero (d : Bool) (s r : Nat) :
+    AzerothSpec.Combat.partialResistOutcome 0 d s r = 0 := by
+  have hidx : AzerothSpec.Combat.partialResistIndex 0 = 1 :=
+    AzerothSpec.Combat.partialResistIndex_pins.1
+  norm_num [AzerothSpec.Combat.partialResistOutcome, hidx,
+    AzerothSpec.Combat.resistInterp,
+    AzerothSpec.Combat.partialResistRow,
+    AzerothSpec.Combat.isDotFullResistId]
+  simp [show ¬((r : Rat) < 0)
+    from not_lt.mpr (Nat.cast_nonneg r)]
+
+/-- A non-negative chance never amplifies: every roll
+outcome is non-negative. -/
+theorem partialResistOutcome_nonneg {c : Rat} (hc : 0 ≤ c)
+    (d : Bool) (s r : Nat) :
+    0 ≤ AzerothSpec.Combat.partialResistOutcome c d s r := by
+  simp only [AzerothSpec.Combat.partialResistOutcome]
+  simp [show ¬(c < 0) by linarith]
+  split_ifs <;> norm_num
+
+/-- Sign symmetry of the outcome: negating the chance
+negates every roll outcome (the magnitude depends only
+on |chance|). -/
+theorem partialResistOutcome_neg (c : Rat) (d : Bool)
+    (s r : Nat) :
+    AzerothSpec.Combat.partialResistOutcome (-c) d s r
+      = -AzerothSpec.Combat.partialResistOutcome c d s r := by
+  by_cases hc : c < 0
+  · simp [AzerothSpec.Combat.partialResistOutcome, hc,
+      show ¬(-c < 0) by linarith]
+  · by_cases hz : c = 0
+    · subst hz
+      simp [partialResistOutcome_zero]
+    · have hpos : 0 < c :=
+        lt_of_le_of_ne (by linarith : (0 : Rat) ≤ c)
+          (Ne.symm hz)
+      simp [AzerothSpec.Combat.partialResistOutcome,
+        show ¬(c < 0) by linarith, show (-c < 0) by linarith]
+
+/-- A non-positive chance never mitigates: every roll
+outcome is non-positive (zero or amplification). -/
+theorem partialResistOutcome_nonpos {c : Rat} (hc : c ≤ 0)
+    (d : Bool) (s r : Nat) :
+    AzerothSpec.Combat.partialResistOutcome c d s r ≤ 0 := by
+  have h := partialResistOutcome_neg (-c) d s r
+  rw [neg_neg] at h
+  have hnn := partialResistOutcome_nonneg (by linarith :
+    (0 : Rat) ≤ -c) d s r
+  linarith [h, hnn]
+
+/-- At the cap chance 3/4 the outcome is the row-30
+bucket split: rolls 0-79 take 3/4, 80-95 take 1/2,
+96-98 take 1/4, roll 99 is unresisted. -/
+theorem partialResistOutcome_at_75 (r : Nat) :
+    AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+        false 0 r
+      = if r < 80 then 3 / 4 else if r < 96 then 1 / 2
+        else if r < 99 then 1 / 4 else 0 := by
+  have hidx : AzerothSpec.Combat.partialResistIndex 75 = 30 :=
+    AzerothSpec.Combat.partialResistIndex_pins.2.2.2.2.2.1
+  norm_num [AzerothSpec.Combat.partialResistOutcome, hidx,
+    AzerothSpec.Combat.resistInterp,
+    AzerothSpec.Combat.partialResistRow,
+    AzerothSpec.Combat.isDotFullResistId]
+
+/-- Covering-row index at the DoT-tenthed cap percent
+15/2 is row 3 (breakpoints 3 and 5 fall short, 8 covers;
+`decide` cannot reduce the fractional search, so the
+find is walked by hand). -/
+theorem partialResistIndex_fifteen_halves :
+    AzerothSpec.Combat.partialResistIndex (15 / 2 : Rat)
+      = 3 := by
+  have h1 : ¬ ((15 / 2 : Rat)
+      ≤ ((AzerothSpec.Combat.partialResistRow 1).chance :
+        Rat)) := by
+    norm_num [AzerothSpec.Combat.partialResistRow]
+  have h2 : ¬ ((15 / 2 : Rat)
+      ≤ ((AzerothSpec.Combat.partialResistRow 2).chance :
+        Rat)) := by
+    norm_num [AzerothSpec.Combat.partialResistRow]
+  have h3 : ((15 / 2 : Rat)
+      ≤ ((AzerothSpec.Combat.partialResistRow 3).chance :
+        Rat)) := by
+    norm_num [AzerothSpec.Combat.partialResistRow]
+  unfold AzerothSpec.Combat.partialResistIndex
+  rw [show List.range' 1 30
+    = 1 :: 2 :: 3 :: List.range' 4 27 from rfl]
+  simp [h1, h2, h3]
+
+/-- At the cap chance as a DoT, the percent tenths to
+15/2 and interpolates rows 2-3 at coefficient 5/6:
+roll 0 takes 3/4, rolls 1-5 take 1/2, rolls 6-22 take
+1/4 (thresholds 1, 35/6, 137/6). -/
+theorem partialResistOutcome_at_75_dot (r : Nat) :
+    AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+        true 0 r
+      = if r < 1 then 3 / 4 else if r < 6 then 1 / 2
+        else if r < 23 then 1 / 4 else 0 := by
+  have hidx := partialResistIndex_fifteen_halves
+  norm_num [AzerothSpec.Combat.partialResistOutcome, hidx,
+    AzerothSpec.Combat.resistInterp,
+    AzerothSpec.Combat.partialResistRow,
+    AzerothSpec.Combat.isDotFullResistId]
+  simp only [show ((r : Rat) < 35 / 6) ↔ r < 6 from by
+    constructor
+    · intro h
+      by_contra hc
+      push Not at hc
+      have h6 : (6 : Rat) ≤ (r : Rat) := by
+        exact_mod_cast hc
+      linarith
+    · intro h
+      have h5 : (r : Rat) ≤ 5 := by
+        exact_mod_cast (by omega : r ≤ 5)
+      linarith]
+  simp only [show ((r : Rat) < 137 / 6) ↔ r < 23 from by
+    constructor
+    · intro h
+      by_contra hc
+      push Not at hc
+      have h23 : (23 : Rat) ≤ (r : Rat) := by
+        exact_mod_cast hc
+      linarith
+    · intro h
+      have h22 : (r : Rat) ≤ 22 := by
+        exact_mod_cast (by omega : r ≤ 22)
+      linarith]
+
+/-- The outcome is NOT monotone in the chance: at
+roll 99 the row-28 bucket sum (100) still resists a
+quarter at chance 7/10, while the row-30 sum (99)
+leaves roll 99 unresisted at the higher chance 3/4.
+Pinned as modeled, not smoothed — this is why no
+E monotonicity is claimed below. -/
+theorem partialResistOutcome_not_mono_pin :
+    AzerothSpec.Combat.partialResistOutcome (7 / 10 : Rat)
+        false 0 99 = 1 / 4 ∧
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          false 0 99 = 0 := by
+  refine ⟨?_,
+    AzerothSpec.Combat.partialResistOutcome_row30_thresholds.2.2.2.2.2.2⟩
+  have hidx : AzerothSpec.Combat.partialResistIndex 70
+      = 28 := by decide
+  norm_num [AzerothSpec.Combat.partialResistOutcome, hidx,
+    AzerothSpec.Combat.resistInterp,
+    AzerothSpec.Combat.partialResistRow,
+    AzerothSpec.Combat.isDotFullResistId]
+
+/-- The roll sum stays within 75 of zero (100 rolls of
+at most 3/4 each, CBT-9 bounds by reference). -/
+theorem resistOutcomeRollSum_bounds (c : Rat) (d : Bool)
+    (s : Nat) :
+    -75 ≤ resistOutcomeRollSum c d s ∧
+      resistOutcomeRollSum c d s ≤ 75 := by
+  unfold resistOutcomeRollSum
+  have h := foldl_add_bounds (List.range 100)
+    (fun r => AzerothSpec.Combat.partialResistOutcome c d s r)
+    (3 / 4) (fun r _ => by
+      have hb :=
+        AzerothSpec.Combat.partialResistOutcome_bounds c d s r
+      constructor <;> linarith [hb.1, hb.2]) 0
+  simp only [List.length_range] at h
+  norm_num at h
+  exact h
+
+/-- The roll sum at chance 0 is 0. -/
+theorem resistOutcomeRollSum_zero (d : Bool) (s : Nat) :
+    resistOutcomeRollSum 0 d s = 0 := by
+  unfold resistOutcomeRollSum
+  have h := foldl_add_bounds (List.range 100)
+    (fun r => AzerothSpec.Combat.partialResistOutcome 0 d s r)
+    0 (fun r _ => by
+      rw [partialResistOutcome_zero]
+      exact ⟨le_rfl, le_rfl⟩) 0
+  simp only [List.length_range] at h
+  norm_num at h
+  exact le_antisymm h.2 h.1
+
+/-- The roll sum mirrors under chance negation. -/
+theorem resistOutcomeRollSum_neg (c : Rat) (d : Bool)
+    (s : Nat) :
+    resistOutcomeRollSum (-c) d s
+      = -resistOutcomeRollSum c d s := by
+  unfold resistOutcomeRollSum
+  have h := foldl_add_neg (List.range 100)
+    (fun r => AzerothSpec.Combat.partialResistOutcome c d s r)
+    (fun r =>
+      AzerothSpec.Combat.partialResistOutcome (-c) d s r)
+    (fun r => partialResistOutcome_neg c d s r) 0
+  simpa using h
+
+/-- Roll sum at the cap, by bucket counting:
+80 rolls of 3/4, 16 of 1/2, 3 of 1/4, 1 of 0
+(range segments have constant outcomes). -/
+theorem resistOutcomeRollSum_at_75 :
+    resistOutcomeRollSum (3 / 4 : Rat) false 0 = 275 / 4 := by
+  have hsplit : List.range 100 = List.range 80
+      ++ List.range' 80 16 ++ List.range' 96 3
+      ++ List.range' 99 1 := by decide
+  unfold resistOutcomeRollSum
+  rw [hsplit]
+  simp only [List.foldl_append]
+  have seg1 : ∀ r ∈ List.range 80,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          false 0 r = 3 / 4 := by
+    intro r hr
+    rw [List.mem_range] at hr
+    rw [partialResistOutcome_at_75, ite_eq_left hr]
+  have seg2 : ∀ r ∈ List.range' 80 16,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          false 0 r = 1 / 2 := by
+    intro r hr
+    rw [List.mem_range'] at hr
+    rw [partialResistOutcome_at_75, ite_eq_right (by omega),
+      ite_eq_left (by omega)]
+  have seg3 : ∀ r ∈ List.range' 96 3,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          false 0 r = 1 / 4 := by
+    intro r hr
+    rw [List.mem_range'] at hr
+    rw [partialResistOutcome_at_75, ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_left (by omega)]
+  have seg4 : ∀ r ∈ List.range' 99 1,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          false 0 r = 0 := by
+    intro r hr
+    rw [List.mem_range'] at hr
+    rw [partialResistOutcome_at_75, ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_right (by omega)]
+  rw [foldl_add_const _ _ _ seg1, foldl_add_const _ _ _ seg2,
+    foldl_add_const _ _ _ seg3, foldl_add_const _ _ _ seg4]
+  norm_num [List.length_range, List.length_range']
+
+/-- Roll sum at the cap as a DoT, by bucket counting:
+1 roll of 3/4, 5 of 1/2, 17 of 1/4, 77 of 0. -/
+theorem resistOutcomeRollSum_dot_at_75 :
+    resistOutcomeRollSum (3 / 4 : Rat) true 0 = 15 / 2 := by
+  have hsplit : List.range 100 = List.range 1
+      ++ List.range' 1 5 ++ List.range' 6 17
+      ++ List.range' 23 77 := by decide
+  unfold resistOutcomeRollSum
+  rw [hsplit]
+  simp only [List.foldl_append]
+  have seg1 : ∀ r ∈ List.range 1,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          true 0 r = 3 / 4 := by
+    intro r hr
+    rw [List.mem_range] at hr
+    rw [partialResistOutcome_at_75_dot, ite_eq_left hr]
+  have seg2 : ∀ r ∈ List.range' 1 5,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          true 0 r = 1 / 2 := by
+    intro r hr
+    rw [List.mem_range'] at hr
+    rw [partialResistOutcome_at_75_dot,
+      ite_eq_right (by omega), ite_eq_left (by omega)]
+  have seg3 : ∀ r ∈ List.range' 6 17,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          true 0 r = 1 / 4 := by
+    intro r hr
+    rw [List.mem_range'] at hr
+    rw [partialResistOutcome_at_75_dot,
+      ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_left (by omega)]
+  have seg4 : ∀ r ∈ List.range' 23 77,
+      AzerothSpec.Combat.partialResistOutcome (3 / 4 : Rat)
+          true 0 r = 0 := by
+    intro r hr
+    rw [List.mem_range'] at hr
+    rw [partialResistOutcome_at_75_dot,
+      ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega)]
+  rw [foldl_add_const _ _ _ seg1, foldl_add_const _ _ _ seg2,
+    foldl_add_const _ _ _ seg3, foldl_add_const _ _ _ seg4]
+  norm_num [List.length_range, List.length_range']
+
+/-- The expectation is the roll sum over 100. -/
+theorem expectedResistFraction_eq (c : Rat) (d : Bool)
+    (s : Nat) :
+    expectedResistFraction c d s
+      = resistOutcomeRollSum c d s / 100 := rfl
+
+/-- E-operator bounds: the expected resisted fraction
+of ANY chance stays in [-3/4, 3/4] — the roll-average
+never exceeds the chance cap's own magnitude. -/
+theorem expectedResistFraction_bounds (c : Rat) (d : Bool)
+    (s : Nat) :
+    -3 / 4 ≤ expectedResistFraction c d s ∧
+      expectedResistFraction c d s ≤ 3 / 4 := by
+  have h := resistOutcomeRollSum_bounds c d s
+  rw [expectedResistFraction_eq]
+  constructor <;> linarith [h.1, h.2]
+
+/-- E at chance 0 is 0. -/
+theorem expectedResistFraction_zero (d : Bool) (s : Nat) :
+    expectedResistFraction 0 d s = 0 := by
+  rw [expectedResistFraction_eq, resistOutcomeRollSum_zero]
+  norm_num
+
+/-- E is odd: negating the chance negates the
+expectation (vulnerability mirrors resistance exactly
+through the same table). -/
+theorem expectedResistFraction_neg (c : Rat) (d : Bool)
+    (s : Nat) :
+    expectedResistFraction (-c) d s
+      = -expectedResistFraction c d s := by
+  rw [expectedResistFraction_eq, expectedResistFraction_eq,
+    resistOutcomeRollSum_neg]
+  ring
+
+/-- A non-negative chance has a non-negative
+expectation; a non-positive chance a non-positive one
+(sign preservation through the average). -/
+theorem expectedResistFraction_sign {c : Rat} (hc : 0 ≤ c)
+    (d : Bool) (s : Nat) :
+    0 ≤ expectedResistFraction c d s ∧
+      expectedResistFraction (-c) d s ≤ 0 := by
+  have hnn : 0 ≤ resistOutcomeRollSum c d s := by
+    unfold resistOutcomeRollSum
+    exact foldl_add_nonneg (List.range 100) _
+      (fun r _ => partialResistOutcome_nonneg hc d s r) 0
+      le_rfl
+  rw [expectedResistFraction_neg]
+  rw [expectedResistFraction_eq] at *
+  constructor <;> linarith [hnn]
+
+/-- E at the cap: 11/16 direct, 3/40 as a DoT — exact
+rational averages of the CBT-9 table at its last row. -/
+theorem expectedResistFraction_at_cap :
+    expectedResistFraction (3 / 4 : Rat) false 0 = 11 / 16 ∧
+      expectedResistFraction (3 / 4 : Rat) true 0 = 3 / 40 := by
+  refine ⟨?_, ?_⟩
+  · rw [expectedResistFraction_eq,
+      resistOutcomeRollSum_at_75]
+    norm_num
+  · rw [expectedResistFraction_eq,
+      resistOutcomeRollSum_dot_at_75]
+    norm_num
+
+/-- The cap average is STRICTLY below the 3/4 cap:
+even at maximum resistance the expected resisted
+fraction is 11/16, not 3/4 (roll 99 alone keeps it off
+the cap). -/
+theorem expectedResistFraction_cap_gap :
+    expectedResistFraction (3 / 4 : Rat) false 0 < 3 / 4 := by
+  rw [expectedResistFraction_at_cap.1]
+  norm_num
+
+/-- At the vulnerability floor the expectation is
+-11/16: a maximally cursed target takes 11/16 MORE
+damage on average (the EXC-DRV-3 endpoint). -/
+theorem expectedResistFraction_at_floor :
+    expectedResistFraction (-3 / 4 : Rat) false 0
+      = -11 / 16 := by
+  have h := expectedResistFraction_neg (3 / 4 : Rat) false 0
+  rw [expectedResistFraction_at_cap.1] at h
+  have e : (-(3 / 4 : Rat)) = -3 / 4 := by ring
+  rw [e] at h
+  rw [show (-11 / 16 : Rat) = -(11 / 16) by ring]
+  exact h
+
+/-- The four full-resist DoT spell ids take the direct
+expectation, not the tenthed one (CBT-9 exemption,
+lifted through the average). -/
+theorem expectedResistFraction_dot_exempt (c : Rat)
+    {sid : Nat}
+    (h : sid = 23461 ∨ sid = 24818 ∨ sid = 25812
+      ∨ sid = 28531) :
+    expectedResistFraction c true sid
+      = expectedResistFraction c false sid := by
+  have hpt : ∀ r : Nat,
+      AzerothSpec.Combat.partialResistOutcome c true sid r
+        = AzerothSpec.Combat.partialResistOutcome c false
+          sid r := by
+    intro r
+    have hex : AzerothSpec.Combat.isDotFullResistId sid
+        = true := by
+      rcases h with rfl | rfl | rfl | rfl <;> rfl
+    unfold AzerothSpec.Combat.partialResistOutcome
+    simp [hex]
+  unfold expectedResistFraction resistOutcomeRollSum
+  simp only [hpt]
+
+/-- The damage factor is one minus the expectation. -/
+theorem expectedDamageFactor_eq (c : Rat) (d : Bool)
+    (s : Nat) :
+    expectedDamageFactor c d s
+      = 1 - expectedResistFraction c d s := rfl
+
+/-- The damage factor stays in [1/4, 7/4]: at most
+three quarters ever comes off on average, at most
+three quarters is ever added. -/
+theorem expectedDamageFactor_bounds (c : Rat) (d : Bool)
+    (s : Nat) :
+    1 / 4 ≤ expectedDamageFactor c d s ∧
+      expectedDamageFactor c d s ≤ 7 / 4 := by
+  have h := expectedResistFraction_bounds c d s
+  rw [expectedDamageFactor_eq]
+  constructor <;> linarith [h.1, h.2]
+
+/-- Factor at the cap and at the floor: cap leaves
+5/16 of damage; the vulnerability floor AMPLIFIES to
+27/16 — the average-damage face of EXC-DRV-3 and
+EXC-DRV-4. -/
+theorem expectedDamageFactor_cap_pins :
+    expectedDamageFactor (3 / 4 : Rat) false 0 = 5 / 16 ∧
+      expectedDamageFactor (-3 / 4 : Rat) false 0
+        = 27 / 16 := by
+  refine ⟨?_, ?_⟩
+  · rw [expectedDamageFactor_eq,
+      expectedResistFraction_at_cap.1]
+    norm_num
+  · rw [expectedDamageFactor_eq,
+      expectedResistFraction_at_floor]
+    norm_num
+
+/-- Average mitigated damage is damage times the
+factor (exact rational arithmetic — the pipeline's
+float product deferred to the boundary). -/
+theorem averageMitigatedDamage_eq (dmg c : Rat) (d : Bool)
+    (s : Nat) :
+    averageMitigatedDamage dmg c d s
+      = dmg * expectedDamageFactor c d s := rfl
+
+/-- At chance 0 the average is the damage itself. -/
+theorem averageMitigatedDamage_zero_chance (dmg : Rat)
+    (d : Bool) (s : Nat) :
+    averageMitigatedDamage dmg 0 d s = dmg := by
+  rw [averageMitigatedDamage_eq, expectedDamageFactor_eq,
+    expectedResistFraction_zero]
+  ring
+
+/-- Average at the cap: 160 damage averages exactly
+50 (160 * 5/16, no rounding anywhere in the model). -/
+theorem averageMitigatedDamage_cap_pin :
+    averageMitigatedDamage 160 (3 / 4 : Rat) false 0
+      = 50 := by
+  rw [averageMitigatedDamage_eq,
+    expectedDamageFactor_cap_pins.1]
+  norm_num
+
+/-- For non-negative damage and chance the average
+stays between a quarter of the damage and the damage:
+the E-operator can only mitigate on that domain. -/
+theorem averageMitigatedDamage_bounds {dmg c : Rat}
+    (hd : 0 ≤ dmg) (hc : 0 ≤ c) (d : Bool) (s : Nat) :
+    dmg / 4 ≤ averageMitigatedDamage dmg c d s ∧
+      averageMitigatedDamage dmg c d s ≤ dmg := by
+  have hE1 := (expectedResistFraction_sign hc d s).1
+  have hE2 := (expectedResistFraction_bounds c d s).2
+  rw [averageMitigatedDamage_eq, expectedDamageFactor_eq]
+  constructor
+  · have hm : dmg * (1 / 4 : Rat)
+        ≤ dmg * (1 - expectedResistFraction c d s) :=
+      mul_le_mul_of_nonneg_left (by linarith) hd
+    linarith
+  · have hm : dmg * (1 - expectedResistFraction c d s)
+        ≤ dmg * 1 :=
+      mul_le_mul_of_nonneg_left (by linarith) hd
+    linarith
+
+/-- P-DRV-27 inventory constants: armor cap fraction
+3/4, vulnerability floor -3/4, the last CBT-9 row. -/
+theorem capInventory_constants :
+    armorCapFraction = 3 / 4 ∧ vulnerabilityFloor = -3 / 4 ∧
+      resistForCap 60 = 300 ∧ resistForCap 1 = 5 := by
+  refine ⟨rfl, rfl, ?_, ?_⟩ <;> drv_eval
+
+/-- The resistance needed for the cap is 5 per caster
+level. -/
+theorem resistForCap_eq (L : Nat) :
+    resistForCap L = 5 * L := rfl
+
+/-- P-DRV-27 resist inventory, centerpiece: at
+resistance exactly `resistForCap L` against a level-L
+caster (300 vs 60), the wired Rust chance is the cap
+3/4 — the last row of the CBT-9 table, reached through
+CBT-8 by reference. -/
+theorem rustResistChance_at_resistForCap {L vl : Nat}
+    (hL : 1 ≤ L) (vp : Bool) (diff : Int) :
+    rustResistChance ((resistForCap L : Nat) : Int) 0 vl L
+      false vp diff = 3 / 4 := by
+  have hLr : (1 : Rat) ≤ (L : Rat) := by
+    exact_mod_cast hL
+  have hLne : (L : Rat) ≠ 0 := by linarith
+  norm_num [rustResistChance, rustResistanceRead,
+    rustVictimSkillMax, resistForCap,
+    AzerothSpec.Combat.spellResistChance,
+    AzerothSpec.Combat.unitResistance,
+    AzerothSpec.Combat.clampRat, AzerothSpec.Combat.ratTrunc,
+    AzerothSpec.Combat.ratFloor, hLne,
+    show max L 1 = L by omega]
+  have h5 : ¬ (5 : Rat) * (L : Rat) < 0 := by linarith
+  rw [ite_eq_right h5, ite_eq_right h5, ite_eq_right h5]
+  rw [show (5 : Rat) * (L : Rat) * (3 / 20) / (L : Rat)
+      = 3 / 4 by
+    field_simp
+    ring]
+  norm_num
+
+/-- Past the resist cap the chance stays capped, and
+below it the chance is the unclamped product (250
+resistance vs level 60 gives 5/8, not the cap). -/
+theorem rustResistChance_cap_pins :
+    rustResistChance 600 0 60 60 false false 0 = 3 / 4 ∧
+      rustResistChance 300 0 60 60 false false 0 = 3 / 4 ∧
+        rustResistChance 250 0 60 60 false false 0
+          = 5 / 8 ∧
+          rustResistChance 0 0 60 60 false false 0
+            = 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+end AzerothSpec.Derived
+
+
+
+
+
+
+
+
+
+
+
