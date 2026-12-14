@@ -50,3 +50,7 @@ import AzerothSpec.Gate
 import AzerothSpec.GateTheorems
 import AzerothSpec.GateAxiomAudit
 import AzerothSpec.GateGen
+import AzerothSpec.HonorCore
+import AzerothSpec.RankBands
+import AzerothSpec.HonorGain
+import AzerothSpec.WeeklyScores

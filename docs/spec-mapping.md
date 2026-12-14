@@ -852,6 +852,99 @@ trace DRT over four boundary pairs, target census, and the gate leg
 release-class census unchanged until JEF-403 lands the Rust side and
 same-commit bump.
 
+## Honor, DK, and rank points (JEF-331)
+
+Inventory JEF-418 (t18r): 26 pins P-HON-1..26, 20 divergences
+EXC-HON-1..20, unresolved U-HON-1..4. Verdict: shared core + 4
+families, NOT one model — `HonorCore` (CP rows/totals/game-day)
++ `HonorGain` (P-HON-1..4 pure fns, vector DRT like XP) +
+`RankBands` (P-HON-5/6/21 pure fns) + `WeeklyScores`
+(P-HON-16..20/22 set-oriented) + KillDistribution
+(P-HON-7..15/24 stateful, trace DRT). This slice (JEF-419,
+model) covers the JEF-331 pure-formula scope P-HON-1..9 +
+P-HON-16..22; P-HON-7..9 land in the core/RankBands as pure
+record/update math, and the call-site shape pins P-HON-10..15/24
+plus P-HON-23/25/26 stay OUT as trace-DRT/call-site inputs.
+MGMT = `mangos-map/src/honor.rs`, ENT =
+`mangos-entities/src/honor.rs`, DB = `mangos-db/src/honor.rs`
+unless noted. Theorems JEF-420, DRT JEF-421, gate JEF-422.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-HON-1 | `honor_gain_full` MGMT:41-83 | `GetHonorGain` Formulas.h:198-237 (diff via XP-3; penalty 10 iff patch ≥ 10 = WOW_PATCH_112, Progression.h.in:76, or !accurate; exp 157.4 iff patch < 6 = WOW_PATCH_108 + accurate) | `AzerothSpec.HonorGain.honorGainFull` + `levelCoeff`, `sameVictimFactor`, `expFactor`, `rankExpArg`/`victimRankU32` (exp as oracle factor input; XP-3 `baseGainLevelFactor` reused) (`lean/AzerothSpec/HonorGain.lean`) | JEF-420 | JEF-420 | JEF-421 (vector; gray cutoffs + diminishing boundaries) |
+| P-HON-2 | `honorable_kill_points` MGMT:293-316 | `HonorableKillPoints` HonorMgr.cpp:977-988 | `AzerothSpec.HonorGain.honorableKillPoints` over `HonorCore.totalKillsToday` extraction | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-3 | `honor_total_kills_today` ENT:203-211 | `CalculateTotalKills` HonorMgr.cpp:876-903 (count half; key extraction call-site) | `AzerothSpec.HonorCore.totalKillsToday` (`lean/AzerothSpec/HonorCore.lean`) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-4 | `dishonorable_kill_points` ENT:152-168 | `DishonorableKillPoints` HonorMgr.cpp:960-975 | `AzerothSpec.HonorGain.dishonorableKillPoints` | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-5 | rank init/info/calculate ENT:54-147 | HonorMgr.cpp:867-874/905-924/926-958 + HonorMgr.h:133-135 (totalHK ignored) | `AzerothSpec.RankBands.rankInfoInit`, `calculateInfo`, `calculateRank` (+ `rankOfPoints`) (`lean/AzerothSpec/RankBands.lean`) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-6 | `calculate_rank` + `visual_of_rank` DB:282-321 | same C++ as P-HON-5 (lockstep duplicate, DB:4-7) | `AzerothSpec.RankBands.calculateRankDb`, `visualOfRank` (independent defs; agreement is a JEF-420 obligation) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-7 | `honor_add` ENT:216-244 + `honor_add_player` MGMT:184-225 | `Add` HonorMgr.cpp:719-766 (victim (4,counter)/(3,entry)/(0,self) = TYPEID_PLAYER/UNIT ObjectGuid.h:38-39) | `AzerothSpec.HonorCore.honorAdd`, `cpRowVictim` + `AzerothSpec.RankBands.honorAddPlayer` (composition) | JEF-420 | JEF-420 | JEF-421 (trace) |
+| P-HON-8 | `send_pvp_credit` MGMT:137-179 | `SendPVPCredit` HonorMgr.cpp:990-1029 (raw GUID; leader 19; rank-0 → 5 = (19−15)+1) | `AzerothSpec.HonorCore.pvpCredit` (field values; packet bytes out; EXC-HON-10 `rankWritten`) | JEF-420 | JEF-420 | JEF-421 (field values) |
+| P-HON-9 | `honor_totals` ENT:249-302 + `honor_update` ENT:314-411 | `Update` HonorMgr.cpp:768-865 | `AzerothSpec.HonorCore.honorTotals` + `AzerothSpec.RankBands.honorUpdate` (`HonorFields` values; EXC-HON-6 clamps) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-10 | system+DK gates MGMT:100-102,241-253 | `RewardHonor` Player.cpp:21543-21579 | OUT (call-site shape; trace-DRT input) | — | — | JEF-421 |
+| P-HON-11 | civilian-DK (killer level) + 488 leader MGMT:240-272 | Player.cpp:21556-21577 + HonorMgr.h:140-144 (488 arm; 1.12.1 pinned) | OUT (call-site; `racialLeaderHonor` constant in `HonorCore`) | — | — | JEF-421 |
+| P-HON-12 | `is_honor_or_xp_target` MGMT:117-134 | Player.cpp:19699-19710 (gray via XP-1) | OUT (call-site predicate; EXC-HON-1/18) | — | — | JEF-421 |
+| P-HON-13 | death distribution MGMT:321-425 | `RewardHonorOnDeath` Player.cpp:21581-21652 | OUT (stateful history drain; trace DRT) | — | — | JEF-421 |
+| P-HON-14 | reward distance MGMT:278-290, xp.rs:264-284 | Player.cpp:19787-19803 + Object.cpp:1396-1417 | OUT (geometry input; EXC-HON-2) | — | — | JEF-421 |
+| P-HON-15 | kill call structure xp.rs:355/:431 | Player.cpp:19712-19718 + Group.cpp:2305-2352 | OUT (call-site shape) | — | — | JEF-421 |
+| P-HON-16 | weekly-score SQL DB:331-365 | `LoadWeeklyScores` HonorMgr.cpp:61-107 (4-union; DK arm 0 CP) | `AzerothSpec.WeeklyScores.weeklyScores` + `weeklyAggregate` (`lean/AzerothSpec/WeeklyScores.lean`) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-17 | standings+minKills DB:368-393 | `LoadStandingLists` HonorMgr.cpp:109-139 (minHK 15/25 default World.cpp:622-631) | `effectiveMinHonorKills`, `loadStandingLists`, `sortStandingsDesc`, `raceIsAlliance` (EXC-HON-8/19) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-18 | breakpoints+FX/FY DB:169-226 | `GenerateScores` HonorMgr.cpp:403-501 | `generateScores` + `brkFractions`, `fyTable`, `standingCpByPosition`, `fxStep` | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-19 | RP earning DB:229-239 | HonorMgr.cpp:503-516 | `rpEarning` + `earningIndex` (EXC-HON-4 guard) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-20 | RP decay DB:242-252 (+ inactive :414-419) | HonorMgr.cpp:518-532 + :175-187 | `rpDecay`, `inactiveDecay` (`finiteRat` wrap) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-21 | level RP cap DB:256-273 | HonorMgr.cpp:534-549 | `AzerothSpec.RankBands.maximumRpAtLevel` | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-22 | distribute+flush+city DB:395-412,439-508 | HonorMgr.cpp:141-173/189-222/224-249 + `DoMaintenance` :251-284 (city before flush) | `distributeRankPoints`, `flushUpdateFor`, `cityProtectorGuids`, `retainedCpRows` (SQL writes out; EXC-HON-5 at `HonorCore.round1`) | JEF-420 | JEF-420 | JEF-421 |
+| P-HON-23 | game-day/week/boot/marker MGMT:94-96, DB:55-68,605-640 | World.cpp/World.h + HonorMgr.cpp:585-600 | OUT except `HonorCore.gameDay`/`yesterdayOf` pure day arithmetic (EXC-HON-9/17 scheduling) | — | — | JEF-421 (day-math vectors) |
+| P-HON-24 | BG bonus battlegrounds.rs:1542-1568 | BattleGround.cpp:1261-1263 | OUT (call-site; EXC-HON-7) | — | — | JEF-421 |
+| P-HON-25 | CP persistence character_load.rs:122-128, character_save.rs:449-466 | `HonorCP` HonorMgr.h:108-116 + `Save` HonorMgr.cpp:633-681 | OUT (persistence; row shape at `HonorCore.CpRow`) | — | — | — |
+| P-HON-26 | login refresh map.rs:1369 | Player.cpp:16248 `Update()` | OUT (call-site of `honorUpdate`) | — | — | — |
+
+Honor named exceptions (JEF-418; never silent drift; in-model
+ones are named at their exact definitions, the rest at the
+family headers): EXC-HON-1 pet victims count as targets (P-HON-12,
+own-issue candidate); -2 distance radii omitted (P-HON-14); -3
+group-size-0 `max(1)` vs C++ wrapper 0 (`honorGainFull`); -4
+earning `i=0` OOB read guarded in Rust (`rpEarning`); -5 one-decimal
+rounding half-away vs `%.1f` (`round1`, ties differ); -6 session-kills
+`u16` clamp vs wrap (`honorUpdate`); -7 BG bonus truncation
+(P-HON-24); -8 standing tie order stable vs unstable sort
+(`sortStandingsDesc`; plus hash-map feed order on both sides); -9
+weekday offset-derived vs host-localtime (P-HON-23); -10 credit
+other-victim rank written vs absent (`pvpCredit`); -11 level > 255
+representations (HonorCore header); -12 HCR report float formatting
+(cosmetic, out); -13 honor log lines have no Rust sink (HonorCore
+header); -14 AV kill rep absent from honor path (pending U-HON-1);
+-15 quest honor spell effect absent; -16 GM honor add absent; -17
+auto-restart logs only (ops); -18 no-kill-reward arm missing
+(P-HON-12, same gap as XP); -19 unknown-race team hardcoded Horde vs
+DBC (`raceIsAlliance`); -20 float-precision idealization
+(HonorCore/HonorGain headers — exact `Rat` + DRT tolerance, XP IDEAL
+precedent).
+
+Unresolved: U-HON-1 AV-rep BG-side coverage (EXC-HON-14 filing
+pending a bg_av read); U-HON-2 C++ `%.1f` tie behavior on the build
+host (no C++ execution); U-HON-3 ChrRaces DBC TeamID bytes
+(uncorrupt-data behavior read at Player.cpp:6300-6316 only);
+U-HON-4 bounding-radius magnitudes sizing the EXC-HON-2 boundary.
+
+Slice JEF-419 (honor model) landed the family model:
+`HonorCore.lean` (378 lines: casts/rounding, `CpRow`, totals,
+`honorAdd`, credit fields), `RankBands.lean` (324: rank math +
+DB duplicate + RP cap + `honorUpdate`/`honorAddPlayer`),
+`HonorGain.lean` (179: gain/DK pure fns, XP-3 reuse, `exp` as
+oracle factor input with the exact exponent argument modeled),
+`WeeklyScores.lean` (474: aggregation, standings, breakpoints,
+earning/decay, distribute/flush/city/retention) — 73 defs + 13
+structures + 2 inductives, no Mathlib imports. `lake build`
+green (6484 jobs); ad-hoc axiom audit of every declaration (88
+printed): 49 on no axioms, 29 on [propext, Classical.choice,
+Quot.sound], 10 on [propext, Quot.sound]; zero forbidden axioms.
+76 hand-computed evaluation probes agree (Rust db unit tests +
+independent arithmetic from the C++ bodies, incl. the 100-player
+FX/FY scaffold and interpolation midpoints). EXC-HON-3/4/5/6/8/10/
+11/19/20 stay named at their exact definitions; the remaining
+EXCs sit on out-of-model surfaces and are named in the family
+headers. Theorems (JEF-420), DRT (JEF-421), and the gate leg
+(JEF-422) follow.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
