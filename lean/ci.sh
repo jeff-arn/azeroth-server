@@ -121,7 +121,8 @@
 # RemovalFunnelTheorems.lean / AuraStackAxiomAudit.lean /
 # LootTheorems.lean / LootAxiomAudit.lean /
 # SrpTheorems.lean / SrpAxiomAudit.lean /
-# OpcodeTheorems.lean / OpcodeAxiomAudit.lean.
+# OpcodeTheorems.lean / OpcodeAxiomAudit.lean /
+# ThreatTheorems.lean / ThreatAxiomAudit.lean.
 # They are pinned below:
 # any warning outside the pin fails the gate, and a pinned warning that
 # stops appearing also fails (stale pin — fix the script in the same diff
@@ -253,10 +254,10 @@ leg2_axiom_audit() {
         || fail leg2 "'lake build' failed" "$log"
 
     # --- residual-warning pin (fail-closed both directions) ---
-    local pin_alt='Mathlib\.Tactic.*module system|XpTheorems\.lean:1:1:|XpAxiomAudit\.lean:1:1:|CooldownTheorems\.lean:1:1:|CooldownAxiomAudit\.lean:1:1:|TimerTheorems\.lean:1:1:|SwingTheorems\.lean:1:1:|CastTheorems\.lean:1:1:|AuraTheorems\.lean:1:1:|TimerAxiomAudit\.lean:1:1:|CombatTheorems\.lean:1:1:|CombatAxiomAudit\.lean:1:1:|RemovalFunnelTheorems\.lean:1:1:|AuraStackAxiomAudit\.lean:1:1:|LootTheorems\.lean:1:1:|LootAxiomAudit\.lean:1:1:|SrpTheorems\.lean:1:1:|SrpAxiomAudit\.lean:1:1:|OpcodeTheorems\.lean:1:1:|OpcodeAxiomAudit\.lean:1:1:'
+    local pin_alt='Mathlib\.Tactic.*module system|XpTheorems\.lean:1:1:|XpAxiomAudit\.lean:1:1:|CooldownTheorems\.lean:1:1:|CooldownAxiomAudit\.lean:1:1:|TimerTheorems\.lean:1:1:|SwingTheorems\.lean:1:1:|CastTheorems\.lean:1:1:|AuraTheorems\.lean:1:1:|TimerAxiomAudit\.lean:1:1:|CombatTheorems\.lean:1:1:|CombatAxiomAudit\.lean:1:1:|RemovalFunnelTheorems\.lean:1:1:|AuraStackAxiomAudit\.lean:1:1:|LootTheorems\.lean:1:1:|LootAxiomAudit\.lean:1:1:|SrpTheorems\.lean:1:1:|SrpAxiomAudit\.lean:1:1:|OpcodeTheorems\.lean:1:1:|OpcodeAxiomAudit\.lean:1:1:|ThreatTheorems\.lean:1:1:|ThreatAxiomAudit\.lean:1:1:'
     local warnlog; warnlog="$(log_of leg2-warnings)"
     grep '^warning:' "$log" | sort -u >"$warnlog" || true
-    local pins=( 'Mathlib\.Tactic.*module system' 'XpTheorems\.lean:1:1:' 'XpAxiomAudit\.lean:1:1:' 'CooldownTheorems\.lean:1:1:' 'CooldownAxiomAudit\.lean:1:1:' 'TimerTheorems\.lean:1:1:' 'SwingTheorems\.lean:1:1:' 'CastTheorems\.lean:1:1:' 'AuraTheorems\.lean:1:1:' 'TimerAxiomAudit\.lean:1:1:' 'CombatTheorems\.lean:1:1:' 'CombatAxiomAudit\.lean:1:1:' 'RemovalFunnelTheorems\.lean:1:1:' 'AuraStackAxiomAudit\.lean:1:1:' 'LootTheorems\.lean:1:1:' 'LootAxiomAudit\.lean:1:1:' 'SrpTheorems\.lean:1:1:' 'SrpAxiomAudit\.lean:1:1:' 'OpcodeTheorems\.lean:1:1:' 'OpcodeAxiomAudit\.lean:1:1:' )
+    local pins=( 'Mathlib\.Tactic.*module system' 'XpTheorems\.lean:1:1:' 'XpAxiomAudit\.lean:1:1:' 'CooldownTheorems\.lean:1:1:' 'CooldownAxiomAudit\.lean:1:1:' 'TimerTheorems\.lean:1:1:' 'SwingTheorems\.lean:1:1:' 'CastTheorems\.lean:1:1:' 'AuraTheorems\.lean:1:1:' 'TimerAxiomAudit\.lean:1:1:' 'CombatTheorems\.lean:1:1:' 'CombatAxiomAudit\.lean:1:1:' 'RemovalFunnelTheorems\.lean:1:1:' 'AuraStackAxiomAudit\.lean:1:1:' 'LootTheorems\.lean:1:1:' 'LootAxiomAudit\.lean:1:1:' 'SrpTheorems\.lean:1:1:' 'SrpAxiomAudit\.lean:1:1:' 'OpcodeTheorems\.lean:1:1:' 'OpcodeAxiomAudit\.lean:1:1:' 'ThreatTheorems\.lean:1:1:' 'ThreatAxiomAudit\.lean:1:1:' )
     local pin unmatched=0
     for pin in "${pins[@]}"; do
         grep -qE "$pin" "$warnlog" \

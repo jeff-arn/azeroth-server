@@ -43,3 +43,5 @@ import AzerothSpec.OpcodeTheorems
 import AzerothSpec.OpcodeAxiomAudit
 import AzerothSpec.OpcodeGen
 import AzerothSpec.Threat
+import AzerothSpec.ThreatTheorems
+import AzerothSpec.ThreatAxiomAudit
