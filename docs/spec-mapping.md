@@ -764,6 +764,94 @@ EXC-THR-1..18 stay named at their exact definitions; none is closed
 here. Theorems (JEF-385), untimed trace DRT (JEF-386), and the gate
 leg (JEF-387) follow.
 
+## Spell cast gating (JEF-330)
+
+Inventory JEF-400 (t18k): 21 pins P-GAT-1..21 (explicit-unit arms
+detailed under P-GAT-14), 34 divergences EXC-GAT-1..34 (parity issues
+in the coordinator log), plus the cooldown-seam pair EXC-GATE-7/11 at
+P-GAT-7. Verdict: ONE model `lean/AzerothSpec/Gate.lean` — one
+ordered verdict pipeline (`Option` failure-code gates, three-way
+`CheckVerdict`) over caster, spell entry, target, options, `now`, and
+the cooldown store. No submodels. Geometry, LOS computation, facing
+angles, and distances are explicit predicate inputs and are never
+modeled (GAT-22/23/24 diverge); handler arms stay OUT except as cited
+pins (P-GAT-1/4/5/20); packet bytes stay OUT except code values
+(GAT-29). P-GAT-7 composes the proven cooldown model verbatim. CAST =
+`mangos-map/src/spells/cast.rs`, ENT = `mangos-spells/src/entry.rs`,
+CD = `spells/cooldown.rs` unless noted. Theorems/audit JEF-402, trace
+DRT and gate leg JEF-403.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-GAT-1 | unknown spell CAST:29-31 | SpellHandler.cpp:291-297 | `gateUnknownSpell`, `checkCast` (`lean/AzerothSpec/Gate.lean`) | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-2 | dead caster CAST:47-52 | Spell.cpp:5489-5495 | `gateDeadCaster`, `casterAlive` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-3 | loss-of-control flags CAST:56-73 | Spell.cpp:6688-6697 | `gateLossOfControl` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-4 | known spell CAST:74-79 | SpellHandler.cpp:300-306 | `gateKnownSpell`, `failedNotKnown` (record: unused here) | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-5 | downrank CAST:86-111, ENT:1143-1186 | SpellHandler.cpp:316-333, Spell.cpp:5630-5635, SpellMgr.cpp:1302-1342 | `resolveDownrank`, `selectAuraRankForLevel`, `selectRankWalk`, `rankShaped` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-6 | cast slot CAST:114-116 | Spell.cpp:3477-3486, SpellCaster.cpp:1727-1745 | `gateCastSlot` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-7 | GCD+cooldown CAST:123-130 (CD gate) | Spell.cpp:5481-5486, :5497-5508; SpellCaster.cpp:2120-2129, :2202-2229 | `gateGcdCooldown` = `Cooldown.castGate` over `cooldownInfo` | JEF-402 reserved (cooldown theorems apply by composition) | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-8 | shapeshift CD:878-934 | SpellEntry.cpp:1012-1054 | `gateShapeshift`, `shapeshiftCastError` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-9 | power CAST:139-163, ENT:567-598 | Spell.cpp:7028-7100, :7102-7139 | `gatePower`, `powerCost` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-10 | reagents CAST:1679-1707, :1659-1669 | Spell.cpp:7315-7366, :7141-7156 | `gateReagents`, `ignoreItemRequirements` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-11 | combo CAST:177-223 | Spell.cpp:7108-7110, SpellEntry.h:265-280 | `gateCombo`, `overpowerLive`, `needsComboPoints`, `isExplicitComboTarget` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-12 | aura-state 20% CAST:228-246 | Spell.cpp:5868-5876 | `gateAuraState20`, `below20Pct` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-13 | behind CAST:253-277, ENT:902-906 | Spell.cpp:5772-5777, Unit.cpp:3025-3038 | `gateBehind`, `isBehind`, `isFromBehindOnly` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-14 | mode dispatch + explicit-unit arm CAST:648-980 | Spell.cpp:5576-5785, :6936-7030 | `spellMode`, `casterModes`, `destModes`, `explicitUnitModes`, `checkTarget`, `checkExplicitUnit`, `checkTargetCreatureType`, `isHostilePair`, `isAreaEffectTarget` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-15 | spell-loot CAST:441-544, loot.rs:1133-1232 | Spell.cpp:6069-6094, :6188-6198 | `checkSpellLootTarget`, `checkInsigniaTarget`, `checkPickpocketTarget`, `checkSkinningTarget`, `skinningCastError`, `pickpocketCastError` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-16 | resurrect CAST:600-632 | Spell.cpp:5907-5920 | `gateResurrectCorpse` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-17 | pet CAST:551-578, :639-647 | Spell.cpp:5676-5708 | `gatePetTarget` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-18 | destination arm CAST:741-776 | Spell.cpp:7017-7023, :5794-5800 | `gateDest` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-19 | deferred LOWLEVEL CAST:300-302 | Spell.cpp:5630-5635 | `gateLowlevel` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-20 | script hook CAST:304-306, check_cast.rs:9-45 | Spell.cpp:6568-6569 | `gateScriptHook`, `scriptCheckCastNames` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| P-GAT-21 | battleground CAST:310-314, bg_av.rs:1931-1956 | Spell.cpp:5840-5846, BattleGroundAV.cpp:1688-1710 | `gateBattleground`, `avAllowed`, `avTeamIndex`, `avStampedOwner`, `failedAvRustLiteral`, `excGat28FailedSpellUnavailable` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved |
+| pipeline | `cast_spell` CAST:21-415, `check_target` :589-983 | `prepare` :3458-3550, `CheckCast` :5472-6573 | `checkCast`, `gatesAfterSlot`, `CheckVerdict`, `emitsFailurePacket` | JEF-402 reserved | JEF-402 reserved | JEF-403 reserved (timed `cast_gate.jsonl`) |
+
+Exceptions EXC-GAT-1..34 are named in `Gate.lean` at their exact
+definitions: -1 triggered control flags (`gateLossOfControl`); -2
+dead-before-cooldown, -3 control position, -4
+power/reagents/combo-before-targets (`checkCast`, `gateDeadCaster`,
+`gatePower`); -5 triggered combo (`gateCombo`); -6 overpower window
+(`overpowerLive`); -7 live-20% predicate/position
+(`gateAuraState20`); -8 behind position/interrupt (`gateBehind`);
+-9 dead bypasses (`gateDeadCaster`); -10 known code/wire + passive +
+self-negative arms (`gateKnownSpell`); -11 LOWLEVEL deferral
+(`gateLowlevel`); -12 slot shape (`gateCastSlot`); -13 readiness
+shape beyond EXC-GATE-7/11 (`gateGcdCooldown`); -14 power-cost terms
+(`powerCost`); -15 power arms (`gatePower`); -16 CheckItems remainder
+(`gateReagents`); -17 alive-state inversion, -18 missing-unit code
+(`checkExplicitUnit`); -19 damage-immunity OR/positivity
+(`checkExplicitUnit`, `SpellInfo`); -20 hostile xor
+(`checkExplicitUnit`, `isHostilePair`); -21 bounced vote/triggered
+scope (`checkExplicitUnit`); -22 range predicates, -23 combat-range
+arm (`checkExplicitUnit`); -24 dest arm (`gateDest`); -25 added
+range gates (`checkSkinningTarget`, `gateResurrectCorpse`); -26
+insignia extension (`checkInsigniaTarget`); -27 charm fallback
+(`gatePetTarget`); -28 BG code/scope/position/coverage
+(`gateBattleground`, `failedAvRustLiteral`); -29 triggered packet
+suppression + packet shape (`emitsFailurePacket`; all other code
+values verified by enum count, SpellDefines.h:350-526); EXC-GAT-30, EXC-GAT-31, EXC-GAT-32 unmodeled C++ state/effect/aura arms, -33 landing re-check
+(`checkCast`); -34 single-mode collapse (`spellMode`).
+
+Unresolved: U-GAT-1 D5 caster-source exemption equivalence
+(`checkExplicitUnit`); U-GAT-2 GAT-34 DBC witness scan
+(`spellMode`); U-GAT-3 valid-target bodies unread
+(`checkExplicitUnit`); U-GAT-4 overpower oracle region unread
+(`overpowerLive`); U-GAT-5 no C++ execution (file header).
+
+Slice JEF-401 (gate model, t18u) landed `lean/AzerothSpec/Gate.lean`
+(2065 lines): 170 defs + 7 structures (`EffectInfo`, `SpellInfo`,
+`CastOptions`, `CasterInfo`, `UnitTargetInfo`, `ChainNode`,
+`GateContext`) + 3 inductives (`CastTarget`, `CheckVerdict`,
+`LootArm`); `lake build` green (6470 jobs). Ad-hoc axiom audit of
+every def (170 printed): 134 on no axioms, 33 on [propext], 3 on
+[propext, Classical.choice, Quot.sound] (`gatePower`,
+`gatesAfterSlot`, `checkCast` via spell-mod composition); zero
+forbidden axioms. EXC-GAT-1..34 + EXC-GATE-7/11 stay named at their
+exact definitions; none is closed here. Theorems (JEF-402), timed
+trace DRT over four boundary pairs, target census, and the gate leg
+(JEF-403) follow. The `AzerothSpec.Gate` pre-import keeps the
+release-class census unchanged until JEF-403 lands the Rust side and
+same-commit bump.
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor

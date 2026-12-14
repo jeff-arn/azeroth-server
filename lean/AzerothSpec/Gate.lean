@@ -1,0 +1,2065 @@
+/-
+Spell cast gating precedence — Lean 4 model (gating seam JEF-330,
+slice JEF-401).
+
+Pins: each definition is pinned in its doc comment to the Rust
+source and to the C++ parity oracle (VMaNGOS is Tier 1 truth;
+see `docs/spec-mapping.md`, reqs P-GAT-1..P-GAT-21, inventory
+JEF-400). This file models the RUST behavior branch-for-branch:
+one ordered verdict pipeline (`checkCast`) over caster, spell
+entry, target, options, `now`, and the cooldown store. Where
+Rust and C++ diverge, the divergence stays a named exception
+(EXC-GAT-1..EXC-GAT-34, plus the cooldown-seam pair
+EXC-GATE-7/11 at P-GAT-7) recorded at the exact definition it
+touches; nothing is smoothed toward either side, and order is
+Rust order even where it swaps C++ precedence (GAT-2/3/4).
+Theorems over this model and the trace comparison against Rust
+are the following slices (JEF-402, JEF-403).
+
+One-model verdict (inventory JEF-400): ONE model, no
+submodels. The chain is a single linear pipeline returning the
+three-way verdict Rust itself returns (`CastOutcome`:
+started, failed with a code byte, unknown spell); every gate
+except the silent unknown-spell drop is an `Option` failure
+code (`none` passes the gate). P-GAT-7 composes
+`AzerothSpec.Cooldown.castGate`/`hasCooldown` verbatim rather
+than remodeling the proven GCD/cooldown machine; the power
+sentinel is `AzerothSpec.Cast.powerHealth` verbatim. Handler
+arms (`SpellHandler.cpp`) stay OUT except as cited pins for
+P-GAT-1/4/5; packet bytes stay OUT except code values
+(GAT-29 is recorded at `emitsFailurePacket`).
+
+Geometry boundary (brief): distances, line-of-sight
+computation, facing angles, and arcs are EXPLICIT predicate
+inputs, read only for their trigger conditions. The predicates
+themselves are never modeled here, because the two
+implementations measure them differently (GAT-22/23/24). The
+same extraction style carries the other map reads the chain
+performs (known-spell, immunity votes, chain-rank vote, item
+counts, script verdict): the holder/DB scans behind them stay
+caller-side, as in `AzerothSpec.Cooldown` and
+`AzerothSpec.Combat`. Spell-method projections that would need
+the DBC stores (`isPositive`, per-effect positivity, talent
+cost, min-range positivity) enter as `SpellInfo` fields; pure
+bit-shape methods (`needsComboPoints`, `isFromBehindOnly`,
+`ignoreLineOfSight`) are recomputed here branch-for-branch.
+
+Rust sources:
+* Prepare chain and target validation:
+  `vmangos-rs/crates/mangos-map/src/spells/cast.rs`
+  (`cast_spell` :21-415, loot arms :441-544, pet :551-578,
+  `check_target` :581-983, reagents :1659-1707, LOS helpers
+  :1729-1780, creature type :1788-1820)
+* Spell rows and rank/power helpers:
+  `vmangos-rs/crates/mangos-spells/src/entry.rs`
+  (:357-362 area targets, :550-560 ranges, :567-598 power cost,
+  :743-745 mod composition via the cooldown seam, :750-796
+  positivity targets, :877-915 positivity/combo/behind/LOS,
+  :1143-1186 rank selection) and
+  `vmangos-rs/crates/mangos-spells/src/defines.rs`
+  (target/effect/power/aura-state/cast-result vocabulary)
+* Cooldown gate, shapeshift gate, hostile pair:
+  `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs`
+  (:91-95, :104-112, :186-207, :842-871, :878-934)
+* Cast request records:
+  `vmangos-rs/crates/mangos-map/src/spells.rs`
+  (:260-314 target/options, :409-413 outcome)
+* Script check-cast dispatch (bodies OUT, verdict input):
+  `vmangos-rs/crates/mangos-map/src/spell_scripts/check_cast.rs`
+  (:9-45)
+* Loot-arm helpers: `vmangos-rs/crates/mangos-map/src/loot.rs`
+  (:1133-1165 pickpocket, :1171-1232 skinning); combo target
+  `combo.rs:40-44`; pet lookup `pets.rs:173-178`; facing
+  `spell_scripts.rs:48-58` + `procs.rs:2087-2101`; creature
+  mask `spells/damage.rs:11-26`; rank vote
+  `spells/aura.rs:2369-2405`; AV gate `bg_av.rs:1931-1956`.
+
+C++ oracle (all under `vmangos/src/game/`): `Spells/Spell.cpp`
+(`prepare` :3458-3550, `CheckCast` :5472-6573,
+`CheckCasterAuras` :6646-6760, `CheckRange` :6936-7030,
+`CalculatePowerCost` :7032-7100, `CheckPower` :7102-7139,
+`IgnoreItemRequirements` :7141-7156, `CheckItems`
+:7158-7450), `Handlers/SpellHandler.cpp:286-340`,
+`Objects/SpellCaster.cpp` (:1727-1745 slot test, :2120-2129
+`HasGCD`, :2202-2229 `IsSpellReady`), `Spells/SpellEntry.cpp`
+(:1012-1054 shapeshift), `Spells/SpellMgr.cpp:1302-1342`
+(rank), `Objects/Unit.cpp:3025-3038` (behind),
+`Objects/Object.cpp:1737-1750,1849` (melee reach, facing).
+
+Idealizations, uniform across the file:
+
+* Ids, GUIDs, attribute words, codes, and the millisecond
+  clock are unbounded `Nat` (Rust `u32`/`u8`); signed reagent
+  ids, skill requirements, and the skinning roll are exact
+  `Int`; `f32` spell-mod/range/health arithmetic reaches this
+  model only through exact comparisons or `Rat` destination
+  coordinates, with binary rounding unmodeled (the spell-mod
+  composition itself is the cooldown seam's exact `Rat` one).
+  The 20%-health test is the exact integer `5 * hp < max`
+  form of Rust's `f32` compare (GAT-7 keeps the predicate
+  divergence against C++ `HasAuraState`).
+* The spell and chain stores are association lists, first
+  match by id, as in `AzerothSpec.Cooldown.Store`. The rank
+  prev-walk is fueled by the chain-table length: every
+  acyclic chain terminates inside that bound, and a cyclic
+  table (no Rust counterpart; the Rust loop would not
+  terminate) reads as `none` past it.
+* `CastOptions.custom_base_points` (spells.rs:309) is
+  dropped: no gate in this chain reads it (execution and the
+  script Life Tap arm read base points, both OUT).
+* Caller invariants, stated once: `cooldownInfo` projects
+  the same row the other `SpellInfo` fields project;
+  `victim` facts describe the `CastTarget.unit` guid when
+  the target is a unit (a missing record is encoded as
+  `positioned = false`, as the Rust `unit_position` miss);
+  destination/corpse/pet/loot predicates describe the arm
+  that reads them. Unread arms' inputs are inert.
+
+Explicitly OUT of this seam: cast start/execution, GCD
+arming, cooldown writes, power/reagent taking, packet bytes
+past code values (GAT-29), the script-arm bodies behind
+P-GAT-20, and every C++ arm with no Rust counterpart —
+GAT-30 (caster/target-state arms), GAT-31 (effect arms),
+GAT-32 (aura arms plus trade), GAT-33 (landing re-check) are
+named at `checkCast`, the one definition that would hold
+them. Unresolved items U-GAT-1..U-GAT-5 from the inventory
+stay unresolved here and are named at the definitions they
+touch (U-GAT-5: no C++ execution anywhere; enum values were
+verified by counting under 1.12.1 flags, see GAT-29).
+-/
+
+import AzerothSpec.Cooldown
+import AzerothSpec.Cast
+
+namespace AzerothSpec.Gate
+
+open AzerothSpec.Cooldown
+
+/-! ## Failure codes
+
+Every code value was verified by enum count under 1.12.1
+flags (GAT-29, `vmangos/src/game/Spells/SpellDefines.h:350-526`):
+7/9/10/19/22/23/29/30/34/35/38/40/42/43/44/51/52/54/60/61/70/76/
+77/86/89/90/96/97/100/101/103/109/112/114/116/118/122/124/145
+match the C++ values. Rust names live in
+`mangos-spells/src/defines.rs:554-621`. -/
+
+/-- `SPELL_FAILED_AURA_BOUNCED` (Rust defines.rs:554). -/
+def failedAuraBounced : Nat := 7
+
+/-- `SPELL_FAILED_BAD_IMPLICIT_TARGETS` (defines.rs:555). -/
+def failedBadImplicitTargets : Nat := 9
+
+/-- `SPELL_FAILED_BAD_TARGETS` (defines.rs:556). -/
+def failedBadTargets : Nat := 10
+
+/-- `SPELL_FAILED_CASTER_DEAD` (defines.rs:558). -/
+def failedCasterDead : Nat := 19
+
+/-- `SPELL_FAILED_CONFUSED` (defines.rs:585). -/
+def failedConfused : Nat := 22
+
+/-- `SPELL_FAILED_FLEEING` (defines.rs:586). -/
+def failedFleeing : Nat := 30
+
+/-- `SPELL_FAILED_ITEM_GONE` (defines.rs:560-561): totem arm. -/
+def failedItemGone : Nat := 38
+
+/-- `SPELL_FAILED_ITEM_NOT_READY` (defines.rs:562-564): reagent
+arm (`SPELL_FAILED_REAGENTS` is never emitted server-side). -/
+def failedItemNotReady : Nat := 40
+
+/-- `SPELL_FAILED_LINE_OF_SIGHT` (defines.rs:568). -/
+def failedLineOfSight : Nat := 42
+
+/-- `SPELL_FAILED_LOWLEVEL` (defines.rs:594-597). -/
+def failedLowlevel : Nat := 43
+
+/-- `SPELL_FAILED_LOW_CASTLEVEL` (defines.rs:592-593):
+skinning skill gate. Distinct from `failedLowlevel`. -/
+def failedLowCastlevel : Nat := 44
+
+/-- EXC-GAT-28 (wrong code, parity bug): the literal `0x2F`
+the Rust AV gate sends (cast.rs:310-314), which is the
+`NEED_AMMO` slot, not `SPELL_UNAVAILABLE`. Pinned as Rust
+behaves at `gateBattleground`. -/
+def failedAvRustLiteral : Nat := 47
+
+/-- `SPELL_FAILED_NOT_BEHIND` (defines.rs:569-570). -/
+def failedNotBehind : Nat := 51
+
+/-- `SPELL_FAILED_NOT_INFRONT` (defines.rs:609-612):
+target-faces-caster arm. Distinct from
+`failedUnitNotInfront`. -/
+def failedNotInfront : Nat := 54
+
+/-- `SPELL_FAILED_NOT_KNOWN` (defines.rs:573). Recorded
+because the known-spell gate does NOT use it: Rust sends
+`failedUnknown` there (GAT-10). No gate below returns it. -/
+def failedNotKnown : Nat := 56
+
+/-- `SPELL_FAILED_NOT_READY` (defines.rs:571): the single
+code P-GAT-7 emits. The value is the cooldown seam's
+`AzerothSpec.Cooldown.failedNotReady`; kept as a name here
+so gate docs read uniformly. -/
+def failedNotReadyCode : Nat := failedNotReady
+
+/-- `SPELL_FAILED_NOT_SHAPESHIFT` (defines.rs:572). -/
+def failedNotShapeshift : Nat := 61
+
+/-- `SPELL_FAILED_NO_COMBO_POINTS` (defines.rs:576-577). -/
+def failedNoComboPoints : Nat := 70
+
+/-- `SPELL_FAILED_NO_PET` (defines.rs:615-617). -/
+def failedNoPet : Nat := 76
+
+/-- `SPELL_FAILED_NO_POWER` (defines.rs:578). -/
+def failedNoPower : Nat := 77
+
+/-- `SPELL_FAILED_ONLY_SHAPESHIFT` (defines.rs:579). -/
+def failedOnlyShapeshift : Nat := 86
+
+/-- `SPELL_FAILED_OUT_OF_RANGE` (defines.rs:580). -/
+def failedOutOfRange : Nat := 89
+
+/-- `SPELL_FAILED_PACIFIED` (defines.rs:587). -/
+def failedPacified : Nat := 90
+
+/-- `SPELL_FAILED_SILENCED` (defines.rs:584). -/
+def failedSilenced : Nat := 96
+
+/-- `SPELL_FAILED_SPELL_IN_PROGRESS` (defines.rs:589). -/
+def failedSpellInProgress : Nat := 97
+
+/-- EXC-GAT-28 record: `SPELL_FAILED_SPELL_UNAVAILABLE = 99`,
+the code C++ returns for the AV shredder gate
+(BattleGroundAV.cpp:1703 per JEF-400; enum counted under
+1.12.1 flags). Rust never sends it on this path; it sends
+`failedAvRustLiteral`. Recorded only. -/
+def excGat28FailedSpellUnavailable : Nat := 99
+
+/-- `SPELL_FAILED_STUNNED` (defines.rs:588). -/
+def failedStunned : Nat := 100
+
+/-- `SPELL_FAILED_TARGETS_DEAD` (defines.rs:590). -/
+def failedTargetsDead : Nat := 101
+
+/-- `SPELL_FAILED_TARGET_AURASTATE` (defines.rs:591):
+positive-immunity arm. -/
+def failedTargetAurastate : Nat := 103
+
+/-- `SPELL_FAILED_TARGET_IS_PLAYER` (defines.rs:565-567). -/
+def failedTargetIsPlayer : Nat := 109
+
+/-- `SPELL_FAILED_TARGET_NOT_LOOTED` (defines.rs:598-599). -/
+def failedTargetNotLooted : Nat := 112
+
+/-- `SPELL_FAILED_TARGET_NO_POCKETS` (defines.rs:600-601). -/
+def failedTargetNoPockets : Nat := 114
+
+/-- `SPELL_FAILED_TARGET_UNSKINNABLE`
+(defines.rs:602-603). -/
+def failedTargetUnskinnable : Nat := 116
+
+/-- `SPELL_FAILED_TOO_CLOSE` (defines.rs:581-583). -/
+def failedTooClose : Nat := 118
+
+/-- `SPELL_FAILED_TRY_AGAIN` (defines.rs:604-605):
+skinning orange-attempt roll. -/
+def failedTryAgain : Nat := 122
+
+/-- `SPELL_FAILED_UNIT_NOT_INFRONT` (defines.rs:614):
+caster-facing arm. -/
+def failedUnitNotInfront : Nat := 124
+
+/-- `SPELL_FAILED_UNKNOWN` (defines.rs:613): known-spell
+gate (GAT-10) and the mode-dispatch fallthrough
+(cast.rs:981). -/
+def failedUnknown : Nat := 145
+
+/-! ## Gate vocabulary
+
+Flag, attribute, effect, and target constants the chain
+branches on. Each is pinned to its Rust definition; C++
+spellings are noted where the inventory verified them. -/
+
+/-- Bit test (Rust `flags & mask != 0`). -/
+def hasBit (flags mask : Nat) : Bool :=
+  flags &&& mask != 0
+
+/-- `UNIT_FLAG_SILENCED` (spells.rs UNIT_FIELD_FLAGS bits;
+C++ UnitDefines.h:554-564 per JEF-400). -/
+def unitFlagSilenced : Nat := 0x0000_2000
+
+/-- `UNIT_FLAG_PACIFIED` (spells.rs). -/
+def unitFlagPacified : Nat := 0x0002_0000
+
+/-- `UNIT_FLAG_STUNNED` (spells.rs). -/
+def unitFlagStunned : Nat := 0x0004_0000
+
+/-- `UNIT_FLAG_CONFUSED` (spells.rs). -/
+def unitFlagConfused : Nat := 0x0040_0000
+
+/-- `UNIT_FLAG_FLEEING` (spells.rs). -/
+def unitFlagFleeing : Nat := 0x0080_0000
+
+/-- `UNIT_FLAG_POSSESSED` (spells.rs): behind-gate
+incapacitation mask member. -/
+def unitFlagPossessed : Nat := 0x0100_0000
+
+/-- `UNIT_FLAG_SKINNABLE` (loot.rs:91-92). -/
+def unitFlagSkinnable : Nat := 0x0400_0000
+
+/-- Prevention type 1, silence (cast.rs:67; C++
+`SPELL_PREVENTION_TYPE_SILENCE`, SpellDefines.h:197). -/
+def preventionSilence : Nat := 1
+
+/-- Prevention type 2, pacify (cast.rs:70; C++
+SpellDefines.h:198). -/
+def preventionPacify : Nat := 2
+
+/-- `SPELL_ATTR_PASSIVE` (cooldown.rs:219; cooldown seam
+`attrPassive`). The reagent gate and the rank fast cases test
+it; P-GAT-7's missing passive exemption is GAT-13. -/
+def attrPassiveBit : Nat := attrPassive
+
+/-- `SPELL_ATTR_NOT_SHAPESHIFT`, Attributes bit 16
+(spells.rs `ATTR_NOT_SHAPESHIFT`). -/
+def attrNotShapeshift : Nat := 0x0001_0000
+
+/-- `SPELL_ATTR_ON_NEXT_SWING` (cast.rs:12-14;
+SpellDefines.h:787). -/
+def attrOnNextSwing : Nat := 0x0000_0400
+
+/-- `SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE` (cast.rs:15-17;
+SpellDefines.h:779). -/
+def attrOnNextSwingNoDamage : Nat := 0x0000_0004
+
+/-- `SPELL_ATTR_EX_USE_ALL_MANA` (entry.rs:575). -/
+def attrExUseAllMana : Nat := 0x0000_0002
+
+/-- Finishing-move bits for `needs_combo_points`
+(entry.rs:891-893): `0x0010_0000 | 0x0040_0000` on
+`attributes_ex`. -/
+def attrExNeedsComboMask : Nat := 0x0050_0000
+
+/-- From-behind attribute half (entry.rs:904):
+`attributes_ex & 0x0000_0200`. -/
+def attrExBehindBit : Nat := 0x0000_0200
+
+/-- From-behind `attributes_ex2` exact value
+(entry.rs:904): `0x0010_0000`. -/
+def attrEx2BehindExact : Nat := 0x0010_0000
+
+/-- `SPELL_ATTR_EX2_ALLOW_LOW_LEVEL_BUFF` (cast.rs:91-92;
+entry.rs:1145). -/
+def attrEx2AllowLowLevelBuff : Nat := 0x0000_0008
+
+/-- `SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT` (entry.rs:913;
+SpellDefines.h:855 bit 2). -/
+def attrEx2IgnoreLineOfSight : Nat := 0x0000_0004
+
+/-- `SPELL_ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED`
+(spells.rs `ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED`, bit 19). -/
+def attrEx2AllowWhileNotShapeshifted : Nat := 0x0008_0000
+
+/-- `SPELL_CUSTOM_BEHIND_TARGET` (entry.rs:903). -/
+def customBehindTarget : Nat := 0x040
+
+/-- `SPELL_CUSTOM_FACE_TARGET` (cast.rs:9-11;
+SpellDefines.h:955). -/
+def customFaceTarget : Nat := 0x080
+
+/-- `SHAPESHIFT_FLAG_STANCE` (spells.rs; cooldown.rs:917). -/
+def shapeshiftFlagStance : Nat := 0x0000_0001
+
+/-- `SPELL_RANGE_IDX_COMBAT` (cast.rs:6-8;
+SpellDefines.h:205). -/
+def spellRangeIdxCombat : Nat := 2
+
+/-- Faces-caster exact attribute shape `0x0015_0010`
+(cast.rs:872-873; C++ Spell.cpp:5780). -/
+def facesCasterAttributes : Nat := 0x0015_0010
+
+/-- `effect::NONE` (defines.rs:5). -/
+def effectNone : Nat := 0
+
+/-- `effect::APPLY_AURA` (defines.rs:34). -/
+def effectApplyAura : Nat := 6
+
+/-- `effect::LEARN_SPELL` (defines.rs:13): talent-learn
+shapeshift bypass. -/
+def effectLearnSpell : Nat := 36
+
+/-- `effect::APPLY_AREA_AURA_PARTY` (defines.rs:73):
+rank-selection shape. -/
+def effectApplyAreaAuraParty : Nat := 35
+
+/-- `effect::RESURRECT` (defines.rs:39). -/
+def effectResurrect : Nat := 18
+
+/-- `effect::RESURRECT_NEW` (defines.rs:41). -/
+def effectResurrectNew : Nat := 113
+
+/-- `effect::SKINNING` (defines.rs:9). -/
+def effectSkinning : Nat := 95
+
+/-- `effect::PICKPOCKET` (defines.rs:11). -/
+def effectPickpocket : Nat := 71
+
+/-- `effect::SKIN_PLAYER_CORPSE` (defines.rs:46). -/
+def effectSkinPlayerCorpse : Nat := 116
+
+/-- `power::MANA` (defines.rs:505); health is
+`AzerothSpec.Cast.powerHealth` verbatim. -/
+def powerMana : Nat := 0
+
+/-- `aura_state::HEALTHLESS_20_PERCENT` (defines.rs:545). -/
+def auraStateHealthless20 : Nat := 2
+
+/-- `CLASS_WARRIOR` = 1 (cast.rs:204 warrior arm reads the
+class byte; C++ `CLASS_WARRIOR` at CheckPower). -/
+def classWarrior : Nat := 1
+
+/-- `SKILL_SKINNING` (loot.rs:95-96). Recorded: the skill
+value itself enters as `GateContext.skinningSkill`. -/
+def skillSkinning : Nat := 393
+
+/-- `CREATURE_TYPE_UNDEAD` (creature_template.rs:36). -/
+def creatureTypeUndead : Nat := 6
+
+/-- `CREATURE_TYPE_HUMANOID` (creature_template.rs:38). -/
+def creatureTypeHumanoid : Nat := 7
+
+/-- `CREATURE_TYPE_CRITTER` (creature_template.rs:40;
+loot.rs:93-94). -/
+def creatureTypeCritter : Nat := 8
+
+/-- `SPELL_SUMMON_SHREDDER_H2` (bg_av.rs:266) → team 1. -/
+def spellSummonShredderH2 : Nat := 21544
+
+/-- `SPELL_SUMMON_SHREDDER_A2` (bg_av.rs:267) → team 0. -/
+def spellSummonShredderA2 : Nat := 21565
+
+/-- `NPC_SHREDDER_A2` (bg_av.rs:268). -/
+def npcShredderA2 : Nat := 13416
+
+/-- `NPC_SHREDDER_H2` (bg_av.rs:269). -/
+def npcShredderH2 : Nat := 13378
+
+/-! ## Target vocabulary
+
+`defines::target` ids the discharge branches on
+(defines.rs:425-501). The dispatch lists below carry the
+numeric values directly, as the Rust match arms do. -/
+
+/-- `target::NONE` (defines.rs:426). -/
+def tgtNone : Nat := 0
+
+/-- `target::UNIT_CASTER` (defines.rs:427). -/
+def tgtUnitCaster : Nat := 1
+
+/-- `target::UNIT_CASTER_PET` (defines.rs:435). -/
+def tgtUnitCasterPet : Nat := 5
+
+/-- `target::UNIT_ENEMY` (defines.rs:436). -/
+def tgtUnitEnemy : Nat := 6
+
+/-- `target::UNIT_FRIEND` (defines.rs:446). -/
+def tgtUnitFriend : Nat := 21
+
+/-- `target::UNIT` (defines.rs:447). -/
+def tgtUnit : Nat := 25
+
+/-- `target::UNIT_PARTY` (defines.rs:448). -/
+def tgtUnitPartyId : Nat := 35
+
+/-- `target::UNIT_SCRIPT_NEAR_CASTER` (defines.rs:461). -/
+def tgtUnitScriptNearCaster : Nat := 38
+
+/-- `target::GAMEOBJECT_SCRIPT_NEAR_CASTER`
+(defines.rs:463). -/
+def tgtGameobjectScriptNearCaster : Nat := 40
+
+/-- `target::UNIT_FRIEND_CHAIN_HEAL` (defines.rs:490). -/
+def tgtUnitFriendChainHeal : Nat := 45
+
+/-- `target::LOCATION_SCRIPT_NEAR_CASTER`
+(defines.rs:465). -/
+def tgtLocationScriptNearCaster : Nat := 46
+
+/-- `target::LOCATION_CASTER_TARGET_POSITION`
+(defines.rs:491). -/
+def tgtLocationCasterTargetPosition : Nat := 53
+
+/-- `target::UNIT_RAID` (defines.rs:492). -/
+def tgtUnitRaid : Nat := 57
+
+/-- `target::UNIT_RAID_AND_CLASS` (defines.rs:493). -/
+def tgtUnitRaidAndClass : Nat := 61
+
+/-! ## Substrate records -/
+
+/-- One spell effect slot, gate projection (Rust
+`SpellEffectData`, entry.rs effect row): effect id, both
+implicit targets, and the `is_positive_effect` projection
+(entry.rs:826-872; store-dependent arms stay caller-side,
+see file header). Rust's fixed three slots are read through
+`effectAt` with the zero slot past the end. -/
+structure EffectInfo where
+  /-- `effect` (`defines::effect`). -/
+  effect : Nat
+  /-- `implicit_target_a` (`defines::target`). -/
+  implicitTargetA : Nat
+  /-- `implicit_target_b`. -/
+  implicitTargetB : Nat
+  /-- `is_positive_effect` for this slot. -/
+  positive : Bool
+deriving DecidableEq
+
+/-- The zero effect slot (Rust default row). -/
+def zeroEffect : EffectInfo where
+  effect := 0
+  implicitTargetA := 0
+  implicitTargetB := 0
+  positive := true
+
+/-- The spell row the gate chain reads (Rust `SpellEntry`,
+entry.rs:70-181; field indices in the Rust docs). Only gate
+inputs are carried: DBC range values arrive as the
+`rangeMinPositive` projection plus per-arm distance
+predicates, and `isPositive` projects `is_positive_spell`
+(entry.rs:877-879). GAT-19 records that Rust calls the
+0-argument form where C++ passes caster and target
+(SpellEntry.cpp:783-793). -/
+structure SpellInfo where
+  /-- `id`. -/
+  id : Nat
+  /-- `category`, fields[3]. -/
+  category : Nat
+  /-- `attributes`, fields[7]. -/
+  attributes : Nat
+  /-- `attributes_ex`, fields[8]. -/
+  attributesEx : Nat
+  /-- `attributes_ex2`, fields[9]. -/
+  attributesEx2 : Nat
+  /-- `attributes_ex3`, fields[10]. -/
+  attributesEx3 : Nat
+  /-- `custom`, fields[149]. -/
+  custom : Nat
+  /-- `prevention_type`, fields[141]. -/
+  preventionType : Nat
+  /-- `stances`, fields[12]. -/
+  stances : Nat
+  /-- `stances_not`, fields[13]. -/
+  stancesNot : Nat
+  /-- `target_aura_state`, fields[18]. -/
+  targetAuraState : Nat
+  /-- `power_type`, fields[32]. -/
+  powerType : Nat
+  /-- `mana_cost`, fields[33]. -/
+  manaCost : Nat
+  /-- `mana_cost_per_level`, fields[34]. -/
+  manaCostPerLevel : Nat
+  /-- `base_level`, fields[29]. -/
+  baseLevel : Nat
+  /-- `mana_cost_percentage`, fields[132]. -/
+  manaCostPercentage : Nat
+  /-- `range_index`, fields[37]. -/
+  rangeIndex : Nat
+  /-- `target_creature_type`, fields[15] (0 = any). -/
+  targetCreatureType : Nat
+  /-- `recovery_time`, fields[20]. -/
+  recoveryTime : Nat
+  /-- `category_recovery_time`, fields[21]. -/
+  categoryRecoveryTime : Nat
+  /-- `start_recovery_category`, fields[133]. -/
+  startRecoveryCategory : Nat
+  /-- `start_recovery_time`, fields[134]. -/
+  startRecoveryTime : Nat
+  /-- `spell_level`, fields[30]. -/
+  spellLevel : Nat
+  /-- `talent_spell_cost` projection (entry.rs:1219-1223):
+  rank+1 for talent spells, 0 otherwise. -/
+  talentCost : Nat
+  /-- `range_min(tables) > 0` projection (entry.rs:558-560). -/
+  rangeMinPositive : Bool
+  /-- `is_positive_spell` projection (entry.rs:877-879). -/
+  isPositive : Bool
+  /-- Effect slots in slot order. -/
+  effects : List EffectInfo
+  /-- `(reagents[i], reagent_counts[i])` pairs,
+  fields[43..59]; non-positive items are skipped. -/
+  reagents : List (Int × Nat)
+  /-- `totems`, fields[41..43]. -/
+  totems : List Nat
+deriving DecidableEq
+
+/-- Cooldown-seam projection of the spell row (P-GAT-7
+composition): the fields `Cooldown.SpellCooldownInfo`
+carries, taken from the same row. Nothing is recomputed. -/
+def cooldownInfo (s : SpellInfo) : SpellCooldownInfo where
+  id := s.id
+  category := s.category
+  attributes := s.attributes
+  attributesEx3 := s.attributesEx3
+  recoveryTime := s.recoveryTime
+  categoryRecoveryTime := s.categoryRecoveryTime
+  startRecoveryCategory := s.startRecoveryCategory
+  startRecoveryTime := s.startRecoveryTime
+
+/-- Cast request target (Rust `CastTarget`, spells.rs:260-278).
+Destination coordinates are exact `Rat`; only the variant
+and the per-arm predicates drive verdicts here. -/
+inductive CastTarget where
+  | selfCast
+  | unit (guid : Nat)
+  | dest (x y z : Rat)
+  | corpse (guid : Nat)
+  | item (guid : Nat)
+deriving DecidableEq
+
+/-- Unit target guid of a cast request (Rust matches on
+`CastTarget` at cast.rs:190-196, :517-519). -/
+def unitTargetOf : CastTarget → Option Nat
+  | .unit g => some g
+  | _ => none
+
+/-- Caller-side cast overrides (Rust `CastOptions`,
+spells.rs:293-314, minus `custom_base_points`, OUT per the
+file header). `castItemRows` are the cast item prototype's
+rows for the CD-3 pick; the item-instance guid plays no
+part in gate verdicts. `triggeredByAuraSpell` is stored on
+the cast but no gate branches on it. -/
+structure CastOptions where
+  /-- `triggered`. -/
+  triggered : Bool
+  /-- `triggered_by_aura`. -/
+  triggeredByAura : Bool
+  /-- `skip_known`. -/
+  skipKnown : Bool
+  /-- Cast-item template entry (`cast_item.item_entry`). -/
+  castItemEntry : Option Nat
+  /-- Cast-item prototype rows (CD-3 pick input). -/
+  castItemRows : List ItemSpellRow
+  /-- `triggered_by_aura_spell` (0 = none; unread here). -/
+  triggeredByAuraSpell : Nat
+  /-- `triggered_by_spell` (0 = none). -/
+  triggeredBySpell : Nat
+deriving DecidableEq
+
+/-- Caster facts the chain reads (Rust `unit_base` /
+`players` / `casts` reads at the cited gates). GUIDs are
+`Nat` with 0 as `ObjectGuid::EMPTY`. -/
+structure CasterInfo where
+  /-- Caster guid. -/
+  guid : Nat
+  /-- `caster.is_player()` (guid kind). -/
+  isPlayerGuid : Bool
+  /-- `self.player(caster)` resolves (reagent gate). -/
+  hasPlayerRecord : Bool
+  /-- `unit_base(caster)` resolves. -/
+  unitPresent : Bool
+  /-- `is_alive()` where a unit record exists. -/
+  unitAlive : Bool
+  /-- `UNIT_FIELD_FLAGS` (0 where no record). -/
+  unitFlags : Nat
+  /-- `player_knows_spell` for the requested id
+  (cooldown.rs:842-871; true for non-players). -/
+  knowsRequested : Bool
+  /-- `casts.contains_key(&caster)`. -/
+  slotOccupied : Bool
+  /-- `gcd_until_ms` (0 = never armed). -/
+  gcdUntil : Nat
+  /-- Shapeshift form byte (cooldown.rs:893-895). -/
+  form : Nat
+  /-- Form-row `flags1`; `none` = unknown form. -/
+  formFlags1 : Option Nat
+  /-- `unit_power(caster, spell.power_type)`. -/
+  powerForSpell : Nat
+  /-- `unit_max_power(caster, spell.power_type)`. -/
+  maxPowerForSpell : Nat
+  /-- `UNIT_FIELD_HEALTH`. -/
+  health : Nat
+  /-- `create_mana` (0 where no unit record). -/
+  createMana : Nat
+  /-- `create_health` (0 where no unit record). -/
+  createHealth : Nat
+  /-- Collected COST-mod sums (op 14), no charge drops at
+  the check (`drop_charge = false`). -/
+  costMods : SpellModSums
+  /-- Class byte (`UNIT_FIELD_BYTES_0 >> 8 & 0xFF`). -/
+  classId : Nat
+  /-- `combo_target(caster)` (combo.rs:40-44). -/
+  comboTarget : Nat
+  /-- `reactive_overpower` victim, if any. -/
+  reactiveVictim : Option Nat
+  /-- `reactive_overpower` deadline on the map clock. -/
+  reactiveDeadline : Nat
+  /-- Item counts by template entry
+  (`quest_item_count`, first match). -/
+  itemCounts : List (Nat × Nat)
+deriving DecidableEq
+
+/-- Caster liveness as Rust reads it
+(`unit_base_mut(caster).is_some_and(is_alive)`,
+cast.rs:47): a missing record is dead. -/
+def casterAlive (c : CasterInfo) : Bool :=
+  c.unitPresent && c.unitAlive
+
+/-- Unit-target facts the chain reads for a
+`CastTarget.unit` victim (Rust reads at cast.rs:90-98,
+:230-272, :810-978). Geometry votes are predicates only:
+`inArcCaster` is `has_in_arc(victim, caster, PI)`,
+`casterFacingVictim` is `is_facing_target(caster, victim)`,
+`rangeExceeded` is `dist > moddedRange + bounds`,
+`distBelowMin` is `dist < rawMin + bounds`. The distance
+measurement itself diverges (GAT-22) and is never computed
+here. -/
+structure UnitTargetInfo where
+  /-- `unit_position(victim)` resolves. -/
+  positioned : Bool
+  /-- Victim alive (creature or player record). -/
+  alive : Bool
+  /-- `victim.is_player()`. -/
+  isPlayer : Bool
+  /-- `creatures.contains_key(&victim)`. -/
+  isCreatureRecord : Bool
+  /-- `unit_level(victim)`. -/
+  level : Nat
+  /-- `UNIT_FIELD_HEALTH`. -/
+  health : Nat
+  /-- `UNIT_FIELD_MAXHEALTH`. -/
+  maxHealth : Nat
+  /-- `UNIT_FIELD_FLAGS`. -/
+  flags : Nat
+  /-- `CAN_NOT_REACT_OR_LOST_CONTROL` unit state. -/
+  cannotReact : Bool
+  /-- Victim melee victim (`melee_victim`). -/
+  meleeVictim : Option Nat
+  /-- `casts.contains_key(&victim)`. -/
+  casting : Bool
+  /-- `has_in_arc(victim, caster, PI)` predicate input
+  (procs.rs:2087-2101; C++ Object.cpp:1803-1828). -/
+  inArcCaster : Bool
+  /-- `unit_los_clear(caster, victim)` predicate input
+  (cast.rs:1728-1743). -/
+  losClear : Bool
+  /-- Victim holds aura 8179 (creature-type exemption). -/
+  hasAura8179 : Bool
+  /-- Target is a player or player-owned (spell 603 arm:
+  summoned/charmed-by a player). -/
+  playerOwned : Bool
+  /-- Raw creature type (7 for players by race default;
+  0 = NONE). -/
+  creatureType : Nat
+  /-- `is_immune_to_spell(victim, spell, false)` vote
+  (immunity.rs:136-197). -/
+  spellImmune : Bool
+  /-- `is_immune_to_damage(victim, 1 << school, spell)`
+  vote (immunity.rs:100-132). -/
+  damageImmune : Bool
+  /-- `chain_rank_compare(victim, spell).0` vote
+  (aura.rs:2369-2405). -/
+  chainHigherHeld : Bool
+  /-- `is_facing_target(caster, victim)` predicate input
+  (spell_scripts.rs:48-58). -/
+  casterFacingVictim : Bool
+  /-- `dist > range` on the generic unit arm predicate
+  input (cast.rs:949-952; GAT-22). -/
+  rangeExceeded : Bool
+  /-- `dist < rawMin + bounds` predicate input
+  (cast.rs:962-966; GAT-22). -/
+  distBelowMin : Bool
+deriving DecidableEq
+
+/-- Rank-chain node (Rust `SpellChainNode`,
+entry.rs:961-966). -/
+structure ChainNode where
+  /-- Previous (lower) rank spell id, 0 = first. -/
+  prev : Nat
+  /-- Chain first spell id. -/
+  first : Nat
+  /-- Rank within the chain. -/
+  rank : Nat
+  /-- Required spell id. -/
+  req : Nat
+deriving DecidableEq
+
+/-- Map-read facts outside caster and victim: spell/chain
+stores for downranking, and the per-arm predicate inputs
+for pet, corpse, destination, loot, script, and AV arms.
+Each field is read only on its arm (see file header). -/
+structure GateContext where
+  /-- Spell store rows (`stores.spells`), first match. -/
+  spellTable : List SpellInfo
+  /-- Chain nodes by spell id (`spell_chains`). -/
+  chainTable : List (Nat × ChainNode)
+  /-- `pet_of(caster)` (pets.rs:173-178). -/
+  pet : Option Nat
+  /-- `unit_is_alive(pet)`. -/
+  petAlive : Bool
+  /-- `unit_los_clear(pet, caster)` predicate input in
+  Rust argument order (cast.rs:574). -/
+  petLosClear : Bool
+  /-- Corpse record exists (`corpses.get`). -/
+  corpseExists : Bool
+  /-- `corpse_los_clear(corpse, caster)` input. -/
+  corpseLosClear : Bool
+  /-- Resurrect range positive (`range > 0`,
+  cast.rs:622). -/
+  corpseRangePositive : Bool
+  /-- `dist > range` to the corpse predicate input
+  (cast.rs:621-623; GAT-22 class). -/
+  corpseDistExceeds : Bool
+  /-- `dist > range` to the destination predicate input
+  (cast.rs:753-755; GAT-24). -/
+  destDistExceeds : Bool
+  /-- `point_los_clear(caster, dest + 2)` input. -/
+  destLosClear : Bool
+  /-- `spell_script_targets.get(spell.id).is_empty()`. -/
+  scriptRowsEmpty : Bool
+  /-- Victim is a creature guid with a creature record
+  (skinning head, loot.rs:1179-1184). -/
+  skinVictimIsCreature : Bool
+  /-- `is_skinnable_by(caster, victim)` vote (loot seam
+  P-LOT-24; loot.rs `IsSkinnableBy`). -/
+  skinIsSkinnableBy : Bool
+  /-- Caster skinning skill value. -/
+  skinningSkill : Nat
+  /-- `max_skill_value()` ceiling. -/
+  maxSkill : Nat
+  /-- Body already skinned (`loot_for_skin`). -/
+  skinSkinned : Bool
+  /-- Body fully looted (`is_looted`). -/
+  skinLooted : Bool
+  /-- Orange-attempt `irand(skill-25, skill+37)` draw as an
+  explicit input (live RNG OUT). -/
+  skinTryAgainRoll : Int
+  /-- `dist > range` to the skinning victim predicate
+  input (cast.rs:468-470; GAT-25). -/
+  skinDistExceeds : Bool
+  /-- Pickpocket victim is a creature record. -/
+  pickCreatureExists : Bool
+  /-- Pickpocket victim owner is a player
+  (`pet_owner` is a player). -/
+  pickVictimPlayerOwnedPet : Bool
+  /-- Pickpocket loot template id (0 = none). -/
+  pickLootId : Nat
+  /-- Pickpocket victim creature type. -/
+  pickCreatureType : Nat
+  /-- Script `OnCheckCast` verdict input (P-GAT-20;
+  `none` = pass / no script). -/
+  scriptVerdict : Option Nat
+  /-- AV battleground active (`bg_type_id == 1`). -/
+  inAlteracBG : Bool
+  /-- Shredder owners by team index (`shredder_owners`;
+  0 = `EMPTY`). -/
+  avOwners : List Nat
+  /-- `object_entry(pet_of(owner))` per team index. -/
+  avOwnerPetEntries : List (Option Nat)
+deriving DecidableEq
+
+/-- Pipeline verdict (Rust `CastOutcome`,
+spells.rs:409-413). -/
+inductive CheckVerdict where
+  | started
+  | failed (code : Nat)
+  | unknownSpell
+deriving DecidableEq
+
+/-- Spell-loot arm result (Rust `Option<CastOutcome>` at
+cast.rs:529-544): fall through to the generic arms, pass
+the whole target check, or fail it. -/
+inductive LootArm where
+  | fallthrough
+  | started
+  | failed (code : Nat)
+deriving DecidableEq
+
+/-! ## Lookups and spell-shape helpers -/
+
+/-- Effect slot by index, zero-filled past the end (Rust
+`spell.effects[i]` on the fixed three-slot row). -/
+def effectAt (s : SpellInfo) (i : Nat) : EffectInfo :=
+  s.effects.getD i zeroEffect
+
+/-- Any effect with this effect id (Rust
+`effects.iter().any(...)` at the loot/pet/resurrect heads). -/
+def hasEffect (s : SpellInfo) (eff : Nat) : Bool :=
+  s.effects.any fun e => e.effect == eff
+
+/-- Any effect with this `implicit_target_a` (pet head,
+cast.rs:639-642). -/
+def hasTargetA (s : SpellInfo) (t : Nat) : Bool :=
+  s.effects.any fun e => e.implicitTargetA == t
+
+/-- Spell-store lookup, first match by id (Rust
+`stores.spells.get`). -/
+def lookupSpell (table : List SpellInfo) (id : Nat) :
+    Option SpellInfo :=
+  table.find? fun s => s.id == id
+
+/-- Chain-node lookup (Rust `chain_node`,
+entry.rs:1127-1129). -/
+def chainNodeOf (table : List (Nat × ChainNode)) (id : Nat) :
+    Option ChainNode :=
+  (table.find? fun p => p.1 == id).map fun p => p.2
+
+/-- Chain rank, 0 for unranked (Rust `spell_rank`,
+entry.rs:1133-1135). -/
+def spellRankOf (table : List (Nat × ChainNode)) (id : Nat) :
+    Nat :=
+  (chainNodeOf table id).map (fun n => n.rank) |>.getD 0
+
+/-- Inventory count by template entry (Rust
+`quest_item_count`, first match; 0 where absent). -/
+def itemCount (counts : List (Nat × Nat)) (item : Nat) : Nat :=
+  (counts.find? fun p => p.1 == item).map (fun p => p.2)
+    |>.getD 0
+
+/-- List read with default (AV owner arrays). -/
+def listGetD {α : Type} (l : List α) (i : Nat) (d : α) : α :=
+  l.getD i d
+
+/-- `needs_combo_points` (entry.rs:891-893): either
+finishing-move bit on `attributes_ex`. C++ `NeedsComboPoints`
+reads the same bits at CheckPower. -/
+def needsComboPoints (s : SpellInfo) : Bool :=
+  hasBit s.attributesEx attrExNeedsComboMask
+
+/-- `is_from_behind_only` (entry.rs:902-906;
+SpellEntry.h:867): exact ex2 value with the ex bit, or the
+custom flag. -/
+def isFromBehindOnly (s : SpellInfo) : Bool :=
+  (s.attributesEx2 == attrEx2BehindExact
+    && hasBit s.attributesEx attrExBehindBit)
+  || hasBit s.custom customBehindTarget
+
+/-- `ignore_line_of_sight` (entry.rs:912-915). -/
+def ignoreLineOfSight (s : SpellInfo) : Bool :=
+  hasBit s.attributesEx2 attrEx2IgnoreLineOfSight
+
+/-- `is_area_effect_target` (entry.rs:357-362; C++
+SpellEntry.h:374-398): the 15 area target ids. -/
+def isAreaEffectTarget (t : Nat) : Bool :=
+  [7, 8, 15, 16, 20, 24, 28, 30, 31, 33, 34, 37, 52, 56, 61]
+    |>.any (fun x => x == t)
+
+/-- `is_explicit_positive_target` (entry.rs:750-760; C++
+SpellEntry.h:233). -/
+def isExplicitPositiveTarget (t : Nat) : Bool :=
+  [tgtUnitFriend, tgtUnitPartyId, tgtUnitFriendChainHeal,
+    tgtUnitRaid, tgtUnitRaidAndClass]
+    |>.any (fun x => x == t)
+
+/-- `is_area_positive_target` (entry.rs:764-777). -/
+def isAreaPositiveTarget (t : Nat) : Bool :=
+  [20, 30, 31, 33, 34, 37, 56, 61]
+    |>.any (fun x => x == t)
+
+/-- Explicit combo target ids (cast.rs:178-188): effect 0
+only. P-GAT-11: the list equals C++
+`IsExplicitlySelectedUnitTarget` (SpellEntry.h:265-280):
+6/21/25/35/45/53/57/61. -/
+def isExplicitComboTarget (t : Nat) : Bool :=
+  [tgtUnitEnemy, tgtUnitFriend, tgtUnit, tgtUnitPartyId,
+    tgtUnitFriendChainHeal, tgtLocationCasterTargetPosition,
+    tgtUnitRaid, tgtUnitRaidAndClass]
+    |>.any (fun x => x == t)
+
+/-- `is_hostile_pair` (cooldown.rs:91-95): player-versus-
+creature xor, documented no-faction. EXC-GAT-20 is named at
+`checkExplicitUnit`: C++ uses
+`IsValidAttackTarget`/`IsValidHelpfulTarget` plus the
+charmed-pet rule (Spell.cpp:5728-5766); U-GAT-3 (those
+bodies unread) is named there too. -/
+def isHostilePair (aPlayer bPlayer : Bool) : Bool :=
+  aPlayer != bPlayer
+
+/-- Creature-type mask (damage.rs:11-26): players read as
+humanoid type 7; type 0 reads mask 0. Carried as `Nat`;
+the Rust `i32` values are small positive masks. -/
+def creatureTypeMask (isPlayer : Bool) (creatureType : Nat) :
+    Nat :=
+  let t := if isPlayer then 7 else creatureType
+  if t = 0 then 0 else 2 ^ (t - 1)
+
+/-- `check_target_creature_type` (cast.rs:1788-1820; C++
+Spell.cpp:5710-5720 + :7646-7674, per JEF-400 EXACT):
+aura 8179 exempts; Curse of Doom (603) refuses player-owned
+targets and widens to `0x7FF`; Dismiss Pet (2641) and
+Taming Lesson (23356) clear the mask; a zero spell mask or
+zero target mask passes. -/
+def checkTargetCreatureType (s : SpellInfo)
+    (victim : UnitTargetInfo) : Bool :=
+  if victim.hasAura8179 then true
+  else if s.id = 603 && victim.playerOwned then false
+  else
+    let mask : Nat :=
+      if s.id = 603 then 0x7FF
+      else if s.id = 2641 || s.id = 23356 then 0
+      else s.targetCreatureType
+    if mask = 0 then true
+    else
+      let tm := creatureTypeMask victim.isPlayer
+        victim.creatureType
+      tm = 0 || (mask &&& tm) ≠ 0
+
+/-! ## Power cost and shapeshift bodies (P-GAT-8, P-GAT-9) -/
+
+/-- `power_cost` (entry.rs:567-598; C++
+`CalculatePowerCost`, Spell.cpp:7028-7100). Use-all-mana
+drains the whole pool (health reads the full health value);
+otherwise flat plus rank-0 per-level plus the percentage arm
+on create health (health), create mana (mana), or max power
+(everything else), floored at 0. Integer division is Rust
+`u32` division on the percentage arm; the flat arm is the
+Rust `i32` sum `manaCost + manaCostPerLevel * (-baseLevel)`,
+carried exactly.
+
+Named divergences, kept:
+* EXC-GAT-14: the per-level term uses rank 0
+  (entry.rs:584-585) where C++ uses `GetSpellRank` (:7051);
+  the C++ flat school modifier (:7080), creature-level
+  scaling (:7088), and percent multiplier (:7093) have no
+  Rust counterpart and none here.
+The spell-mod half (COST op, no charge drop at the check)
+is `gatePower` via the cooldown seam's `moddedDuration`. -/
+def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
+  if hasBit s.attributesEx attrExUseAllMana then
+    if s.powerType = AzerothSpec.Cast.powerHealth then
+      caster.health
+    else caster.powerForSpell
+  else
+    let flat : Int := (s.manaCost : Int)
+      + (s.manaCostPerLevel : Int) * (-(s.baseLevel : Int))
+    let pct : Nat :=
+      if s.manaCostPercentage ≠ 0 then
+        let base : Nat :=
+          if s.powerType = AzerothSpec.Cast.powerHealth then
+            caster.createHealth
+          else if s.powerType = powerMana then caster.createMana
+          else caster.maxPowerForSpell
+        base * s.manaCostPercentage / 100
+      else 0
+    let total : Int := flat + (pct : Int)
+    if total < 0 then 0 else total.toNat
+
+/-- Shapeshift gate body (Rust `shapeshift_cast_error`,
+cooldown.rs:878-934; C++ `GetErrorAtShapeshiftedCast`,
+SpellEntry.cpp:1012-1054). P-GAT-8 EXACT, branch for branch:
+talent-learn bypass, `stancesNot` to 61, `stances` to pass,
+unknown form to pass, act-as-shifted arms, ex2 bit. The
+outer `!triggered` guard lives at `gateShapeshift`. -/
+def shapeshiftCastError (caster : CasterInfo)
+    (s : SpellInfo) : Option Nat :=
+  if hasEffect s effectLearnSpell && s.talentCost > 0 then none
+  else
+    let stanceMask : Nat :=
+      if caster.form = 0 then 0 else 1 <<< (caster.form - 1)
+    if stanceMask &&& s.stancesNot ≠ 0 then
+      some failedNotShapeshift
+    else if stanceMask &&& s.stances ≠ 0 then none
+    else if caster.form > 0 then
+      match caster.formFlags1 with
+      | none => none
+      | some flags1 =>
+          let actAsShifted :=
+            !hasBit flags1 shapeshiftFlagStance
+          if actAsShifted then
+            if hasBit s.attributes attrNotShapeshift then
+              some failedNotShapeshift
+            else if s.stances ≠ 0 then
+              some failedOnlyShapeshift
+            else none
+          else if !hasBit s.attributesEx2
+              attrEx2AllowWhileNotShapeshifted
+              && s.stances ≠ 0 then
+            some failedOnlyShapeshift
+          else none
+    else if !hasBit s.attributesEx2
+        attrEx2AllowWhileNotShapeshifted && s.stances ≠ 0 then
+      some failedOnlyShapeshift
+    else none
+
+/-! ## Rank selection (P-GAT-5) -/
+
+/-- Rank-selection shape for one effect
+(entry.rs:1162-1169): apply-aura with an explicit or area
+positive target, or apply-area-aura-party, and the effect
+itself positive. -/
+def rankShaped (e : EffectInfo) : Bool :=
+  ((e.effect = effectApplyAura
+      && (isExplicitPositiveTarget e.implicitTargetA
+        || isAreaPositiveTarget e.implicitTargetA))
+    || e.effect = effectApplyAreaAuraParty)
+  && e.positive
+
+/-- Fueled prev-walk for rank selection
+(entry.rs:1174-1185). Fuel is the chain-table length from
+`selectAuraRankForLevel`; each step either qualifies the
+cursor (`level + 10 ≥ spellLevel`), ends at `prev = 0` or a
+missing row (`none`), or steps to `prev`. -/
+def selectRankWalk (spells : List SpellInfo)
+    (chains : List (Nat × ChainNode)) (targetLevel : Nat) :
+    Nat → Nat → Option Nat
+  | 0, _ => none
+  | fuel + 1, cursor =>
+      match lookupSpell spells cursor with
+      | none => none
+      | some cur =>
+          if targetLevel + 10 ≥ cur.spellLevel then some cursor
+          else
+            match chainNodeOf chains cursor with
+            | none => none
+            | some node =>
+                if node.prev = 0 then none
+                else selectRankWalk spells chains targetLevel
+                  fuel node.prev
+
+/-- `select_aura_rank_for_level` (entry.rs:1143-1186; C++
+`SelectAuraRankForLevel`, SpellMgr.cpp:1302-1342, driven
+from SpellHandler.cpp:316-333). P-GAT-5 mechanism MATCH:
+fast case, passive and allow-low-level keep, rank-shape and
+ranked checks, prev-walk, `none` = C++ `nullptr`. The
+deferred failure precedence is GAT-11 at `gateLowlevel`.
+A missing requested row is `none` here (the composition
+only calls this after P-GAT-1 resolves the row). -/
+def selectAuraRankForLevel (spells : List SpellInfo)
+    (chains : List (Nat × ChainNode)) (spellId : Nat)
+    (targetLevel : Nat) : Option Nat :=
+  match lookupSpell spells spellId with
+  | none => none
+  | some entry =>
+      if targetLevel + 10 ≥ entry.spellLevel then some spellId
+      else if hasBit entry.attributes attrPassiveBit
+          || hasBit entry.attributesEx2
+            attrEx2AllowLowLevelBuff then
+        some spellId
+      else if !(entry.effects.any rankShaped)
+          || spellRankOf chains spellId = 0 then
+        some spellId
+      else selectRankWalk spells chains targetLevel
+        (chains.length + 1) spellId
+
+/-! ## Prepare-chain gates before targets
+
+Rust `cast_spell` order, verbatim. C++ precedence differs
+(GAT-2/3/4); the swaps are named here and at `checkCast`,
+never reconciled. -/
+
+/-- P-GAT-1 unknown spell (cast.rs:29-31; C++
+SpellHandler.cpp:291-297). MATCH: both drop silently with
+no packet. In the composition this is `unknownSpell`, not
+a failure code. -/
+def gateUnknownSpell (requested : Option SpellInfo) : Bool :=
+  requested.isNone
+
+/-- EXC-GAT-29 (packet shape, codes only): the Rust `fail`
+closure suppresses ALL triggered failure packets
+(cast.rs:40-45: send only when `!triggered`), while C++
+sends failures even for triggered casts (only the OK path
+skips, Spell.cpp:4530) with the wider packet
+`u32 + status + code + arg words` (:4536-4576, including
+the passive-to-23 remap :4541-4544 and on-event arg
+:4547-4550) against the Rust `u32 + u8`
+(cooldown.rs:104-112). Verdicts below are unaffected; this
+pins only whether a failure packet is emitted. -/
+def emitsFailurePacket (opts : CastOptions) : Bool :=
+  !opts.triggered
+
+/-- P-GAT-2 dead caster (cast.rs:47-52; C++
+Spell.cpp:5489-5495). PARTIAL. Order divergences named:
+EXC-GAT-2 (Rust dead-second, C++ cooldown-first) and the
+head-of-chain half of EXC-GAT-4.
+
+Divergences kept:
+* EXC-GAT-9: no passive or `ALLOW_CAST_WHILE_DEAD`
+  (SpellDefines.h:800) bypass; a dead aura-triggered cast
+  PROCEEDS here (triggered skips wholesale) where C++
+  returns `DONT_REPORT` (:5492). -/
+def gateDeadCaster (caster : CasterInfo)
+    (opts : CastOptions) : Option Nat :=
+  if !casterAlive caster && !opts.triggered then
+    some failedCasterDead
+  else none
+
+/-- P-GAT-3 loss-of-control flags (cast.rs:56-73; C++
+`CheckCasterAuras`, Spell.cpp:6688-6697). Flag/code mapping
+MATCH (prevention types SpellDefines.h:197-198, bits
+UnitDefines.h:554-564), checked stun, confuse, flee,
+silence, pacify.
+
+Divergences kept:
+* EXC-GAT-1: runs for triggered casts too (unguarded),
+  where C++ runs it inside the `!triggered` block (:5856).
+  Mechanic-immunity and stun-interrupt nuances are
+  unmodeled in Rust (its own comment, cast.rs:53-55) and
+  stay unmodeled here.
+* EXC-GAT-3: third here, near-last after power in C++. -/
+def gateLossOfControl (caster : CasterInfo)
+    (s : SpellInfo) : Option Nat :=
+  if hasBit caster.unitFlags unitFlagStunned then
+    some failedStunned
+  else if hasBit caster.unitFlags unitFlagConfused then
+    some failedConfused
+  else if hasBit caster.unitFlags unitFlagFleeing then
+    some failedFleeing
+  else if s.preventionType = preventionSilence
+      && hasBit caster.unitFlags unitFlagSilenced then
+    some failedSilenced
+  else if s.preventionType = preventionPacify
+      && hasBit caster.unitFlags unitFlagPacified then
+    some failedPacified
+  else none
+
+/-- P-GAT-4 known spell (cast.rs:74-79; C++
+SpellHandler.cpp:300-306). DIVERGENT code and wire.
+
+Divergences kept:
+* EXC-GAT-10: Rust sends `failedUnknown` (145) through the
+  normal failure packet where C++ silently drops the cast
+  in the handler; Rust has no passive-cast refusal (C++
+  drops passives at :300), and the handler self-negative
+  `BAD_TARGETS` arm (SpellHandler.cpp:320-328) is absent.
+  Handler arms stay OUT except this pin. -/
+def gateKnownSpell (caster : CasterInfo)
+    (opts : CastOptions) : Option Nat :=
+  if !opts.skipKnown && opts.castItemEntry.isNone
+      && !caster.knowsRequested then
+    some failedUnknown
+  else none
+
+/-- P-GAT-5 downrank resolution (cast.rs:86-111; C++
+SpellHandler.cpp:316-333 + CheckCast :5630-5635). Runs only
+for a player-guid, non-triggered, non-item cast on a unit
+target whose spell lacks the allow-low-level bit. A
+different qualifying rank swaps the effective row (missing
+resolved row keeps the requested row, as
+`unwrap_or(spell)`); no qualifying rank keeps the row and
+arms the deferred flag read at `gateLowlevel` (P-GAT-19,
+GAT-11). The failure packet keeps the requested id
+(cast.rs:36-39); packet bytes are OUT, so only the
+effective row and the flag are returned. -/
+def resolveDownrank (ctx : GateContext) (caster : CasterInfo)
+    (opts : CastOptions) (target : CastTarget)
+    (victimLevel : Nat) (requested : SpellInfo) :
+    SpellInfo × Bool :=
+  if caster.isPlayerGuid && !opts.triggered
+      && opts.castItemEntry.isNone
+      && (match target with | .unit _ => true | _ => false)
+      && !hasBit requested.attributesEx2
+        attrEx2AllowLowLevelBuff then
+    match selectAuraRankForLevel ctx.spellTable ctx.chainTable
+        requested.id victimLevel with
+    | some id =>
+        if id ≠ requested.id then
+          ((lookupSpell ctx.spellTable id).getD requested, false)
+        else (requested, false)
+    | none => (requested, true)
+  else (requested, false)
+
+/-- P-GAT-6 current-cast slot (cast.rs:114-116; C++
+`prepare` :3477-3486 + `IsNonMeleeSpellCasted`,
+SpellCaster.cpp:1727-1745). PARTIAL.
+
+Divergences kept:
+* EXC-GAT-12: Rust tests its single `casts` map where C++
+  tests generic-unfinished-undelayed casts and SKIPS
+  channeled and autorepeat casts and EXCLUDES melee; the
+  GO-original-caster exemption (prepare :3480) is absent.
+  Slot contents and phases are the cast-timer seam; only
+  occupancy enters here. -/
+def gateCastSlot (caster : CasterInfo)
+    (opts : CastOptions) : Option Nat :=
+  if !opts.triggered && caster.slotOccupied then
+    some failedSpellInProgress
+  else none
+
+/-- P-GAT-7 GCD plus cooldown (cast.rs:123-130; C++
+Spell.cpp:5481-5486 + :5497-5508, `IsSpellReady`
+SpellCaster.cpp:2202-2229, `HasGCD` :2120-2129). PARTIAL.
+This definition is exactly the cooldown seam's `castGate`
+over `cooldownInfo` — compose, do not remodel. A missing
+unit record reads the GCD through `is_some_and` (ready),
+encoded by passing 0 for the counter.
+
+Named exceptions riding here, all kept:
+* EXC-GATE-7 (cooldown seam): the code is always
+  `FAILED_NOT_READY` (60), never the C++ `DONT_REPORT`
+  (23) for triggered-by-aura or cooldown-on-event casts
+  (:5485, :5502). DRT adjudication input from JEF-400
+  leans to a parity fix; no fix is modeled here.
+* EXC-GATE-11 (cooldown seam): C++ gates players only and
+  exempts autorepeat; Rust keys any caster.
+* EXC-GAT-13: no passive exemption (:5482), no silence
+  lockout (`CheckLockout`, SpellCaster.cpp:2165-2175 via
+  :2225), no BG `WAIT_LEAVE` `DONT_REPORT` (:5505-5508). -/
+def gateGcdCooldown (caster : CasterInfo) (s : SpellInfo)
+    (opts : CastOptions) (now : Nat) (store : Store) :
+    Option Nat :=
+  castGate (if caster.unitPresent then caster.gcdUntil else 0)
+    now opts.triggered store caster.guid (cooldownInfo s)
+    opts.castItemEntry opts.castItemRows
+
+/-- P-GAT-8 shapeshift, call-site gate (cast.rs:131-135
+into cooldown.rs:878-934; C++ SpellEntry.cpp:1012-1054).
+EXACT (see `shapeshiftCastError`); non-triggered only. -/
+def gateShapeshift (caster : CasterInfo) (s : SpellInfo)
+    (opts : CastOptions) : Option Nat :=
+  if opts.triggered then none
+  else shapeshiftCastError caster s
+
+/-- P-GAT-9 power (cast.rs:139-163 over entry.rs:567-598;
+C++ `CalculatePowerCost` :7028-7100 + `CheckPower`
+:7102-7139). PARTIAL: item casts are free (skipped
+entirely) and the COST mod drops no charge at the check —
+both MATCH (C++ :7034, prepare :3495
+`dropModCharge = false`).
+
+Divergences kept:
+* EXC-GAT-4: runs before targets here; C++ runs power
+  after targets, items, and range (:5851).
+* EXC-GAT-15: health-power casts fail `NO_POWER` on `<`
+  like every pool, where C++ fails `CASTER_AURASTATE` on
+  `≤` (:7115); the creature exemption (:7128-7131) and
+  the unknown-power `DONT_REPORT` (:7124) are absent —
+  an unknown type reads pool 0 here and fails `NO_POWER`
+  on any positive cost.
+Cost terms themselves are GAT-14 at `powerCost`. -/
+def gatePower (caster : CasterInfo) (s : SpellInfo)
+    (opts : CastOptions) : Option Nat :=
+  if opts.triggered || opts.castItemEntry.isSome then none
+  else
+    let cost := moddedDuration caster.isPlayerGuid
+      (cooldownInfo s) caster.costMods (powerCost s caster)
+    if caster.powerForSpell < cost then some failedNoPower
+    else none
+
+/-- `ignore_item_requirements` (cast.rs:1659-1669; C++
+`IgnoreItemRequirements`, Spell.cpp:7141-7156): only a
+triggered cast can ignore, and it stops ignoring exactly
+when its master spell resolves with an empty first reagent
+slot (then it pays its own). The C++ traded-item arm
+(:7146-7148) has no row flag in Rust (GAT-16). -/
+def ignoreItemRequirements (spells : List SpellInfo)
+    (opts : CastOptions) : Bool :=
+  if !opts.triggered then false
+  else
+    let paysOwn := opts.triggeredBySpell ≠ 0
+      && (match lookupSpell spells opts.triggeredBySpell with
+          | some m =>
+              ((m.reagents.head?.map (fun p => p.1)).getD 0) = 0
+          | none => false)
+    !paysOwn
+
+/-- P-GAT-10 reagents and totems (cast.rs:1679-1707; C++
+`CheckItems` reagent half, Spell.cpp:7315-7366).
+PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
+totem item to `ITEM_GONE` (38), and the slot-0 master rule
+above MATCH. Runs for every non-passive cast, triggered
+included; passive spells and non-player casters skip.
+
+Divergences kept:
+* EXC-GAT-4: before targets here; C++ `CheckItems` runs
+  after targets (:5828).
+* EXC-GAT-16: the rest of `CheckItems` is absent —
+  cast-item presence/charges (:7181-7198), consumable-full
+  (:7204-7254), target-item (:7258-7271), equipped-item
+  (:7272-7298), focus (:7300-7313), create-item
+  (:7372-7394), enchant (:7395+); the cast-item charge
+  nuance (:7327-7342) is admitted unmodeled in Rust
+  (cast.rs:1674-1678). -/
+def gateReagents (spells : List SpellInfo)
+    (caster : CasterInfo) (s : SpellInfo)
+    (opts : CastOptions) : Option Nat :=
+  if hasBit s.attributes attrPassiveBit then none
+  else if !caster.hasPlayerRecord then none
+  else if ignoreItemRequirements spells opts then none
+  else if s.reagents.any fun p =>
+      p.1 > 0 && itemCount caster.itemCounts p.1.toNat < p.2
+    then some failedItemNotReady
+  else if s.totems.any fun t =>
+      t ≠ 0 && itemCount caster.itemCounts t = 0 then
+    some failedItemGone
+  else none
+
+/-- Overpower liveness (cast.rs:204-211): non-warriors are
+always live; a warrior needs the reactive mark to be the
+unit target with a deadline strictly past `now`.
+
+Divergences kept:
+* EXC-GAT-6: no reactive-window check exists in C++
+  `CheckCast`/`CheckPower` as read (Rust-stricter);
+  U-GAT-4 (the `Unit.cpp:8966` region Rust cites was not
+  read) is named here. -/
+def overpowerLive (caster : CasterInfo)
+    (unitTarget : Option Nat) (now : Nat) : Bool :=
+  caster.classId ≠ classWarrior
+  || (match unitTarget, caster.reactiveVictim with
+      | some v, some r => r = v && caster.reactiveDeadline > now
+      | _, _ => false)
+
+/-- P-GAT-11 combo points (cast.rs:177-223; C++
+`CheckPower` :7108-7110). PARTIAL: the explicit-target
+list and the warrior `BAD_TARGETS` versus
+`NO_COMBO_POINTS` split MATCH.
+
+Divergences kept:
+* EXC-GAT-4: before targets here, inside `CheckPower`
+  after targets in C++.
+* EXC-GAT-5: runs for triggered casts (no guard) where
+  C++ `CheckPower` early-outs them (:7105). -/
+def gateCombo (caster : CasterInfo) (s : SpellInfo)
+    (target : CastTarget) (now : Nat) : Option Nat :=
+  if !(caster.isPlayerGuid && needsComboPoints s) then none
+  else if !isExplicitComboTarget
+      (effectAt s 0).implicitTargetA then none
+  else
+    let unitTarget := unitTargetOf target
+    if unitTarget ≠ some caster.comboTarget
+        || !overpowerLive caster unitTarget now then
+      some (if caster.classId = classWarrior then
+        failedBadTargets else failedNoComboPoints)
+    else none
+
+/-- Live below-20% test (cast.rs:231-234): strictly below
+one fifth, zero max never below. Exact form of the Rust
+`f32` compare. -/
+def below20Pct (victim : UnitTargetInfo) : Bool :=
+  victim.maxHealth > 0 && victim.health * 5 < victim.maxHealth
+
+/-- P-GAT-12 target aura-state 20% (cast.rs:228-246; C++
+Spell.cpp:5868-5876). Codes MATCH.
+
+Divergences kept:
+* EXC-GAT-7: the predicate is live health below 20%
+  where C++ tests the `HasAuraState` flag (:5874), and it
+  runs pre-target here where C++ runs it post-chain. -/
+def gateAuraState20 (s : SpellInfo) (target : CastTarget)
+    (victim : UnitTargetInfo) : Option Nat :=
+  if s.targetAuraState ≠ auraStateHealthless20 then none
+  else match target with
+    | .unit _ =>
+        if below20Pct victim then none else some failedBadTargets
+    | _ => some failedBadImplicitTargets
+
+/-- Behind computation (cast.rs:255-272; C++
+`IsBehindTarget`, Unit.cpp:3025-3038): a creature whose
+melee victim is the caster counts as facing it unless
+incapacitated or itself casting; otherwise the PI arc
+predicate input decides. The arc itself is geometry and
+stays an input. -/
+def isBehind (casterGuid : Nat) (victim : UnitTargetInfo) :
+    Bool :=
+  let incapacitated :=
+    hasBit victim.flags unitFlagStunned
+    || hasBit victim.flags unitFlagConfused
+    || hasBit victim.flags unitFlagFleeing
+    || hasBit victim.flags unitFlagPossessed
+    || victim.cannotReact
+  let creatureFacingCaster := victim.isCreatureRecord
+    && victim.meleeVictim = some casterGuid
+    && !victim.casting && !incapacitated
+  !creatureFacingCaster && !victim.inArcCaster
+
+/-- P-GAT-13 behind-only (cast.rs:253-277; C++
+Spell.cpp:5772-5777). NEAR-EXACT: incapacitation mask,
+creature-facing rule, and PI arc (Object.h:612 default)
+match. A non-unit target passes silently.
+
+Divergences kept:
+* EXC-GAT-8: pre-target here where C++ runs it after
+  immunity (:5773); the `SendInterrupted(2)` side send
+  (:5775) is absent (packet OUT). -/
+def gateBehind (caster : CasterInfo) (s : SpellInfo)
+    (target : CastTarget) (victim : UnitTargetInfo) :
+    Option Nat :=
+  if !isFromBehindOnly s then none
+  else match target with
+    | .unit _ =>
+        if isBehind caster.guid victim then none
+        else some failedNotBehind
+    | _ => none
+
+/-! ## Target validation (`check_target`)
+
+Rust `check_target` (cast.rs:581-983) against C++
+`CheckCast` target arms (:5576-5785, :5794-5800) and
+`CheckRange` (:6936-7030). Order verbatim: spell-loot,
+resurrect-corpse, pet presence, mode dispatch. -/
+
+/-- Skinning skill requirement (loot.rs:1203-1210):
+below skill 100 the requirement is `(level - 10) * 10`
+(negative below level 10 passes), otherwise `level * 5`. -/
+def skinningRequired (skill level : Nat) : Int :=
+  if skill < 100 then ((level : Int) - 10) * 10
+  else (level : Int) * 5
+
+/-- Orange-attempt failure (loot.rs:133-135): the clamped
+requirement beats the roll. -/
+def skinningTryAgainFails (req roll : Int) : Bool :=
+  max req 0 > roll
+
+/-- `skinning_cast_error` (loot.rs:1171-1232; C++
+Spell.cpp:6069-6094). Player caster on a creature with the
+skinnable flag, `IsSkinnableBy`, skill requirement,
+fully-looted unskinned non-critter body, then the
+non-triggered orange roll. The range arm of P-GAT-15
+lives in `checkSkinningTarget`. -/
+def skinningCastError (ctx : GateContext)
+    (caster : CasterInfo) (victim : UnitTargetInfo)
+    (triggered : Bool) : Option Nat :=
+  if !caster.isPlayerGuid || !caster.hasPlayerRecord
+      || !ctx.skinVictimIsCreature then
+    some failedBadTargets
+  else if !hasBit victim.flags unitFlagSkinnable then
+    some failedTargetUnskinnable
+  else if !ctx.skinIsSkinnableBy then
+    some failedTargetNotLooted
+  else
+    let req := skinningRequired ctx.skinningSkill victim.level
+    if req > (ctx.skinningSkill : Int) then
+      some failedLowCastlevel
+    else if victim.creatureType ≠ creatureTypeCritter
+        && (ctx.skinSkinned || !ctx.skinLooted) then
+      some failedTargetNotLooted
+    else if !triggered && ctx.skinningSkill < ctx.maxSkill
+        && skinningTryAgainFails req ctx.skinTryAgainRoll
+      then some failedTryAgain
+    else none
+
+/-- `pickpocket_cast_error` (loot.rs:1133-1165; C++
+Spell.cpp:6188-6198). Creature record with a non-player
+owner; pockets need a template id or the humanoid/undead
+type. Keys on the victim only. -/
+def pickpocketCastError (ctx : GateContext) : Option Nat :=
+  if !ctx.pickCreatureExists then some failedBadTargets
+  else if ctx.pickVictimPlayerOwnedPet then
+    some failedBadTargets
+  else if ctx.pickLootId = 0
+      && ctx.pickCreatureType ≠ creatureTypeHumanoid
+      && ctx.pickCreatureType ≠ creatureTypeUndead then
+    some failedTargetNoPockets
+  else none
+
+/-- Insignia branch (cast.rs:509-521). EXC-GAT-26: any unit
+target starts the cast, skipping ALL generic gates; no
+C++ arm exists (Rust extension). -/
+def checkInsigniaTarget (s : SpellInfo)
+    (target : CastTarget) : LootArm :=
+  if !hasEffect s effectSkinPlayerCorpse then .fallthrough
+  else match target with
+    | .unit _ => .started
+    | _ => .failed failedBadTargets
+
+/-- Pickpocket branch (cast.rs:485-501). A passing victim
+falls through to the generic unit arm; there is no
+in-combat gate (1.12.1). -/
+def checkPickpocketTarget (ctx : GateContext) (s : SpellInfo)
+    (target : CastTarget) : LootArm :=
+  if !hasEffect s effectPickpocket then .fallthrough
+  else match target with
+    | .unit _ =>
+        (match pickpocketCastError ctx with
+          | some code => .failed code
+          | none => .fallthrough)
+    | _ => .failed failedBadTargets
+
+/-- Skinning branch (cast.rs:441-476). A passing victim
+starts the cast outright (corpses would fail the generic
+alive gate).
+
+Divergences kept:
+* EXC-GAT-25: the range arm (`skinDistExceeds`) is
+  Rust-added with no `CheckCast` counterpart; C++
+  skinning (:6069-6094) has no range gate. -/
+def checkSkinningTarget (ctx : GateContext)
+    (caster : CasterInfo) (s : SpellInfo)
+    (target : CastTarget) (victim : UnitTargetInfo)
+    (triggered : Bool) : LootArm :=
+  if !hasEffect s effectSkinning then .fallthrough
+  else match target with
+    | .unit _ =>
+        if !victim.positioned then .failed failedBadTargets
+        else if ctx.skinDistExceeds then
+          .failed failedOutOfRange
+        else match skinningCastError ctx caster victim
+            triggered with
+          | some code => .failed code
+          | none => .started
+    | _ => .failed failedBadTargets
+
+/-- P-GAT-15 spell-loot dispatch (cast.rs:529-544):
+insignia, then pickpocket, then skinning. Skinning and
+pickpocket otherwise MATCH their C++ arms (see the branch
+defs); GAT-25 and GAT-26 ride here. -/
+def checkSpellLootTarget (ctx : GateContext)
+    (caster : CasterInfo) (s : SpellInfo)
+    (target : CastTarget) (victim : UnitTargetInfo)
+    (triggered : Bool) : LootArm :=
+  match checkInsigniaTarget s target with
+  | .fallthrough =>
+      (match checkPickpocketTarget ctx s target with
+        | .fallthrough =>
+            checkSkinningTarget ctx caster s target victim
+              triggered
+        | arm => arm)
+  | arm => arm
+
+/-- P-GAT-16 resurrect corpse arm (cast.rs:600-632; C++
+Spell.cpp:5907-5920). Corpse resolution and LOS MATCH.
+`none` means the arm did not apply (unit/self shapes keep
+the generic arms).
+
+Divergences kept:
+* EXC-GAT-25: the range arm is Rust-added; C++ resurrect
+  is LOS-only. It is split into its written shape
+  (`range > 0` and the distance predicate input). -/
+def gateResurrectCorpse (ctx : GateContext) (s : SpellInfo)
+    (target : CastTarget) : Option (Option Nat) :=
+  if !(hasEffect s effectResurrect
+      || hasEffect s effectResurrectNew) then none
+  else match target with
+    | .corpse _ =>
+        some (if !ctx.corpseExists then
+          some failedBadTargets
+        else if ctx.corpseRangePositive
+            && ctx.corpseDistExceeds then
+          some failedOutOfRange
+        else if !ignoreLineOfSight s && !ctx.corpseLosClear
+          then some failedLineOfSight
+        else none)
+    | _ => none
+
+/-- P-GAT-17 pet presence (cast.rs:551-578 + :639-647;
+C++ Spell.cpp:5676-5708). NEAR-EXACT, including
+`DONT_REPORT` for aura-triggered casts in both arms
+(:5690/:5697 against :559/:569).
+
+Divergences kept:
+* EXC-GAT-27: the `GetCharm` fallback (:5686) is missing
+  (D1, admitted at cast.rs:549-550). The LOS predicate
+  input is read in Rust's reversed order
+  `(pet, caster)`; distance class GAT-22 does not apply
+  to the LOS vote itself. -/
+def gatePetTarget (ctx : GateContext) (s : SpellInfo)
+    (opts : CastOptions) : Option Nat :=
+  if !hasTargetA s tgtUnitCasterPet then none
+  else match ctx.pet with
+    | none =>
+        some (if opts.triggeredByAura then
+          AzerothSpec.Cooldown.excGate7FailedDontReport
+          else failedNoPet)
+    | some _ =>
+        if !ctx.petAlive then
+          some (if opts.triggeredByAura then
+            AzerothSpec.Cooldown.excGate7FailedDontReport
+            else failedTargetsDead)
+        else if !ignoreLineOfSight s && !ctx.petLosClear
+          then some failedLineOfSight
+        else none
+
+/-! ## Mode dispatch (P-GAT-14) and its arms -/
+
+/-- P-GAT-14 target mode (cast.rs:648-652): the first
+effect with `effect ≠ NONE` supplies `implicit_target_a`,
+else `UNIT_CASTER`. Mode 0 then behaves as caster-targeted.
+
+Divergences kept:
+* EXC-GAT-34: this single-mode collapse has no C++
+  counterpart (C++ runs per-arm effect loops). A spell with
+  a caster-mode effect 0 and a later unit-mode effect
+  skips all target validation here but is validated in
+  C++. U-GAT-2 (no DBC witness scan) is named here. -/
+def spellMode (s : SpellInfo) : Nat :=
+  match s.effects.find? fun e => e.effect ≠ effectNone with
+  | some e => e.implicitTargetA
+  | none => tgtUnitCaster
+
+/-- Caster-centered dispatch arm (cast.rs:656-718):
+these modes start with no target check. Totalities follow
+the Rust match list verbatim. -/
+def casterModes : List Nat :=
+  [0, 1, 27, 5, 20, 35, 37, 18, 32, 22, 47, 48, 49, 50, 44,
+    41, 43, 42, 55, 24, 7, 54, 33, 34, 56, 36, 2, 3, 4, 58,
+    59, 62, 19, 63]
+
+/-- Ground-enumeration dispatch arm (cast.rs:728-740):
+only a `Dest` target is range/LOS gated (P-GAT-18). -/
+def destModes : List Nat :=
+  [16, 31, 15, 30, 28, 29, 8, 17, 39]
+
+/-- Explicit-unit dispatch arm (cast.rs:801):
+`UNIT_ENEMY`, `UNIT_FRIEND`, `UNIT`, chain heal, raid,
+raid-and-class, script-near-caster (38), caster-target
+position (53). -/
+def explicitUnitModes : List Nat :=
+  [tgtUnitEnemy, tgtUnitFriend, tgtUnit, tgtUnitFriendChainHeal,
+    tgtUnitRaid, tgtUnitRaidAndClass,
+    tgtUnitScriptNearCaster, tgtLocationCasterTargetPosition]
+
+/-- Membership in a dispatch list (Rust match arms). -/
+def inModes (modes : List Nat) (mode : Nat) : Bool :=
+  modes.any fun x => x == mode
+
+/-- Script-near-caster arm shape (cast.rs:787-792):
+rowless casts fail closed (`CheckScriptTargeting`,
+Spell.cpp:650-665). -/
+def isScriptNearMode (mode : Nat) : Bool :=
+  mode = tgtLocationScriptNearCaster
+  || mode = tgtGameobjectScriptNearCaster
+
+/-- P-GAT-18 destination arm (cast.rs:741-776; C++
+`CheckRange` :7017-7023 + dest LOS :5794-5800). PARTIAL:
+dest range and the player-only LOS shape MATCH.
+
+Divergences kept:
+* EXC-GAT-24: no dest-min gate (:7021), no unset-dest skip
+  (D6; the Rust `Dest` always carries coords, admitted
+  cast.rs:762-768), the distance predicate is 2D where
+  C++ is `IsWithinDist3d` (:7019) — it stays an input —
+  and the dest LOS arm omits the C++ nonzero-dest
+  condition (:5797). -/
+def gateDest (ctx : GateContext) (caster : CasterInfo)
+    (s : SpellInfo) (target : CastTarget) : Option Nat :=
+  match target with
+  | .dest _ _ _ =>
+      if ctx.destDistExceeds then some failedOutOfRange
+      else if caster.isPlayerGuid && !ignoreLineOfSight s
+          && !ctx.destLosClear then
+        some failedLineOfSight
+      else none
+  | _ => none
+
+/-- Explicit-unit arm (cast.rs:801-980; C++ target block
+Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the
+P-GAT-14 dispatch tail. Order verbatim:
+
+1. Mode-38 script-rows, unit required, positioned, alive.
+2. Unit LOS (MATCH trigger conditions; U-GAT-1 below).
+3. Creature type (EXACT, `checkTargetCreatureType`).
+4. Positive immunity, faces-caster (EXACT shape).
+5. Hostile/friendly xor, aura-bounced.
+6. Facing and range tail (combat face-first MATCH).
+
+Divergences kept, each at its arm:
+* EXC-GAT-18: missing unit target fails
+  `BAD_IMPLICIT_TARGETS` where C++ skips the block and any
+  mask failure is `BAD_TARGETS` (`ValidateExplicitTargetMask`,
+  :5515; itself GAT-30).
+* EXC-GAT-17: always-alive `TARGETS_DEAD` where C++
+  `CanTargetAliveState` (SpellEntry.h:883-889) inverts for
+  death-only spells, honors allow-dead, and uses
+  `BAD_TARGETS` (:5706).
+* U-GAT-1: the D5 caster-source exemption equivalence
+  (cast.rs:828-835 against SpellEntry.h:926) is claimed in
+  Rust and was not verified against the loader table.
+* EXC-GAT-19: damage-immunity OR runs at check time where
+  C++ runs it at execution (Spell.cpp:1174); self-cast
+  skip here against the C++ bypass argument (:5769).
+* EXC-GAT-20: the xor `isHostilePair` against full valid
+  attack/helpful plus pet rule (:5728-5766); U-GAT-3.
+* EXC-GAT-21: chain-rank vote against the spell-group
+  powerful list (SpellMgr.cpp:620-659 via :5581-5582),
+  triggered skipped here with no C++ exemption, and the
+  shapeshift/mount interrupt arms (:5585-5590) absent.
+* EXC-GAT-22: range predicates stay inputs (2D-center
+  plus bounding radii against 3D combat distance minus
+  combat reaches, Object.cpp:1524-1532, missing the +1.25
+  strict player bonus and leeway, Spell.cpp:6983).
+* EXC-GAT-23: combat-range spells take the generic max arm
+  here, not `CanReachWithMeleeSpellAttack` with the RANGE
+  mod as flat on `ATTACK_DISTANCE` (:6970-6976).
+The facing trigger conditions themselves (combat index any
+caster, custom bit player-only, non-triggered per :5833)
+and the next-swing skip (:6957-6958) MATCH. -/
+def checkExplicitUnit (ctx : GateContext)
+    (caster : CasterInfo) (s : SpellInfo)
+    (target : CastTarget) (victim : UnitTargetInfo)
+    (opts : CastOptions) (mode : Nat) : Option Nat :=
+  if mode = tgtUnitScriptNearCaster && ctx.scriptRowsEmpty
+    then some failedBadTargets
+  else match target with
+    | .unit v =>
+        if !victim.positioned then some failedBadTargets
+        else if !victim.alive then some failedTargetsDead
+        else if !opts.triggered && v ≠ caster.guid
+            && !ignoreLineOfSight s && !victim.losClear then
+          some failedLineOfSight
+        else if v ≠ caster.guid
+            && !checkTargetCreatureType s victim then
+          some (if victim.isPlayer then failedTargetIsPlayer
+            else failedBadTargets)
+        else if v ≠ caster.guid && s.isPositive
+            && (victim.spellImmune || victim.damageImmune)
+          then some failedTargetAurastate
+        else if v ≠ caster.guid
+            && s.attributes = facesCasterAttributes
+            && !victim.inArcCaster then
+          some failedNotInfront
+        else if mode = tgtUnitEnemy
+            && !isHostilePair caster.isPlayerGuid
+              victim.isPlayer then
+          some failedBadTargets
+        else if (mode = tgtUnitFriend
+              || mode = tgtUnitFriendChainHeal
+              || mode = tgtUnitRaid
+              || mode = tgtUnitRaidAndClass)
+            && isHostilePair caster.isPlayerGuid
+              victim.isPlayer then
+          some failedBadTargets
+        else if !opts.triggered && s.isPositive
+            && hasEffect s effectApplyAura
+            && !(s.effects.any fun e =>
+              isAreaEffectTarget e.implicitTargetA
+              || isAreaEffectTarget e.implicitTargetB)
+            && victim.chainHigherHeld then
+          some failedAuraBounced
+        else
+          let nextSwing := hasBit s.attributes attrOnNextSwing
+            || hasBit s.attributes attrOnNextSwingNoDamage
+          let needFace := !opts.triggered
+            && (s.rangeIndex = spellRangeIdxCombat
+              || (caster.isPlayerGuid
+                && hasBit s.custom customFaceTarget))
+          if !nextSwing && v ≠ caster.guid
+              && s.rangeIndex = spellRangeIdxCombat
+              && needFace && !victim.casterFacingVictim then
+            some failedUnitNotInfront
+          else if !nextSwing && victim.rangeExceeded then
+            some failedOutOfRange
+          else if !nextSwing && v ≠ caster.guid
+              && s.rangeMinPositive
+              && victim.distBelowMin then
+            some failedTooClose
+          else if !nextSwing && v ≠ caster.guid
+              && s.rangeIndex ≠ spellRangeIdxCombat
+              && needFace && !victim.casterFacingVictim then
+            some failedUnitNotInfront
+          else none
+    | _ => some failedBadImplicitTargets
+
+/-- Whole target validation (Rust `check_target`,
+cast.rs:589-983): spell-loot, resurrect corpse, pet, mode
+dispatch. An unlisted mode fails `failedUnknown`
+(cast.rs:981). -/
+def checkTarget (ctx : GateContext) (caster : CasterInfo)
+    (s : SpellInfo) (target : CastTarget)
+    (victim : UnitTargetInfo) (opts : CastOptions) :
+    Option Nat :=
+  match checkSpellLootTarget ctx caster s target victim
+      opts.triggered with
+  | .started => none
+  | .failed code => some code
+  | .fallthrough =>
+      match gateResurrectCorpse ctx s target with
+      | some arm => arm
+      | none =>
+          match gatePetTarget ctx s opts with
+          | some code => some code
+          | none =>
+              let mode := spellMode s
+              if inModes casterModes mode then none
+              else if inModes destModes mode then
+                gateDest ctx caster s target
+              else if isScriptNearMode mode then
+                if ctx.scriptRowsEmpty then
+                  some failedBadTargets
+                else none
+              else if inModes explicitUnitModes mode then
+                checkExplicitUnit ctx caster s target victim
+                  opts mode
+              else some failedUnknown
+
+/-! ## Post-target gates (P-GAT-19..P-GAT-21) -/
+
+/-- P-GAT-19 deferred low-level (cast.rs:300-302; C++
+Spell.cpp:5630-5635 in the target block).
+
+Divergences kept:
+* EXC-GAT-11: deferred until after every target gate
+  here where C++ fails inside the target block. -/
+def gateLowlevel (pending : Bool) : Option Nat :=
+  if pending then some failedLowlevel else none
+
+/-- Script dispatch table (check_cast.rs:15-43): the 15
+`script_name` arms routed to `OnCheckCast` helpers. The
+helper bodies stay OUT (handler arms); only the dispatch
+shape and the verdict input are pinned (P-GAT-20). -/
+def scriptCheckCastNames : List String :=
+  ["spell_paladin_holy_shock", "spell_warlock_conflagrate",
+    "spell_warlock_life_tap",
+    "spell_warlock_create_healthstone",
+    "spell_warlock_ritual_of_summoning",
+    "spell_hunter_mongoose_bite",
+    "spell_hunter_counterattack", "spell_druid_swiftmend",
+    "spell_heavy_armor_kit",
+    "spell_reindeer_transformation", "spell_bag_of_gold",
+    "spell_kodo_kombobulator", "spell_melodius_rapture",
+    "spell_purify_and_place_food",
+    "spell_summon_black_qiraji_battle_tank"]
+
+/-- P-GAT-20 script hook (cast.rs:304-306 into
+check_cast.rs:9-45; C++ `OnCheckCast`, Spell.cpp:6568-6569).
+MATCH at the end of the checks; the script bodies are OUT
+and arrive as `GateContext.scriptVerdict` evaluated on the
+resolved spell. BG order against this gate is GAT-28. -/
+def gateScriptHook (ctx : GateContext) : Option Nat :=
+  ctx.scriptVerdict
+
+/-- Shredder team index (bg_av.rs:1931-1936):
+A2 (21565) to 0, H2 (21544) to 1, else no AV gate. -/
+def avTeamIndex (spellId : Nat) : Option Nat :=
+  if spellId = spellSummonShredderA2 then some 0
+  else if spellId = spellSummonShredderH2 then some 1
+  else none
+
+/-- AV allow test (bg_av.rs:1937-1955; C++
+BattleGroundAV.cpp:1688-1710 per JEF-400): non-shredder
+spells and non-player casters pass; a recorded owner whose
+pet is still a shredder blocks. Order matches Rust:
+team pick, player test, owner/pet test. -/
+def avAllowed (ctx : GateContext) (caster : CasterInfo)
+    (spellId : Nat) : Bool :=
+  match avTeamIndex spellId with
+  | none => true
+  | some team =>
+      if !caster.isPlayerGuid then true
+      else
+        let owner := listGetD ctx.avOwners team 0
+        !(owner ≠ 0
+          && (listGetD ctx.avOwnerPetEntries team none
+            = some npcShredderH2
+            || listGetD ctx.avOwnerPetEntries team none
+              = some npcShredderA2))
+
+/-- Owner stamped by an allowed shredder check
+(bg_av.rs:1952-1954): the caster becomes the team owner
+even though the verdict is allow. The stamp is the only
+state write in the gate chain; `gateBattleground` reads
+only the verdict. `none` = not a shredder spell. -/
+def avStampedOwner (caster : CasterInfo) (spellId : Nat) :
+    Option Nat :=
+  (avTeamIndex spellId).map fun _ => caster.guid
+
+/-- P-GAT-21 battleground override (cast.rs:310-314;
+C++ `bg->CheckSpellCast` Spell.cpp:5840-5846 +
+BattleGroundAV.cpp:1688-1710). PARTIAL: shredder-owner
+logic MATCH (`avAllowed`).
+
+Divergences kept, all under EXC-GAT-28:
+* wrong code `failedAvRustLiteral` (47) against C++ 99;
+* runs for triggered casts where C++ skips triggered and
+  by-aura casts (:5833-5847);
+* end-of-chain position against mid-chain (:5840) — see
+  also P-GAT-20 order;
+* AV-only against the virtual battleground hook
+  (BattleGround.h:90). -/
+def gateBattleground (ctx : GateContext)
+    (caster : CasterInfo) (s : SpellInfo) : Option Nat :=
+  if ctx.inAlteracBG && !avAllowed ctx caster s.id then
+    some failedAvRustLiteral
+  else none
+
+/-! ## Composed pipeline -/
+
+/-- Outcome of the gates past the slot check, all reading
+the resolved (post-downrank) spell row. First failure
+wins; `none` starts the cast. Helper for `checkCast`. -/
+def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
+    (s : SpellInfo) (target : CastTarget)
+    (victim : UnitTargetInfo) (opts : CastOptions)
+    (now : Nat) (store : Store) (lowlevelPending : Bool) :
+    Option Nat :=
+  match gateGcdCooldown caster s opts now store with
+  | some code => some code
+  | none =>
+  match gateShapeshift caster s opts with
+  | some code => some code
+  | none =>
+  match gatePower caster s opts with
+  | some code => some code
+  | none =>
+  match gateReagents ctx.spellTable caster s opts with
+  | some code => some code
+  | none =>
+  match gateCombo caster s target now with
+  | some code => some code
+  | none =>
+  match gateAuraState20 s target victim with
+  | some code => some code
+  | none =>
+  match gateBehind caster s target victim with
+  | some code => some code
+  | none =>
+  match checkTarget ctx caster s target victim opts with
+  | some code => some code
+  | none =>
+  match gateLowlevel lowlevelPending with
+  | some code => some code
+  | none =>
+  match gateScriptHook ctx with
+  | some code => some code
+  | none => gateBattleground ctx caster s
+
+/-- Composed cast gate chain (Rust `cast_spell`,
+cast.rs:21-314, verdict half; C++ `prepare` :3458-3550 +
+`CheckCast` :5472-6573). Order verbatim:
+P-GAT-1, 2, 3, 4, 5 (resolve), 6, 7, 8, 9, 10, 11, 12, 13,
+target body (15, 16, 17, 14 with 18), 19, 20, 21. First
+failure wins; `started` means execution begins (OUT).
+
+Precedence exceptions (all kept, none smoothed):
+* EXC-GAT-2/3/4: dead second, control third, and
+  power/reagents/combo before targets, against C++ order
+  cooldown-dead-targets-items-range-power-control.
+* EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
+  and aura arms with
+  no Rust counterpart anywhere in this pipeline (cheat,
+  sitting, combat, mask, stealth, indoors, aura-state,
+  moving, Loatheb, pets, levels, taxi, tapped, GO, zone,
+  mount, possessed; taming, leech, charge, lockpick,
+  summons, teleports, duel, dispel; charm, mounted,
+  disarm, stalked, trade) are named here at the one
+  definition that would hold them.
+* EXC-GAT-33: no strict=`false` landing re-check; this is
+  the only check (C++ re-checks at cast, Spell.cpp:7016). -/
+def checkCast (ctx : GateContext) (caster : CasterInfo)
+    (requested : Option SpellInfo) (target : CastTarget)
+    (victim : UnitTargetInfo) (opts : CastOptions)
+    (now : Nat) (store : Store) : CheckVerdict :=
+  match requested with
+  | none => .unknownSpell
+  | some r =>
+      match gateDeadCaster caster opts with
+      | some code => .failed code
+      | none =>
+      match gateLossOfControl caster r with
+      | some code => .failed code
+      | none =>
+      match gateKnownSpell caster opts with
+      | some code => .failed code
+      | none =>
+          let (s, lowlevelPending) := resolveDownrank ctx
+            caster opts target victim.level r
+          match gateCastSlot caster opts with
+          | some code => .failed code
+          | none =>
+              match gatesAfterSlot ctx caster s target victim
+                  opts now store lowlevelPending with
+              | some code => .failed code
+              | none => .started
+
+end AzerothSpec.Gate
+
+
+
+
+
+
+
+
+
+
