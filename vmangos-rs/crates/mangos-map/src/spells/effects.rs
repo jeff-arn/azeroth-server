@@ -1235,6 +1235,7 @@ impl Map {
         proc_ctx: Option<&ProcRaiseCtx>,
         bp: [Option<i32>; 3],
         cast_item: Option<CastItemCtx>,
+        triggered: bool,
         triggered_by_aura_spell: u32,
         triggered_by_spell: u32,
         script_effect_pick: Option<u32>,
@@ -2064,6 +2065,8 @@ impl Map {
                             victim,
                             applied_mods.as_deref_mut(),
                             bp,
+                            triggered,
+                            cast_item.is_some(),
                         );
                         holder_applied = true;
                     }

@@ -386,6 +386,9 @@ pub(crate) struct DelayedSpellHit {
     /// Item-use cast context, carried to delayed hits
     /// so the script lane still sees it.
     pub cast_item: Option<CastItemCtx>,
+    /// Triggered cast bit, carried to delayed hits so
+    /// the aura limit score still sees it.
+    pub triggered: bool,
     pub triggered_by_aura_spell: u32,
     pub triggered_by_spell: u32,
     pub script_effect_pick: Option<u32>,

@@ -1785,8 +1785,15 @@ fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid
             return;
         }
     } else {
-        fix.map
-            .apply_spell_aura(caster_guid, &entry, victim, None, [None, None, None]);
+        fix.map.apply_spell_aura(
+            caster_guid,
+            &entry,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
     }
     let post = holders_of(fix, victim);
     // Landed: the new pair count grew by exactly one.
@@ -1830,7 +1837,13 @@ fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid
     } else if refreshed {
         golden == "refresh"
     } else if landed {
-        golden == "fresh" && removed.is_empty() || golden == "displace" && !removed.is_empty()
+        golden == "fresh"
+            && (removed.is_empty()
+                // Limit eviction (EXC-AUR-23 closed): one holder
+                // leaves while one lands, so the list length is
+                // unchanged; the golden pins the exact pair below.
+                || (removed.len() == 1 && post.len() == pre.len()))
+            || golden == "displace" && !removed.is_empty()
     } else if pair_held {
         // A held pair with a computed duration always refreshes;
         // anything else here is impossible.
@@ -2178,6 +2191,7 @@ fn check_dispel(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGui
         None,
         bp,
         None,
+        false,
         0,
         0,
         None,
@@ -2598,8 +2612,9 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
             ctx.pin("EXC-AUR-21", step);
         }
         ("apply-slots-pos", 33) => {
+            // EXC-AUR-23 closed: the 33rd buff evicts the
+            // least-important holder (JEF-539).
             ctx.pin("P-AUR-14", step);
-            ctx.pin("EXC-AUR-23", step);
         }
         ("apply-slots-neg", 17) => ctx.pin("P-AUR-14", step),
         ("apply-slots-neg", 18) => ctx.pin("P-AUR-14", step),
@@ -2802,7 +2817,7 @@ fn aura_stacking_trace_diff() {
         "EXC-AUR-20",
         "EXC-AUR-21",
         "EXC-AUR-22",
-        "EXC-AUR-23",
+        // EXC-AUR-23 closed by the JEF-539 fix (eviction).
         "EXC-AUR-24",
         "EXC-AUR-25",
         "EXC-AUR-26",
@@ -2874,7 +2889,15 @@ fn fix_463_food_regen_end_to_end() {
     let naked_hp = map.player(eater).expect("eater present").unit.health();
     assert_eq!(naked_hp, base_hp, "zeroed spirit must regen nothing");
     let spell = map.stores.spells.get(FOOD).cloned().expect("food entry");
-    map.apply_spell_aura(eater, &spell, eater, None, [Some(100), None, None]);
+    map.apply_spell_aura(
+        eater,
+        &spell,
+        eater,
+        None,
+        [Some(100), None, None],
+        false,
+        false,
+    );
     let food = map
         .aura_holders(eater)
         .into_iter()

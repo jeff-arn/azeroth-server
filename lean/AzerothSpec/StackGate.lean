@@ -165,6 +165,47 @@ def auraTrackResources : Nat := 45
 /-- See `auraTrackCreatures`. -/
 def auraTrackStealthed : Nat := 151
 
+/-- Aura ids read only by the debuff-limit fallback
+(`SpellAuraDefines.h`, via Rust `defines::aura`):
+possess 2, periodic damage 3, charm 6, fear 7, threat 10,
+taunt 11, damage done/taken 13/14, resistance 22,
+disarm 67, stalked 68, language 75, damage-percent-taken 87,
+prevents-fleeing 92, attack power 99, healing-pct 118,
+ranged-AP-attacker-bonus 127, attacker-spell-crit 179. -/
+def auraModPossess : Nat := 2
+def auraPeriodicDamage : Nat := 3
+def auraModCharm : Nat := 6
+def auraModFear : Nat := 7
+def auraModThreat : Nat := 10
+def auraModTaunt : Nat := 11
+def auraModDamageDone : Nat := 13
+def auraModDamageTaken : Nat := 14
+def auraModResistance : Nat := 22
+def auraPeriodicLeech : Nat := 53
+def auraModDisarm : Nat := 67
+def auraModStalked : Nat := 68
+def auraModLanguage : Nat := 75
+def auraModDamagePercentTaken : Nat := 87
+def auraPreventsFleeing : Nat := 92
+def auraModAttackPower : Nat := 99
+def auraModHealingPct : Nat := 118
+def auraRangedAttackPowerAttackerBonus : Nat := 127
+def auraModAttackerSpellCritChance : Nat := 179
+
+/-- `effect::APPLY_AREA_AURA_PET` (need-slot arm). -/
+def effectApplyAreaAuraPet : Nat := 119
+
+/-- `DebuffLimit` resolved at 1.12.1 (`World.cpp:980-989`;
+Rust `MapConfig.debuff_limit` default): debuffs past this
+count evict the least-important holder. -/
+def debuffLimit : Nat := 16
+
+/-- Spell family ids (`DBCEnums.h:198-208`): warrior 4,
+druid 7, rogue 8. -/
+def spellFamilyWarrior : Nat := 4
+def spellFamilyDruid : Nat := 7
+def spellFamilyRogue : Nat := 8
+
 /-- `SPELL_ATTR_PASSIVE` (Attributes bit 6). -/
 def attrPassive : Nat := 0x40
 
@@ -270,8 +311,9 @@ take slots `32..48` (P-AUR-14). -/
 def maxAuras : Nat := 48
 
 /-- `NULL_AURA_SLOT` (mangos-entities aura.rs:12): the slot a
-holder keeps when its range is full — the holder still lands
-(EXC-AUR-23 at `allocSlot`). -/
+holder keeps when its range is full and no eviction freed
+one — the holder still lands (EXC-AUR-23 closed at
+`limitEvict`: participants evict first). -/
 def nullAuraSlot : Nat := 0xFF
 
 /-- Aura-family exclusivity classes (Rust `SpellSpecific`,
@@ -855,13 +897,15 @@ def hasHot (spell : SpellInfo) : Bool :=
 
 /-- One live aura application as the gate sees it: the timer
 seam's `Aura.Holder` plus the stacking fields (Rust
-`AuraHolder`, mangos-entities aura.rs:85-116). `casterLevel`,
-proc charges, apply time, dynobject link, and script state
-never enter stacking and stay out. -/
+`AuraHolder`, mangos-entities aura.rs). `casterLevel`, proc
+charges, dynobject link, and script state never enter
+stacking and stay out. -/
 structure Held where
   /-- Timer-seam holder (spell, caster, durations, effects). -/
   base : Aura.Holder
-  /-- Visible slot, `nullAuraSlot` when the range was full. -/
+  /-- Visible slot: `nullAuraSlot` when no slot was free
+  (eviction frees one for participants, so only
+  non-participating holders keep it). -/
   slot : Nat
   /-- Holder positivity at apply (`isPositiveSpell`). -/
   positive : Bool
@@ -870,6 +914,15 @@ structure Held where
   /-- Stack count: 1 at apply (EXC-AUR-1); only
   `setStackAmount` rewrites it. -/
   stack : Nat
+  /-- Limit participation at apply (Rust `affected`, C++
+  `m_visibleSlotLimitAffected`). -/
+  affected : Bool
+  /-- Limit score at apply (Rust `visible_score`, C++
+  `m_visibleSlotLimitScore`). -/
+  score : Nat
+  /-- Apply clock at apply (Rust `apply_time_ms`): the
+  eviction tie-break after score. -/
+  applyTime : Nat
 deriving DecidableEq
 
 /-- Held spell id (projection into the timer holder). -/
@@ -927,20 +980,266 @@ def slotRange (positive : Bool) : Nat × Nat :=
   else (maxPositiveAuras, maxAuras)
 
 /-- P-AUR-14: first free slot in range (Rust
-`add_aura_holder` scan, aura.rs:660-680). Rust tests the
-update-field mirror for a zero spell id; the model tests the
-occupied slot list, which agrees while slot bookkeeping is
-faithful (two holders may share `nullAuraSlot`, which is in
-no range and so never blocks allocation). EXC-AUR-23 (kept):
-a full range evicts nobody — there is no debuff-limit
-displacement; the new holder lands with `nullAuraSlot` and
-simply has no visible slot. -/
+`add_aura_holder` scan). Rust tests the update-field mirror
+for a zero spell id; the model tests the occupied slot
+list, which agrees while slot bookkeeping is faithful (two
+holders may share `nullAuraSlot`, which is in no range and
+so never blocks allocation). EXC-AUR-23 (closed): a full
+range now evicts the least-important holder before this
+scan runs (`limitEvict` in `applyAura`); the scan itself
+still reports `nullAuraSlot` on a full input. -/
 def allocSlot (positive : Bool) (occupied : List Nat) : Nat :=
   let range := slotRange positive
   let candidates :=
     (List.range range.2).filter (fun s => range.1 ≤ s)
   (candidates.find? (fun s => !occupied.contains s)).getD
     nullAuraSlot
+
+/-- Passive holder test (Rust `aura_holder_is_passive`): the
+passive attribute bit. The C++ `(attr = 0x80, duridx = 21)`
+arm is unmodeled — `SpellInfo` carries no duration index
+(model residual; no fixture pairs attr `0x80` with index
+21, whose fixtures all use `0..5`). -/
+def passiveOf (spell : SpellInfo) : Bool :=
+  hasBit spell.attributes attrPassive
+
+/-- Per-slot area-aura arm (C++ `IsNeedVisibleSlot`,
+`SpellAuras.cpp:6934-6937`): `some` verdict when slot `i`
+carries an area-aura pet/party effect with a built aura. -/
+def areaSlotVerdict (spell : SpellInfo) (victim caster : Nat)
+    (totem passive persistent : Bool)
+    (held : List (Option Aura.EffectState)) (i : Nat) :
+    Option Bool :=
+  let eff := effectAt spell i
+  if eff.effect = effectApplyAreaAuraPet
+      || eff.effect = effectApplyAreaAuraParty then
+    let st : Option Aura.EffectState := (held[i]?).getD none
+    if st.isNone && !persistent then none
+    else
+      let auraName := (st.map (fun e => e.auraType)).getD 0
+      some ((victim ≠ caster || totem || !passive)
+        && auraName ≠ 0)
+  else none
+
+/-- Persistent secondary-effect test (C++
+`SpellAuras.cpp:6940-6946`): some persistent effect applies
+more than plain damage. Only read for persistent spells,
+whose slots C++ never skips, so no built-aura gate. -/
+def persistentSecondary (spell : SpellInfo) : Bool :=
+  [0, 1, 2].any fun i =>
+    let eff := effectAt spell i
+    eff.effect = effectPersistentAreaAura
+      && eff.applyAuraName ≠ auraPeriodicDamage
+
+/-- Visible-slot need test (Rust
+`holder_needs_visible_slot`, C++ `IsNeedVisibleSlot`,
+`SpellAuras.cpp:6910-6974`), participation arms only. The
+oracle passes `totem = false` (it models no units; model
+residual, unobservable — every fixture caster is a
+player). -/
+def needSlot (spell : SpellInfo) (victim caster : Nat)
+    (totem passive : Bool)
+    (held : List (Option Aura.EffectState)) : Bool :=
+  match areaSlotVerdict spell victim caster totem passive
+      ((effectAt spell 0).effect = effectPersistentAreaAura)
+      held 0 with
+  | some b => b
+  | none =>
+    match areaSlotVerdict spell victim caster totem passive
+        ((effectAt spell 0).effect = effectPersistentAreaAura)
+        held 1 with
+    | some b => b
+    | none =>
+      match areaSlotVerdict spell victim caster totem passive
+          ((effectAt spell 0).effect
+            = effectPersistentAreaAura)
+          held 2 with
+      | some b => b
+      | none =>
+        let persistent :=
+          (effectAt spell 0).effect = effectPersistentAreaAura
+        if persistent && !persistentSecondary spell then false
+        else if spell.spellVisual ≠ 0 then true
+        else !passive || totem
+
+/-- Buff-limit category (Rust `buff_limit_score`, C++
+`CalculateForBuffLimit`, `SpellAuras.cpp:7412-7424`). -/
+def buffScore (permanent selfCast fromItem : Bool) : Nat :=
+  if permanent then 3
+  else if !selfCast then 2
+  else if fromItem then 1
+  else 0
+
+/-- `IsFitToFamily<F, CF>()`
+(`SpellEntry.h:690-694`): family id plus one class-flag
+bit (`SpellClassMask.h` indices at the call sites). -/
+def fitFamily (spell : SpellInfo) (family bit : Nat) : Bool :=
+  spell.spellFamilyName = family
+    && hasBit spell.spellFamilyFlags (2 ^ bit)
+
+/-- First spell of the rank chain (Rust
+`first_spell_in_chain`, C++ `GetFirstSpellInChain`,
+`SpellMgr.h:476-482`). -/
+def chainFirst (chains : List ChainNode) (spellId : Nat) :
+    Nat :=
+  match chainNode chains spellId with
+  | some n => n.first
+  | none => spellId
+
+/-- Per-effect fallback score (C++
+`SpellAuras.cpp:7826-7866`). -/
+def debuffEffectScore (auraType : Nat) : Nat :=
+  if auraType ∈ [auraModTaunt, auraModThreat, auraModCharm,
+      auraModFear, auraModConfuse, auraModPossess,
+      auraModStun] then 4
+  else if auraType ∈ [auraModResistance, auraModLanguage,
+      auraModStalked, auraModDisarm,
+      auraModDamagePercentTaken, auraPreventsFleeing,
+      auraModAttackerSpellCritChance, auraModMeleeHaste,
+      auraModAttackPower, auraModDamageDone,
+      auraModDamageTaken, auraModHealingPct] then 3
+  else if auraType ∈ [auraPeriodicDamage,
+      auraPeriodicDamagePercent, auraPeriodicLeech] then 1
+  else 0
+
+/-- Debuff-limit category (Rust `debuff_limit_score`, C++
+`CalculateForDebuffLimit`, `SpellAuras.cpp:7436-7880`):
+family checks in C++ order, the first-rank switch, the
+per-effect fallback, then the triggered clamp / channeled
+floor. The oracle passes `triggered = false` (apply steps
+carry no triggered input; model residual). -/
+def debuffScore (spell : SpellInfo) (firstRank : Nat)
+    (triggered : Bool) : Nat :=
+  if fitFamily spell spellFamilyRogue 3 then 1
+  else if fitFamily spell spellFamilyRogue 8 then 2
+  else if fitFamily spell spellFamilyRogue 20 then 2
+  else if fitFamily spell spellFamilyWarrior 5 then 2
+  else if fitFamily spell spellFamilyDruid 12 then 2
+  else if fitFamily spell spellFamilyDruid 23 then 2
+  else if fitFamily spell spellFamilyWarrior 1 then 3
+  else if fitFamily spell spellFamilyRogue 21 then 3
+  else if fitFamily spell spellFamilyDruid 13 then 3
+  else if fitFamily spell spellFamilyRogue 19 then 3
+  else if fitFamily spell spellFamilyWarrior 14 then 3
+  else if fitFamily spell spellFamilyWarrior 7 then 3
+  else if fitFamily spell spellFamilyRogue 25 then 3
+  else if fitFamily spell spellFamilyWarrior 27 then 3
+  else if fitFamily spell spellFamilyWarrior 25 then 3
+  else if fitFamily spell spellFamilyWarrior 17 then 4
+  else if fitFamily spell spellFamilyDruid 3 then 4
+  else if firstRank ∈ [1604, 2094, 3409, 11201, 3600, 4066,
+      4067, 4069, 4507, 5246, 5530, 6358, 6788, 9672, 339,
+      2908, 8056, 8122, 605, 6770, 18202, 18075, 17511,
+      17504, 17484, 17483, 17407, 17196, 16406, 14914, 21162,
+      13752, 12328, 13526, 13318, 11366, 133, 12721, 24388,
+      21159, 21151, 12421, 12562, 118, 13237, 13327, 13747,
+      13808, 14251, 3355, 14308, 14309, 15235, 15487, 8034,
+      16454, 17153, 5484, 18093, 18118, 18223, 710, 18798,
+      19229, 19410, 19755, 19784, 19872, 19975, 19974, 19973,
+      19972, 19971, 19970, 20066, 20586, 24375, 24394] then 0
+  else if firstRank ∈ [1833, 5917, 7922, 9658, 10578, 2096,
+      453, 1714, 11103, 11113, 2974, 3043, 16413, 16415,
+      17330, 17506, 17639, 18289, 18425, 18469, 18498, 19821,
+      20184, 20511, 22639, 23023, 28272] then 1
+  else if firstRank ∈ [12579, 67, 26017, 26018, 23605, 702,
+      11374, 8921, 18265, 980, 13797, 1978, 21992, 2818, 348,
+      23577, 17315, 16928, 17877, 23415, 9035, 2944, 24640,
+      12766, 2943, 19249, 19251, 19252, 19253, 19254, 8050,
+      172, 16528, 15258, 13003, 589, 12654] then 2
+  else if firstRank ∈ [355, 603, 676, 1161, 1543, 2855,
+      4068, 5116, 5209, 5782, 770, 16857, 120, 10, 2120, 122,
+      853, 5760, 8692, 11398, 1120, 5740, 689, 5138, 704,
+      1490, 12323, 11071, 12543, 12798, 12809, 13218, 13810,
+      3034, 1510, 13812, 1130, 15286, 15268, 15407, 16922,
+      17364, 16914, 17794, 6789, 17862, 18656, 2637, 19185,
+      10797, 19503, 19675, 19769, 20006, 21183, 20188, 20300,
+      20301, 20302, 20303, 20185, 20344, 20345, 20346, 20186,
+      20354, 20355, 20549, 20253, 20614, 20615, 20116, 26573,
+      21152, 22959, 23454, 23694, 24423, 5570, 116,
+      25999] then 3
+  else if firstRank ∈ [6136, 6795, 17331, 27648, 24323,
+      24322, 28732, 25181, 25177, 25178, 25180, 25183, 7321,
+      16597, 20005] then 4
+  else debuffFallback spell triggered
+where
+  /-- Per-effect max with the two immediate returns, then
+  the triggered clamp / channeled floor (C++
+  `SpellAuras.cpp:7819-7879`). -/
+  debuffFallback (spell : SpellInfo) (triggered : Bool) :
+      Nat :=
+    let auras : List Nat := ([0, 1, 2].map fun i =>
+      (effectAt spell i).applyAuraName).filter (· ≠ 0)
+    -- Either immediate shape anywhere returns 3 (C++
+    -- returns at the first one, discarding the
+    -- running max); otherwise the max rules.
+    let immediate := auras.any fun a =>
+      a = auraRangedAttackPowerAttackerBonus
+        || (a = auraDummy && spell.spellVisual = 3582
+          && spell.spellIconId = 150)
+    let base := if immediate then 3
+      else auras.foldl
+        (fun (acc a : Nat) => acc.max (debuffEffectScore a)) 0
+    if triggered then (if base > 2 then 2 else 0)
+    else if isChanneled spell && base < 1 then 1
+    else base
+
+/-- Participating same-polarity count (C++
+`GetVisibleAurasCount`, `Unit.cpp:3526-3537`). -/
+def limitCount (holders : List Held) (positive : Bool) :
+    Nat :=
+  (holders.filter fun h =>
+    h.affected && h.positive = positive).length
+
+/-- Eviction key (score, apply time, spell id): the strict
+minimum reproduces the C++ spell-id-ordered multimap scan
+(`Unit.h:327`); first-in-list wins full ties. -/
+def evictKey (h : Held) : Nat × Nat × Nat :=
+  (h.score, h.applyTime, heldSpell h)
+
+/-- Strict key order (`IsMoreImportantVisualAuraThan`
+flipped, `SpellAuras.cpp:395-402`, plus the spell-id leg). -/
+def evictLess (x y : Nat × Nat × Nat) : Bool :=
+  x.1 < y.1
+    || (x.1 = y.1 && x.2.1 < y.2.1)
+    || (x.1 = y.1 && x.2.1 = y.2.1 && x.2.2 < y.2.2)
+
+/-- Strict-minimum fold over eviction candidates. -/
+def evictBest : List Held → Bool → Option Held → Option Held
+  | [], _, best => best
+  | h :: rest, positive, best =>
+    if !h.affected || h.positive ≠ positive then
+      evictBest rest positive best
+    else match best with
+      | none => evictBest rest positive (some h)
+      | some b =>
+        if evictLess (evictKey h) (evictKey b) then
+          evictBest rest positive (some h)
+        else evictBest rest positive best
+
+/-- Least-important pair past the limit (Rust
+`remove_aura_due_to_visible_slot_limit`, C++
+`RemoveAuraDueToVisibleSlotLimit`, `Unit.cpp:3539-3560`):
+`none` at or under the limit. -/
+def limitEvictPair (holders : List Held) (positive : Bool)
+    (limit : Nat) : Option (Nat × Nat) :=
+  if limitCount holders positive ≤ limit then none
+  else match evictBest holders positive none with
+    | none => none
+    | some h => some (heldPair h)
+
+/-- Remove the first holder of a pair (C++ evicts one
+holder, not every holder of the pair). -/
+def removeFirstPair : List Held → Nat × Nat → List Held
+  | [], _ => []
+  | h :: rest, q =>
+    if heldPair h = q then rest
+    else h :: removeFirstPair rest q
+
+/-- Re-allot a surviving newcomer over post-eviction
+survivors (Rust scans after the eviction). -/
+def reallot (held : Held) (survivors : List Held) : Held :=
+  let taken := survivors.map fun h => h.slot
+  { held with slot := allocSlot held.positive taken }
 
 /-- Which of the new spell's effect slots build holder
 effects (Rust construct loop filter, aura.rs:2530-2545):
@@ -958,38 +1257,62 @@ def presentEffectSlots (spell : SpellInfo) : List Nat :=
       && eff.applyAuraName ≠ 0)
 
 /-- Fresh holder construction (Rust `AuraHolder::new` via
-`apply_spell_aura`, aura.rs:2484-2494 + construct loop;
-mangos-entities aura.rs:122-140): positivity is
-`isPositiveSpell`, cancelable adds the NO_AURA_CANCEL test,
-the slot comes from `allocSlot` over the survivors' slots,
-and the timer holder is `Aura.newHolder` — so a suppressed
-duration or an all-absent effect list builds nothing.
-`freshEffects` are the AU-seam effect states for the present
-slots (`Aura.newEffectState` outputs, in slot order with
-`none` gaps); `duration` is the `Aura.initialDuration`
-result.
+`apply_spell_aura` + the `add_aura_holder` limit stamp;
+mangos-entities aura.rs): positivity is `isPositiveSpell`,
+cancelable adds the NO_AURA_CANCEL test, the slot comes
+from `allocSlot` over the survivors' slots, and the timer
+holder is `Aura.newHolder` — so a suppressed duration or an
+all-absent effect list builds nothing. `freshEffects` are
+the AU-seam effect states for the present slots
+(`Aura.newEffectState` outputs, in slot order with `none`
+gaps); `duration` is the `Aura.initialDuration` result;
+`now` stamps `applyTime`.
 
 Stack pin (EXC-AUR-1): `stack` is 1, unconditionally — Rust
 `AuraHolder::new` writes `stack: 1` and no apply path raises
 it. EXC-AUR-19 (kept): there is no cast-item guid input and
 no weapon-buff coexistence rule; a weapon-buff application
 is an ordinary holder here, and its save row writes item
-guid 0 (`RemovalFunnel.savableRows`). -/
-def freshHeld (holders : List Held) (caster : Nat)
-    (spell : SpellInfo) (duration : Option Int)
-    (freshEffects : List (Option Aura.EffectState)) :
-    Option Held :=
+guid 0 (`RemovalFunnel.savableRows`).
+
+Limit stamp (EXC-AUR-23 closed): `affected` is `needSlot`
+(totem `false`, as the oracle models no units),
+`score` is the polarity score (`chainFirst` for debuffs),
+and triggered/from-item read `false` (apply steps carry
+neither input). -/
+def freshHeld (holders : List Held) (victim caster : Nat)
+    (chains : List ChainNode) (spell : SpellInfo)
+    (duration : Option Int)
+    (freshEffects : List (Option Aura.EffectState))
+    (now : Nat) : Option Held :=
   match Aura.newHolder spell.id caster duration freshEffects with
   | none => none
   | some base =>
     let positive := isPositiveSpell spell
+    let passive := passiveOf spell
+    let affected :=
+      needSlot spell victim caster false passive freshEffects
+    let score := if !affected then 0
+      else if positive then
+        -- Permanent reads the built max (Rust reads
+        -- `duration_ms`, equal to max at add); the
+        -- `duridx = 0` sub-arm is unmodeled with the
+        -- duration index (model residual, R4).
+        let permanent := base.maxDurationMs = -1
+          || (passive && spell.spellVisual = 0)
+        buffScore permanent (caster == victim) false
+      else debuffScore spell (chainFirst chains spell.id)
+        false
     some
       { base := base
         slot := allocSlot positive (holders.map (fun h => h.slot))
         positive := positive
         cancelable :=
           positive && !hasBit spell.attributes attrNoAuraCancel
-        stack := 1 }
+        stack := 1
+        affected := affected
+        score := score
+        applyTime := now }
 
 /-- Set-stack-amount (Rust `set_aura_stack_amount`,
 aura.rs:2051-2067): the FIRST holder of the spell takes
@@ -1315,11 +1638,16 @@ structure ApplyResult where
   /-- Holders after the application (fresh holder appended
   last when it landed, as Rust pushes it). -/
   holders : List Held
-  /-- A fresh holder landed: false on refresh/block, and on
-  the all-absent-effects construction suppression, where the
-  displacements still happened (aura.rs:2683-2685 runs after
-  both removal steps). -/
+  /-- A fresh holder landed: false on refresh/block, on the
+  all-absent-effects construction suppression (where the
+  displacements still happened), and on newcomer
+  self-eviction. -/
   landed : Bool
+  /-- Evicted `(spell, caster)` pair when the limit fired
+  and the newcomer survived (`none` otherwise,
+  including newcomer self-eviction, which removes no
+  listed holder). -/
+  evicted : Option (Nat × Nat)
 deriving DecidableEq
 
 /-- One full aura application (Rust `apply_spell_aura`,
@@ -1327,32 +1655,72 @@ aura.rs:2425-2710, stacking-relevant spine): `none` is the
 duration suppression (`duration = none`, EXC-TMR-25 in the
 AU seam — Rust returns before even the refresh test);
 otherwise the gate runs and, on displace/fresh, the fresh
-holder is built by `freshHeld` and appended. Amount
-snapshots, spell-mod charges, script inits, immunity purges,
-and event hooks inside the construct loop never change
-which holders exist and stay out; `freshEffects` carries
-their timer-seam result. Victim liveness is upstream of
+holder is built by `freshHeld` and appended. Past the
+limit the least-important holder is evicted first
+(`limitEvictPair`; possibly the newcomer, which then lands
+nothing) and the newcomer re-allots over the survivors.
+Amount snapshots, spell-mod charges, script inits, immunity
+purges, and event hooks inside the construct loop never
+change which holders exist and stay out; `freshEffects`
+carries their timer-seam result. Victim liveness is upstream of
 apply in Rust and stays caller-side (U-AUR-2). -/
 def applyAura (store : List SpellInfo) (chains : List ChainNode)
-    (holders : List Held) (caster : Nat) (newSpell : SpellInfo)
-    (duration : Option Int)
-    (freshEffects : List (Option Aura.EffectState)) :
-    Option ApplyResult :=
+    (holders : List Held) (victim caster : Nat)
+    (newSpell : SpellInfo) (duration : Option Int)
+    (freshEffects : List (Option Aura.EffectState))
+    (now : Nat) : Option ApplyResult :=
   match duration with
   | none => none
   | some _ =>
     let step := gateStep store chains holders caster newSpell
     match step.1 with
     | .block _ _ | .refresh =>
-      some { verdict := step.1, holders := step.2, landed := false }
+      some
+        { verdict := step.1
+          holders := step.2
+          landed := false
+          evicted := none }
     | .displace _ | .fresh =>
-      match freshHeld step.2 caster newSpell duration
-          freshEffects with
+      match freshHeld step.2 victim caster chains newSpell
+          duration freshEffects now with
       | none =>
-        some { verdict := step.1, holders := step.2, landed := false }
-      | some held =>
         some
-          { verdict := step.1, holders := step.2 ++ [held],
-            landed := true }
+          { verdict := step.1
+            holders := step.2
+            landed := false
+            evicted := none }
+      | some held =>
+        -- Limit eviction over the candidates (Rust
+        -- `add_aura_holder` check): the newcomer joins the
+        -- count, then the loser leaves.
+        let cands := step.2 ++ [held]
+        let limit :=
+          if held.positive then maxPositiveAuras else debuffLimit
+        match limitEvictPair cands held.positive limit with
+        | none =>
+          some
+            { verdict := step.1
+              holders := cands
+              landed := true
+              evicted := none }
+        | some q =>
+          if q = heldPair held then
+            -- The newcomer lost: the survivors stand and
+            -- nothing lands (Rust returns slotless).
+            some
+              { verdict := step.1
+                holders := step.2
+                landed := false
+                evicted := none }
+          else
+            -- The newcomer re-allots over the
+            -- post-eviction survivors (Rust scans after
+            -- the eviction).
+            let survivors := removeFirstPair step.2 q
+            some
+              { verdict := step.1
+                holders := survivors ++ [reallot held survivors]
+                landed := true
+                evicted := some q }
 
 end AzerothSpec.StackGate

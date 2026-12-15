@@ -88,6 +88,7 @@ pub struct AuraScriptState {
 
 /// One aura application on a unit.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // one flag per holder facet
 pub struct AuraHolder {
     pub spell_id: u32,
     pub caster: ObjectGuid,
@@ -119,6 +120,28 @@ pub struct AuraHolder {
     /// Per-holder script member state; fresh on apply and
     /// reload, never persisted.
     pub script_state: AuraScriptState,
+    /// Visible-slot-limit participation (C++
+    /// `m_visibleSlotLimitAffected`,
+    /// `SpellAuras.cpp:295`): false until
+    /// `add_aura_holder` evaluates the need-slot
+    /// gate; funnel-external pushes stay false.
+    pub affected: bool,
+    /// Visible-slot-limit score (C++
+    /// `m_visibleSlotLimitScore`,
+    /// `SpellAuras.cpp:7412-7880`): stamped by
+    /// `add_aura_holder` alongside `affected`.
+    pub visible_score: u8,
+    /// Holder of a triggered cast (C++
+    /// `m_spellTriggered`, `Spell.cpp:1848`):
+    /// clamps the debuff score. False at login
+    /// (C++ `_LoadAuras` never sets it).
+    pub triggered: bool,
+    /// Holder of an item cast (C++
+    /// `m_castItemGuid` non-empty): scores buff
+    /// category 1. Restored from the save row at
+    /// login (C++ `SetLoadedState`,
+    /// `SpellAuras.h:229-237`).
+    pub from_item: bool,
 }
 
 impl AuraHolder {
@@ -146,6 +169,10 @@ impl AuraHolder {
             apply_time_ms: 0,
             dynobj: ObjectGuid::EMPTY,
             script_state: AuraScriptState::default(),
+            affected: false,
+            visible_score: 0,
+            triggered: false,
+            from_item: false,
         }
     }
 

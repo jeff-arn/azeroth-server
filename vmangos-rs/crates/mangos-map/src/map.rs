@@ -295,6 +295,12 @@ pub struct MapConfig {
     /// temp-unsummons permanent pets instead of
     /// just disabling them.
     pub pet_unsummon_at_mount: bool,
+    /// `DebuffLimit` (`World.cpp:980-989`): how many
+    /// debuffs fit on a target before the
+    /// least-important one is evicted. Resolved at
+    /// load (0 = patch rule = 16 at 1.12.1);
+    /// default 16.
+    pub debuff_limit: u32,
 }
 
 /// Player regeneration rates.
@@ -389,6 +395,7 @@ impl Default for MapConfig {
             time_zone_offset_secs: 0,
             honor_week_begin_day: 0,
             pet_unsummon_at_mount: false,
+            debuff_limit: 16,
         }
     }
 }

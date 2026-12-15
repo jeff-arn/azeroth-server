@@ -235,6 +235,11 @@ pub struct ServerConfig {
     pub rate_corpse_decay_looted: f32,
     /// `MaxGroupXPDistance` (74.0).
     pub max_group_xp_distance: f32,
+    /// `DebuffLimit` (resolved 16): how many debuffs
+    /// fit on a target before eviction. Raw 0 means
+    /// the patch rule (`World.cpp:980-989`: 16 at
+    /// patch >= 1.7, which always holds here).
+    pub debuff_limit: u32,
     /// `Quests.LowLevelHideDiff` (4; negative
     /// disables the low-level hide icon downgrade).
     pub quest_low_level_hide_diff: i32,
@@ -704,6 +709,13 @@ impl ServerConfig {
             },
             rate_corpse_decay_looted: cfg.float_default("Rate.Corpse.Decay.Looted", 0.0),
             max_group_xp_distance: cfg.float_default("MaxGroupXPDistance", 74.0),
+            debuff_limit: {
+                // `setConfigMinMax(CONFIG_UINT32_DEBUFF_LIMIT,
+                // "DebuffLimit", 0, 0, 40)` plus the patch
+                // rule (`World.cpp:980-989`).
+                let raw = cfg.int_default("DebuffLimit", 0).clamp(0, 40);
+                if raw == 0 { 16 } else { raw as u32 }
+            },
             quest_low_level_hide_diff: cfg.int_default("Quests.LowLevelHideDiff", 4),
             quest_high_level_hide_diff: cfg.int_default("Quests.HighLevelHideDiff", 7),
             show_health_values: cfg.bool_default("ShowHealthValues", false),
@@ -939,6 +951,7 @@ mod tests {
         assert_eq!(s.character_screen_max_idle_secs, 0);
         assert_eq!(s.player_security_limit, security::PLAYER);
         assert_eq!(s.max_group_xp_distance, 74.0);
+        assert_eq!(s.debuff_limit, 16);
         assert_eq!(s.quest_low_level_hide_diff, 4);
         assert_eq!(s.quest_high_level_hide_diff, 7);
         assert!(!s.show_health_values);
@@ -959,6 +972,7 @@ mod tests {
     #[allow(clippy::float_cmp)] // exact config values
     fn tier4_config_closeout_values_are_read() {
         let s = ServerConfig::from_config(&cfg("MaxGroupXPDistance = 99.5\n\
+             DebuffLimit = 8\n\
              Quests.LowLevelHideDiff = -1\n\
              Quests.HighLevelHideDiff = 12\n\
              ShowHealthValues = 1\n\
@@ -974,6 +988,7 @@ mod tests {
              Rate.Rest.Offline.InTavernOrCity = 7\n\
              Rate.Rest.Offline.InWilderness = 8\n"));
         assert_eq!(s.max_group_xp_distance, 99.5);
+        assert_eq!(s.debuff_limit, 8);
         assert_eq!(s.quest_low_level_hide_diff, -1);
         assert_eq!(s.quest_high_level_hide_diff, 12);
         assert!(s.show_health_values);

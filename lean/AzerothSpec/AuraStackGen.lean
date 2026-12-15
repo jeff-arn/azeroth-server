@@ -1297,8 +1297,8 @@ def runStep (st : TraceState) (s : StepDef) :
   | .apply | .channel_cast =>
     let spell := spellRow s.spell
     let dur := if s.supp then none else some s.dur
-    match applyAura fixtureSpells auraChains st.holders s.caster
-        spell dur (freshInputs spell) with
+    match applyAura fixtureSpells auraChains st.holders s.victim
+        s.caster spell dur (freshInputs spell) s.now with
     | none =>
       (("suppressed", false, st.holders, [], [], [], [], false, []), st)
     | some r =>
@@ -1306,16 +1306,41 @@ def runStep (st : TraceState) (s : StepDef) :
         | .displace ps => ps
         | .block _ ps => ps
         | _ => []
+      -- The evicted pair joins last (it never coincides
+      -- with a gate pair: gate pairs already left). A
+      -- combined gate-plus-eviction step would want
+      -- pre-order here; no trace produces one.
+      let pairs := match r.evicted with
+        | none => pairs
+        | some q => pairs ++ [q]
       let removed := removedInOrder st.holders pairs
       ((verdictName r.verdict, r.landed, r.holders, removed, [], [],
         [], false, []), { st with holders := r.holders })
   | .fab =>
+    let effs := s.fx.map (fun oe => oe.map (fun p =>
+      { dummyState p.1 with miscValue := p.2 }))
     let base : Aura.Holder :=
-      ⟨s.spell, s.caster, s.dur, s.maxdur,
-        s.fx.map (fun oe => oe.map (fun p =>
-          { dummyState p.1 with miscValue := p.2 }))⟩
+      ⟨s.spell, s.caster, s.dur, s.maxdur, effs⟩
+    -- Fabricated holders derive the limit stamp from the
+    -- spell row (unknown rows fail open); no trace evicts
+    -- through one, so this is model hygiene only.
+    let (aff, sco) : Bool × Nat :=
+      match lookupSpell fixtureSpells s.spell with
+      | none => (true, 0)
+      | some row =>
+        let passive := passiveOf row
+        let aff :=
+          needSlot row s.victim s.caster false passive effs
+        let sco := if !aff then 0
+          else if s.pos then
+            buffScore (s.maxdur == -1
+              || (passive && row.spellVisual = 0))
+              (s.caster == s.victim) false
+          else debuffScore row (chainFirst auraChains s.spell)
+            false
+        (aff, sco)
     let h : Held :=
-      ⟨base, s.slot, s.pos, s.can, s.stack⟩
+      ⟨base, s.slot, s.pos, s.can, s.stack, aff, sco, s.now⟩
     let holders := st.holders ++ [h]
     ((("na", false, holders, [], [], [], [], false, [])),
       { st with holders := holders })

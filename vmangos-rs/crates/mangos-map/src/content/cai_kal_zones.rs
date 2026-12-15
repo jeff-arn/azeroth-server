@@ -11656,7 +11656,7 @@ impl Map {
     fn remulos_add_aura(&mut self, target: ObjectGuid, spell_id: u32) {
         let entry = self.stores.spells.get(spell_id).cloned();
         if let Some(entry) = entry {
-            self.apply_spell_aura(target, &entry, target, None, [None; 3]);
+            self.apply_spell_aura(target, &entry, target, None, [None; 3], false, false);
         }
     }
 

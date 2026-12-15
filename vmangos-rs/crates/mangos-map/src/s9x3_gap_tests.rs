@@ -725,7 +725,7 @@ fn total_threat_apply_remove_fanout() {
     map.add_threat(victim, caster, 10.0);
     assert_f32_eq(map.threat_on(victim, caster), 10.0, "seed ref");
     let spell = map.stores.spells.spells[&TOTAL_THREAT].clone();
-    map.apply_spell_aura(caster, &spell, caster, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, caster, None, [None; 3], false, false);
     assert_f32_eq(
         map.threat_on(victim, caster),
         510.0,
@@ -753,7 +753,7 @@ fn total_threat_dead_caster_noop() {
         creature.unit.death_state = DeathState::Dead;
     }
     let spell = map.stores.spells.spells[&TOTAL_THREAT].clone();
-    map.apply_spell_aura(dead, &spell, caster, None, [None; 3]);
+    map.apply_spell_aura(dead, &spell, caster, None, [None; 3], false, false);
     assert_f32_eq(
         map.threat_on(victim, caster),
         10.0,
@@ -1224,7 +1224,7 @@ fn tick_obs_mod_health_heals_percent_of_max() {
     } = setup(51, 1, Vec::new());
     wound(&mut map, victim, 1000);
     let spell = map.stores.spells.spells[&OBS_HEAL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, OBS_HEAL);
     map.update_auras(1000);
     // 10% of 5000 max.
@@ -1240,7 +1240,7 @@ fn tick_obs_mod_mana_restores_percent_of_max() {
     } = setup(52, 1, Vec::new());
     set_mana(&mut map, victim, 1000, 5000);
     let spell = map.stores.spells.spells[&OBS_MANA].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, OBS_MANA);
     map.update_auras(1000);
     // 20% of 5000 max.
@@ -1256,7 +1256,7 @@ fn tick_chaneled_heal_costs_caster() {
     } = setup(53, 1, Vec::new());
     wound(&mut map, victim, 1000);
     let spell = map.stores.spells.spells[&CHANNELED_HEAL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, CHANNELED_HEAL);
     let caster_before = health(&map, caster);
     map.update_auras(1000);
@@ -1274,7 +1274,7 @@ fn tick_chaneled_heal_dead_caster_heals_nothing() {
     } = setup(58, 1, Vec::new());
     wound(&mut map, victim, 1000);
     let spell = map.stores.spells.spells[&CHANNELED_HEAL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     if let Some(entry) = map.players.get_mut(&caster) {
         entry.player.unit.death_state = DeathState::Dead;
     }
@@ -1297,7 +1297,7 @@ fn tick_chaneled_heal_unpayable_cost_removes_aura() {
     // Caster cannot pay the 200 per-second cost.
     wound(&mut map, caster, 150);
     let spell = map.stores.spells.spells[&COSTLY_HEAL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, COSTLY_HEAL) as u32;
     map.update_auras(1000);
     // The tick still heals first; then the aura fades.
@@ -1322,7 +1322,7 @@ fn tick_mana_leech_drains_gains_and_threats() {
     set_mana(&mut map, caster, 0, 5000);
     map.add_threat(victim, caster, 10.0);
     let spell = map.stores.spells.spells[&MANA_LEECH].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, MANA_LEECH) as u32;
     map.update_auras(1000);
     assert_eq!(mana(&map, victim), 1000 - amount);
@@ -1344,7 +1344,7 @@ fn tick_mana_leech_caps_at_current_power() {
     set_mana(&mut map, victim, 200, 5000);
     set_mana(&mut map, caster, 0, 5000);
     let spell = map.stores.spells.spells[&MANA_LEECH].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     map.update_auras(1000);
     assert_eq!(mana(&map, victim), 0, "drain caps at current");
     assert_eq!(mana(&map, caster), 200, "gain caps at the drain");
@@ -1359,7 +1359,7 @@ fn tick_power_burn_converts_drain_to_damage() {
     } = setup(56, 1, Vec::new());
     set_mana(&mut map, victim, 1000, 5000);
     let spell = map.stores.spells.spells[&POWER_BURN].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, POWER_BURN) as u32;
     let before = health(&map, victim);
     map.update_auras(1000);
@@ -1376,7 +1376,7 @@ fn tick_health_funnel_shares_leech_arm() {
         victim,
     } = setup(57, 1, Vec::new());
     let spell = map.stores.spells.spells[&HEALTH_FUNNEL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
     let amount = holder_amount(&map, victim, HEALTH_FUNNEL) as u32;
     let before = health(&map, victim);
     map.update_auras(1000);

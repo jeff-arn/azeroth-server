@@ -725,7 +725,7 @@ impl Map {
     /// Shrink Ray's apply-aura + send-go pair.
     fn add_aura_and_go(&mut self, caster: ObjectGuid, target: ObjectGuid, spell_id: u32) {
         if let Some(entry) = self.stores.spells.get(spell_id).cloned() {
-            self.apply_spell_aura(caster, &entry, target, None, [None; 3]);
+            self.apply_spell_aura(caster, &entry, target, None, [None; 3], false, false);
         }
         self.send_spell_go_simple(caster, spell_id, target);
     }

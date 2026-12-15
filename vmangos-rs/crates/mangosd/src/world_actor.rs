@@ -8052,6 +8052,7 @@ impl World {
             loot_rates: self.config.loot_rates,
             corpse_decay_looted_rate: self.config.rate_corpse_decay_looted,
             max_group_xp_distance: self.config.max_group_xp_distance,
+            debuff_limit: self.config.debuff_limit,
             show_health_values: self.config.show_health_values,
             send_loot_roll_upon_reconnect: self.config.send_loot_roll_upon_reconnect,
             regen_rates: mangos_map::map::RegenRates {

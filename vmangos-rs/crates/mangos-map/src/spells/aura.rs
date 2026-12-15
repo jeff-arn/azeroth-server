@@ -951,34 +951,394 @@ impl Map {
         self.refresh_weapon_damage_fields(guid);
     }
 
-    /// Add a holder: slot allocation (positive slots
-    /// 0..32, negative 32..48), field writes, modifier
-    /// application.
+    /// Passive holder test (C++ `SpellAuraHolder` ctor,
+    /// `SpellAuras.cpp:6521`): the passive attribute bit
+    /// (`SpellEntry.h:869-873`), or exactly
+    /// `DO_NOT_DISPLAY` with duration index 21.
+    fn aura_holder_is_passive(spell: &SpellEntry) -> bool {
+        const ATTR_PASSIVE: u32 = 0x0000_0040;
+        const ATTR_DO_NOT_DISPLAY: u32 = 0x0000_0080;
+        const NO_DISPLAY_PASSIVE_DURATION_INDEX: u32 = 21;
+        spell.attributes & ATTR_PASSIVE != 0
+            || (spell.attributes == ATTR_DO_NOT_DISPLAY
+                && spell.duration_index == NO_DISPLAY_PASSIVE_DURATION_INDEX)
+    }
+
+    /// Visible-slot need test (C++ `IsNeedVisibleSlot`,
+    /// `SpellAuras.cpp:6910-6974`), folded minimally for
+    /// the limit code: only the participation arms. The
+    /// custom-spell arm (`IsCustomSpell`,
+    /// `SpellEntry.h:847`) is vacuous here — C++ sets
+    /// `SPELL_INTERNAL_CUSTOM` only for `spell_mod`
+    /// overwrites (`SpellMgr.h:666`), which have no Rust
+    /// path — so it falls through. The slot-scan gate
+    /// (`_AddSpellAuraHolder`, `SpellAuras.cpp:6607`) is
+    /// NOT folded: non-participating holders still draw
+    /// slots below (named residual).
+    fn holder_needs_visible_slot(
+        &self,
+        victim: ObjectGuid,
+        holder: &AuraHolder,
+        spell: &SpellEntry,
+        passive: bool,
+    ) -> bool {
+        // Totem auras keep their slots (C++ :6916; `IsTotem`
+        // is the summon subtype, `Creature.h:148`, which
+        // the live-totem map tracks here).
+        let totem_aura = self.totems.contains_key(&holder.caster);
+        let persistent = spell.effects[0].effect == effect::PERSISTENT_AREA_AURA;
+        let mut persistent_secondary = false;
+        for (i, eff) in spell.effects.iter().enumerate() {
+            // Slots with no built aura are skipped unless
+            // the spell itself is persistent (dynobj
+            // delivery builds them later; C++ :6923-6929).
+            if holder.effects[i].is_none() && !persistent {
+                continue;
+            }
+            match eff.effect {
+                effect::APPLY_AREA_AURA_PET | effect::APPLY_AREA_AURA_PARTY => {
+                    // C++ :6934-6937. A missing built effect
+                    // reads as NONE (no data spell mixes a
+                    // persistent effect with an area-aura
+                    // one, so C++ never null-derefs there).
+                    let aura_name = holder.effects[i].map_or(aura_type::NONE, |e| e.aura_type);
+                    return (victim != holder.caster || totem_aura || !passive)
+                        && aura_name != aura_type::NONE;
+                }
+                // Only plain-damage persistent auras
+                // skip the slot (C++ :6940-6946).
+                effect::PERSISTENT_AREA_AURA
+                    if eff.apply_aura_name != aura_type::PERIODIC_DAMAGE =>
+                {
+                    persistent_secondary = true;
+                }
+                _ => {}
+            }
+        }
+        // Damage-only persistent auras (Blizzard, Rain of
+        // Fire, Volley) take no slot (C++ :6963-6966).
+        if persistent && !persistent_secondary {
+            return false;
+        }
+        // Visuals always take a slot (C++ :6968-6970).
+        if spell.spell_visual != 0 {
+            return true;
+        }
+        // Passive auras (except totem auras) take none
+        // (C++ :6972-6973).
+        !passive || totem_aura
+    }
+
+    /// Buff-limit category (C++
+    /// `CalculateForBuffLimit`,
+    /// `SpellAuras.cpp:7412-7424`): permanent 3,
+    /// other-caster 2, item-cast 1, self-cast 0.
+    fn buff_limit_score(permanent: bool, self_cast: bool, from_item: bool) -> u8 {
+        match (permanent, self_cast, from_item) {
+            (true, _, _) => 3,
+            (false, false, _) => 2,
+            (false, true, true) => 1,
+            (false, true, false) => 0,
+        }
+    }
+
+    /// First spell of the rank chain (C++
+    /// `GetFirstSpellInChain`, `SpellMgr.h:476-482`):
+    /// the chain head, or the spell itself when
+    /// unchained.
+    fn first_spell_in_chain(&self, spell_id: u32) -> u32 {
+        self.stores
+            .spells
+            .chain_node(spell_id)
+            .map_or(spell_id, |node| node.first)
+    }
+
+    /// Debuff-limit category (C++
+    /// `CalculateForDebuffLimit`,
+    /// `SpellAuras.cpp:7436-7880`): family checks in
+    /// C++ order (first hit wins), then the
+    /// first-rank switch, then the per-effect
+    /// fallback, then the triggered clamp /
+    /// channeled floor.
+    #[allow(clippy::too_many_lines)] // one first-rank table port
+    fn debuff_limit_score(spell: &SpellEntry, first_rank: u32, triggered: bool) -> u8 {
+        const FAMILY_WARRIOR: u32 = 4;
+        const FAMILY_DRUID: u32 = 7;
+        const FAMILY_ROGUE: u32 = 8;
+        // `IsFitToFamily<F, CF>()` (`SpellEntry.h:690-694`):
+        // family id plus one class-flag bit
+        // (`SpellClassMask.h` bit indices below).
+        let fit = |family: u32, bit: u32| {
+            spell.spell_family_name == family && spell.spell_family_flags & (1u64 << bit) != 0
+        };
+        if fit(FAMILY_ROGUE, 3) {
+            return 1; // Gouge (`CF_ROGUE_GOUGE`)
+        }
+        if fit(FAMILY_ROGUE, 8) {
+            return 2; // Garrote (`CF_ROGUE_GARROTE`)
+        }
+        if fit(FAMILY_ROGUE, 20) {
+            return 2; // Rupture (`CF_ROGUE_RUPTURE`)
+        }
+        if fit(FAMILY_WARRIOR, 5) {
+            return 2; // Rend (`CF_WARRIOR_REND`)
+        }
+        if fit(FAMILY_DRUID, 12) {
+            return 2; // Rake (`CF_DRUID_RAKE_CLAW`)
+        }
+        if fit(FAMILY_DRUID, 23) {
+            return 2; // Rip (`CF_DRUID_RIP_BITE`)
+        }
+        if fit(FAMILY_WARRIOR, 1) {
+            return 3; // Hamstring (`CF_WARRIOR_HAMSTRING`)
+        }
+        if fit(FAMILY_ROGUE, 21) {
+            return 3; // Kidney Shot (`CF_ROGUE_KIDNEY_SHOT`)
+        }
+        if fit(FAMILY_DRUID, 13) {
+            return 3; // Bash (`CF_DRUID_BASH`)
+        }
+        if fit(FAMILY_ROGUE, 19) {
+            return 3; // Expose Armor (`CF_ROGUE_EXPOSE_ARMOR`)
+        }
+        if fit(FAMILY_WARRIOR, 14) {
+            return 3; // Sunder Armor (`CF_WARRIOR_SUNDER_ARMOR`)
+        }
+        if fit(FAMILY_WARRIOR, 7) {
+            return 3; // Thunder Clap (`CF_WARRIOR_THUNDER_CLAP`)
+        }
+        if fit(FAMILY_ROGUE, 25) {
+            return 3; // Hemorrhage (`CF_ROGUE_HEMORRHAGE`)
+        }
+        if fit(FAMILY_WARRIOR, 27) {
+            return 3; // Mocking Blow (`CF_WARRIOR_MOCKING_BLOW`)
+        }
+        if fit(FAMILY_WARRIOR, 25) {
+            return 3; // Mortal Strike (`CF_WARRIOR_MORTAL_STRIKE`)
+        }
+        if fit(FAMILY_WARRIOR, 17) {
+            return 4; // Demoralizing Shout (`CF_WARRIOR_DEMORALIZING_SHOUT`)
+        }
+        if fit(FAMILY_DRUID, 3) {
+            return 4; // Demoralizing Roar (`CF_DRUID_DEMORALIZING_ROAR`)
+        }
+        // First-rank switch (`SpellAuras.cpp:7560-7817`).
+        match first_rank {
+            // Category 0: secondary / crowd-control effects.
+            1604 | 2094 | 3409 | 11201 | 3600 | 4066 | 4067 | 4069 | 4507 | 5246 | 5530 | 6358
+            | 6788 | 9672 | 339 | 2908 | 8056 | 8122 | 605 | 6770 | 18202 | 18075 | 17511
+            | 17504 | 17484 | 17483 | 17407 | 17196 | 16406 | 14914 | 21162 | 13752 | 12328
+            | 13526 | 13318 | 11366 | 133 | 12721 | 24388 | 21159 | 21151 | 12421 | 12562 | 118
+            | 13237 | 13327 | 13747 | 13808 | 14251 | 3355 | 14308 | 14309 | 15235 | 15487
+            | 8034 | 16454 | 17153 | 5484 | 18093 | 18118 | 18223 | 710 | 18798 | 19229 | 19410
+            | 19755 | 19784 | 19872 | 19975 | 19974 | 19973 | 19972 | 19971 | 19970 | 20066
+            | 20586 | 24375 | 24394 => 0,
+            // Category 1: stand-alone casts with minor raid value.
+            1833 | 5917 | 7922 | 9658 | 10578 | 2096 | 453 | 1714 | 11103 | 11113 | 2974 | 3043
+            | 16413 | 16415 | 17330 | 17506 | 17639 | 18289 | 18425 | 18469 | 18498 | 19821
+            | 20184 | 20511 | 22639 | 23023 | 28272 => 1,
+            // Category 2: secondary results with raid-wide benefits.
+            12579 | 67 | 26017 | 26018 | 23605 | 702 | 11374 | 8921 | 18265 | 980 | 13797
+            | 1978 | 21992 | 2818 | 348 | 23577 | 17315 | 16928 | 17877 | 23415 | 9035 | 2944
+            | 24640 | 12766 | 2943 | 19249 | 19251 | 19252 | 19253 | 19254 | 8050 | 172 | 16528
+            | 15258 | 13003 | 589 | 12654 => 2,
+            // Category 3: intentional casts with group/raid benefits.
+            355 | 603 | 676 | 1161 | 1543 | 2855 | 4068 | 5116 | 5209 | 5782 | 770 | 16857
+            | 120 | 10 | 2120 | 122 | 853 | 5760 | 8692 | 11398 | 1120 | 5740 | 689 | 5138
+            | 704 | 1490 | 12323 | 11071 | 12543 | 12798 | 12809 | 13218 | 13810 | 3034 | 1510
+            | 13812 | 1130 | 15286 | 15268 | 15407 | 16922 | 17364 | 16914 | 17794 | 6789
+            | 17862 | 18656 | 2637 | 19185 | 10797 | 19503 | 19675 | 19769 | 20006 | 21183
+            | 20188 | 20300 | 20301 | 20302 | 20303 | 20185 | 20344 | 20345 | 20346 | 20186
+            | 20354 | 20355 | 20549 | 20253 | 20614 | 20615 | 20116 | 26573 | 21152 | 22959
+            | 23454 | 23694 | 24423 | 5570 | 116 | 25999 => 3,
+            // Category 4: highest-priority debuffs.
+            6136 | 6795 | 17331 | 27648 | 24323 | 24322 | 28732 | 25181 | 25177 | 25178 | 25180
+            | 25183 | 7321 | 16597 | 20005 => 4,
+            _ => {
+                // Per-effect fallback (C++ :7819-7869): the max
+                // over the spell's aura types, with two
+                // immediate returns.
+                let mut score = 0;
+                for eff in &spell.effects {
+                    let aura = eff.apply_aura_name;
+                    if aura == 0 {
+                        continue;
+                    }
+                    if aura == aura_type::RANGED_ATTACK_POWER_ATTACKER_BONUS {
+                        return 3; // Expose Weakness
+                    }
+                    if aura == aura_type::DUMMY
+                        && spell.spell_visual == 3582
+                        && spell.spell_icon_id == 150
+                    {
+                        return 3; // Vampiric Embrace
+                    }
+                    let effect_score = match aura {
+                        aura_type::MOD_TAUNT
+                        | aura_type::MOD_THREAT
+                        | aura_type::MOD_CHARM
+                        | aura_type::MOD_FEAR
+                        | aura_type::MOD_CONFUSE
+                        | aura_type::MOD_POSSESS
+                        | aura_type::MOD_STUN => 4,
+                        aura_type::MOD_RESISTANCE
+                        | aura_type::MOD_LANGUAGE
+                        | aura_type::MOD_STALKED
+                        | aura_type::MOD_DISARM
+                        | aura_type::MOD_DAMAGE_PERCENT_TAKEN
+                        | aura_type::PREVENTS_FLEEING
+                        | aura_type::MOD_ATTACKER_SPELL_CRIT_CHANCE
+                        | aura_type::MOD_MELEE_HASTE
+                        | aura_type::MOD_ATTACK_POWER
+                        | aura_type::MOD_DAMAGE_DONE
+                        | aura_type::MOD_DAMAGE_TAKEN
+                        | aura_type::MOD_HEALING_PCT => 3,
+                        aura_type::PERIODIC_DAMAGE
+                        | aura_type::PERIODIC_DAMAGE_PERCENT
+                        | aura_type::PERIODIC_LEECH => 1,
+                        _ => 0,
+                    };
+                    score = score.max(effect_score);
+                }
+                // Triggered clamp / channeled floor (C++
+                // :7871-7879).
+                if triggered {
+                    if score > 2 { 2 } else { 0 }
+                } else if spell.is_channeled() && score < 1 {
+                    1
+                } else {
+                    score
+                }
+            }
+        }
+    }
+
+    /// Visible-slot-limit state for one add (C++ last-aura
+    /// gate, `SpellAuras.cpp:292-301`): participation from
+    /// the need-slot arms, then the polarity score.
+    /// Unknown spells fail open (affected): the client
+    /// renders them, so they must count. Their buff
+    /// score still uses the holder-level arms
+    /// (permanent/caster/item need no entry); their
+    /// debuff score is 0 (family/chain/effects all
+    /// need the entry).
+    fn visible_slot_limit_state(&self, victim: ObjectGuid, holder: &AuraHolder) -> (bool, u8) {
+        let Some(spell) = self.stores.spells.get(holder.spell_id) else {
+            if holder.positive {
+                let score = Self::buff_limit_score(
+                    holder.duration_ms == -1,
+                    holder.caster == victim,
+                    holder.from_item,
+                );
+                return (true, score);
+            }
+            return (true, 0);
+        };
+        let passive = Self::aura_holder_is_passive(spell);
+        if !self.holder_needs_visible_slot(victim, holder, spell, passive) {
+            return (false, 0);
+        }
+        if holder.positive {
+            // Permanent covers max-duration -1 plus the
+            // passive-no-visual shape (C++ :6534-6535).
+            let permanent = holder.duration_ms == -1
+                || (passive && (spell.duration_index == 0 || spell.spell_visual == 0));
+            let score =
+                Self::buff_limit_score(permanent, holder.caster == victim, holder.from_item);
+            (true, score)
+        } else {
+            let first = self.first_spell_in_chain(holder.spell_id);
+            let score = Self::debuff_limit_score(spell, first, holder.triggered);
+            (true, score)
+        }
+    }
+
+    /// Least-important-holder eviction (C++
+    /// `RemoveAuraDueToVisibleSlotLimit`,
+    /// `Unit.cpp:3539-3560`): among participating
+    /// same-polarity holders, evict the `(score,
+    /// apply-time, spell-id)` minimum — the strict
+    /// scan reproduces the C++ spell-id-ordered
+    /// multimap (`Unit.h:327`) over the
+    /// insertion-ordered vec (first-inserted wins
+    /// full ties, matching same-key order).
+    /// Returns the evicted index (`None` when the
+    /// victim is gone). There is no in-use skip:
+    /// holders are never mutated reentrantly here
+    /// (named residual).
+    fn remove_aura_due_to_visible_slot_limit(
+        &mut self,
+        victim: ObjectGuid,
+        newcomer: usize,
+    ) -> Option<usize> {
+        let loser = self.unit_base(victim).and_then(|unit| {
+            let positive = unit.auras.get(newcomer)?.positive;
+            let mut best: Option<(usize, u8, u32, u32)> = None;
+            for (index, holder) in unit.auras.iter().enumerate() {
+                if !holder.affected || holder.positive != positive {
+                    continue;
+                }
+                let key = (holder.visible_score, holder.apply_time_ms, holder.spell_id);
+                let worse = best.is_some_and(|(_, score, time, id)| {
+                    // `IsMoreImportantVisualAuraThan`
+                    // (`SpellAuras.cpp:395-402`): higher
+                    // score wins; ties go to the newer
+                    // holder, so the older is evicted
+                    // first. The spell-id leg reproduces
+                    // the multimap key order (`Unit.h:327`).
+                    score > key.0
+                        || (score == key.0 && time > key.1)
+                        || (score == key.0 && time == key.1 && id > key.2)
+                });
+                if best.is_none() || worse {
+                    best = Some((index, key.0, key.1, key.2));
+                }
+            }
+            // No candidate (cannot happen: the newcomer
+            // participates): C++ defaults to the newcomer
+            // (`Unit.cpp:3555-3557`).
+            Some(best.map_or(newcomer, |(index, _, _, _)| index))
+        });
+        let loser = loser?;
+        self.remove_aura_at(victim, loser);
+        Some(loser)
+    }
+
+    /// Newcomer index by identity (last match: pushes
+    /// always append). A push index would go stale if a
+    /// script hook removed a holder ahead of it.
+    fn newcomer_index(
+        &self,
+        victim: ObjectGuid,
+        spell_id: u32,
+        caster: ObjectGuid,
+    ) -> Option<usize> {
+        self.unit_base(victim).and_then(|unit| {
+            unit.auras
+                .iter()
+                .rposition(|holder| holder.spell_id == spell_id && holder.caster == caster)
+        })
+    }
+
+    /// Add a holder: visible-slot-limit stamping, slot
+    /// allocation (positive slots 0..32, negative
+    /// 32..48), field writes, modifier application.
+    /// Past the limit the least-important holder is
+    /// evicted (possibly the newcomer, which then
+    /// lands nothing).
     #[allow(clippy::too_many_lines)] // one add-aura-holder path
     fn add_aura_holder(&mut self, victim: ObjectGuid, mut holder: AuraHolder) {
         holder.apply_time_ms = self.now_ms;
-        let slot = {
-            let range = if holder.positive {
-                0..MAX_POSITIVE_AURAS
-            } else {
-                MAX_POSITIVE_AURAS..MAX_AURAS
-            };
-            let mut found = NULL_AURA_SLOT;
-            if let Some(unit) = self.unit_base_mut(victim) {
-                let values = unit.values();
-                for s in range {
-                    if values.get_u32(offsets::UNIT_FIELD_AURA + u16::from(s)) == 0 {
-                        found = s;
-                        break;
-                    }
-                }
-            }
-            found
-        };
-        holder.slot = slot;
+        // Limit participation + score before the push (the
+        // slot scan runs after the limit check below).
+        let (holder_affected, holder_score) = self.visible_slot_limit_state(victim, &holder);
+        holder.affected = holder_affected;
+        holder.visible_score = holder_score;
+        holder.slot = NULL_AURA_SLOT;
         let holder_spell_id = holder.spell_id;
         let holder_caster_guid = holder.caster;
-        let duration_packet = (slot, holder.duration_ms);
+        let holder_positive = holder.positive;
+        let holder_duration_ms = holder.duration_ms;
         let has_ap = holder
             .effects
             .iter()
@@ -1028,9 +1388,11 @@ impl Map {
         // the holder moves into the unit below.
         let applied_state = holder.script_state;
         let pct_fit = self.pct_aura_fit(victim, &holder);
+        // The slot write waits for the post-limit scan
+        // below (C++ assigns the slot after the limit
+        // check, `Unit.cpp:3520-3521`).
         let landed = if let Some(unit) = self.unit_base_mut(victim) {
             Self::aura_effect_apply(unit, &holder, true, pct_fit);
-            Self::write_aura_slot(unit, &holder, false);
             unit.auras.push(holder);
             true
         } else {
@@ -1056,6 +1418,72 @@ impl Map {
                 self.total_threat_aura_fanout(victim, caster, amount, true);
             }
         }
+        // Visible-slot-limit check (C++ `AddSpellAuraHolder`,
+        // `Unit.cpp:3495-3519`): the newcomer is in the list,
+        // so the count includes it; the eviction can remove
+        // the newcomer itself.
+        if holder_affected
+            && let Some(index) = self.newcomer_index(victim, holder_spell_id, holder_caster_guid)
+        {
+            let limit = if holder_positive {
+                usize::from(MAX_POSITIVE_AURAS)
+            } else {
+                self.config.debuff_limit as usize
+            };
+            let over = self.unit_base(victim).is_some_and(|unit| {
+                unit.auras
+                    .iter()
+                    .filter(|holder| holder.affected && holder.positive == holder_positive)
+                    .count()
+                    > limit
+            });
+            if over
+                && self
+                    .remove_aura_due_to_visible_slot_limit(victim, index)
+                    .is_some_and(|loser| loser == index)
+            {
+                // The newcomer lost: the removal already
+                // un-applied and refreshed, so nothing
+                // lands (C++ returns false, `Unit.cpp:3506`).
+                return;
+            }
+        }
+        // A script may have dropped the newcomer (C++
+        // deleted-holder bail, `Unit.cpp:3483-3489`): no
+        // slot and no tail for a ghost. Re-resolved: the
+        // eviction shifts followers down.
+        let Some(index) = self.newcomer_index(victim, holder_spell_id, holder_caster_guid) else {
+            return;
+        };
+        // Post-limit slot scan: eviction freed a slot when
+        // one was needed.
+        let slot = {
+            let range = if holder_positive {
+                0..MAX_POSITIVE_AURAS
+            } else {
+                MAX_POSITIVE_AURAS..MAX_AURAS
+            };
+            let mut found = NULL_AURA_SLOT;
+            if let Some(unit) = self.unit_base_mut(victim) {
+                let values = unit.values();
+                for s in range {
+                    if values.get_u32(offsets::UNIT_FIELD_AURA + u16::from(s)) == 0 {
+                        found = s;
+                        break;
+                    }
+                }
+            }
+            found
+        };
+        if let Some(unit) = self.unit_base_mut(victim) {
+            let snapshot = unit.auras.get_mut(index).map(|holder| {
+                holder.slot = slot;
+                holder.clone()
+            });
+            if let Some(snapshot) = snapshot {
+                Self::write_aura_slot(unit, &snapshot, false);
+            }
+        }
         if has_stat || has_health_energy || has_pct {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
@@ -1079,7 +1507,7 @@ impl Map {
         if has_ap {
             self.refresh_weapon_damage_fields(victim);
         }
-        self.send_aura_duration(victim, duration_packet.0, duration_packet.1);
+        self.send_aura_duration(victim, slot, holder_duration_ms);
         self.refresh_display(victim);
         self.refresh_immune_state(victim);
         self.refresh_attack_speed(victim);
@@ -2720,11 +3148,16 @@ impl Map {
         victim: ObjectGuid,
     ) {
         if let Some(spell) = self.stores.spells.get(spell_id).cloned() {
-            self.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+            self.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
         }
     }
 
-    #[allow(clippy::too_many_lines, clippy::needless_range_loop)] // one apply-aura path
+    #[allow(
+        clippy::too_many_lines,
+        clippy::needless_range_loop,
+        clippy::too_many_arguments
+    )]
+    // one apply-aura path; triggered/from_item feed the limit score
     pub(crate) fn apply_spell_aura(
         &mut self,
         caster: ObjectGuid,
@@ -2732,6 +3165,8 @@ impl Map {
         victim: ObjectGuid,
         mut applied_mods: Option<&mut Vec<(u32, u8)>>,
         bp: [Option<i32>; 3],
+        triggered: bool,
+        from_item: bool,
     ) {
         let raw_duration = spell.calculate_duration_ms(&self.stores.spells.tables);
         // 0 and -1 are the permanent shapes; only
@@ -2795,6 +3230,11 @@ impl Map {
             positive,
             cancelable,
         );
+        // Limit-score inputs (C++ `m_spellTriggered` /
+        // `m_castItemGuid`, `Spell.cpp:1848` /
+        // `SpellAuras.cpp:6501`).
+        holder.triggered = triggered;
+        holder.from_item = from_item;
         // Holder proc charges through the charges
         // spellmod (`SpellAuras.cpp:6548`; no drop at
         // aura-apply time — `DropModCharge` returns
@@ -3057,6 +3497,11 @@ impl Map {
                 positive,
                 cancelable,
             );
+            // The save row restores the cast-item guid
+            // (C++ `SetLoadedState`, `SpellAuras.h:229`);
+            // triggered-ness is never persisted (C++
+            // `m_spellTriggered` defaults false at load).
+            holder.from_item = row.item_guid != 0;
             holder.max_duration_ms = row.max_duration;
             #[allow(clippy::cast_possible_truncation)]
             {
@@ -4336,7 +4781,7 @@ mod seal_exclusivity_tests {
             .get(spell_id)
             .cloned()
             .expect("stand-in spell");
-        map.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+        map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
         let _ = map.drain_events();
     }
 
@@ -4359,6 +4804,280 @@ mod seal_exclusivity_tests {
         apply(&mut map, paladin, SEAL_A, paladin);
         apply(&mut map, paladin, SEAL_A, paladin);
         assert_eq!(holder_ids(&map, paladin), vec![SEAL_A]);
+    }
+
+    // PARITY-PROBE JEF-539 (coordinator pre-fix red leg; fixer adopts/extends):
+    // the 33rd positive buff must evict (C++ buff limit 32), not land
+    // slotless at 255. Direct-holder path: gates are covered by other
+    // goldens; this legs the alloc/eviction machinery.
+    #[test]
+    fn probe_539_full_positive_range_evicts() {
+        use mangos_entities::aura::{AuraHolder, NULL_AURA_SLOT};
+
+        let (mut map, paladin, _, _) = three_player_map();
+        for i in 0..33u32 {
+            map.add_aura_holder(
+                paladin,
+                AuraHolder::new(91000 + i, paladin, 60, 60000, true, true),
+            );
+        }
+        let holders = map.aura_holders(paladin);
+        assert_eq!(
+            holders.len(),
+            32,
+            "33rd buff must evict one holder, got {} (overflow)",
+            holders.len()
+        );
+        assert!(
+            holders.iter().all(|h| h.slot != NULL_AURA_SLOT),
+            "every held buff must own a visible slot post-eviction"
+        );
+    }
+
+    // PARITY-PROBE JEF-478 (coordinator pre-fix red leg; fixer adopts/extends):
+    // C++ FillRaidOrPartyTargets lists dead members (no alive check,
+    // Spell.cpp:8215-8252); Rust group_fill_targets excludes them.
+    #[test]
+    #[ignore = "JEF-478 red leg: dead member excluded from group fill"]
+    fn probe_478_dead_group_member_fills() {
+        use mangos_entities::unit::DeathState;
+
+        let (mut map, paladin, ally, victim) = three_player_map();
+        for member in [paladin, ally, victim] {
+            map.players
+                .get_mut(&member)
+                .expect("group member")
+                .player
+                .group_id = Some(7);
+        }
+        map.player_mut(victim).expect("victim").unit.death_state = DeathState::JustDied;
+        assert!(!map.unit_is_alive(victim), "fixture victim must be dead");
+        let spell = map
+            .stores
+            .spells
+            .get(SEAL_A)
+            .cloned()
+            .expect("stand-in spell");
+        let filled = map.group_fill_targets(paladin, &spell, 30.0, false, true, true);
+        assert!(
+            filled.contains(&paladin) && filled.contains(&ally),
+            "live members must fill"
+        );
+        assert!(
+            filled.contains(&victim),
+            "dead group member must fill (C++ lists dead)"
+        );
+    }
+
+    // PARITY-PROBE JEF-486 (coordinator pre-fix red leg; fixer adopts/extends):
+    // C++ EffectApplyAura returns on dead victims (SpellEffects.cpp:1611)
+    // unless dead-target/death-persistent; Rust applies unconditionally.
+    #[test]
+    #[ignore = "JEF-486 red leg: aura applies to dead victim"]
+    fn probe_486_dead_victim_skips_apply() {
+        use mangos_entities::unit::DeathState;
+
+        let (mut map, paladin, _, victim) = three_player_map();
+        map.player_mut(victim).expect("victim").unit.death_state = DeathState::JustDied;
+        assert!(!map.unit_is_alive(victim), "fixture victim must be dead");
+        apply(&mut map, paladin, SEAL_A, victim);
+        assert!(
+            holder_ids(&map, victim).is_empty(),
+            "dead victim must not receive a normal aura (C++ :1611 backstop)"
+        );
+    }
+
+    // PARITY-PROBE JEF-539 negative companion (coordinator red leg):
+    // the 17th debuff must evict (C++ DebuffLimit 16 at 1.12.1).
+    #[test]
+    fn probe_539_full_negative_range_evicts() {
+        use mangos_entities::aura::{AuraHolder, NULL_AURA_SLOT};
+
+        let (mut map, paladin, _, _) = three_player_map();
+        for i in 0..17u32 {
+            map.add_aura_holder(
+                paladin,
+                AuraHolder::new(92000 + i, paladin, 60, 60000, false, true),
+            );
+        }
+        let holders = map.aura_holders(paladin);
+        assert_eq!(
+            holders.len(),
+            16,
+            "17th debuff must evict one holder, got {} (overflow)",
+            holders.len()
+        );
+        assert!(
+            holders.iter().all(|h| h.slot != NULL_AURA_SLOT),
+            "every held debuff must own a visible slot post-eviction"
+        );
+    }
+
+    // JEF-539: a newcomer scoring below every held buff
+    // loses (C++ evicts possibly-the-newcomer,
+    // `Unit.cpp:3504-3506`).
+    #[test]
+    fn evict_539_newcomer_loses_to_higher_scores() {
+        use mangos_entities::aura::{AuraHolder, NULL_AURA_SLOT};
+
+        let (mut map, paladin, _, _) = three_player_map();
+        // Permanent self buffs score 3 (duration -1).
+        for i in 0..32u32 {
+            let id = 91_000 + i;
+            map.add_aura_holder(paladin, AuraHolder::new(id, paladin, 60, -1, true, true));
+        }
+        // Timed self-cast newcomer scores 0.
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_032, paladin, 60, 60000, true, true),
+        );
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 32);
+        assert!(
+            !holders.iter().any(|h| h.spell_id == 91_032),
+            "lowest-score newcomer must be evicted"
+        );
+        assert!(holders.iter().all(|h| h.slot != NULL_AURA_SLOT));
+    }
+
+    // JEF-539: score beats recency — the lowest-score
+    // holder loses even when it is the oldest.
+    #[test]
+    fn evict_539_score_beats_recency() {
+        use mangos_entities::aura::AuraHolder;
+
+        let (mut map, paladin, _, _) = three_player_map();
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_000, paladin, 60, 60000, true, true),
+        );
+        for i in 1..32u32 {
+            let id = 91_000 + i;
+            map.add_aura_holder(paladin, AuraHolder::new(id, paladin, 60, -1, true, true));
+        }
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_032, paladin, 60, 60000, true, true),
+        );
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 32);
+        assert!(
+            !holders.iter().any(|h| h.spell_id == 91_000),
+            "score-0 oldest must lose to the score-0 newcomer by id"
+        );
+        assert!(holders.iter().any(|h| h.spell_id == 91_032));
+    }
+
+    // JEF-539: among equal scores the oldest loses, even
+    // when the newcomer has the lowest spell id.
+    #[test]
+    fn evict_539_oldest_loses_time_tie() {
+        use mangos_entities::aura::AuraHolder;
+
+        let (mut map, paladin, _, _) = three_player_map();
+        for (k, id) in (91_001..=91_032).enumerate() {
+            map.now_ms = k as u32;
+            map.add_aura_holder(paladin, AuraHolder::new(id, paladin, 60, 60000, true, true));
+        }
+        map.now_ms = 32;
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_000, paladin, 60, 60000, true, true),
+        );
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 32);
+        assert!(
+            !holders.iter().any(|h| h.spell_id == 91_001),
+            "oldest holder must lose the time tie"
+        );
+        assert!(holders.iter().any(|h| h.spell_id == 91_000));
+    }
+
+    // JEF-539: the debuff limit honors `MapConfig`
+    // (`DebuffLimit`, `World.cpp:980-989`).
+    #[test]
+    fn evict_539_debuff_limit_config() {
+        use mangos_entities::aura::AuraHolder;
+
+        let (mut map, paladin, _, _) = three_player_map();
+        map.config.debuff_limit = 8;
+        for i in 0..9u32 {
+            map.add_aura_holder(
+                paladin,
+                AuraHolder::new(92_000 + i, paladin, 60, 60000, false, true),
+            );
+        }
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 8);
+        assert!(!holders.iter().any(|h| h.spell_id == 92_000));
+    }
+
+    // JEF-539: passive holders do not participate in the
+    // limit (need-slot gate): one lands slotless beside
+    // a full range without evicting, and a later buff
+    // still evicts a buff, never the passive.
+    #[test]
+    fn evict_539_passive_ignored_by_limit() {
+        use mangos_entities::aura::{AuraHolder, NULL_AURA_SLOT};
+
+        let (mut map, paladin, _, _) = three_player_map();
+        Arc::get_mut(&mut map.stores)
+            .expect("sole stores owner")
+            .spells
+            .spells
+            .insert(
+                91_100,
+                SpellEntry {
+                    id: 91_100,
+                    attributes: 0x40,
+                    ..Default::default()
+                },
+            );
+        for i in 0..32u32 {
+            let id = 91_000 + i;
+            map.add_aura_holder(paladin, AuraHolder::new(id, paladin, 60, 60000, true, true));
+        }
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_100, paladin, 60, 60000, true, true),
+        );
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 33);
+        assert!(
+            holders
+                .iter()
+                .any(|h| h.spell_id == 91_100 && h.slot == NULL_AURA_SLOT),
+            "passive must land slotless without evicting"
+        );
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_033, paladin, 60, 60000, true, true),
+        );
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 33);
+        assert!(holders.iter().any(|h| h.spell_id == 91_100));
+        assert!(!holders.iter().any(|h| h.spell_id == 91_000));
+    }
+
+    // JEF-539: an other-caster buff scores 2, so it
+    // survives a full self-cast range.
+    #[test]
+    fn evict_539_other_caster_newcomer_survives() {
+        use mangos_entities::aura::AuraHolder;
+
+        let (mut map, paladin, ally, _) = three_player_map();
+        for i in 0..32u32 {
+            let id = 91_000 + i;
+            map.add_aura_holder(paladin, AuraHolder::new(id, paladin, 60, 60000, true, true));
+        }
+        map.add_aura_holder(
+            paladin,
+            AuraHolder::new(91_032, ally, 60, 60000, true, true),
+        );
+        let holders = map.aura_holders(paladin);
+        assert_eq!(holders.len(), 32);
+        assert!(holders.iter().any(|h| h.spell_id == 91_032));
+        assert!(!holders.iter().any(|h| h.spell_id == 91_000));
     }
 
     #[test]

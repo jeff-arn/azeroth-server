@@ -203,7 +203,7 @@ impl Map {
         };
         let victims = self.units_around(caster, center, radius, !positive);
         for victim in victims {
-            self.apply_spell_aura(caster, &spell, victim, None, [None; 3]);
+            self.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
             let adjusted = self.unit_base_mut(victim).and_then(|unit| {
                 unit.auras
                     .iter_mut()

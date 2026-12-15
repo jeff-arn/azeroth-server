@@ -44,6 +44,9 @@ def mkHeld2 (spell caster : Nat) : Held where
   positive := true
   cancelable := true
   stack := 1
+  affected := true
+  score := 0
+  applyTime := 0
 
 /-! ## Modes, the CD-9 test, and the funnel core -/
 

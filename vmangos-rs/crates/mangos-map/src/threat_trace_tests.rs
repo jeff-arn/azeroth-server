@@ -2013,9 +2013,15 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                     "{here}: aura already held (would refresh, not apply)"
                 ));
             }
-            state
-                .map
-                .apply_spell_aura(caster, &spell, victim, None, [None, None, None]);
+            state.map.apply_spell_aura(
+                caster,
+                &spell,
+                victim,
+                None,
+                [None, None, None],
+                false,
+                false,
+            );
             // The built holder must match the golden effects
             // field-for-field, in slot order.
             let post = state.map.aura_holders(victim);
@@ -2201,6 +2207,7 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 None,
                 [None, None, None],
                 None,
+                false,
                 0,
                 0,
                 None,

@@ -199,6 +199,29 @@ pub mod aura {
     pub const MOD_INCREASE_MOUNTED_SPEED: u32 = 32;
     pub const MOUNTED: u32 = 78;
     pub const MOD_FEAR: u32 = 7;
+    /// `SPELL_AURA_MOD_POSSESS` (`SpellAuraDefines.h:47`):
+    /// debuff-limit category 4 arm.
+    pub const MOD_POSSESS: u32 = 2;
+    /// `SPELL_AURA_MOD_CHARM` (`SpellAuraDefines.h:64`):
+    /// debuff-limit category 4 arm.
+    pub const MOD_CHARM: u32 = 6;
+    /// `SPELL_AURA_MOD_DISARM` (`SpellAuraDefines.h:205`):
+    /// debuff-limit category 3 arm.
+    pub const MOD_DISARM: u32 = 67;
+    /// `SPELL_AURA_MOD_STALKED` (`SpellAuraDefines.h:206`):
+    /// debuff-limit category 3 arm (hunter mark).
+    pub const MOD_STALKED: u32 = 68;
+    /// `SPELL_AURA_MOD_LANGUAGE` (`SpellAuraDefines.h:213`):
+    /// debuff-limit category 3 arm (language curse).
+    pub const MOD_LANGUAGE: u32 = 75;
+    /// `SPELL_AURA_PREVENTS_FLEEING`
+    /// (`SpellAuraDefines.h:230`): debuff-limit
+    /// category 3 arm (Curse of Recklessness).
+    pub const PREVENTS_FLEEING: u32 = 92;
+    /// `SPELL_AURA_MOD_ATTACKER_SPELL_CRIT_CHANCE`
+    /// (`SpellAuraDefines.h:317`): debuff-limit
+    /// category 3 arm (Winter's Chill).
+    pub const MOD_ATTACKER_SPELL_CRIT_CHANCE: u32 = 179;
     pub const MOD_INCREASE_HEALTH: u32 = 34;
     pub const MOD_INCREASE_ENERGY: u32 = 35;
     /// Reputation gain mod.

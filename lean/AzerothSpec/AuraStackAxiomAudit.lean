@@ -16,7 +16,7 @@ from this list. This file is imported by the library root so
 `lake build` prints the full audit on every build.
 -/
 
-/-! ## StackGate stacking/exclusivity theorems (173) -/
+/-! ## StackGate stacking/exclusivity theorems (184) -/
 
 #print axioms AzerothSpec.StackGate.gate_constants
 #print axioms AzerothSpec.StackGate.hasBit_iff
@@ -110,6 +110,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.freshHeld_of_none_duration
 #print axioms AzerothSpec.StackGate.freshHeld_of_all_absent
 #print axioms AzerothSpec.StackGate.freshHeld_fields
+#print axioms AzerothSpec.StackGate.freshHeld_limit_fields
 #print axioms AzerothSpec.StackGate.freshHeld_pin
 #print axioms AzerothSpec.StackGate.freshHeld_cancelable_pins
 #print axioms AzerothSpec.StackGate.slotRange_pins
@@ -191,6 +192,16 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.applyAura_landed_pair_unique
 #print axioms AzerothSpec.StackGate.applyAura_landed_no_conflict
 #print axioms AzerothSpec.StackGate.applyAura_landed_length_stack
+#print axioms AzerothSpec.StackGate.buffScore_pins
+#print axioms AzerothSpec.StackGate.debuffScore_family_pins
+#print axioms AzerothSpec.StackGate.debuffScore_rank_pins
+#print axioms AzerothSpec.StackGate.debuffScore_fallback_pins
+#print axioms AzerothSpec.StackGate.needSlot_pins
+#print axioms AzerothSpec.StackGate.limitCount_pins
+#print axioms AzerothSpec.StackGate.limitEvict_pins
+#print axioms AzerothSpec.StackGate.removeFirstPair_pins
+#print axioms AzerothSpec.StackGate.applyAura_of_newcomer_evicted
+#print axioms AzerothSpec.StackGate.applyAura_of_other_evicted
 
 /-! ## RemovalFunnel funnel/CD-9/save-filter theorems (86) -/
 
