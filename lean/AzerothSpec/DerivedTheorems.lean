@@ -114,7 +114,8 @@ def rowSword : ItemRow :=
     holyRes := 0, fireRes := 4, natureRes := 0, frostRes := 0,
     shadowRes := 0, arcaneRes := 0, itemClass := 2,
     inventoryType := 13, slot := 15, damageMin0 := 5,
-    damageMax0 := 9, delay := 2000, spells := [] }
+    damageMax0 := 9, delay := 2000, spells := [],
+    enchants := [] }
 
 /-- The same sword, broken. -/
 def rowBroken : ItemRow := { rowSword with broken := true }
@@ -190,6 +191,55 @@ def skillsEmpty : List SkillValue := []
 def skillsSmith : List SkillValue :=
   [{ skill := 171, value := 300 }]
 
+/-- Sword carrying enchant id 1 (stat pin row). -/
+def rowEnchanted : ItemRow :=
+  { rowSword with enchants := [1] }
+
+/-- Sword carrying enchant id 2 (mana/health pin row). -/
+def rowEnchantMana : ItemRow :=
+  { rowSword with enchants := [2] }
+
+/-- Sword carrying enchant id 3 (resist pin row). -/
+def rowEnchantRes : ItemRow :=
+  { rowSword with enchants := [3] }
+
+/-- Sword carrying enchant id 4 (seam pin row). -/
+def rowEnchantSeam : ItemRow :=
+  { rowSword with enchants := [4] }
+
+/-- Sword carrying enchant id 5 (cross-arm dedup pin
+row; trigger-1 free). -/
+def rowEnchantShared : ItemRow :=
+  { rowSword with enchants := [5] }
+
+/-- Enchant 1: +7 strength plus equip spell 91210
+(mirrors the adopted Rust pin). -/
+def enchantStatStr : EnchantmentEntry :=
+  { id := 1,
+    effects := [⟨5, 7, 4⟩, ⟨3, 0, 91210⟩, ⟨0, 0, 0⟩] }
+
+/-- Enchant 2: +30 mana, +100 health, and a
+spell-id-2 STAT effect that must skip. -/
+def enchantManaHealth : EnchantmentEntry :=
+  { id := 2,
+    effects := [⟨5, 30, 0⟩, ⟨5, 100, 1⟩, ⟨5, 9, 2⟩] }
+
+/-- Enchant 3: +9 fire resist, +25 armor, and a
+school-7 RESISTANCE effect that must skip. -/
+def enchantResist : EnchantmentEntry :=
+  { id := 3,
+    effects := [⟨4, 9, 2⟩, ⟨4, 25, 0⟩, ⟨4, 5, 7⟩] }
+
+/-- Enchant 4: DAMAGE, TOTEM, and COMBAT_SPELL
+effects, all of which skip the bonus refresh. -/
+def enchantSeam : EnchantmentEntry :=
+  { id := 4,
+    effects := [⟨2, 50, 0⟩, ⟨6, 3, 0⟩, ⟨1, 0, 99⟩] }
+
+/-- Enchant 5: equip spell 21 (cross-arm dedup pin). -/
+def enchantShared : EnchantmentEntry :=
+  { id := 5, effects := [⟨3, 0, 21⟩, ⟨0, 0, 0⟩, ⟨0, 0, 0⟩] }
+
 /-- Test health flat aura (+50, aura 34). -/
 def auraHp : AuraAmount := ⟨34, 0, 50⟩
 
@@ -221,13 +271,18 @@ macro "drv_eval" : tactic =>
     dualWieldSpellId, parrySpellId, statVecZero, statVecAt,
     statVecAdd, resistVecZero, resistVecAt, resistVecAdd,
     equippedBonusesDefault, equippedAddStat, applyItemStat,
-    weaponAttackSlot, setWeaponDamage, setAttackTime,
-    applyItemRow, equippedBonusesOf, itemSpellTriggerOnEquip,
-    addEquipSpell, equipSpellsDesired, formStanceBit,
-    stanceVetoes, equipHolderKept, equipSpellHeld,
+    equippedAddEnchantStat, weaponAttackSlot, setWeaponDamage,
+    setAttackTime, applyItemRow, equippedBonusesOf,
+    itemSpellTriggerOnEquip, addEquipSpell, equipSpellsDesired,
+    formStanceBit, stanceVetoes, equipHolderKept, equipSpellHeld,
     reconcileEquipSpells, skillValueOf, rowCountsTowardSet,
     setPieceCount, insertSetById, sortSetsById,
     addSetSpell, addSetSpells, equipSpellsDesiredFull,
+    enchantTypeNone, enchantTypeCombatSpell, enchantTypeDamage,
+    enchantTypeEquipSpell, enchantTypeResistance, enchantTypeStat,
+    enchantTypeTotem, enchantEntryOf, applyEnchantEffect,
+    applyEnchantRow, enchantBonusesOf, totalStatValueExtra,
+    addEnchantSpell, addRowEnchantSpells, equipSpellsDesiredAll,
     playerStatField,
     composedStatField, playerArmorField,
     playerResistanceField, healthBonusFromStamina,
@@ -272,7 +327,10 @@ macro "drv_eval" : tactic =>
     rowSetBroken, rowSetBagged, rowSetSkilled,
     rowSetPiece100, rowSharedSpell, setTwoPiece,
     setSkilled, setShared, skillsEmpty, skillsSmith,
-    auraHp, auraHpPct, auraPow])
+    rowEnchanted, rowEnchantMana, rowEnchantRes,
+    rowEnchantSeam, rowEnchantShared, enchantStatStr,
+    enchantManaHealth, enchantResist, enchantSeam,
+    enchantShared, auraHp, auraHpPct, auraPow])
 
 /-! ## Substrate: floors, truncations, rounding, clamps -/
 
@@ -1802,6 +1860,133 @@ theorem equipSpellsDesiredFull_dedup_pins :
         [setShared, setTwoPiece] skillsEmpty true
         = [21, 24] := by
   refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-6: enchantment effects (EXC-DRV-16a) -/
+
+/-- With no prototype table nothing accumulates,
+whatever rows and enchants claim. -/
+theorem enchantBonusesOf_no_table
+    (rows : List ItemRow) (store : List EnchantmentEntry) :
+    enchantBonusesOf rows store false
+      = equippedBonusesDefault := rfl
+
+/-- No rows accumulate to the default. -/
+theorem enchantBonusesOf_nil (store : List EnchantmentEntry) :
+    enchantBonusesOf [] store true
+      = equippedBonusesDefault := rfl
+
+/-- STAT pins: +7 strength lands in the enchant total
+and the pos half while the proto base stays empty
+(the DRV-31 keep); mana and health feed their own
+sums; the spell-id-2 effect skips every stat. -/
+theorem enchantStatTotal_pins :
+    (enchantBonusesOf [rowEnchanted] [enchantStatStr]
+          true).statEnchantTotal.strength = 7 ∧
+      (enchantBonusesOf [rowEnchanted] [enchantStatStr]
+          true).posEnchant.strength = 7 ∧
+        (enchantBonusesOf [rowEnchanted] [enchantStatStr]
+            true).statBase = statVecZero ∧
+          (enchantBonusesOf [rowEnchantMana]
+                [enchantManaHealth] true).manaEnchant = 30 ∧
+            (enchantBonusesOf [rowEnchantMana]
+                  [enchantManaHealth] true).healthEnchant
+                = 100 ∧
+              (enchantBonusesOf [rowEnchantMana]
+                    [enchantManaHealth]
+                    true).statEnchantTotal
+                  = statVecZero := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- RESISTANCE pins: +9 fire lands in the enchant
+resist sum while the proto base stays empty, spell
+id 0 feeds the armor sum (never the dead normal
+slot), and the school-7 effect skips. -/
+theorem enchantResist_pins :
+    (enchantBonusesOf [rowEnchantRes] [enchantResist]
+          true).resistEnchant.fire = 9 ∧
+      (enchantBonusesOf [rowEnchantRes] [enchantResist]
+          true).resistBase = resistVecZero ∧
+        (enchantBonusesOf [rowEnchantRes] [enchantResist]
+            true).armorEnchant = 25 ∧
+          (enchantBonusesOf [rowEnchantRes]
+                [enchantResist] true).resistEnchant.normal
+              = 0 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Gate pins: broken, out-of-range, zero-id, and
+unknown-id rows contribute nothing. -/
+theorem enchantGate_pins :
+    enchantBonusesOf [{ rowEnchanted with broken := true }]
+          [enchantStatStr] true
+        = equippedBonusesDefault ∧
+      enchantBonusesOf
+            [{ rowEnchanted with inEquipRange := false }]
+            [enchantStatStr] true
+          = equippedBonusesDefault ∧
+        enchantBonusesOf [{ rowSword with enchants := [0] }]
+              [enchantStatStr] true
+            = equippedBonusesDefault ∧
+          enchantBonusesOf [rowEnchanted] [enchantResist]
+              true = equippedBonusesDefault := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Seam pins: DAMAGE, TOTEM, COMBAT_SPELL, NONE, and
+EQUIP_SPELL effects contribute nothing to the bonus
+refresh (the equip spell joins the desired set; the
+damage arms stay unimplemented for DRV-18). -/
+theorem enchantSeam_pins :
+    enchantBonusesOf [rowEnchantSeam] [enchantSeam] true
+        = equippedBonusesDefault ∧
+      (enchantBonusesOf [rowEnchanted] [enchantStatStr]
+          true).statEnchantTotal
+        = ⟨7, 0, 0, 0, 0⟩ := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- The enchant term composes additively after base
+pct: with a live total-pct register the extra term
+adds `extra * totalPct` past the unaugmented total
+(the DRV-31 keep: Kings-style base pct never scales
+it). -/
+theorem totalStatValueExtra_additive (create itemBase : Rat)
+    (g : StatModGroup) (extra : Rat)
+    (h : 0 < g.totalPct) :
+    totalStatValueExtra create itemBase g extra
+      = totalStatValue create itemBase g
+        + extra * g.totalPct := by
+  have h' : ¬ g.totalPct ≤ 0 := not_le.mpr h
+  unfold totalStatValueExtra totalStatValue
+  split
+  next h1 => exact (h' h1).elim
+  next h1 => ring
+
+/-- Concrete Kings-shaped pin: create 20, base 10,
++7 enchant under the off-identity test group
+(base-pct 3/2, total-pct 2) composes to 121. -/
+theorem totalStatValueExtra_kings_pin :
+    totalStatValueExtra 20 10 gTest 7 = 121 := by
+  drv_eval
+
+/-- Desired-set pins: the enchant EQUIP_SPELL joins,
+a spell shared with trigger-1 lands once, and the
+broken row contributes nothing. -/
+theorem equipSpellsDesiredAll_pins :
+    equipSpellsDesiredAll [rowEnchanted] [] skillsEmpty
+          [enchantStatStr] true = [91210] ∧
+      equipSpellsDesiredAll [rowSharedSpell, rowEnchantShared]
+            [] skillsEmpty [enchantShared] true = [21] ∧
+        equipSpellsDesiredAll
+              [{ rowEnchanted with broken := true }] []
+              skillsEmpty [enchantStatStr] true = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- With no prototype table nothing is wanted,
+whatever rows, sets, and enchants claim. -/
+theorem equipSpellsDesiredAll_no_table
+    (rows : List ItemRow) (sets : List ItemSetEntry)
+    (skills : List SkillValue)
+    (store : List EnchantmentEntry) :
+    equipSpellsDesiredAll rows sets skills store false
+      = [] := rfl
 
 /-! ## P-DRV-7/8/9: field writes and truncation points -/
 

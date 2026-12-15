@@ -1839,6 +1839,8 @@ struct DbcTables {
     wmo_areas: mangos_world_data::wmo_area::WmoAreaStore,
     /// `ItemSet.dbc` threshold rows (required table).
     item_sets: mangos_world_data::item_set::ItemSets,
+    /// `SpellItemEnchantment.dbc` effect rows (required table).
+    item_enchantments: mangos_world_data::item_enchantment::ItemEnchantments,
 }
 
 #[allow(clippy::too_many_lines)] // flat per-store DBC assembly, one block per table
@@ -2178,6 +2180,55 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         }
         mangos_world_data::item_set::ItemSets::from_entries(entries)
     };
+    // `SpellItemEnchantment.dbc` effect rows. This load reads raw
+    // record fields instead of produced rows: 0 id, 1-3
+    // `m_effect[3]`, 4-6 `m_effectPointsMin[3]`, 10-12
+    // `m_effectArg[3]` (`DBCStructure.h:631-642`; the
+    // `m_effectPointsMax[3]` columns 7-9 are unused in the
+    // oracle and skipped). Required table: an absent or
+    // unparsable file is a boot error like the rest —
+    // silent enchants would drop every enchant bonus.
+    let item_enchantments = {
+        let path = dbc_dir.join(formats::SPELL_ITEM_ENCHANTMENT.file);
+        let bytes = std::fs::read(&path).map_err(|e| {
+            log.out(
+                Level::Error,
+                &format!("cannot read {}: {e}", path.display()),
+            );
+            ExitCode::from(ERROR_EXIT_CODE)
+        })?;
+        let file = DbcFile::parse(&bytes, formats::SPELL_ITEM_ENCHANTMENT.fmt).map_err(|e| {
+            log.out(Level::Error, &format!("{}: {e}", path.display()));
+            ExitCode::from(ERROR_EXIT_CODE)
+        })?;
+        let store = file
+            .produce(formats::SPELL_ITEM_ENCHANTMENT.fmt)
+            .map_err(|e| {
+                log.out(Level::Error, &format!("{}: {e}", path.display()));
+                ExitCode::from(ERROR_EXIT_CODE)
+            })?;
+        let mut entries = Vec::with_capacity(store.rows().len());
+        for (index, _) in store.rows().iter().enumerate() {
+            let id = index as u32;
+            let Some(record) = file.record(id) else {
+                continue;
+            };
+            let mut effects =
+                [mangos_world_data::item_enchantment::ItemEnchantmentEffect::default(); 3];
+            for (x, slot) in effects.iter_mut().enumerate() {
+                *slot = mangos_world_data::item_enchantment::ItemEnchantmentEffect {
+                    effect_type: record.u32(1 + x).unwrap_or(0),
+                    amount: record.u32(4 + x).unwrap_or(0),
+                    spell_id: record.u32(10 + x).unwrap_or(0),
+                };
+            }
+            entries.push(mangos_world_data::item_enchantment::ItemEnchantmentEntry {
+                id: record.u32(0).unwrap_or(0),
+                effects,
+            });
+        }
+        mangos_world_data::item_enchantment::ItemEnchantments::from_entries(entries)
+    };
     Ok(DbcTables {
         race_class,
         skills: skill_dbc,
@@ -2187,6 +2238,7 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         wmo_areas,
         spell_icons,
         item_sets,
+        item_enchantments,
         locks,
         durability,
         bank_bag_slot_prices,
@@ -2719,6 +2771,7 @@ fn load_phase4_stores(
         wmo_areas,
         spell_icons,
         item_sets,
+        item_enchantments,
         locks,
         durability,
         bank_bag_slot_prices,
@@ -2958,6 +3011,7 @@ fn load_phase4_stores(
         &format!(">> Loaded {} item prototypes.", item_prototypes.len()),
     );
     item_prototypes.set_item_sets(item_sets);
+    item_prototypes.set_item_enchantments(item_enchantments);
     // Vendor stock (after prototypes/templates exist).
     let vendor_creature_templates = creature_templates.clone();
     let vendor_protos = item_prototypes.clone();

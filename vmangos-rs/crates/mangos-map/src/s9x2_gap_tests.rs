@@ -2749,7 +2749,8 @@ fn probe_454_multirow_count_school() {
 }
 
 #[test]
-fn leg_454_enchant_stats_ignored() {
+fn leg_454_enchant_stats_apply() {
+    const ENCHANT_SPELL: u32 = 91_210;
     let mut chest = item_proto(B5B_ENCHANT_PROTO, 4, 1, 5, 1);
     chest.stats[0] = mangos_world_data::item_prototype::ItemStat {
         stat_type: 4,
@@ -2759,13 +2760,51 @@ fn leg_454_enchant_stats_ignored() {
     row.item.enchantments = "1 0 0 0 0 0 0".to_owned();
     let Fixture { map, caster, .. } = setup_with(104, 1, vec![row], |stores| {
         stores.item_prototypes.insert_for_tests(chest.clone());
+        stores.item_prototypes.insert_enchantment_for_tests(
+            mangos_world_data::item_enchantment::ItemEnchantmentEntry {
+                id: 1,
+                effects: [
+                    mangos_world_data::item_enchantment::ItemEnchantmentEffect {
+                        effect_type:
+                            mangos_world_data::item_enchantment::ITEM_ENCHANTMENT_TYPE_STAT,
+                        amount: 7,
+                        spell_id: 4,
+                    },
+                    mangos_world_data::item_enchantment::ItemEnchantmentEffect {
+                        effect_type:
+                            mangos_world_data::item_enchantment::ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL,
+                        amount: 0,
+                        spell_id: ENCHANT_SPELL,
+                    },
+                    mangos_world_data::item_enchantment::ItemEnchantmentEffect::default(),
+                ],
+            },
+        );
     });
     let player = &map.players.get(&caster).expect("caster").player;
     let strength = player.unit.stat(STAT_STRENGTH);
     let create = player.unit.create_stats[STAT_STRENGTH];
     assert!(
-        (strength - (create + 10.0)).abs() < f32::EPSILON,
-        "GAP PIN (flip at fix): enchanted row contributes proto stats only, no enchant term (str {strength}, create {create})"
+        (strength - (create + 10.0 + 7.0)).abs() < f32::EPSILON,
+        "FIX PIN: enchanted row contributes proto stats plus the enchant term (str {strength}, create {create})"
+    );
+    #[allow(clippy::cast_possible_truncation)]
+    let idx = STAT_STRENGTH as u16;
+    let pos = player
+        .unit
+        .world
+        .object
+        .values()
+        .get_f32(offsets::PLAYER_FIELD_POSSTAT0 + idx);
+    assert!(
+        (pos - 17.0).abs() < f32::EPSILON,
+        "FIX PIN: enchant term seeds the pos display half with the proto split (pos {pos})"
+    );
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == ENCHANT_SPELL && h.from_equip),
+        "FIX PIN: enchant EQUIP_SPELL joins the equip-spell desired set"
     );
 }
 

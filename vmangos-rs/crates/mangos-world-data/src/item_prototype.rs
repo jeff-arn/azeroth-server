@@ -10,6 +10,7 @@ use std::hash::BuildHasher;
 use mangos_db::DbError;
 use mysql::prelude::Queryable;
 
+use crate::item_enchantment::ItemEnchantments;
 use crate::item_set::ItemSets;
 
 /// `ItemPrototype` fields for virtual items.
@@ -220,15 +221,18 @@ impl ItemPrototype {
 }
 
 /// Loaded full prototypes by entry, plus the item-set threshold table
-/// the same equip path queries (`ItemPrototype.item_set` keys into it).
-/// The two halves load from different sources (DB `item_template` rows
-/// vs `ItemSet.dbc`) but are always consumed together at the equip
-/// refresh, so they travel as one bundle — the same DB+DBC mix as
-/// `PlayerInfos.res_sickness` (`ChrRaces` inside a DB bundle).
+/// and the item-enchantment effect table the same equip path queries
+/// (`ItemPrototype.item_set` and the row-text enchant ids key into
+/// them). The three halves load from different sources (DB
+/// `item_template` rows vs `ItemSet.dbc` vs
+/// `SpellItemEnchantment.dbc`) but are always consumed together at
+/// the equip refresh, so they travel as one bundle — the same DB+DBC
+/// mix as `PlayerInfos.res_sickness` (`ChrRaces` inside a DB bundle).
 #[derive(Clone, Debug, Default)]
 pub struct ItemPrototypes {
     by_entry: HashMap<u32, ItemPrototype>,
     sets: ItemSets,
+    enchantments: ItemEnchantments,
 }
 
 impl ItemPrototypes {
@@ -239,6 +243,7 @@ impl ItemPrototypes {
         Self {
             by_entry,
             sets: ItemSets::default(),
+            enchantments: ItemEnchantments::default(),
         }
     }
 
@@ -261,6 +266,20 @@ impl ItemPrototypes {
         self.sets = sets;
     }
 
+    /// Item-enchantment effect table (empty until the binary fills it
+    /// from `SpellItemEnchantment.dbc`, or a test inserts rows): the
+    /// equip refresh keys the row-text enchant ids into it.
+    #[must_use]
+    pub fn item_enchantments(&self) -> &ItemEnchantments {
+        &self.enchantments
+    }
+
+    /// Installs the DBC-loaded enchantment table after the DB
+    /// prototype load (the two halves load from different sources).
+    pub fn set_item_enchantments(&mut self, enchantments: ItemEnchantments) {
+        self.enchantments = enchantments;
+    }
+
     /// Test fixture mutation (mirrors
     /// `from_entries_for_tests` for single rows).
     pub fn insert_for_tests(&mut self, proto: ItemPrototype) {
@@ -270,6 +289,14 @@ impl ItemPrototypes {
     /// Test fixture mutation for single set rows.
     pub fn insert_set_for_tests(&mut self, entry: crate::item_set::ItemSetEntry) {
         self.sets.insert_for_tests(entry);
+    }
+
+    /// Test fixture mutation for single enchantment rows.
+    pub fn insert_enchantment_for_tests(
+        &mut self,
+        entry: crate::item_enchantment::ItemEnchantmentEntry,
+    ) {
+        self.enchantments.insert_for_tests(entry);
     }
 
     #[must_use]
@@ -461,6 +488,7 @@ pub fn load_item_prototypes<S: BuildHasher>(
     Ok(ItemPrototypes {
         by_entry,
         sets: ItemSets::default(),
+        enchantments: ItemEnchantments::default(),
     })
 }
 

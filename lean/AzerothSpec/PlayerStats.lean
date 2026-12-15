@@ -180,7 +180,9 @@ the equip-range and broken gates plus every field
 `spells` is the trigger-1 view the equip-spell
 dispatch reads (EXC-DRV-16b). `setId` is the
 `item_set` key and `inSetRange` the bag-inclusive
-slot gate the set-count reads (EXC-DRV-16d). -/
+slot gate the set-count reads (EXC-DRV-16d).
+`enchants` is the parsed row-text enchant-id view
+the enchant phase reads (EXC-DRV-16a). -/
 structure ItemRow where
   inEquipRange : Bool
   broken : Bool
@@ -202,11 +204,14 @@ structure ItemRow where
   damageMax0 : Rat
   delay : Nat
   spells : List ItemSpell
+  enchants : List Nat
 deriving DecidableEq
 
 /-- The retained item aggregates (Rust `EquippedBonuses`,
 `player.rs:567-588`). Weapon ranges and attack times use
-three explicit slots: 0 main, 1 off, 2 ranged. -/
+three explicit slots: 0 main, 1 off, 2 ranged. The
+enchant aggregates compose at the TOTAL position, apart
+from the proto-only item bases (EXC-DRV-16a). -/
 structure EquippedBonuses where
   statBase : StatVec
   posStat : StatVec
@@ -215,6 +220,13 @@ structure EquippedBonuses where
   manaBase : Rat
   armorBase : Rat
   resistBase : ResistVec
+  statEnchantTotal : StatVec
+  posEnchant : StatVec
+  negEnchant : StatVec
+  healthEnchant : Rat
+  manaEnchant : Rat
+  armorEnchant : Rat
+  resistEnchant : ResistVec
   blockFlat : Rat
   weaponMain : Rat × Rat
   weaponOff : Rat × Rat
@@ -230,8 +242,9 @@ deriving DecidableEq
 `2000`). Also the no-prototype-table result. -/
 def equippedBonusesDefault : EquippedBonuses :=
   ⟨statVecZero, statVecZero, statVecZero, 0, 0, 0,
-    resistVecZero, 0, (1, 2), (1, 2), (1, 2), 2000, 2000,
-    2000, false⟩
+    resistVecZero, statVecZero, statVecZero, statVecZero,
+    0, 0, 0, resistVecZero, 0, (1, 2), (1, 2), (1, 2),
+    2000, 2000, 2000, false⟩
 
 /-- Add one stat to the base sum and the sign-picked
 display half (Rust `add_stat`, `player.rs:608-616`;
@@ -243,6 +256,19 @@ def equippedAddStat (b : EquippedBonuses) (stat : Nat)
     { b with posStat := statVecAdd b.posStat stat val }
   else
     { b with negStat := statVecAdd b.negStat stat val }
+
+/-- Add one stat to the enchant total and the sign-picked
+enchant display half (Rust `add_enchant_stat`; the C++
+`ApplyStatBuffMod` half of the enchant STAT arm). -/
+def equippedAddEnchantStat (b : EquippedBonuses)
+    (stat : Nat) (val : Rat) : EquippedBonuses :=
+  let b :=
+    { b with statEnchantTotal :=
+      statVecAdd b.statEnchantTotal stat val }
+  if val > 0 then
+    { b with posEnchant := statVecAdd b.posEnchant stat val }
+  else
+    { b with negEnchant := statVecAdd b.negEnchant stat val }
 
 /-- One prototype stat entry's contribution: zero values
 skip; types 0/1 feed mana/health, 3/4/5/6/7 feed
@@ -340,8 +366,12 @@ out-of-range and broken rows contribute nothing, the
 rest fold in row order (Rust `equipped_bonuses_from_rows`,
 `player.rs:636-731`; C++ gates `Player.cpp:6916-6923`,
 `_ApplyItemBonuses` `:6968-7135` — STRUCTURAL).
-EXC-DRV-16a (named here): the C++ enchantment channel
-(`Player.cpp:6931-6953,11723`) has no Rust input.
+EXC-DRV-16a CLOSED by the 16a fix (was: the C++
+enchantment channel had no Rust input; now the
+enchant effects read `ItemRow.enchants` at
+`equipped_bonuses_from_rows` plus the shared
+desired set, modeled by `enchantBonusesOf` +
+`equipSpellsDesiredAll`).
 EXC-DRV-16b CLOSED by the 16b fix (was: the C++
 equip-spell channel had no Rust input; now the
 trigger-1 dispatch reads `ItemRow.spells` at
@@ -578,6 +608,181 @@ def equipSpellsDesiredFull (rows : List ItemRow)
         addSetSpells acc (setPieceCount rows skills set)
           set.spells set.thresholds)
       (equipSpellsDesired rows hasTable)
+
+/-- `ITEM_ENCHANTMENT_TYPE_NONE` (`DBCEnums.h:164`,
+Rust `item_enchantment.rs`): empty effect. -/
+def enchantTypeNone : Nat := 0
+
+/-- `ITEM_ENCHANTMENT_TYPE_COMBAT_SPELL`
+(`DBCEnums.h:165`): weapon proc, handled by the
+combat-proc path, not the equip refresh. -/
+def enchantTypeCombatSpell : Nat := 1
+
+/-- `ITEM_ENCHANTMENT_TYPE_DAMAGE` (`DBCEnums.h:166`):
+flat weapon damage (DRV-18 owns the damage-group
+arms; the refresh skips this type). -/
+def enchantTypeDamage : Nat := 2
+
+/-- `ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL`
+(`DBCEnums.h:167`): aura spell id. -/
+def enchantTypeEquipSpell : Nat := 3
+
+/-- `ITEM_ENCHANTMENT_TYPE_RESISTANCE`
+(`DBCEnums.h:168`): school in the spell-id slot
+(0 armor, 1..6 the magic schools). -/
+def enchantTypeResistance : Nat := 4
+
+/-- `ITEM_ENCHANTMENT_TYPE_STAT` (`DBCEnums.h:169`):
+item-mod type in the spell-id slot (0 mana,
+1 health, 3..7 the five stats). -/
+def enchantTypeStat : Nat := 5
+
+/-- `ITEM_ENCHANTMENT_TYPE_TOTEM` (`DBCEnums.h:170`):
+shaman Rockbiter delay-scaled damage (DRV-18 owns
+the damage-group arms; the refresh skips this
+type). -/
+def enchantTypeTotem : Nat := 6
+
+/-- One enchantment effect (extraction input; Rust
+`ItemEnchantmentEffect`): type, flat amount, and
+the spell-id slot (spell, school, or item-mod by
+type). -/
+structure EnchantmentEffect where
+  effectType : Nat
+  amount : Nat
+  spellId : Nat
+deriving DecidableEq
+
+/-- One enchantment row (extraction input; Rust
+`ItemEnchantmentEntry`, DBC
+`SpellItemEnchantmentEntry`): three effects by id. -/
+structure EnchantmentEntry where
+  id : Nat
+  effects : List EnchantmentEffect
+deriving DecidableEq
+
+/-- Enchant row by id; 0 and unknown ids miss (Rust
+`ItemEnchantments::get` plus the C++ zero skip,
+`Player.cpp:11679-11685`). -/
+def enchantEntryOf : List EnchantmentEntry → Nat →
+    Option EnchantmentEntry
+  | [], _ => none
+  | e :: es, id =>
+    if e.id == id && !(id == 0) then some e
+    else enchantEntryOf es id
+
+/-- One enchant effect's contribution (Rust
+`apply_enchant_effects` inner arm; C++
+`Player.cpp:11696-11789`): STAT feeds the enchant
+mana/health sums and the enchant total plus the
+enchant display halves, RESISTANCE the enchant
+armor sum at 0 and the enchant resist sums at
+1..6; EQUIP_SPELL, DAMAGE, TOTEM, and every other
+type skip here (the equip spell joins the desired
+set; DAMAGE/TOTEM stay unimplemented for DRV-18).
+P-DRV-6. -/
+def applyEnchantEffect (b : EquippedBonuses)
+    (e : EnchantmentEffect) : EquippedBonuses :=
+  if e.effectType == enchantTypeStat then
+    let val : Rat := (e.amount : Rat)
+    match e.spellId with
+    | 0 => { b with manaEnchant := b.manaEnchant + val }
+    | 1 =>
+      { b with healthEnchant := b.healthEnchant + val }
+    | 3 => equippedAddEnchantStat b statAgility val
+    | 4 => equippedAddEnchantStat b statStrength val
+    | 5 => equippedAddEnchantStat b statIntellect val
+    | 6 => equippedAddEnchantStat b statSpirit val
+    | 7 => equippedAddEnchantStat b statStamina val
+    | _ => b
+  else if e.effectType == enchantTypeResistance then
+    let val : Rat := (e.amount : Rat)
+    if e.spellId == 0 then
+      { b with armorEnchant := b.armorEnchant + val }
+    else if e.spellId < maxSpellSchool then
+      { b with resistEnchant :=
+        resistVecAdd b.resistEnchant e.spellId val }
+    else b
+  else b
+
+/-- One row's enchant contribution: every row-text id
+resolves through the store and each effect folds
+(Rust `apply_enchant_effects`; C++ slot loop,
+`Player.cpp:11665-11669`). P-DRV-6. -/
+def applyEnchantRow (b : EquippedBonuses) (r : ItemRow)
+    (store : List EnchantmentEntry) : EquippedBonuses :=
+  r.enchants.foldl
+    (fun b id =>
+      match enchantEntryOf store id with
+      | none => b
+      | some e => e.effects.foldl applyEnchantEffect b)
+    b
+
+/-- P-DRV-6 enchant accumulation over the equipped rows:
+out-of-range and broken rows contribute nothing, the
+rest fold in row order (Rust
+`equipped_bonuses_from_rows` enchant phase; C++ gates
+`Player.cpp:6916-6923`). With `hasTable = false` the
+result is the default, as in Rust. -/
+def enchantBonusesOf (rows : List ItemRow)
+    (store : List EnchantmentEntry) (hasTable : Bool) :
+    EquippedBonuses :=
+  if !hasTable then equippedBonusesDefault
+  else
+    rows.foldl
+      (fun b r =>
+        if !r.inEquipRange || r.broken then b
+        else applyEnchantRow b r store)
+      equippedBonusesDefault
+
+/-- Composed stat with the recomputed enchant total
+(Rust `total_stat_value_extra`, `unit.rs`; C++ STAT
+arm `TOTAL_VALUE`, `Player.cpp:11740-11761`): the
+enchant term joins the total register after base
+pct, never in `itemBase`. -/
+def totalStatValueExtra (create itemBase : Rat)
+    (g : StatModGroup) (extraTotal : Rat) : Rat :=
+  if g.totalPct ≤ 0 then 0
+  else ((create + itemBase + g.baseValue) * g.basePct
+    + (g.totalValue + extraTotal)) * g.totalPct
+
+/-- One enchant effect's equip-spell contribution: zero
+ids and non-EQUIP_SPELL effects skip, else
+first-occurrence dedup (Rust enchant arm,
+`equipped_equip_spell_ids`). P-DRV-6. -/
+def addEnchantSpell (acc : List Nat)
+    (e : EnchantmentEffect) : List Nat :=
+  if e.effectType != enchantTypeEquipSpell || e.spellId = 0 then acc
+  else if acc.contains e.spellId then acc
+  else acc ++ [e.spellId]
+
+/-- One row's enchant-spell phase over its row-text ids
+(zero and unknown ids skip, as in Rust). -/
+def addRowEnchantSpells (store : List EnchantmentEntry)
+    (acc : List Nat) (r : ItemRow) : List Nat :=
+  r.enchants.foldl
+    (fun acc id =>
+      match enchantEntryOf store id with
+      | none => acc
+      | some e => e.effects.foldl addEnchantSpell acc)
+    acc
+
+/-- Full desired equip-spell set: the trigger-1 plus
+set phases, then the enchant phase in row order (Rust
+`equipped_equip_spell_ids` all three arms). Dedup
+spans all phases. With `hasTable = false` the set is
+empty, as in Rust. P-DRV-6. -/
+def equipSpellsDesiredAll (rows : List ItemRow)
+    (sets : List ItemSetEntry) (skills : List SkillValue)
+    (store : List EnchantmentEntry) (hasTable : Bool) :
+    List Nat :=
+  if !hasTable then []
+  else
+    rows.foldl
+      (fun acc r =>
+        if !r.inEquipRange || r.broken then acc
+        else addRowEnchantSpells store acc r)
+      (equipSpellsDesiredFull rows sets skills hasTable)
 
 /-- P-DRV-7 stat totals write: the composed total
 truncates to the `i32` stat field (Rust

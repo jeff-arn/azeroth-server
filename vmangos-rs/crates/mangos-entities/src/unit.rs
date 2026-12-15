@@ -955,6 +955,27 @@ impl UnitBase {
         value
     }
 
+    /// Total stat value with an extra `TOTAL_VALUE` term from the
+    /// recomputed enchant aggregate (players):
+    /// `((create + base) * base_pct + total + extra) * total_pct`,
+    /// 0 when the total-pct register is non-positive. The enchant
+    /// term composes after base pct, like the C++
+    /// `ApplyEnchantment` STAT arm (`TOTAL_VALUE`,
+    /// `Player.cpp:11740-11761`) — never in `item_base`, where
+    /// Kings-style base pct would scale it.
+    #[must_use]
+    pub fn total_stat_value_extra(&self, stat: usize, item_base: f32, extra_total: f32) -> f32 {
+        let group = &self.stat_mods[stat];
+        if group.total_pct <= 0.0 {
+            return 0.0;
+        }
+        let mut value = self.create_stats[stat] + item_base + group.base_value;
+        value *= group.base_pct;
+        value += group.total_value + extra_total;
+        value *= group.total_pct;
+        value
+    }
+
     /// Writes armor (resistance school 0) through the stat setter.
     pub fn set_armor(&mut self, value: i32) {
         self.values()

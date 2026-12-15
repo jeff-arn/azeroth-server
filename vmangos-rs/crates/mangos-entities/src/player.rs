@@ -39,6 +39,10 @@ use mangos_protocol::update_field_table::{PLAYER_END, offsets};
 use mangos_protocol::update_fields::TypeMask;
 use mangos_spells::defines::effect;
 use mangos_spells::entry::{SkillLineAbilityEntry, SpellStore};
+use mangos_world_data::item_enchantment::{
+    ITEM_ENCHANTMENT_TYPE_DAMAGE, ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL,
+    ITEM_ENCHANTMENT_TYPE_RESISTANCE, ITEM_ENCHANTMENT_TYPE_STAT, ITEM_ENCHANTMENT_TYPE_TOTEM,
+};
 use mangos_world_data::item_prototype::{ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototypes};
 use mangos_world_data::item_set::ItemSetEntry;
 use mangos_world_data::player_info::{PlayerInfos, RaceDbc};
@@ -74,6 +78,10 @@ const INVENTORY_SLOT_BAG_END: u8 = 23;
 const MAX_VISIBLE_ITEM_OFFSET: u16 = 12;
 /// Inspected enchantment slots read from the row text.
 const MAX_INSPECTED_ENCHANTMENT_SLOT: usize = 2;
+/// All enchantment slots (C++ `MAX_ENCHANTMENT_SLOT`,
+/// `ItemDefines.h:153`): the stat path reads every slot,
+/// not just the inspected two.
+const MAX_ENCHANTMENT_SLOT: usize = 7;
 /// Enchantment string columns per slot (id, duration,
 /// charges) × `MAX_ENCHANTMENT_SLOT` (7).
 const ENCHANTMENT_WORDS_PER_SLOT: usize = 3;
@@ -642,6 +650,28 @@ struct EquippedBonuses {
     armor_base: f32,
     /// Resistance base sums by school.
     resist_base: [f32; MAX_SPELL_SCHOOL],
+    /// Enchant stat sums per stat index (`TOTAL_VALUE` position,
+    /// C++ `ApplyEnchantment` STAT arm): kept apart from `stat_base`
+    /// so Kings-style base pct never scales them (DRV-31 keep).
+    stat_enchant_total: [f32; MAX_STATS],
+    /// Positive enchant display accumulations.
+    pos_enchant: [f32; MAX_STATS],
+    /// Negative enchant display accumulations (negative).
+    neg_enchant: [f32; MAX_STATS],
+    /// Enchant health sum (C++ `BASE_VALUE`; the same additive group
+    /// as `health_base` under the base-pct-1 flattening, kept
+    /// separate so the item aggregate stays proto-only).
+    health_enchant: f32,
+    /// Enchant mana sum (same group as `mana_base`, kept separate
+    /// for the same reason).
+    mana_enchant: f32,
+    /// Enchant armor sum (RESISTANCE spell-id 0; same group as
+    /// `armor_base`, kept separate for the same reason).
+    armor_enchant: f32,
+    /// Enchant resistance sums by school (`TOTAL_VALUE` position;
+    /// same group as `resist_base`, kept separate so the item
+    /// aggregate stays proto-only).
+    resist_enchant: [f32; MAX_SPELL_SCHOOL],
     /// Shield-block flat sum.
     block_flat: f32,
     /// Damage row 0 per attack type (fists default).
@@ -672,6 +702,13 @@ impl Default for EquippedBonuses {
             mana_base: 0.0,
             armor_base: 0.0,
             resist_base: [0.0; MAX_SPELL_SCHOOL],
+            stat_enchant_total: [0.0; MAX_STATS],
+            pos_enchant: [0.0; MAX_STATS],
+            neg_enchant: [0.0; MAX_STATS],
+            health_enchant: 0.0,
+            mana_enchant: 0.0,
+            armor_enchant: 0.0,
+            resist_enchant: [0.0; MAX_SPELL_SCHOOL],
             block_flat: 0.0,
             weapon_damage: [(1.0, 2.0); 3],
             attack_time_ms: [2000.0; 3],
@@ -691,6 +728,18 @@ impl EquippedBonuses {
             self.pos_stat[stat] += val;
         } else {
             self.neg_stat[stat] += val;
+        }
+    }
+
+    /// Adds to the enchant stat total and the sign-picked
+    /// enchant display half (the [`Self::add_stat`] shape over
+    /// the TOTAL-position aggregate).
+    fn add_enchant_stat(&mut self, stat: usize, val: f32) {
+        self.stat_enchant_total[stat] += val;
+        if val > 0.0 {
+            self.pos_enchant[stat] += val;
+        } else {
+            self.neg_enchant[stat] += val;
         }
     }
 }
@@ -881,8 +930,80 @@ fn equipped_bonuses_from_rows(
                 }
             }
         }
+        // Enchantments (C++ `_ApplyItemMods` runs them after the
+        // proto bonuses, `Player.cpp:6938-6944`).
+        apply_enchant_effects(&mut out, inv, items);
     }
     out
+}
+
+/// One row's enchantment contribution: every row-text slot id
+/// resolves through the enchant table and each effect dispatches
+/// by type (C++ `Player::ApplyEnchantment`,
+/// `Player.cpp:11671-11815`, stat arms). Zero and unknown ids skip
+/// (`:11679-11685`). STAT mana/health feed the enchant mana/health
+/// sums and the five stats the enchant total plus the enchant
+/// display halves (`:11725-11767`); RESISTANCE feeds the enchant
+/// armor sum at spell-id 0 and the enchant resist sums at 1..7
+/// (`:11722-11724`; `UNIT_MOD_RESISTANCE_START` is armor,
+/// `UnitDefines.h:356`).
+fn apply_enchant_effects(out: &mut EquippedBonuses, inv: &InventoryRow, items: &ItemPrototypes) {
+    let enchants = items.item_enchantments();
+    for id in parse_all_enchant_ids(&inv.item.enchantments) {
+        if id == 0 {
+            continue;
+        }
+        let Some(entry) = enchants.get(id) else {
+            continue;
+        };
+        for effect in &entry.effects {
+            #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
+            let val = effect.amount as f32;
+            // The three skip arms share today's empty body but stay
+            // distinct on purpose: the EQUIP_SPELL redirect, the
+            // DRV-18 DAMAGE/TOTEM seam, and the no-effect types each
+            // carry their own oracle cite, and DRV-18 replaces one
+            // arm without restructuring the dispatch.
+            #[allow(clippy::match_same_arms)]
+            match effect.effect_type {
+                ITEM_ENCHANTMENT_TYPE_STAT => match effect.spell_id {
+                    // ITEM_MOD_MANA / ITEM_MOD_HEALTH
+                    0 => out.mana_enchant += val,
+                    1 => out.health_enchant += val,
+                    // ITEM_MOD_AGILITY / STRENGTH / INTELLECT /
+                    // SPIRIT / STAMINA
+                    3 => out.add_enchant_stat(STAT_AGILITY, val),
+                    4 => out.add_enchant_stat(STAT_STRENGTH, val),
+                    5 => out.add_enchant_stat(STAT_INTELLECT, val),
+                    6 => out.add_enchant_stat(STAT_SPIRIT, val),
+                    7 => out.add_enchant_stat(STAT_STAMINA, val),
+                    _ => {}
+                },
+                ITEM_ENCHANTMENT_TYPE_RESISTANCE => {
+                    let school = effect.spell_id as usize;
+                    if effect.spell_id == 0 {
+                        out.armor_enchant += val;
+                    } else if school < MAX_SPELL_SCHOOL {
+                        out.resist_enchant[school] += val;
+                    }
+                }
+                // EQUIP_SPELL joins the desired set in
+                // `equipped_equip_spell_ids`, not here.
+                ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL => {}
+                // DRV-18 owns the damage-group arms: DAMAGE and
+                // TOTEM per-hand TOTAL_VALUE (C++
+                // `:11703-11710`/`:11768-11785`) read live weapon
+                // state this refresh does not track, so the
+                // refresh skips them here.
+                ITEM_ENCHANTMENT_TYPE_DAMAGE | ITEM_ENCHANTMENT_TYPE_TOTEM => {}
+                // NONE and COMBAT_SPELL (the proc path,
+                // `CastItemCombatSpell`) skip, as do unknown
+                // types (C++ logs them; this path has no log
+                // sink).
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Per-set equipped piece counts, ascending by set id: the C++
@@ -950,18 +1071,21 @@ fn equipped_set_counts<'a>(
 /// `Player::ApplyItemEquipSpell` apply arm,
 /// `Player.cpp:7243-7248`) plus item-set threshold spells
 /// (C++ `AddItemsSetItem`, `Item.cpp:57-91`: nonzero spells
-/// whose piece threshold the set count meets). Trigger-1
-/// reads in-range, unbroken, prototyped rows — the same
-/// gating as [`equipped_bonuses_from_rows`]; set counts
-/// read the wider bag-inclusive range with no broken skip
-/// (see [`equipped_set_counts`]). Deduped across both arms:
-/// two rows — or a row and a set — naming one spell want
-/// one holder (the C++ cross-set double grant strands
-/// holders on partial unequip; the desired set holds while
-/// any source wants the spell). `None` (no table) wants
-/// nothing, like the bonuses default. Shared with the map
-/// post-refresh so both halves reconcile against one
-/// desired set.
+/// whose piece threshold the set count meets) plus
+/// enchantment `EQUIP_SPELL` effects (C++
+/// `Player::ApplyEnchantment`, `Player.cpp:11711-11721`:
+/// nonzero spell ids from every row-text slot). Trigger-1
+/// and enchants read in-range, unbroken, prototyped rows —
+/// the same gating as [`equipped_bonuses_from_rows`]; set
+/// counts read the wider bag-inclusive range with no broken
+/// skip (see [`equipped_set_counts`]). Deduped across all
+/// arms: two rows — or a row, a set, and an enchant —
+/// naming one spell want one holder (the C++ cross-set
+/// double grant strands holders on partial unequip; the
+/// desired set holds while any source wants the spell).
+/// `None` (no table) wants nothing, like the bonuses
+/// default. Shared with the map post-refresh so both
+/// halves reconcile against one desired set.
 #[must_use]
 pub fn equipped_equip_spell_ids(
     inventory: &[InventoryRow],
@@ -996,6 +1120,34 @@ pub fn equipped_equip_spell_ids(
             let spell = set.spells[index];
             if spell != 0 && set.thresholds[index] <= count && !out.contains(&spell) {
                 out.push(spell);
+            }
+        }
+    }
+    let enchants = items.item_enchantments();
+    for inv in inventory {
+        if inv.bag != 0 || inv.slot >= EQUIPMENT_SLOT_END {
+            continue;
+        }
+        let Some(proto) = items.get(inv.item.item_id) else {
+            continue;
+        };
+        if proto.max_durability > 0 && inv.item.durability == 0 {
+            continue;
+        }
+        for id in parse_all_enchant_ids(&inv.item.enchantments) {
+            if id == 0 {
+                continue;
+            }
+            let Some(entry) = enchants.get(id) else {
+                continue;
+            };
+            for effect in &entry.effects {
+                if effect.effect_type == ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL
+                    && effect.spell_id != 0
+                    && !out.contains(&effect.spell_id)
+                {
+                    out.push(effect.spell_id);
+                }
             }
         }
     }
@@ -2127,14 +2279,19 @@ impl Player {
         // intellect arm reads the new stats/level here, covering
         // materialize and level-up.
         self.unit.update_all_spell_crit_chances();
-        self.update_max_health(bonuses.health_base);
+        self.update_max_health(bonuses.health_base, bonuses.health_enchant);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
                 bonuses.mana_base
             } else {
                 0.0
             };
-            self.update_max_power(power, base);
+            let enchant = if power == POWER_MANA {
+                bonuses.mana_enchant
+            } else {
+                0.0
+            };
+            self.update_max_power(power, base, enchant);
         }
         self.apply_weapon_state(bonuses);
         if self.unit.is_alive() {
@@ -2154,25 +2311,54 @@ impl Player {
     }
 
     /// Equip-change stat refresh: recompute the equipped aggregates
-    /// from the live rows, then the no-refill derived-stat pass,
-    /// then the equip-spell reconcile (C++
-    /// `_ApplyItemMods` order: bonuses, then
-    /// `ApplyItemEquipSpell`, `Player.cpp:6938-6943`).
+    /// from the live rows, maintain the enchant display split by
+    /// delta, then the no-refill derived-stat pass, then the
+    /// equip-spell reconcile (C++ `_ApplyItemMods` order: bonuses,
+    /// then `ApplyItemEquipSpell`, `Player.cpp:6938-6943`).
     pub fn refresh_equipped_bonuses(
         &mut self,
         items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
     ) {
-        self.equipped = equipped_bonuses_from_rows(&self.deferred.inventory, items);
+        let old = self.equipped;
+        let new = equipped_bonuses_from_rows(&self.deferred.inventory, items);
+        self.equipped = new;
+        self.refresh_enchant_display(&old, &new);
         self.refresh_derived_stats();
         self.reconcile_equipped_spells(items);
     }
 
+    /// Enchant display-half maintenance on the equip refresh: the
+    /// live halves also carry aura adjustments the bonuses never
+    /// see, so only the enchant-split change (new minus old) is
+    /// added per half — the C++ incremental `ApplyStatBuffMod`
+    /// netted over a recompute. The proto split stays as seeded
+    /// (existing behavior).
+    fn refresh_enchant_display(&mut self, old: &EquippedBonuses, new: &EquippedBonuses) {
+        let v = self.unit.world.object.values_mut();
+        for i in 0..MAX_STATS {
+            #[allow(clippy::cast_possible_truncation)]
+            let idx = i as u16;
+            let pos = v.get_f32(offsets::PLAYER_FIELD_POSSTAT0 + idx);
+            v.set_f32(
+                offsets::PLAYER_FIELD_POSSTAT0 + idx,
+                pos + (new.pos_enchant[i] - old.pos_enchant[i]),
+            );
+            let neg = v.get_f32(offsets::PLAYER_FIELD_NEGSTAT0 + idx);
+            v.set_f32(
+                offsets::PLAYER_FIELD_NEGSTAT0 + idx,
+                neg + (new.neg_enchant[i] - old.neg_enchant[i]),
+            );
+        }
+    }
+
     /// Equip-spell dispatch against the desired set
     /// (trigger-1 prototype spells plus item-set
-    /// threshold spells; C++
-    /// `Player::ApplyItemEquipSpell`,
-    /// `Player.cpp:7228-7269`, apply half, and C++
-    /// `AddItemsSetItem`, `Item.cpp:32-92`): minimal
+    /// threshold spells plus enchantment `EQUIP_SPELL`
+    /// effects; C++ `Player::ApplyItemEquipSpell`,
+    /// `Player.cpp:7228-7269`, apply half, C++
+    /// `AddItemsSetItem`, `Item.cpp:32-92`, and C++
+    /// `ApplyEnchantment`, `Player.cpp:11711-11721`):
+    /// minimal
     /// `from_equip` holders for wanted-but-unheld
     /// spells, and removal of minimal `from_equip`
     /// holders whose spell left the set (the C++
@@ -2238,25 +2424,33 @@ impl Player {
         // aura-52 leg, which reaches this refresh through the
         // map `has_pct` gate): stat/equip/aura changes land here.
         self.unit.update_all_spell_crit_chances();
-        self.update_max_health(bonuses.health_base);
+        self.update_max_health(bonuses.health_base, bonuses.health_enchant);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
                 bonuses.mana_base
             } else {
                 0.0
             };
-            self.update_max_power(power, base);
+            let enchant = if power == POWER_MANA {
+                bonuses.mana_enchant
+            } else {
+                0.0
+            };
+            self.update_max_power(power, base, enchant);
         }
         self.apply_weapon_state(&bonuses);
     }
 
     /// Max health: base-plus-create times base pct (1, no aura
     /// source), plus total value and the stamina bonus, all times
-    /// total pct; `health_base` is the item-fed health base sum.
-    fn update_max_health(&mut self, health_base: f32) {
+    /// total pct; `health_base` is the item-fed health base sum and
+    /// `enchant_total` the recomputed enchant health sum (the C++
+    /// `BASE_VALUE` arm, the same additive group here).
+    fn update_max_health(&mut self, health_base: f32, enchant_total: f32) {
         let (total_value, total_pct) = self.unit.health_modifier_groups();
         #[allow(clippy::cast_precision_loss)]
         let value = (health_base
+            + enchant_total
             + self.unit.create_health as f32
             + total_value
             + health_bonus_from_stamina(self.unit.stat(STAT_STAMINA)))
@@ -2269,8 +2463,9 @@ impl Player {
 
     /// Max power at zero-aura modifier defaults; `base_value` is
     /// the item-fed base (only mana has an item source in 1.12
-    /// stats).
-    fn update_max_power(&mut self, power: usize, base_value: f32) {
+    /// stats) and `enchant_total` the recomputed enchant mana sum
+    /// (0 for non-mana powers).
+    fn update_max_power(&mut self, power: usize, base_value: f32, enchant_total: f32) {
         let create = self.unit.create_power(power);
         let bonus = if power == POWER_MANA && create > 0 {
             mana_bonus_from_intellect(self.unit.stat(STAT_INTELLECT))
@@ -2279,7 +2474,7 @@ impl Player {
         };
         let (total_value, total_pct) = self.unit.power_modifier_groups(power);
         #[allow(clippy::cast_precision_loss)]
-        let value = (base_value + create as f32 + total_value + bonus) * total_pct;
+        let value = (base_value + enchant_total + create as f32 + total_value + bonus) * total_pct;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let max = value as u32;
         self.unit.set_max_power(power, max);
@@ -2287,14 +2482,21 @@ impl Player {
 
     /// The derived-stat writes from the accumulated item bonuses
     /// composed with the aura stat registers: stat totals, armor,
-    /// and resistances (holy is written 0). The display halves are
-    /// seeded from the item split only at load (`seed_pos_neg`);
-    /// aura handlers adjust them incrementally afterwards. The
-    /// resist display halves are zeroed at load in the same
-    /// gate (mirrors `InitStatsForLevel`, `Player.cpp:3382-3389`).
+    /// and resistances (holy is written 0). Enchant terms compose
+    /// at the TOTAL position, never in the item bases. The display
+    /// halves are seeded from the item split plus the enchant
+    /// split at load (`seed_pos_neg`); aura handlers adjust them
+    /// incrementally afterwards, and the equip refresh maintains
+    /// the enchant split by delta. The resist display halves are
+    /// zeroed at load in the same gate (mirrors
+    /// `InitStatsForLevel`, `Player.cpp:3382-3389`).
     fn apply_stat_bonuses(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         for i in 0..MAX_STATS {
-            let total = self.unit.total_stat_value(i, bonuses.stat_base[i]);
+            let total = self.unit.total_stat_value_extra(
+                i,
+                bonuses.stat_base[i],
+                bonuses.stat_enchant_total[i],
+            );
             #[allow(clippy::cast_possible_truncation)]
             // Precision loss is inherent to the truncation
             self.unit.set_stat(i, total as i32);
@@ -2304,8 +2506,14 @@ impl Player {
             for i in 0..MAX_STATS {
                 #[allow(clippy::cast_possible_truncation)]
                 let idx = i as u16;
-                v.set_f32(offsets::PLAYER_FIELD_POSSTAT0 + idx, bonuses.pos_stat[i]);
-                v.set_f32(offsets::PLAYER_FIELD_NEGSTAT0 + idx, bonuses.neg_stat[i]);
+                v.set_f32(
+                    offsets::PLAYER_FIELD_POSSTAT0 + idx,
+                    bonuses.pos_stat[i] + bonuses.pos_enchant[i],
+                );
+                v.set_f32(
+                    offsets::PLAYER_FIELD_NEGSTAT0 + idx,
+                    bonuses.neg_stat[i] + bonuses.neg_enchant[i],
+                );
             }
             for school in 0..MAX_SPELL_SCHOOL {
                 #[allow(clippy::cast_possible_truncation)]
@@ -2315,7 +2523,9 @@ impl Player {
             }
         }
         #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
-        let armor = (bonuses.armor_base + self.unit.stat(STAT_AGILITY) * 2.0) as i32;
+        let armor = (bonuses.armor_base
+            + bonuses.armor_enchant
+            + self.unit.stat(STAT_AGILITY) * 2.0) as i32;
         self.unit.set_armor(armor);
         for school in 1..MAX_SPELL_SCHOOL {
             #[allow(clippy::cast_possible_truncation)]
@@ -2323,7 +2533,7 @@ impl Player {
             let value = if school == 1 {
                 0
             } else {
-                bonuses.resist_base[school] as i32
+                (bonuses.resist_base[school] + bonuses.resist_enchant[school]) as i32
             };
             self.unit.set_resistance(school, value);
         }
@@ -3344,6 +3554,23 @@ impl Player {
 fn parse_enchant_ids(data: &str) -> [u32; MAX_INSPECTED_ENCHANTMENT_SLOT] {
     let words: Vec<&str> = data.split_whitespace().collect();
     let mut out = [0u32; MAX_INSPECTED_ENCHANTMENT_SLOT];
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = words
+            .get(i * ENCHANTMENT_WORDS_PER_SLOT)
+            .and_then(|w| w.parse::<u32>().ok())
+            .unwrap_or(0);
+    }
+    out
+}
+
+/// All-slot enchantment ids from the `item_instance.enchantments`
+/// text (the [`parse_enchant_ids`] shape over every slot): the
+/// stat path reads all 7 (C++ `ApplyEnchantment(item, apply)`
+/// loops `0..MAX_ENCHANTMENT_SLOT`, `Player.cpp:11665-11669`),
+/// including the random-property slots the visual arm skips.
+fn parse_all_enchant_ids(data: &str) -> [u32; MAX_ENCHANTMENT_SLOT] {
+    let words: Vec<&str> = data.split_whitespace().collect();
+    let mut out = [0u32; MAX_ENCHANTMENT_SLOT];
     for (i, slot) in out.iter_mut().enumerate() {
         *slot = words
             .get(i * ENCHANTMENT_WORDS_PER_SLOT)
