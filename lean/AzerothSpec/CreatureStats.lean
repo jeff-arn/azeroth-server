@@ -168,6 +168,19 @@ def excDrv25CppResistanceField (school : Nat)
     (templateRes : Rat) : Int :=
   if school = 1 then 0 else nakedField templateRes
 
+/-- Pet re-init resistance field: holy (school 1)
+forced to `0`, every other school truncates the
+template value (Rust `init_pet_stats_for_level`,
+`creature.rs:478-495`; C++
+`Pet::UpdateResistances`, `StatSystem.cpp:995-1001`,
+routes to `Creature::UpdateResistances`,
+`:744-751`; create keeps the template's).
+EXC-DRV-25 pet path CLOSED by JEF-453: the model
+matches C++ on every school. -/
+def petResistanceField (school : Nat)
+    (templateRes : Rat) : Int :=
+  if school = 1 then 0 else nakedField templateRes
+
 /-- Spawn AP field for non-pets: the CLS attack-power
 value verbatim (Rust spawn write
 `creature.rs:888-894`; C++

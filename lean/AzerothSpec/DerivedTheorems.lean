@@ -168,6 +168,7 @@ macro "drv_eval" : tactic =>
     spawnMaxMana, spawnCurrent, damageAverage, weaponRange,
     offhandRange, createArmor, nakedField,
     creatureResistanceField, excDrv25CppResistanceField,
+    petResistanceField,
     clsAttackPowerField, petAttackPowerField, creatureStatField,
     creatureMaxHealth, creatureMaxMana, creatureArmorField,
     creatureApAfterRefresh, creatureApNow, excDrv21CppApNow,
@@ -3080,6 +3081,33 @@ theorem excDrv25_holy_pin :
       creatureResistanceField 1 (51 / 2) = 0 ∧
         creatureResistanceField 2 (51 / 2) = 25 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Pet re-init resistance: holy (school 1) forced
+to `0`, every other school truncates the template
+value. -/
+theorem petResistanceField_eq (school : Nat)
+    (t : Rat) :
+    petResistanceField school t
+      = if school = 1 then 0
+        else truncRatToInt t := rfl
+
+/-- EXC-DRV-25 pet-path closure (CLOSED by JEF-453):
+the pet re-init field equals the C++ contrast on
+every school and input — holy forced 0, off-holy
+truncated passthrough. -/
+theorem excDrv25_pet_closure (school : Nat) (t : Rat) :
+    petResistanceField school t
+      = excDrv25CppResistanceField school t := rfl
+
+/-- EXC-DRV-25 pet-path fix pin (CLOSED by JEF-453):
+template holy -100 forces field 0, as does template
+holy 25.5; fire and frost still truncate through. -/
+theorem excDrv25_pet_holy_pin :
+    petResistanceField 1 (-100) = 0 ∧
+      petResistanceField 1 (51 / 2) = 0 ∧
+        petResistanceField 2 (51 / 2) = 25 ∧
+          petResistanceField 4 (101 / 2) = 50 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- EXC-DRV-8 CLOSED by JEF-453: the non-pet spawn
 AP field stays the CLS value verbatim (C++ takes the

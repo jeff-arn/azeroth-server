@@ -671,6 +671,61 @@ fn probe_drv8_pet_ap_uses_strength_formula() {
     );
 }
 
+// DRV-25 pet path (CLOSED by the JEF-453 DRV-25pet fix): pet
+// re-init forces holy to 0 like the creature spawn path
+// (`Pet::UpdateResistances` routes to
+// `Creature::UpdateResistances`, `StatSystem.cpp:995-1001` ->
+// `:744-751`), while the create value keeps the template's.
+#[test]
+fn probe_drv25_pet_holy_forced_zero() {
+    let mut info = creature_info_with_auras(vec![]);
+    info.holy_res = -100;
+    let mut creature = spawn_453(info);
+    let cls = cls_store();
+    let rates = CreatureRates::default();
+    creature.init_pet_stats_for_level(60, PetKind::Summon, None, true, &cls, &rates);
+    let holy = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES + 1);
+    assert_eq!(holy, 0, "pet re-init must force holy 0, got {holy}");
+}
+
+// DRV-25 pet-path control (mirrors the 490 no-op pin): the pet
+// re-init force touches holy only — fire and frost project through
+// from the template, and the holy create value keeps the template
+// reading (only the field is forced).
+#[test]
+fn probe_drv25_pet_reinit_keeps_other_schools() {
+    let mut info = creature_info_with_auras(vec![]);
+    info.holy_res = -100;
+    info.fire_res = 100;
+    info.frost_res = 50;
+    let mut creature = spawn_453(info);
+    let cls = cls_store();
+    let rates = CreatureRates::default();
+    creature.init_pet_stats_for_level(60, PetKind::Summon, None, true, &cls, &rates);
+    let holy = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES + 1);
+    assert_eq!(holy, 0, "pet re-init must force holy 0, got {holy}");
+    let fire = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES + 2);
+    assert_eq!(fire, 100, "fire school must project through, got {fire}");
+    let frost = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES + 4);
+    assert_eq!(frost, 50, "frost school must project through, got {frost}");
+    assert!(
+        (creature.create_resistances[1] - -100.0).abs() < f32::EPSILON,
+        "holy create must keep the template reading"
+    );
+}
+
 // EXC-DRV-8 entry-416 arm (imp-shaped): entry 416 takes STR-10
 // instead of 2*STR-20 (`StatSystem.cpp:1021`). The spawn row
 // keys templates by F5_ENTRY, so the entry is planted after

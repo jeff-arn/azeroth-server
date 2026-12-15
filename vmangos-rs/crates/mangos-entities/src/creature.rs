@@ -477,7 +477,16 @@ impl Creature {
         self.refresh_derived_stats();
         for school in 0..MAX_SPELL_SCHOOL {
             #[allow(clippy::cast_possible_truncation)]
-            let value = self.create_resistances[school] as i32;
+            let value = if school == 1 {
+                // C++ forces pet holy to 0 on refresh too
+                // (`Pet::UpdateResistances` routes to
+                // `Creature::UpdateResistances`,
+                // `StatSystem.cpp:995-1001` -> `:744-751`); the
+                // create value keeps the template's.
+                0
+            } else {
+                self.create_resistances[school] as i32
+            };
             if school == 0 {
                 self.unit.set_armor(value);
             } else {

@@ -1214,7 +1214,7 @@ JEF-446, gate JEF-447.
 | P-DRV-17 | level-up player.rs:2366-2443 (`give_level`: gains :2382-2407, creates re-base, reported :2433-2440; refill gate :2013-2020; pet sync pets.rs:1257-1275 via xp.rs:254-261) | Player.cpp:3195-3251 (STRUCTURAL; EXC-DRV-30 CLOSED) | `levelUpHealthGain`, `levelUpManaGain`, `reportedManaGain`, `levelUpStatGain`, `levelUpHealthRefill`, `levelUpPowerRefill`, `levelUpPetSyncLevel` | 13 thms | 5 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 3 on [propext], 4 on no axioms | JEF-453 NOT-diffed: level-up over live class-level rows + create values + live pet state (golden seam is mitigation-only; no level-up DRT); gains + alive-gated HP refill + ungated power refill + SUMMON-always/HUNTER-cap sync pinned by theorems + adopted Rust probes (dead-HP, SUMMON sync, powers-refill + hunter-cap controls) |
 | P-DRV-18 | refresh topology player.rs:2026-2062, inventory.rs:1077-1093, aura.rs:843-851/:959-981/:2191/:2262 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5 CLOSED, EXC-DRV-14 CLOSED) | `playerRefreshOrder` (topology as data) | 2 thms | 1 on no axioms, 1 on [propext] | JEF-446 NOT-diffed: topology as data, no callable unit; seven-phase order (cascade second, spell-crit third) pinned by code pin + theorems |
 | P-DRV-19 | creature create init creature.rs:772-883/:918-962 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | 27 thms | 21 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 NOT-diffed: spawn init over live class-level rows + template multipliers; rounding pinned by theorems; JEF-490 holy force, no golden moves (DRT vectors inject field/aura directly, DRT templates default holy 0) |
-| P-DRV-20 | creature refresh + pet gate creature.rs:922-955 (refresh), :619-634 (pet AP), :469 (pet mark) | StatSystem.cpp:684-718/:766-797/:1014-1042 (EXACT; EXC-DRV-7/9; EXC-DRV-8 CLOSED) | `creatureStatField`, `creatureMaxHealth`, `creatureMaxMana`, `creatureArmorField`, `creatureApAfterRefresh`, `clsAttackPowerField`, `petAttackPowerField` | 15 thms | 9 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 2 on [propext], 3 on no axioms | JEF-453 NOT-diffed: refresh over live creature bases + aura state + pet gate (golden seam is mitigation-only; no creature DRT); pet AP both arms + fix pins pinned by theorems + adopted Rust probes (strength-formula, entry-416, STR-refresh); EXC-DRV-7/9 pass-throughs still pinned by theorems |
+| P-DRV-20 | creature refresh + pet gate creature.rs:931-964 (refresh), :628-643 (pet AP), :469 (pet mark), :478-495 (pet resist projection) | StatSystem.cpp:684-718/:766-797/:1014-1042/:995-1001 (EXACT; EXC-DRV-7/9; EXC-DRV-8 CLOSED; EXC-DRV-25 pet path CLOSED) | `creatureStatField`, `creatureMaxHealth`, `creatureMaxMana`, `creatureArmorField`, `creatureApAfterRefresh`, `clsAttackPowerField`, `petAttackPowerField`, `petResistanceField` | 18 thms | 10 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 2 on [propext], 3 on no axioms | JEF-453 NOT-diffed: refresh over live creature bases + aura state + pet gate (golden seam is mitigation-only; no creature DRT); pet AP both arms + fix pins pinned by theorems + adopted Rust probes (strength-formula, entry-416, STR-refresh); pet-holy force + closure + fire/frost passthrough pinned by theorems + adopted Rust probes (pet-holy, other-schools control); EXC-DRV-7/9 pass-throughs still pinned by theorems |
 | P-DRV-21 | creature 30pct rule + pet happiness ai.rs:4335-4382 (0.7+0.3*now/base, then hunter-pet x1.25/x0.75) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-20/21 both named at the factor, numbering per divergence list) + :1078-1096 (EXC-DRV-29 CLOSED) | `creatureApNow`, `creatureApFactor`, `scaledRange`, `petHappinessMult` | 17 thms | 17 on [propext, Classical.choice, Quot.sound] | JEF-453 NOT-diffed: 30% rule + happiness over live creature AP/range fields + pet state (golden seam is mitigation-only; no creature DRT); factor shape + 3 happiness arms + threshold edges pinned by theorems + adopted Rust probes (follows-happiness, CONTENT-baseline, SUMMON-control) |
 | P-DRV-22 | armor formula entry.rs:730-737 | SpellCaster.cpp:850-874 (MATCH formula; EXC-DRV-1/2) | `AzerothSpec.Mitigation.armorReducedDamage` + `armorFraction` (`lean/AzerothSpec/Mitigation.lean`) | 31 thms | 31 on [propext, Classical.choice, Quot.sound] | JEF-446 green: 45 `armor_reduced` vs the real entry fn (damage/armor/level sweeps, cap exact ±1 at 1/30/60, min-1 both ways; max rel 2.2e-7; 11/11 branches) |
 | P-DRV-23 | melee armor site ai.rs:2883-2917 (roll->armor(attacker lvl)->dither) | Unit.cpp:1336-1347 (MATCH order; EXC-DRV-2/23) | `meleeArmorStep` | 3 thms | 2 on [propext, Classical.choice, Quot.sound], 1 on no axioms | JEF-446 PARTIAL: formula arm = `armorReducedDamage`, diffed via P-DRV-22 vectors; site order (roll→armor→dither) NOT-diffed (live Map `melee_base_damage`, ai.rs:2883-2917) |
@@ -1291,7 +1291,10 @@ armored (`meleeArmorStep`); -24 max-power saturate vs wrap
 (was: creature holy not forced 0; now the spawn
 projection forces holy to `0` at `creatureResistanceField`,
 proved equal to the C++ contrast
-`excDrv25CppResistanceField`); -26 increase-HP/power specials
+`excDrv25CppResistanceField`; pet-path residual closed by the
+JEF-453 DRV-25pet fix — `init_pet_stats_for_level` forces
+holy to `0` at `petResistanceField`, proved equal to the
+same contrast); -26 increase-HP/power specials
 (`preservePercentTrunc`); -27 Scorpid branch deferred
 (`statAuraApplies`); -28 CLOSED by the DRV-28 fix
 (was: resist display stores unwritten; now the 22/101/143
@@ -1374,19 +1377,21 @@ provably independent of victim level; caster-divisor pins
 -1/2 vs -1/6). EXC-DRV-25 closes alongside them:
 `excDrv25_closure` (JEF-490: model equals the C++
 contrast on every school; witness pin -100 -> 0,
-off-holy passthrough kept). EXC-DRV-1..32 each named
+off-holy passthrough kept) + `excDrv25_pet_closure`
+(JEF-453: pet re-init equals the same contrast; -100
+-> 0, fire/frost passthrough). EXC-DRV-1..32 each named
 at their theorem(s),
 the three still-divergent unapplied C++ contrasts
 (`excDrv1*`, `excDrv2*`, `excDrv21*`) given direction
 theorems + numeric divergence pins, and the two kept
 contrasts (`excDrv3*`, `excDrv25*`) carried as closure
-pins by the 448/490 fixes; no new exception opened.
-Tally check: 414 theorems ==
-414 audit prints (both directions, same source order)
-== audited theorems; 348 on [propext, Classical.choice,
-Quot.sound], 27 on [propext, Quot.sound], 23 on [propext],
+pins by the 448/490/453-pet fixes; no new exception opened.
+Tally check: 417 theorems ==
+417 audit prints (both directions, same source order)
+== audited theorems; 349 on [propext, Classical.choice,
+Quot.sound], 29 on [propext, Quot.sound], 23 on [propext],
 16 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 414
+allowlist; per-pin allocations in the table sum to 417
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
