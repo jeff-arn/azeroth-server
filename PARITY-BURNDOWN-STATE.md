@@ -55,10 +55,15 @@ Enumeration (3-way cross-check, all agree):
 - EXC scan of docs/spec-mapping.md: every filed issue maps to its EXC/U-item;
   many named EXCs stay intentionally unfiled (kept exceptions, not bugs).
 
-Queue total: 99 (72 project + 18 adopted no-project + 9 G1 filings
-JEF-492..500). Zero comments on all 28 activity-checked issues (24 with
-updatedAt > createdAt + Batch 1); the others have no activity since
-filing.
+Queue total: 159 rows (99 Phase-0/G1 + JEF-501 eat-emote + 59 sweep
+filings JEF-502..560). Open: 155 (4 done: 433/448/449/463). Zero comments
+on all 28 activity-checked issues at Phase 0 (24 with updatedAt >
+createdAt + Batch 1); the others have no activity since filing.
+Sweep delta (2026-12-15, parent-ordered EXC-without-issue sweep t1b3):
+242 EXCs enumerated; 94 covered; 87 claimed gaps + 50 ambiguous
+adjudicated by coordinator at bodies/Linear into 59 filings (94 EXCs)
++ 16 keeps (see By-design kept section); 38 ambiguous resolved to
+covered via group-issue bodies (DRV 450-456, REG 464-465).
 
 ### Per-seam groups
 
@@ -67,7 +72,8 @@ filing.
 - Coefficients/proc (12): JEF-430,431,432,434,435,436,437,438,439,440,441
   (+433 in Batch 1). All no-project at adopt.
 - Honor (4): JEF-423,424 (no-project) + JEF-488 (U-HON-4, no-project).
-  (3 adopted; EXC-HON-14 confirmed under JEF-471 with no separate issue.)
+  (3 adopted; HON-14 now JEF-500 via G1 — stale "no separate issue" note
+  corrected per sweep caveat 7.)
 - Derived stats (9): JEF-450,451,452,453,454,455,456 (+448,449 in Batch 1)
   + JEF-489 (U-DRV-3b), JEF-490 (U-DRV-4 witness).
 - Regen (2): JEF-464,465 (+463 in Batch 1).
@@ -86,6 +92,32 @@ filing.
 - G1 timer/honor (9, filed 2026-12-14): swing JEF-492..496 (TMR-1,3,4,5,6),
   aura-duration JEF-497 (TMR-19+22), aura-refresh JEF-498 (TMR-21),
   death-aura JEF-499 (TMR-24), honor-AV JEF-500 (HON-14).
+- Sweep CBT (19, filed 2026-12-15): JEF-502 (CBT-1 skill), 503 (CBT-2 boss),
+  504 (CBT-3/4 white), 505 (CBT-5 spellcrit), 506 (CBT-6 pen123),
+  507 (CBT-7 meleespell), 508 (CBT-8 autohit), 509 (CBT-9 evade),
+  510 (CBT-10 avoid), 511 (CBT-11 victimcrit), 512 (CBT-12 elemblock),
+  513 (CBT-13 crush), 514 (CBT-14 positivity), 515 (CBT-15 GOreflect),
+  516 (CBT-16 float), 517 (CBT-17 holyread), 518 (CBT-18 mech),
+  519 (CBT-19 wskill), 520 (CBT-20 virtfit).
+- Sweep HON (10): JEF-521 (HON-1/18 eligibility), 522 (HON-3 grpsize),
+  523 (HON-5 rounding), 524 (HON-6 kills), 525 (HON-7 BGbonus),
+  526 (HON-9 weekly), 527 (HON-10 pvpcredit), 528 (HON-11 lvl255 low),
+  529 (HON-13 logsink low), 530 (HON-15 questhonor).
+- Sweep AUR (11): JEF-531 (AUR-1 dose), 532 (AUR-2/4/5 refresh),
+  533 (AUR-3/7/9 coexist), 534 (AUR-6/8/10/13 excldata),
+  535 (AUR-11/12/18 veto), 536 (AUR-14/15/16/17/19 skips),
+  537 (AUR-20/21 narrow), 538 (AUR-22/24/26 funnel), 539 (AUR-23 slots),
+  540 (AUR-25 single), 541 (AUR-27 dispelorder).
+- Sweep TMR (9): JEF-542 (TMR-2 separation), 543 (TMR-7/8 swinggate),
+  544 (TMR-9/10/11/12 casttime), 545 (TMR-13 charges), 546 (TMR-14 rhaste),
+  547 (TMR-15/16/17 channel), 548 (TMR-18/20/23 ticktime),
+  549 (TMR-25/26 duration), 550 (TMR-27 combo).
+- Sweep LOT (6): JEF-551 (LOT-8/12/14 elig), 552 (LOT-9 ghost),
+  553 (LOT-10/11 packets), 554 (LOT-13 GOtiming), 555 (LOT-15 opcode),
+  556 (LOT-17 RR).
+- Sweep CD (4): JEF-557 (GCD-2/3/4/6), 558 (CD-5/8/10), 559 (GATE-7),
+  560 (GATE-11).
+- Eat emote (1): JEF-501 (cosmetic, 463 aside).
 
 Count check: 4+12+3+9+2+2+12+13+6+3+6+11+6+4 = 93? No: Batch-1 four are
 counted inside their seams above (433 in COE, 448/449 in DRV, 463 in REG).
@@ -192,9 +224,15 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ## Loop checklist (update before every wait)
 
-- Outstanding children: NONE (Batch 1 COMPLETE 4/4: 62be8b5d,
-  f91f3ba8, 05fd90b7, 01249ef4; all triage + fix terminals killed; no
-  live children remain).
+- Outstanding children: t1b3/exc-sweep (evidence-slice, READY; held
+  for Batch-2 proposal follow-ups, kill at Batch-2 spawn boundary).
+  Batch 1
+  COMPLETE 4/4 + pushed (remote = 6c6d7033, parent-verified); all
+  Batch-1 terminals killed. Queue: 100 rows (99 + JEF-501 eat-emote,
+  parent-ordered filing); open = 96 (4 done). Parent decisions
+  recorded: (1) eat-emote filed as JEF-501; (2) EXC-without-issue sweep
+  runs NOW as its own read-only slice before Batch-2 triage; then
+  Batch-2 proposal + wait for approval (no fixer spawns until approved).
   Parent review of f91f3ba8: PASS (golden multiset delta exact, pins
   flipped in place, 449 hygiene right); JEF-448 closure accepted pending
   parent Linear check.
@@ -227,6 +265,13 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   (named EXCs in spec-mapping with no tracker issue, deduped against the
   queue; EXC-CBT-2 is a known example with no Backlog issue) so
   owned-by-reference gaps cannot slip the queue.
+  SWEEP DONE 2026-12-15 (t1b3 READY, held): 242 EXCs -> 59 filings
+  JEF-502..560 (94 EXCs) + 16 keeps (By-design section) + 38 ambiguous
+  resolved covered via 450-456/464-465 bodies; 12 ambiguous filed
+  (CBT-5/7/10/11/12/13/14/16/17, HON-5/6/10). Queue now 159 rows, 155
+  open. G2 blanket SUPERSEDED by per-EXC adjudication (parent-ordered).
+  Next: send Batch-2 proposal to parent and WAIT for approval; no triage
+  or fixer spawns until approved.
   Fix-order notes: 448 fix MUST be faithful port (raw<0 and field>=0 ->
   0), not naive max(0): protects innate-vuln (C++ :619-628, JEF-490,
   rd-vuln goldens) and 449 scope. 448/449 confirmed distinct arms by
@@ -235,9 +280,9 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   0 fix-up).
 - Rig queue order: none yet (runtime triage legs scheduled after source
   triage Batch 1).
-- Next: wait children; reconcile every return; spawn triage-463 on first
-  completion; report Batch-1 verdicts + fix order to parent before any
-  fixer (parent order).
+- Next: Batch-2 proposal sent; WAIT for parent approval. No spawns until
+  approved. On approval: spawn Batch-2 source triage per approved order
+  (cap 3), then runtime legs, verdicts, serial fixes.
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
@@ -348,3 +393,86 @@ Verdicts: `-` = not started.
 | JEF-498 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-21 aura; triage pending) | - | - | - | Backlog |
 | JEF-499 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-24 death; triage pending) | - | - | - | Backlog |
 | JEF-500 | g1-evidence / t19x | 0 READY | NEW (G1 filing, HON-14 honor; triage pending) | - | - | - | Backlog |
+| JEF-501 | coordinator-filed (parent order) | - | NEW (eat-emote aside from 463 fix; 84 ticks into default no-op; C++ emote arm :6211-6217; triage pending) | - | - | - | Backlog |
+| JEF-502 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-1 skill system; triage pending) | - | - | - | Backlog |
+| JEF-503 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-2 boss miss; triage pending) | - | - | - | Backlog |
+| JEF-504 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-3/4 white 2 arms; triage pending) | - | - | - | Backlog |
+| JEF-505 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-5 spellcrit; triage pending) | - | - | - | Backlog |
+| JEF-506 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-6 pen123 resist; triage pending) | - | - | - | Backlog |
+| JEF-507 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-7 meleespell; triage pending) | - | - | - | Backlog |
+| JEF-508 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-8 autohit; triage pending) | - | - | - | Backlog |
+| JEF-509 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-9 evade; triage pending) | - | - | - | Backlog |
+| JEF-510 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-10 avoid; triage pending) | - | - | - | Backlog |
+| JEF-511 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-11 victimcrit; triage pending) | - | - | - | Backlog |
+| JEF-512 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-12 elemblock; triage pending) | - | - | - | Backlog |
+| JEF-513 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-13 crush; triage pending) | - | - | - | Backlog |
+| JEF-514 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-14 positivity; triage pending) | - | - | - | Backlog |
+| JEF-515 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-15 GOreflect; triage pending) | - | - | - | Backlog |
+| JEF-516 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-16 float; triage pending) | - | - | - | Backlog |
+| JEF-517 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-17 holyread; triage pending) | - | - | - | Backlog |
+| JEF-518 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-18 mech; triage pending) | - | - | - | Backlog |
+| JEF-519 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-19 wskill; triage pending) | - | - | - | Backlog |
+| JEF-520 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-20 virtfit; triage pending) | - | - | - | Backlog |
+| JEF-521 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-1/18 eligibility 2 arms; triage pending) | - | - | - | Backlog |
+| JEF-522 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-3 grpsize; triage pending) | - | - | - | Backlog |
+| JEF-523 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-5 rounding; triage pending) | - | - | - | Backlog |
+| JEF-524 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-6 kills; triage pending) | - | - | - | Backlog |
+| JEF-525 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-7 BGbonus; triage pending) | - | - | - | Backlog |
+| JEF-526 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-9 weekly; triage pending) | - | - | - | Backlog |
+| JEF-527 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-10 pvpcredit; triage pending) | - | - | - | Backlog |
+| JEF-528 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-11 lvl255 low; triage pending) | - | - | - | Backlog |
+| JEF-529 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-13 logsink low; triage pending) | - | - | - | Backlog |
+| JEF-530 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-15 questhonor; triage pending) | - | - | - | Backlog |
+| JEF-531 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-1 dose; triage pending) | - | - | - | Backlog |
+| JEF-532 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-2/4/5 refresh 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-533 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-3/7/9 coexist 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-534 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-6/8/10/13 excldata 4 arms; triage pending) | - | - | - | Backlog |
+| JEF-535 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-11/12/18 veto 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-536 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-14/15/16/17/19 skips 5 arms; triage pending) | - | - | - | Backlog |
+| JEF-537 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-20/21 narrow 2 arms; triage pending) | - | - | - | Backlog |
+| JEF-538 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-22/24/26 funnel 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-539 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-23 slots; triage pending) | - | - | - | Backlog |
+| JEF-540 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-25 single; triage pending) | - | - | - | Backlog |
+| JEF-541 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-27 dispelorder; triage pending) | - | - | - | Backlog |
+| JEF-542 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-2 separation; triage pending) | - | - | - | Backlog |
+| JEF-543 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-7/8 swinggate 2 arms; triage pending) | - | - | - | Backlog |
+| JEF-544 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-9/10/11/12 casttime 4 arms; triage pending) | - | - | - | Backlog |
+| JEF-545 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-13 charges; triage pending) | - | - | - | Backlog |
+| JEF-546 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-14 rhaste; triage pending) | - | - | - | Backlog |
+| JEF-547 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-15/16/17 channel 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-548 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-18/20/23 ticktime 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-549 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-25/26 duration 2 arms; triage pending) | - | - | - | Backlog |
+| JEF-550 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-27 combo; triage pending) | - | - | - | Backlog |
+| JEF-551 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, LOT-8/12/14 elig 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-552 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, LOT-9 ghost; triage pending) | - | - | - | Backlog |
+| JEF-553 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, LOT-10/11 packets 2 arms; triage pending) | - | - | - | Backlog |
+| JEF-554 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, LOT-13 GOtiming; triage pending) | - | - | - | Backlog |
+| JEF-555 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, LOT-15 opcode; triage pending) | - | - | - | Backlog |
+| JEF-556 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, LOT-17 RR; triage pending) | - | - | - | Backlog |
+| JEF-557 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, GCD-2/3/4/6 4 arms; triage pending) | - | - | - | Backlog |
+| JEF-558 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CD-5/8/10 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-559 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, GATE-7 DONT_REPORT; triage pending) | - | - | - | Backlog |
+| JEF-560 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, GATE-11 gatescope; triage pending) | - | - | - | Backlog |
+
+## By-design kept exceptions (no issue, one line each)
+
+Sweep-adjudicated 2026-12-15 (parent-ordered): open EXCs that will never
+be filed. Overturnable by parent only; a fix slice must never pick these
+up without a Batch proposal naming them.
+
+- EXC-COE-11: GM-cheat substrate, zero Rust counterpart, no production path (spec-mapping U-COE-4).
+- EXC-THR-19: NaN-only divergence, no in-crate NaN source, verdict-only (U-THR-1).
+- EXC-OPC-1: faithful (C++ log commented out, WorldSession.cpp:270-278).
+- EXC-OPC-2: faithful (C++ silent drop, WorldSession.cpp:474-479).
+- EXC-OPC-3: faithful (C++ silent drop, WorldSession.cpp:480-484).
+- EXC-OPC-4: dead arm, unreachable, proven zero in theorems.
+- EXC-LOT-3: C++ hash-order nondeterministic, Rust deterministically lowest-low-wins; unreproducible oracle (judgment call).
+- EXC-LOT-16: full-loot release representationally equivalent, no observable divergence (judgment call).
+- EXC-CD-9: Rust post-mod .max(0.0) strictly safer than C++ (no floor there).
+- EXC-HON-12: HCR float formatting cosmetic, out of scope (judgment call).
+- EXC-HON-20: IDEAL-class float idealization, never parity (judgment call).
+- EXC-HON-4: C++ performs i=0 OOB read; Rust guards — never replicate OOB (Rust-safer keep, 441 class).
+- EXC-HON-8: C++ unstable standings sort + hash feed order; unreproducible oracle, Rust stable (judgment call).
+- EXC-HON-16: GM honor add; no GM command substrate in Rust at all, no production path (COE-11 class).
+- EXC-HON-17: scheduled auto-restart log-only; ops scope, not game parity (judgment call).
+- EXC-HON-19: corrupt-race team hardcoded; U-HON-3 verdict diverges by design on corrupt arms.
