@@ -291,12 +291,15 @@ spawn class byte (template `unit_class` via
 table calls take the live level, so the level term
 cancels. Stat words are integer-valued (`GetStat`
 `float(u32)`) but the Rust delta runs in `f32`, so the
-model takes `Rat`, on which the table arms are exact. -/
+model takes `Rat`, on which the table arms are exact.
+Both table calls take caster form (0) and zero mult
+(DRV-19): creatures do not shapeshift. -/
 def creatureApStatDelta (classId level curStr curAgi
     createStr createAgi : Rat) : Rat :=
-  attackPowerFromStats classId level curStr curAgi false
+  attackPowerFromStats classId level curStr curAgi
+      false 0 0
     - attackPowerFromStats classId level createStr
-      createAgi false
+      createAgi false 0 0
 
 /-- P-DRV-20 stat-delta half split: positive deltas
 land pos, everything else (zero included) lands neg

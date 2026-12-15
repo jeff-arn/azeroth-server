@@ -42,8 +42,7 @@ use mangos_db::character_load::{
 };
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
-use mangos_entities::unit::STAT_STRENGTH;
-use mangos_entities::unit::UnitBase;
+use mangos_entities::unit::{STAT_AGILITY, STAT_STRENGTH, UnitBase};
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
@@ -2941,6 +2940,11 @@ const B5B_OVERRIDE_SCRIPTS_SPELL: u32 = 91_311;
 const B5B_OFFHAND_PROTO: u32 = 91_312;
 const B5B_WAND_GATE_SPELL: u32 = 91_313;
 const B5B_AURA100_PIN_SPELL: u32 = 91_314;
+const B5B_PREDATORY_SPELL: u32 = 91_315;
+const B5B_PREDATORY_ICON_DECOY_SPELL: u32 = 91_316;
+const B5B_PREDATORY_TYPE_DECOY_SPELL: u32 = 91_317;
+const B5B_PREDATORY_TRIGGER_SPELL: u32 = 91_318;
+const B5B_PREDATORY_CAT_SPELL: u32 = 91_319;
 
 fn b5b_aura_entry(id: u32, aura_name: u32, misc: i32) -> SpellEntry {
     SpellEntry {
@@ -3353,17 +3357,298 @@ fn probe_455_broken_offhand_fists() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-19 red leg: druid form AP uses the caster default"]
 fn probe_455_druid_form_ap() {
-    let melee = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, false);
+    // Adopted JEF-455 DRV-19 red leg (RED: caster
+    // defaults 180/70): CAT form is 1
+    // (`SharedDefines.h:1437`), Predatory Strikes 40 is
+    // mult 0.4 (`StatSystem.cpp:259-268`).
+    let melee = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, false, 1, 0.4);
     assert!(
         (melee - 284.0).abs() < 0.01,
-        "CAT + Predatory Strikes 40 must read 284, got {melee} (fix adds form/mult inputs; adapt leg)"
+        "CAT + Predatory Strikes 40 must read 284, got {melee}"
     );
-    let ranged = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, true);
+    let ranged = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, true, 1, 0.4);
     assert!(
         ranged.abs() < 0.01,
-        "ranged AP in form must read 0.0, got {ranged} (fix adds form input; adapt leg)"
+        "ranged AP in form must read 0.0, got {ranged}"
+    );
+}
+
+#[test]
+fn probe_455_druid_form_ap_no_talent_control() {
+    // No-talent CAT control: the form arm without the
+    // mult (60*0 + 100*2 + 80 - 20 = 260), ranged
+    // still 0 in form; the caster-form defaults stay
+    // pinned (180/70).
+    let melee = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, false, 1, 0.0);
+    assert!(
+        (melee - 260.0).abs() < 0.01,
+        "CAT without the talent must read 260, got {melee}"
+    );
+    let ranged = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, true, 1, 0.0);
+    assert!(
+        ranged.abs() < 0.01,
+        "ranged AP in form must read 0.0, got {ranged}"
+    );
+    let caster_melee = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, false, 0, 0.0);
+    assert!(
+        (caster_melee - 180.0).abs() < 0.01,
+        "caster-form melee must stay 180, got {caster_melee}"
+    );
+    let caster_ranged = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, true, 0, 0.0);
+    assert!(
+        (caster_ranged - 70.0).abs() < 0.01,
+        "caster-form ranged must stay 70, got {caster_ranged}"
+    );
+}
+
+#[test]
+fn probe_455_predatory_strikes_recompute() {
+    // DRV-19 mult feed: the scan takes the first
+    // DUMMY effect under an icon-1563 spell, amount /
+    // 100. Phase 1 lands decoys only (wrong icon, and
+    // right icon with a non-DUMMY effect — the stat
+    // perturbation is irrelevant to the register);
+    // phase 2 lands the talent.
+    let mut pred = b5b_aura_entry(B5B_PREDATORY_SPELL, aura_type::DUMMY, 0);
+    pred.spell_icon_id = 1563;
+    let mut icon_decoy = b5b_aura_entry(B5B_PREDATORY_ICON_DECOY_SPELL, aura_type::DUMMY, 0);
+    icon_decoy.spell_icon_id = 9999;
+    let mut type_decoy = b5b_aura_entry(B5B_PREDATORY_TYPE_DECOY_SPELL, aura_type::MOD_STAT, 0);
+    type_decoy.spell_icon_id = 1563;
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(130, 1, Vec::new(), |stores| {
+        // Warrior fixture: the icon scan is
+        // class-agnostic, so no druid is needed.
+        stores
+            .spells
+            .spells
+            .insert(B5B_PREDATORY_SPELL, pred.clone());
+        stores
+            .spells
+            .spells
+            .insert(B5B_PREDATORY_ICON_DECOY_SPELL, icon_decoy.clone());
+        stores
+            .spells
+            .spells
+            .insert(B5B_PREDATORY_TYPE_DECOY_SPELL, type_decoy.clone());
+    });
+    for spell in [&icon_decoy, &type_decoy] {
+        map.apply_spell_aura(
+            caster,
+            spell,
+            caster,
+            None,
+            [Some(40), None, None],
+            false,
+            false,
+        );
+    }
+    map.recompute_predatory_strikes_mult(caster);
+    let mult = map
+        .players
+        .get(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .predatory_strikes_mult;
+    assert!(
+        mult.abs() < 0.0001,
+        "decoys must not feed the mult, got {mult}"
+    );
+    map.apply_spell_aura(
+        caster,
+        &pred,
+        caster,
+        None,
+        [Some(40), None, None],
+        false,
+        false,
+    );
+    map.recompute_predatory_strikes_mult(caster);
+    let mult = map
+        .players
+        .get(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .predatory_strikes_mult;
+    assert!(
+        (mult - 0.4).abs() < 0.0001,
+        "Predatory Strikes 40 must feed mult 0.4, got {mult}"
+    );
+}
+
+#[test]
+fn probe_455_druid_form_ap_refresh() {
+    // DRV-19 end to end: a CAT-form druid holding the
+    // talent recomputes base AP through the refresh
+    // cascade. The parry-percent trigger re-runs
+    // derived stats without touching strength/agility,
+    // so the fields must read the CAT arm over the
+    // fixture's natural stats (read back post-refresh).
+    let mut pred = b5b_aura_entry(B5B_PREDATORY_SPELL, aura_type::DUMMY, 0);
+    pred.spell_icon_id = 1563;
+    let trigger = b5b_aura_entry(B5B_PREDATORY_TRIGGER_SPELL, aura_type::MOD_PARRY_PERCENT, 0);
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(131, 1, Vec::new(), |stores| {
+        stores
+            .spells
+            .spells
+            .insert(B5B_PREDATORY_SPELL, pred.clone());
+    });
+    map.apply_spell_aura(
+        caster,
+        &pred,
+        caster,
+        None,
+        [Some(40), None, None],
+        false,
+        false,
+    );
+    // The shared fixture only materializes humans, so
+    // the warrior is re-classed to druid (11) in the
+    // class field, which the AP cascade reads live
+    // (the production path); CAT form rides byte 2 of
+    // `UNIT_FIELD_BYTES_1` per the shapeshift damage
+    // test's precedent.
+    {
+        let v = map
+            .players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .unit
+            .values();
+        v.set_byte(offsets::UNIT_FIELD_BYTES_0, 1, 11);
+        v.set_byte(offsets::UNIT_FIELD_BYTES_1, 2, 1);
+    }
+    map.apply_spell_aura(
+        caster,
+        &trigger,
+        caster,
+        None,
+        [Some(5), None, None],
+        false,
+        false,
+    );
+    let entry = map.players.get(&caster).expect("caster");
+    #[allow(clippy::cast_precision_loss)]
+    let level = entry.player.unit.level() as f32;
+    let strength = entry.player.unit.stat(STAT_STRENGTH);
+    let agility = entry.player.unit.stat(STAT_AGILITY);
+    let expected = level * 0.4 + strength * 2.0 + agility - 20.0;
+    assert!(
+        (entry.player.unit.base_attack_power - expected).abs() < 0.01,
+        "CAT + talent must recompute base AP {expected}, got {}",
+        entry.player.unit.base_attack_power
+    );
+    let melee = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_ATTACK_POWER);
+    #[allow(clippy::cast_possible_truncation)]
+    let expected_field = expected as i32;
+    assert_eq!(
+        melee, expected_field,
+        "CAT + talent must write the AP field {expected_field}, got {melee}"
+    );
+    let ranged = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER);
+    assert_eq!(ranged, 0, "ranged AP in form must write 0, got {ranged}");
+}
+
+#[test]
+fn probe_455_predatory_strikes_apply_remove_refresh() {
+    // DRV-19 apply-time correctness: landing the talent
+    // refreshes the mult through the has_pred gate with
+    // NO manual recompute call, and the CAT fields move
+    // with it; removal restores register and fields.
+    let mut pred = b5b_aura_entry(B5B_PREDATORY_SPELL, aura_type::DUMMY, 0);
+    pred.spell_icon_id = 1563;
+    // CAT form rides a real shapeshift holder (misc =
+    // form 1): the display refresh maintains the form
+    // byte from live holders, so a hand-set byte would
+    // not survive the add/remove cycle. The class byte
+    // patch stays — the shared fixture only
+    // materializes humans, and nothing maintains the
+    // class byte.
+    let cat = b5b_aura_entry(B5B_PREDATORY_CAT_SPELL, aura_type::MOD_SHAPESHIFT, 1);
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(132, 1, Vec::new(), |stores| {
+        stores
+            .spells
+            .spells
+            .insert(B5B_PREDATORY_SPELL, pred.clone());
+    });
+    map.players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_0, 1, 11);
+    map.apply_spell_aura(
+        caster,
+        &cat,
+        caster,
+        None,
+        [Some(0), None, None],
+        false,
+        false,
+    );
+    map.apply_spell_aura(
+        caster,
+        &pred,
+        caster,
+        None,
+        [Some(40), None, None],
+        false,
+        false,
+    );
+    let entry = map.players.get(&caster).expect("caster");
+    assert!(
+        (entry.player.unit.predatory_strikes_mult - 0.4).abs() < 0.0001,
+        "landing the talent must feed mult 0.4, got {}",
+        entry.player.unit.predatory_strikes_mult
+    );
+    #[allow(clippy::cast_precision_loss)]
+    let level = entry.player.unit.level() as f32;
+    let strength = entry.player.unit.stat(STAT_STRENGTH);
+    let agility = entry.player.unit.stat(STAT_AGILITY);
+    let expected = level * 0.4 + strength * 2.0 + agility - 20.0;
+    assert!(
+        (entry.player.unit.base_attack_power - expected).abs() < 0.01,
+        "landing the talent must recompute base AP {expected}, got {}",
+        entry.player.unit.base_attack_power
+    );
+    map.remove_auras_due_to_spell(caster, B5B_PREDATORY_SPELL);
+    let entry = map.players.get(&caster).expect("caster");
+    assert!(
+        entry.player.unit.predatory_strikes_mult.abs() < 0.0001,
+        "removing the talent must restore mult 0, got {}",
+        entry.player.unit.predatory_strikes_mult
+    );
+    let strength = entry.player.unit.stat(STAT_STRENGTH);
+    let agility = entry.player.unit.stat(STAT_AGILITY);
+    let expected = strength * 2.0 + agility - 20.0;
+    assert!(
+        (entry.player.unit.base_attack_power - expected).abs() < 0.01,
+        "removing the talent must restore base AP {expected}, got {}",
+        entry.player.unit.base_attack_power
     );
 }
 

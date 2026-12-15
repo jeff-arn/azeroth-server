@@ -1205,7 +1205,7 @@ JEF-446, gate JEF-447.
 | P-DRV-8 | player armor player.rs:1892-1894 (armor_base+agi*2.0) as i32 | StatSystem.cpp:127-146 (MATCH at identity; EXC-DRV-12) | `playerArmorField` | 3 thms | 3 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: armor write over live Player fields; post-write-agility order pinned by theorems |
 | P-DRV-9 | player resistances player.rs:2131-2139 holy->0 else trunc + display (dispatch arms aura.rs:591-598 + route :356-358 + halves aura.rs:397-408/:425-433 + zeroing player.rs:2121-2126) | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) + SpellAuras.cpp:4415/:4436/:4469 + Player.cpp:3382-3389 (EXACT display; EXC-DRV-28 CLOSED) | `playerResistanceField` + `applyResistBuffMod`, `resistBuffModsZero` (`DerivedCore.lean`) (EXC-DRV-28 CLOSED) | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound] | JEF-446 NOT-diffed: resistance write over live Player fields + display halves over live aura state; read half diffed under P-DRV-26; halves pinned by targeted Rust tests (probe_drv28 adopted + 7 drv28_* arms: pos/neg land, remove clears, materialize zeroes, pct/exclusive record, refresh preserves, roll independence) + theorems |
 | P-DRV-10 | maxima player.rs:552-555/:559-561/:1839-1851/:1856-1869 | StatSystem.cpp:148-191 (EXACT; EXC-DRV-24) | `healthBonusFromStamina`, `manaBonusFromIntellect`, `playerMaxHealth`, `playerMaxPower` over `DerivedCore.healthModifierGroups`/`powerModifierGroups` | 41 thms | 40 on [propext, Classical.choice, Quot.sound], 1 on [propext] | JEF-446 NOT-diffed: maxima over live Player/Unit state + aura sums; floor/saturation pinned by theorems |
-| P-DRV-11 | AP from stats unit.rs:995-1023 every class arm | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19) | `attackPowerFromStats` | 9 thms | 9 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live class/level/stats; every class arm pinned by theorems |
+| P-DRV-11 | AP from stats unit.rs:1210-1250 every class arm + druid CAT/BEAR/DIRE/caster + predMult input; unit.rs:403/:537 (mult register) + aura.rs:901-918 (1563 recompute) + :1229 (refresh feed) + :763/:1780/:3046 (has_pred add/remove gate) | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19 CLOSED) | `attackPowerFromStats` (form + predMult inputs) | 12 thms | 12 on [propext, Classical.choice, Quot.sound] | JEF-455 NOT-diffed: `Unit` method over live class/level/stats/form + scanned mult; every class arm pinned by theorems + adopted Rust probes (CAT 284 + ranged-0 leg, no-talent 260 control + caster 180/70 pins, decoy-gated recompute, CAT refresh e2e, apply/remove gate round-trip) |
 | P-DRV-12 | AP fields+total aura.rs:334-444; unit.rs:353-366/:1215-1239 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11 CLOSED) | `applyAttackPowerMod`, `ApState`, `apMultField`, `apModFields`, `totalAttackPower` | 25 thms | 21 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems. JEF-455: all four AP arms + wand gate + spellmod input landed; aura-100 wrong-id pin + priest control in `s9x2_gap_tests` |
 | P-DRV-13 | min/max damage unit.rs:1060-1072 (AP/14*speed+weapon) | SpellCaster.cpp:1549-1556; StatSystem.cpp:353-437/:448-471 (MATCH at identity; EXC-DRV-18) | `calculateMinMaxDamage` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live AP/weapon state; identity-group shape pinned by theorems |
 | P-DRV-14 | offhand gating player.rs:1945-1954 + ai.rs:4304 (spell 674) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553 (STRUCTURAL; U-DRV-1, EXC-DRV-32) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSpellId` | 4 thms | 3 on [propext], 1 on no axioms | JEF-446 NOT-diffed: spell-knowledge reads over the live learned list / bot spellbook; gates pinned by theorems |
@@ -1326,8 +1326,13 @@ send, `liveDamageRows` + `setWeaponRows` +
 TOTAL/phys zeroing stay open seams);
 -18 damage groups identity-only (`calculateMinMaxDamage`;
 ammo sub-arm covered by the 16c fix — DRV-18 must not
-reduplicate it); -19
-druid forms absent (`attackPowerFromStats`); -20 CLOSED by
+reduplicate it); -19 CLOSED by
+the DRV-19 fix (was: druid forms absent; now the
+feral ranged-0 arm, the CAT/BEAR/DIREBEAR melee arms,
+and the Predatory Strikes mult input land in
+`attackPowerFromStats`, fed by the map-layer 1563
+recompute, pinned by the druid arm theorems + form
+pins + the adopted Rust probes); -20 CLOSED by
 the DRV-20 fix (was: disarm x0.4 absent; now the BASE
 range takes the factor times `disarmMult`, x2/5 iff
 weaponed + flagged, offhand/ranged uncut);
@@ -1445,12 +1450,12 @@ the two still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the three kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv25*`) carried
 as closure pins by the 448/490/453 fixes; no new exception opened.
-Tally check: 474 theorems ==
-474 audit prints (both directions, same source order)
-== audited theorems; 400 on [propext, Classical.choice,
+Tally check: 477 theorems ==
+477 audit prints (both directions, same source order)
+== audited theorems; 403 on [propext, Classical.choice,
 Quot.sound], 30 on [propext, Quot.sound], 23 on [propext],
 21 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 474
+allowlist; per-pin allocations in the table sum to 477
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
@@ -1465,7 +1470,15 @@ triple +1 pair. The DRV-16c delta (+5 triple) touches
 no existing proof, net +5 triple. The DRV-22 delta (+1
 triple) re-elaborates the 4 P-DRV-24 theorems on the
 extended gate (buckets unchanged: 3 triple + 1 pair)
-and adds the ignore-armor pin, net +1 triple. Zero
+and adds the ignore-armor pin, net +1 triple. The
+DRV-10/11 delta (+9 triple) extends the AP model to
+all four arms with the spellmod input (2 theorems
+re-signed, buckets unchanged), net +9 triple. The
+DRV-19 delta (+3 triple) re-elaborates the 9
+P-DRV-11 theorems plus the P-DRV-20 call-site theorem
+on the extended table (buckets unchanged: all
+triple), replaces the druid arm with 3 form arms,
+and adds the form pins, net +3 triple. Zero
 sorry/admit/native_decide/axiom declarations; `lake build`
 green, 6514 jobs (6510 base + 4). New-file warning
 inventory for the JEF-447 pin: DerivedTheorems carries

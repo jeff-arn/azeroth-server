@@ -10,6 +10,7 @@ use mangos_protocol::update_field_table::offsets;
 use mangos_world_data::item_prototype::MAX_ITEM_PROTO_DAMAGES;
 
 use crate::object::ObjectBase;
+use crate::player::{FORM_BEAR, FORM_CAT, FORM_DIREBEAR};
 
 /// Count of movement types in the base speed table.
 pub const MAX_MOVE_TYPE: usize = 6;
@@ -390,6 +391,16 @@ pub struct UnitBase {
     /// Creatures keep zero (same exclusion as the
     /// avoidance/crit totals).
     pub pct_aura_shield_blockvalue: f32,
+    /// Predatory Strikes level multiplier (JEF-455
+    /// DRV-19): the first DUMMY/icon-1563 holder amount
+    /// / 100 (`StatSystem.cpp:259-268`), maintained by
+    /// the map's aura-refresh recompute (players only;
+    /// this crate holds no spell store, so the scan
+    /// lives at the map layer like the pct totals
+    /// above). The attack-power cascade reads it as the
+    /// feral-arm mult input. Creatures keep zero:
+    /// creatures do not shapeshift.
+    pub predatory_strikes_mult: f32,
     /// Maintained per-school spell-crit percentages
     /// (`m_modSpellCritChance`, `Unit.h:375`): normal forced 0,
     /// magic schools the intellect crit plus the aura-52 sum
@@ -523,6 +534,7 @@ impl UnitBase {
             pct_aura_crit_melee: 0.0,
             pct_aura_crit_ranged: 0.0,
             pct_aura_shield_blockvalue: 0.0,
+            predatory_strikes_mult: 0.0,
             spell_crit_chance: [0.0; MAX_SPELL_SCHOOL],
             stat_mods: [StatModGroup::default(); MAX_STATS],
             gcd_until_ms: 0,
@@ -1154,18 +1166,28 @@ impl UnitBase {
     }
 
     /// Attack power from strength/agility over the current stat fields.
-    /// Shapeshift-form arms take their default (caster-form) branches:
-    /// no form state exists in the aggregates yet.
+    /// The form arm reads the live shapeshift byte
+    /// (`UNIT_FIELD_BYTES_1` byte 2); `predatory_mult` is
+    /// the map-fed Predatory Strikes level multiplier
+    /// (DUMMY/icon-1563 amount / 100, 0 without the
+    /// talent), which only the feral arms consume.
     #[must_use]
-    pub fn attack_power_from_stats(&self, ranged: bool) -> f32 {
+    pub fn attack_power_from_stats(&self, ranged: bool, predatory_mult: f32) -> f32 {
         #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the float stat math
         let level = self.level() as f32;
+        let form = self
+            .world
+            .object
+            .values()
+            .get_byte(offsets::UNIT_FIELD_BYTES_1, 2);
         Self::attack_power_for_stats(
             self.class(),
             level,
             self.stat(STAT_STRENGTH),
             self.stat(STAT_AGILITY),
             ranged,
+            form,
+            predatory_mult,
         )
     }
 
@@ -1174,6 +1196,16 @@ impl UnitBase {
     /// `StatSystem.cpp:193-303`). The current-field reader above
     /// delegates here; the creature refresh (EXC-DRV-9) calls it
     /// twice (current minus create words) for the mods-half delta.
+    /// Druid form arms (JEF-455 DRV-19): feral ranged reads
+    /// 0.0 (`:210-222`), melee CAT reads `level * mult +
+    /// strength * 2 + agility - 20` (`:281`, the 1.7+ arm —
+    /// live at the 1.12.1 build pin), BEAR/DIREBEAR drop
+    /// the agility term (`:286`), and caster form reads
+    /// `strength * 2 - 20` (`:289`). The oracle scans the
+    /// mult only in feral forms (`:253-273`); the caster
+    /// arm ignores it, so an unconditional input is
+    /// equivalent. Creature callers pass caster form (0):
+    /// creatures do not shapeshift.
     #[must_use]
     pub fn attack_power_for_stats(
         class: u8,
@@ -1181,13 +1213,18 @@ impl UnitBase {
         strength: f32,
         agility: f32,
         ranged: bool,
+        form: u8,
+        predatory_mult: f32,
     ) -> f32 {
+        let feral = matches!(form, FORM_CAT | FORM_BEAR | FORM_DIREBEAR);
         if ranged {
             match class {
                 // hunter
                 3 => level * 2.0 + agility * 2.0 - 10.0,
                 // rogue, warrior
                 4 | 1 => level + agility - 10.0,
+                // druid in feral form
+                11 if feral => 0.0,
                 // druid caster form and everyone else
                 _ => agility - 10.0,
             }
@@ -1199,6 +1236,10 @@ impl UnitBase {
                 4 | 3 => level * 2.0 + strength + agility - 20.0,
                 // shaman
                 7 => level * 2.0 + strength * 2.0 - 20.0,
+                // druid CAT
+                11 if form == FORM_CAT => level * predatory_mult + strength * 2.0 + agility - 20.0,
+                // druid BEAR/DIREBEAR
+                11 if feral => level * predatory_mult + strength * 2.0 - 20.0,
                 // druid caster form
                 11 => strength * 2.0 - 20.0,
                 // mage, priest, warlock

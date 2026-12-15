@@ -113,6 +113,10 @@ const CLASS_DRUID: u32 = 11;
 const FUROR_ICON: u32 = 238;
 const FUROR_ENERGY_SPELL: u32 = 17099;
 const FUROR_RAGE_SPELL: u32 = 17057;
+/// Predatory Strikes dummy icon (`SpellIconID` 1563,
+/// `StatSystem.cpp:263`): the `SPELL_AURA_DUMMY` aura
+/// carrying the feral attack-power level multiplier.
+const PREDATORY_STRIKES_ICON: u32 = 1563;
 
 /// Power type a form runs (`HandleAuraModShapeshift`
 /// apply arm, `SpellAuras.cpp:2374`): cat energy,

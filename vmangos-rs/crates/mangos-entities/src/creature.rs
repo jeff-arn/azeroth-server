@@ -689,9 +689,12 @@ impl Creature {
             // Precision loss is inherent to the float stat math
             let level = self.unit.level() as f32;
             let class = self.unit.class();
-            let current = UnitBase::attack_power_for_stats(class, level, str_cur, agi_cur, false);
-            let default =
-                UnitBase::attack_power_for_stats(class, level, str_create, agi_create, false);
+            // Caster form, no Predatory Strikes: creatures do not shapeshift.
+            let current =
+                UnitBase::attack_power_for_stats(class, level, str_cur, agi_cur, false, 0, 0.0);
+            let default = UnitBase::attack_power_for_stats(
+                class, level, str_create, agi_create, false, 0, 0.0,
+            );
             let delta = current - default;
             if delta > 0.0 {
                 [delta, 0.0]

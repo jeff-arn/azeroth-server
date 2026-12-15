@@ -2529,75 +2529,128 @@ theorem playerMaxPower_of_nonpos {p : Nat}
 
 /-- Melee warrior/paladin arm: level*3 + strength*2 - 20. -/
 theorem attackPowerFromStats_warrior (L S A : Rat) :
-    attackPowerFromStats 1 L S A false = L * 3 + S * 2 - 20
-      ∧ attackPowerFromStats 2 L S A false
+    attackPowerFromStats 1 L S A false 0 0
+        = L * 3 + S * 2 - 20
+      ∧ attackPowerFromStats 2 L S A false 0 0
         = L * 3 + S * 2 - 20 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-- Melee rogue/hunter arm: level*2 + strength +
 agility - 20. -/
 theorem attackPowerFromStats_rogue_hunter (L S A : Rat) :
-    attackPowerFromStats 4 L S A false
+    attackPowerFromStats 4 L S A false 0 0
         = L * 2 + S + A - 20 ∧
-      attackPowerFromStats 3 L S A false
+      attackPowerFromStats 3 L S A false 0 0
         = L * 2 + S + A - 20 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-- Melee shaman arm. -/
 theorem attackPowerFromStats_shaman (L S A : Rat) :
-    attackPowerFromStats 7 L S A false
+    attackPowerFromStats 7 L S A false 0 0
       = L * 2 + S * 2 - 20 := by drv_eval
 
-/-- Melee druid arm as modeled: strength*2 - 20, the
-caster-form default. EXC-DRV-19 (modeled Rust side
-pinned, not closed): the C++ form arms and Predatory
-Strikes are absent — no form input exists that could
-select another value, at any level or agility. -/
-theorem attackPowerFromStats_druid (L S A : Rat) :
-    attackPowerFromStats 11 L S A false = S * 2 - 20 := by
+/-- Melee druid CAT arm (EXC-DRV-19 CLOSED):
+`level * mult + strength * 2 + agility - 20`
+(`StatSystem.cpp:281`, the 1.7+ arm). -/
+theorem attackPowerFromStats_druid_cat (L S A M : Rat) :
+    attackPowerFromStats 11 L S A false 1 M
+      = L * M + S * 2 + A - 20 := by
   drv_eval
+
+/-- Melee druid BEAR/DIREBEAR arms (EXC-DRV-19
+CLOSED): the CAT arm without the agility term
+(`StatSystem.cpp:286`). -/
+theorem attackPowerFromStats_druid_bear (L S A M : Rat) :
+    attackPowerFromStats 11 L S A false 5 M
+        = L * M + S * 2 - 20 ∧
+      attackPowerFromStats 11 L S A false 8 M
+        = L * M + S * 2 - 20 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Melee druid caster arm (EXC-DRV-19 CLOSED):
+`strength * 2 - 20` (`StatSystem.cpp:289`) at form 0
+and at a non-feral form (3 travel — the oracle
+default arm takes any non-feral form); the mult is
+ignored off-form. -/
+theorem attackPowerFromStats_druid_caster
+    (L S A M : Rat) :
+    attackPowerFromStats 11 L S A false 0 M
+        = S * 2 - 20 ∧
+      attackPowerFromStats 11 L S A false 3 M
+        = S * 2 - 20 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Druid form pins (model probe values, EXC-DRV-19
+closure pins): CAT + mult 2/5 at 60/100/80 reads
+284; CAT without the talent reads 260; ranged in
+form reads 0; caster form reads 180/70. -/
+theorem attackPowerFromStats_druid_form_pins :
+    attackPowerFromStats 11 60 100 80 false 1
+          (2 / 5 : Rat) = 284 ∧
+      attackPowerFromStats 11 60 100 80 false 1 0
+        = 260 ∧
+        attackPowerFromStats 11 60 100 80 true 1 0
+          = 0 ∧
+          attackPowerFromStats 11 60 100 80 false 0 0
+            = 180 ∧
+            attackPowerFromStats 11 60 100 80 true 0 0
+              = 70 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- Melee caster arms (priest/mage/warlock):
 strength - 10. -/
 theorem attackPowerFromStats_casters (L S A : Rat) :
-    attackPowerFromStats 5 L S A false = S - 10 ∧
-      attackPowerFromStats 8 L S A false = S - 10 ∧
-        attackPowerFromStats 9 L S A false = S - 10 := by
+    attackPowerFromStats 5 L S A false 0 0 = S - 10 ∧
+      attackPowerFromStats 8 L S A false 0 0 = S - 10 ∧
+        attackPowerFromStats 9 L S A false 0 0
+          = S - 10 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- An unlisted melee class gets 0 attack power from
 stats. -/
 theorem attackPowerFromStats_unknown (L S A : Rat) :
-    attackPowerFromStats 0 L S A false = 0 ∧
-      attackPowerFromStats 6 L S A false = 0 ∧
-        attackPowerFromStats 10 L S A false = 0 := by
+    attackPowerFromStats 0 L S A false 0 0 = 0 ∧
+      attackPowerFromStats 6 L S A false 0 0 = 0 ∧
+        attackPowerFromStats 10 L S A false 0 0 = 0 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- Ranged arms: hunter double-counts level and
-agility, rogue/warrior single-count, everyone else
-(including druid — EXC-DRV-19 again) takes
-agility - 10. -/
+agility, rogue/warrior single-count, caster-form
+druid and everyone else take agility - 10, and
+feral-form druid reads 0 (EXC-DRV-19 CLOSED,
+`StatSystem.cpp:210-222`). -/
 theorem attackPowerFromStats_ranged_arms (L S A : Rat) :
-    attackPowerFromStats 3 L S A true
+    attackPowerFromStats 3 L S A true 0 0
         = L * 2 + A * 2 - 10 ∧
-      attackPowerFromStats 4 L S A true = L + A - 10 ∧
-        attackPowerFromStats 1 L S A true = L + A - 10 ∧
-          attackPowerFromStats 11 L S A true = A - 10 ∧
-            attackPowerFromStats 8 L S A true = A - 10 := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+      attackPowerFromStats 4 L S A true 0 0
+        = L + A - 10 ∧
+        attackPowerFromStats 1 L S A true 0 0
+          = L + A - 10 ∧
+          attackPowerFromStats 11 L S A true 0 0
+            = A - 10 ∧
+            attackPowerFromStats 11 L S A true 1 0
+              = 0 ∧
+              attackPowerFromStats 11 L S A true 5 0
+                = 0 ∧
+                attackPowerFromStats 11 L S A true 8 0
+                  = 0 ∧
+                  attackPowerFromStats 8 L S A true 0 0
+                    = A - 10 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- Warrior pin (model probe value): level 60, 100
 strength gives 360 melee AP. -/
 theorem attackPowerFromStats_warrior_pin :
-    attackPowerFromStats 1 60 100 50 false = 360 := by
+    attackPowerFromStats 1 60 100 50 false 0 0
+      = 360 := by
   drv_eval
 
 /-- Melee AP is monotone in strength on the warrior
 arm (coefficient 2, through the arm equation). -/
 theorem attackPowerFromStats_warrior_mono_str
     {L S1 S2 A : Rat} (h : S1 ≤ S2) :
-    attackPowerFromStats 1 L S1 A false
-      ≤ attackPowerFromStats 1 L S2 A false := by
+    attackPowerFromStats 1 L S1 A false 0 0
+      ≤ attackPowerFromStats 1 L S2 A false 0 0 := by
   have e1 := (attackPowerFromStats_warrior L S1 A).1
   have e2 := (attackPowerFromStats_warrior L S2 A).1
   rw [e1, e2]
@@ -3836,8 +3889,8 @@ theorem excDrv8_pet_ap_pins :
 create-table at the same class and level. -/
 theorem creatureApStatDelta_eq (c L s a s0 a0 : Rat) :
     creatureApStatDelta c L s a s0 a0
-      = attackPowerFromStats c L s a false
-        - attackPowerFromStats c L s0 a0 false := rfl
+      = attackPowerFromStats c L s a false 0 0
+        - attackPowerFromStats c L s0 a0 false 0 0 := rfl
 
 /-- EXC-DRV-9 fix pins (CLOSED by JEF-453): warrior +40
 STR takes +80 (the adopted probe); warrior -10 STR

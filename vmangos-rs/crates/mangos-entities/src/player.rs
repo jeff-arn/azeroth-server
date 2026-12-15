@@ -156,9 +156,9 @@ const PARRY_PASSIVE_SPELL: u32 = 3127;
 /// maxed. Hardcoded per form because this refresh runs
 /// without the map's shapeshift-form store (the aura-side
 /// precedent reads the live DBC flags).
-const FORM_CAT: u8 = 1;
-const FORM_BEAR: u8 = 5;
-const FORM_DIREBEAR: u8 = 8;
+pub(crate) const FORM_CAT: u8 = 1;
+pub(crate) const FORM_BEAR: u8 = 5;
+pub(crate) const FORM_DIREBEAR: u8 = 8;
 const PLAYER_FLAGS_PVP_DESIRED: u32 = 0x0000_0200;
 const PLAYER_FLAGS_HIDE_HELM: u32 = 0x0000_0400;
 const PLAYER_FLAGS_HIDE_CLOAK: u32 = 0x0000_0800;
@@ -2709,8 +2709,9 @@ impl Player {
                 bonuses.attack_time_ms[2] * pct[2],
             );
         }
-        let melee_ap = self.unit.attack_power_from_stats(false);
-        let ranged_ap = self.unit.attack_power_from_stats(true);
+        let predatory_mult = self.unit.predatory_strikes_mult;
+        let melee_ap = self.unit.attack_power_from_stats(false, predatory_mult);
+        let ranged_ap = self.unit.attack_power_from_stats(true, predatory_mult);
         self.unit.base_attack_power = melee_ap;
         {
             let v = self.unit.world.object.values_mut();

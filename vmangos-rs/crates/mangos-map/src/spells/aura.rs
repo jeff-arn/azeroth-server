@@ -752,6 +752,31 @@ impl Map {
         })
     }
 
+    /// Predatory Strikes presence for the derived-stat
+    /// refresh gate (JEF-455 DRV-19): the first
+    /// `SPELL_AURA_DUMMY` effect amount under an
+    /// icon-1563 spell (`StatSystem.cpp:259-268`), or
+    /// `None` without the talent. Needs `&self` for the
+    /// spell store, unlike the type-only probes above.
+    /// The add/remove gates test presence; the mult
+    /// recompute below takes the amount.
+    fn predatory_strikes_amount(&self, holder: &AuraHolder) -> Option<i32> {
+        if self
+            .stores
+            .spells
+            .get(holder.spell_id)
+            .is_none_or(|spell| spell.spell_icon_id != PREDATORY_STRIKES_ICON)
+        {
+            return None;
+        }
+        holder
+            .effects
+            .iter()
+            .flatten()
+            .find(|e| e.aura_type == aura_type::DUMMY)
+            .map(|e| e.amount)
+    }
+
     /// Fit flags for one holder's 47/52 effects (C++
     /// `GetWeaponBasedAuraModifier`, `StatSystem.cpp:473-496`,
     /// and the `HandleAuraModCritPercent` weapon arm,
@@ -859,6 +884,36 @@ impl Map {
             unit.pct_aura_crit_melee = crit_melee;
             unit.pct_aura_crit_ranged = crit_ranged;
             unit.pct_aura_shield_blockvalue = shield_blockvalue;
+        }
+    }
+
+    /// Recompute one player's Predatory Strikes level
+    /// multiplier from the live holders (JEF-455 DRV-19):
+    /// the first `SPELL_AURA_DUMMY` effect under the
+    /// first icon-1563 spell contributes amount / 100
+    /// (`StatSystem.cpp:259-268`, first match wins like
+    /// the oracle's break); 0 without the talent. Runs
+    /// ahead of the derived-stat refresh, whose feral
+    /// arms consume the register; the add/remove
+    /// refresh gates carry it via `has_pred`. Players
+    /// only, like the pct totals above — creatures do
+    /// not shapeshift.
+    pub(crate) fn recompute_predatory_strikes_mult(&mut self, victim: ObjectGuid) {
+        if !victim.is_player() {
+            return;
+        }
+        let holders = self.aura_holders(victim);
+        let mut mult = 0.0f32;
+        for holder in &holders {
+            if let Some(amount) = self.predatory_strikes_amount(holder) {
+                #[allow(clippy::cast_precision_loss)]
+                let amount = amount as f32;
+                mult = amount / 100.0;
+                break;
+            }
+        }
+        if let Some(unit) = self.unit_base_mut(victim) {
+            unit.predatory_strikes_mult = mult;
         }
     }
 
@@ -1167,8 +1222,14 @@ impl Map {
     /// Derived-stat dispatch after a stat-aura register
     /// change.
     fn refresh_derived_stats(&mut self, guid: ObjectGuid) {
-        if let Some(entry) = self.players.get_mut(&guid) {
-            entry.player.refresh_derived_stats();
+        if self.players.contains_key(&guid) {
+            // Holders just changed: refresh the maintained
+            // Predatory Strikes mult before the cascade
+            // consumes it.
+            self.recompute_predatory_strikes_mult(guid);
+            if let Some(entry) = self.players.get_mut(&guid) {
+                entry.player.refresh_derived_stats();
+            }
             return;
         }
         if let Some(creature) = self.creatures.get_mut(&guid) {
@@ -1574,6 +1635,7 @@ impl Map {
         let has_stat = Self::holder_has_stat_mod(&holder);
         let has_health_energy = Self::holder_has_health_energy_mod(&holder);
         let has_pct = Self::holder_has_pct_mod(&holder);
+        let has_pred = self.predatory_strikes_amount(&holder).is_some();
         let hp_before = if has_stat && self.hp_ratio_preserve(&holder) {
             self.unit_base_mut(victim)
                 .filter(|u| u.is_alive())
@@ -1715,7 +1777,7 @@ impl Map {
         // arm reads it (the oracle sets the flag, then updates
         // damage, `SpellAuras.cpp:3427/:3436`).
         self.refresh_disarm_flag(victim);
-        if has_stat || has_health_energy || has_pct {
+        if has_stat || has_health_energy || has_pct || has_pred {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
                 && max > 0
@@ -2846,6 +2908,7 @@ impl Map {
         let mut has_disarm = false;
         let mut has_stat = false;
         let mut has_pct = false;
+        let mut has_pred = false;
         let mut hp_before = None;
         let peek = self.unit_base_mut(victim).and_then(|u| {
             u.auras.get(index).map(|h| {
@@ -2950,6 +3013,7 @@ impl Map {
             has_stat = Self::holder_has_stat_mod(&holder);
             has_health_energy = Self::holder_has_health_energy_mod(&holder);
             has_pct = Self::holder_has_pct_mod(&holder);
+            has_pred = self.predatory_strikes_amount(&holder).is_some();
             // Script on-before-apply (apply=false)
             // before the unapply handlers.
             self.aura_script_on_before_apply(victim, &mut holder, false, mode);
@@ -2979,7 +3043,7 @@ impl Map {
         // arm reads it (the oracle clears the flag, then updates
         // damage, `SpellAuras.cpp:3417/:3436`).
         self.refresh_disarm_flag(victim);
-        if has_stat || has_health_energy || has_pct {
+        if has_stat || has_health_energy || has_pct || has_pred {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
                 && max > 0

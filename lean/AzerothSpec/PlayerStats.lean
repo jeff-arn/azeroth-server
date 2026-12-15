@@ -1027,23 +1027,34 @@ def playerMaxPower (power : Nat) (base : Rat)
     ((base + (create : Rat) + totalValue + bonus) * totalPct)
 
 /-- P-DRV-11 attack power from stats, every class arm
-(Rust `attack_power_from_stats`, `unit.rs:995-1023`;
+(Rust `attack_power_for_stats`, `unit.rs:1210-1250`;
 C++ `GetAttackPowerFromStrengthAndAgility`,
 `StatSystem.cpp:193-306` — EXACT incl. the `-20`/`-10`
 constants). Classes: 1 warrior, 2 paladin, 3 hunter,
 4 rogue, 5 priest, 7 shaman, 8 mage, 9 warlock,
-11 druid. EXC-DRV-19 (named here): the C++ druid form
-arms and Predatory Strikes (`StatSystem.cpp:207-297`)
-are absent — Rust takes the caster-form defaults
-(ranged druid joins the fallthrough, melee druid is
-`str*2 - 20`), and so does this definition; there is
-no form input that could select another arm. -/
+11 druid. `form` is the shapeshift byte (0 caster, 1
+cat, 5 bear, 8 dire bear, `SharedDefines.h:1436-1444`);
+`predMult` is the Predatory Strikes level multiplier
+(DUMMY/icon-1563 amount / 100,
+`StatSystem.cpp:259-268`), an extraction input the
+map layer scans from the live holders. EXC-DRV-19
+CLOSED by the DRV-19 fix (was: the C++ druid form
+arms and Predatory Strikes absent, caster-form
+defaults; now the feral ranged-0 arm, the
+CAT/BEAR/DIREBEAR melee arms, and the mult input
+land — the oracle scans the mult only in feral
+forms, but the caster arm ignores it, so the
+unconditional input is equivalent). -/
 def attackPowerFromStats (classId level strength agility :
-    Rat) (ranged : Bool) : Rat :=
+    Rat) (ranged : Bool) (form : Nat)
+    (predMult : Rat) : Rat :=
   if ranged then
     if classId = 3 then level * 2 + agility * 2 - 10
     else if classId = 4 || classId = 1 then
       level + agility - 10
+    else if classId = 11 then
+      if form = 1 || form = 5 || form = 8 then 0
+      else agility - 10
     else agility - 10
   else
     if classId = 1 || classId = 2 then
@@ -1051,7 +1062,12 @@ def attackPowerFromStats (classId level strength agility :
     else if classId = 4 || classId = 3 then
       level * 2 + strength + agility - 20
     else if classId = 7 then level * 2 + strength * 2 - 20
-    else if classId = 11 then strength * 2 - 20
+    else if classId = 11 then
+      if form = 1 then
+        level * predMult + strength * 2 + agility - 20
+      else if form = 5 || form = 8 then
+        level * predMult + strength * 2 - 20
+      else strength * 2 - 20
     else if classId = 8 || classId = 5 || classId = 9 then
       strength - 10
     else 0

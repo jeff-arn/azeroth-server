@@ -213,7 +213,10 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.attackPowerFromStats_warrior
 #print axioms AzerothSpec.Derived.attackPowerFromStats_rogue_hunter
 #print axioms AzerothSpec.Derived.attackPowerFromStats_shaman
-#print axioms AzerothSpec.Derived.attackPowerFromStats_druid
+#print axioms AzerothSpec.Derived.attackPowerFromStats_druid_cat
+#print axioms AzerothSpec.Derived.attackPowerFromStats_druid_bear
+#print axioms AzerothSpec.Derived.attackPowerFromStats_druid_caster
+#print axioms AzerothSpec.Derived.attackPowerFromStats_druid_form_pins
 #print axioms AzerothSpec.Derived.attackPowerFromStats_casters
 #print axioms AzerothSpec.Derived.attackPowerFromStats_unknown
 #print axioms AzerothSpec.Derived.attackPowerFromStats_ranged_arms
