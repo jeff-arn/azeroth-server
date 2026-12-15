@@ -1630,6 +1630,24 @@ shorthand: `inventory.rs` = `mangos-map/src/`.
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
 | P-EQP-1 | offhand dual-wield demand weapons-only inventory.rs:960-965 (`matches! 13 \| 22`, MATCH) + kept two-hand arm :931-933 (MATCH) | Player.cpp:9701-9712 (dual-then-2Hused; WEAPON=13/WEAPONOFFHAND=22 gated, SHIELD=14/HOLDABLE=23 bypass, 2H mainhand-only Item.cpp:628-630) | `needsDualWield`, `offhandGate` (`lean/AzerothSpec/Equip.lean`; Rust check order; type-13 Rust slot pre-filter + order residual (b) named at the defs) | `needsDualWield_pins` (13/22 true, 14/23/17 false), `offhandGate_shield_bypass`/`holdable_bypass` (= 0 w/o 674), `offhandGate_weaponoffhand_deny`/`allow` (= 14/0), `offhandGate_weapon_deny` (gate-level 14), `offhandGate_twohand_shield`/`twohand_order` (= 13; C++ yields 14 on the order pin) (`EquipTheorems.lean`) | clean (`EquipAxiomAudit.lean`) | NOT-diffed (no equip-trace generator): 6 Rust pins green (`probe_563_shield_equips_without_dual_wield` RED Err(14) vs Ok(16) then green + holdable/weaponoffhand-x2/2H/shield-vs-2H arms), 0 golden flips (no equip goldens exist) |
 
+## PvE fly-hack arm (JEF-566)
+
+Motion (fixer slice): 1 pin P-ACH-1, 0 divergences
+(:240-cadence call rides JEF-568, not a numbered
+exception; :10426 zeroing JEF-565-owned; :332-335
+placement site + Creature.cpp:929 evade path + transport
+case out of slice). Verdict: ONE mini-model
+`Anticheat.lean` (allowed function + fire predicate over
+caller-side facts), 5 theorems, NOT-diffed (no
+fly-hack-trace generator exists; judged not cheap — the
+check is pinned by the flipped Rust probe,
+`target_select_tests.rs`
+`probe_485_anticheat_allowed_keeps_raw`, instead). Rust
+shorthand: `motion.rs` = `mangos-map/src/`.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-ACH-1 | fly-hack allowed pure :240 shape motion.rs:709 (`combat_reach_of` + `combat_reach_of` + 5.0, MATCH; `reach_between_raw` deleted) | TargetedMovementGenerator.cpp:240 (raw+raw+5.0, `GetCombatReach(false)` both endpoints Unit.cpp:10418-10422; :242 `player_z - allowed - 5.0 > dest.z`) | `flyHackAllowed`, `flyHackFires` (`lean/AzerothSpec/Anticheat.lean`; no melee offset, no `ATTACK_DISTANCE` floor; cadence/placement/exemption/transport residuals named at the file) | `flyHackAllowed_bite_pair` (= 17/2), `flyHackFires_iff` (:242 inequality), `flyHackFires_far`/`edge` (z 16/14 true), `flyHackFires_quiet` (z 12 false) (`AnticheatTheorems.lean`) | clean (`AnticheatAxiomAudit.lean`) | NOT-diffed (no fly-hack-trace generator): 1 Rust probe green (`probe_485_anticheat_allowed_keeps_raw` RED z-14-quiet vs must-fire then green with z-12-quiet leg), 0 golden flips (no anticheat goldens exist) |
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor

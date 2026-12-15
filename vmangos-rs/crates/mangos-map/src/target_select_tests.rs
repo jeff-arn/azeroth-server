@@ -822,12 +822,13 @@ fn probe_485_buru_combat_distance_keeps_raw() {
     );
 }
 
-/// (e) Anti-regression: the fly-hack arm keeps its
-/// raw-input allowed (`:240` reads
-/// `GetCombatReach(false)`) — the fire/quiet window
-/// is identical pre-fix and post-fix. Bite-pair
-/// allowed is 5.0 + 5.0 = 10.0 over dest z 0, so z
-/// 16 fires and z 14 stays quiet.
+/// JEF-566 pin: the fly-hack arm ports the `:240`
+/// formula exactly — allowed is raw + raw + 5.0
+/// (`GetCombatReach(false)` both endpoints), with no
+/// melee offset and no `ATTACK_DISTANCE` floor.
+/// Bite-pair allowed is 0.5 + 3.0 + 5.0 = 8.5 over
+/// dest z 0, so the fire threshold is z 13.5: z 16
+/// and z 14 fire, z 12 stays quiet.
 #[test]
 fn probe_485_anticheat_allowed_keeps_raw() {
     let mut fire = setup(33, (0.0, 0.0, 0.0), (0.0, 0.0, 16.0));
@@ -859,7 +860,36 @@ fn probe_485_anticheat_allowed_keeps_raw() {
         )),
         "z 16 must fire the unreachable event"
     );
-    let mut quiet = setup(34, (0.0, 0.0, 0.0), (0.0, 0.0, 14.0));
+    let mut edge = setup(34, (0.0, 0.0, 0.0), (0.0, 0.0, 14.0));
+    edge.map
+        .creatures
+        .get_mut(&edge.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+    edge.map
+        .players
+        .get_mut(&edge.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    edge.map
+        .push_unreachable_if_flying(edge.monster, edge.player);
+    assert!(
+        edge.map.events.iter().any(|e| matches!(
+            e,
+            MapEvent::AnticheatUnreachable { player } if *player == edge.player
+        )),
+        "z 14 must fire: oracle :240 threshold is 13.5 (allowed 8.5 over dest z 0)"
+    );
+    let mut quiet = setup(36, (0.0, 0.0, 0.0), (0.0, 0.0, 12.0));
     quiet
         .map
         .creatures
@@ -889,7 +919,7 @@ fn probe_485_anticheat_allowed_keeps_raw() {
             e,
             MapEvent::AnticheatUnreachable { player } if *player == quiet.player
         )),
-        "z 14 must stay quiet"
+        "z 12 must stay quiet"
     );
 }
 

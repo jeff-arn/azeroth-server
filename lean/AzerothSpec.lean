@@ -80,3 +80,6 @@ import AzerothSpec.RegenGen
 import AzerothSpec.Equip
 import AzerothSpec.EquipTheorems
 import AzerothSpec.EquipAxiomAudit
+import AzerothSpec.Anticheat
+import AzerothSpec.AnticheatTheorems
+import AzerothSpec.AnticheatAxiomAudit

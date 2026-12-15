@@ -681,10 +681,10 @@ impl Map {
     /// have no equivalent at this map-side site (no
     /// water query in the Rust terrain layer; attacker
     /// state is not available). Default penalty is
-    /// log-only. The `:240` site reads raw
-    /// (`GetCombatReach(false)`), so
-    /// `reach_between_raw` carries the reach sum
-    /// with its +5 margins kept.
+    /// log-only. Allowed is the pure `:240` shape:
+    /// raw + raw + 5.0 (`GetCombatReach(false)`
+    /// both endpoints), with no melee offset and no
+    /// `ATTACK_DISTANCE` floor.
     pub(crate) fn push_unreachable_if_flying(&mut self, owner: ObjectGuid, target: ObjectGuid) {
         let Some(entry) = self.players.get(&target) else {
             return;
@@ -706,7 +706,7 @@ impl Map {
         else {
             return;
         };
-        let allowed = self.reach_between_raw(owner, target) + 5.0;
+        let allowed = self.combat_reach_of(owner) + self.combat_reach_of(target) + 5.0;
         if target_z - allowed - 5.0 > dest_z {
             self.events
                 .push(MapEvent::AnticheatUnreachable { player: target });
@@ -2722,21 +2722,6 @@ impl Map {
         let reach = self.combat_reach_for_melee(a)
             + self.combat_reach_for_melee(b)
             + BASE_MELEE_RANGE_OFFSET;
-        if reach < ATTACK_DISTANCE {
-            ATTACK_DISTANCE
-        } else {
-            reach
-        }
-    }
-
-    /// Raw-input twin of `reach_between` for the
-    /// fly-hack site
-    /// (`TargetedMovementGenerator.cpp:240` reads
-    /// `GetCombatReach(false)` both endpoints): same
-    /// sum + offset + `ATTACK_DISTANCE` floor,
-    /// byte-identical to pre-floor `reach_between`.
-    fn reach_between_raw(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
-        let reach = self.combat_reach_of(a) + self.combat_reach_of(b) + BASE_MELEE_RANGE_OFFSET;
         if reach < ATTACK_DISTANCE {
             ATTACK_DISTANCE
         } else {
