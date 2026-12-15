@@ -1208,7 +1208,7 @@ JEF-446, gate JEF-447.
 | P-DRV-16 | block value ai.rs:2679-2698 (player flat+str/20-1; creature lvl/2+str/20) | Player.cpp:5178-5185; Creature.h:229-232 (MATCH modulo PCT; EXC-DRV-15) | `PlayerStats.playerBlockValue`; `CreatureStats.creatureBlockValue` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: Map method over the live unit (player flat + stat reads); formulas pinned by theorems |
 | P-DRV-17 | level-up player.rs:2140-2200 (gains, creates, recompute, refill) | Player.cpp:3195-3246 (STRUCTURAL; EXC-DRV-30) | `levelUpHealthGain`, `levelUpManaGain`, `reportedManaGain`, `levelUpStatGain` | 6 thms | 4 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on no axioms | JEF-446 NOT-diffed: level-up over live class-level rows + create values; gains pinned by theorems |
 | P-DRV-18 | refresh topology player.rs:1809-1834, inventory.rs:1077-1087, aura.rs:645-653/:759-781/:1989/:2060 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5/14) | `playerRefreshOrder` (topology as data) | 2 thms | 2 on no axioms | JEF-446 NOT-diffed: topology as data, no callable unit; order pinned by code pin + theorems |
-| P-DRV-19 | creature create init creature.rs:769-880/:915-952 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | 27 thms | 21 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 NOT-diffed: spawn init over live class-level rows + template multipliers; rounding pinned by theorems |
+| P-DRV-19 | creature create init creature.rs:769-880/:915-959 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | 27 thms | 21 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 NOT-diffed: spawn init over live class-level rows + template multipliers; rounding pinned by theorems; JEF-490 holy force, no golden moves (DRT vectors inject field/aura directly, DRT templates default holy 0) |
 | P-DRV-20 | creature refresh creature.rs:885-909 | StatSystem.cpp:684-718/:766-797 (EXACT; EXC-DRV-7/8/9) | `creatureStatField`, `creatureMaxHealth`, `creatureMaxMana`, `creatureArmorField`, `creatureApAfterRefresh`, `clsAttackPowerField` | 12 thms | 9 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 2 on no axioms | JEF-446 NOT-diffed: refresh over live creature bases + aura state; EXC-DRV-7/8/9 pass-throughs pinned by theorems |
 | P-DRV-21 | creature 30pct rule ai.rs:4268-4292 (0.7+0.3*now/base) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-20/21 both named at the factor, numbering per divergence list) | `creatureApNow`, `creatureApFactor`, `scaledRange` (EXC-DRV-29 at the factor) | 12 thms | 12 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: 30% rule over live creature AP/range fields; factor shape pinned by theorems |
 | P-DRV-22 | armor formula entry.rs:730-737 | SpellCaster.cpp:850-874 (MATCH formula; EXC-DRV-1/2) | `AzerothSpec.Mitigation.armorReducedDamage` + `armorFraction` (`lean/AzerothSpec/Mitigation.lean`) | 31 thms | 31 on [propext, Classical.choice, Quot.sound] | JEF-446 green: 45 `armor_reduced` vs the real entry fn (damage/armor/level sweeps, cap exact ±1 at 1/30/60, min-1 both ways; max rel 2.2e-7; 11/11 branches) |
@@ -1251,8 +1251,10 @@ absent (`creatureApFactor`); -21 30pct omits AP mult
 (`creatureApNow`, contrast `excDrv21CppApNow`); -22
 IGNORE_ARMOR absent (`spellArmorApplies`); -23 elemental melee
 armored (`meleeArmorStep`); -24 max-power saturate vs wrap
-(`playerMaxPower`); -25 creature holy not forced 0
-(`creatureResistanceField`, contrast
+(`playerMaxPower`); -25 CLOSED by the JEF-490 fix
+(was: creature holy not forced 0; now the spawn
+projection forces holy to `0` at `creatureResistanceField`,
+proved equal to the C++ contrast
 `excDrv25CppResistanceField`); -26 increase-HP/power specials
 (`preservePercentTrunc`); -27 Scorpid branch deferred
 (`statAuraApplies`); -28 resist display stores unwritten
@@ -1330,7 +1332,11 @@ through the patch-1.9 floor; clamp non-negativity proven
 on the unapplied contrast), EXC-DRV-4
 `excDrv4_victim_irrelevant` (JEF-449: negative arm
 provably independent of victim level; caster-divisor pins
--1/2 vs -1/6). EXC-DRV-1..32 each named at their theorem(s),
+-1/2 vs -1/6). EXC-DRV-25 closes alongside them:
+`excDrv25_closure` (JEF-490: model equals the C++
+contrast on every school; witness pin -100 -> 0,
+off-holy passthrough kept). EXC-DRV-1..32 each named
+at their theorem(s),
 the five unapplied C++ contrasts (`excDrv1*`, `excDrv2*`,
 `excDrv3*`, `excDrv21*`, `excDrv25*`) given direction
 theorems + numeric divergence pins; no new exception opened.

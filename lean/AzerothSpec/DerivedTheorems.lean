@@ -60,10 +60,11 @@ Centerpieces, per the slice brief:
   level 60, the last CBT-9 row).
 
 Named exceptions stay named, except EXC-DRV-3, which
-the JEF-448 patch-1.9 floor closes, and EXC-DRV-4, which
-the JEF-449 caster divisor closes. Where Rust
+the JEF-448 patch-1.9 floor closes, EXC-DRV-4, which
+the JEF-449 caster divisor closes, and EXC-DRV-25,
+which the JEF-490 holy force closes. Where Rust
 and the C++ oracle diverge (EXC-DRV-1, EXC-DRV-2,
-EXC-DRV-5..EXC-DRV-32), the
+EXC-DRV-5..EXC-DRV-24, EXC-DRV-26..EXC-DRV-32), the
 theorems pin the modeled Rust side only and say so at
 the theorem; the unapplied C++ contrast definitions
 (`excDrv1*`, `excDrv2*`, `excDrv3*`, `excDrv21*`,
@@ -76,6 +77,9 @@ world-boss caster remainder stays a named gap adjacent
 to EXC-CBT-2) and EXC-DRV-3 (a curse-driven negative
 read amplified to -1/4 where the C++ field clamp gives
 0); its pins are now fix pins of the closed floor.
+EXC-DRV-25 closes the same way: the creature holy
+field is forced 0 at spawn, so the model equals the
+C++ contrast on every school.
 
 Proof methods are decidable/Nat automation (`omega`,
 `split_ifs`, `interval_cases`) plus
@@ -2652,31 +2656,32 @@ theorem createArmor_eq (a m : Rat) :
 theorem nakedField_eq (create : Rat) :
     nakedField create = truncRatToInt create := rfl
 
-/-- Creature resistance at spawn truncates the
-template value for EVERY school — including holy. -/
-theorem creatureResistanceField_eq (t : Rat) :
-    creatureResistanceField t = truncRatToInt t := rfl
-
-/-- EXC-DRV-25 contrast (C++ side NOT applied, not
-closed): the C++ field forces holy to 0 where the Rust
-field writes the template value; off holy the two
-agree on every input. -/
-theorem excDrv25_contrast {school : Nat} (h : school ≠ 1)
+/-- Creature resistance at spawn: holy (school 1)
+forced to `0`, every other school truncates the
+template value. -/
+theorem creatureResistanceField_eq (school : Nat)
     (t : Rat) :
-    excDrv25CppResistanceField 1 t = 0 ∧
-      excDrv25CppResistanceField school t
-        = creatureResistanceField t := by
-  refine ⟨rfl, ?_⟩
-  unfold excDrv25CppResistanceField
-  rw [ite_eq_right h]
-  rfl
+    creatureResistanceField school t
+      = if school = 1 then 0
+        else truncRatToInt t := rfl
 
-/-- EXC-DRV-25 numeric divergence: template holy 25.5
-writes 25 in Rust, 0 under the C++ rule. -/
+/-- EXC-DRV-25 closure (CLOSED by JEF-490): the Rust
+field equals the C++ contrast on every school and
+input — holy forced 0, off-holy truncated
+passthrough. -/
+theorem excDrv25_closure (school : Nat) (t : Rat) :
+    creatureResistanceField school t
+      = excDrv25CppResistanceField school t := rfl
+
+/-- EXC-DRV-25 fix pin (CLOSED by JEF-490): the U-DRV-4
+witness (template holy -100) forces field 0, as does
+template holy 25.5; off holy the template still
+truncates through. -/
 theorem excDrv25_holy_pin :
-    creatureResistanceField (51 / 2) = 25 ∧
-      excDrv25CppResistanceField 1 (51 / 2) = 0 := by
-  refine ⟨?_, ?_⟩ <;> drv_eval
+    creatureResistanceField 1 (-100) = 0 ∧
+      creatureResistanceField 1 (51 / 2) = 0 ∧
+        creatureResistanceField 2 (51 / 2) = 25 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- EXC-DRV-8 (modeled Rust side pinned, not closed):
 the spawn/pet AP field is the CLS value verbatim —

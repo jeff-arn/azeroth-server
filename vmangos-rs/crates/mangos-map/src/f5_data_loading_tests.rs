@@ -485,3 +485,112 @@ fn harness_stub_notes_route_to_jef291_without_server_change() {
         assert!(!seam.is_empty());
     }
 }
+
+// JEF-490 regression (adopted Probe A): a template holy_res of -100
+// (entry-35013 shape) forces the holy resistance field to 0 at create
+// (C++ `StatSystem.cpp:744-753` HOLY arm); other schools project
+// through untouched.
+#[test]
+fn probe_490_create_forces_holy_zero() {
+    let mut info = creature_info_with_auras(vec![]);
+    info.holy_res = -100;
+    info.fire_res = 100;
+    let templates = CreatureTemplates::from_entries_for_tests(vec![info]);
+    let equipment = EquipmentTemplates::default();
+    let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    let resolver = DisplayResolver {
+        scale_for_display: &|_| 1.0,
+        model_for_display: &|_| None,
+    };
+    let rates = CreatureRates::default();
+    let cls = cls_store();
+    let no_items = |_: u32| None;
+    let data = spawn_row(0);
+    let mut creature = Creature::spawn_from_db(
+        F5_SPAWN_LOW,
+        &data,
+        &templates,
+        None,
+        &equipment,
+        &no_items,
+        &cls,
+        &display_addons,
+        &resolver,
+        &rates,
+        0,
+        0,
+        false,
+        &mut test_rng(),
+    )
+    .expect("spawn holy-victim");
+    let holy = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES + 1);
+    assert_eq!(
+        holy, 0,
+        "template holy_res -100 must force holy field 0, got {holy}"
+    );
+    let fire = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES + 2);
+    assert_eq!(fire, 100, "fire school must project through, got {fire}");
+}
+
+// JEF-490 pin: the holy force is unconditional (C++
+// `StatSystem.cpp:748` `school == SPELL_SCHOOL_HOLY ? 0`), so zero and
+// positive templates land 0 as well — not just the negative witness.
+#[test]
+fn probe_490_holy_force_zero_positive_noop() {
+    let equipment = EquipmentTemplates::default();
+    let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    let resolver = DisplayResolver {
+        scale_for_display: &|_| 1.0,
+        model_for_display: &|_| None,
+    };
+    let rates = CreatureRates::default();
+    let cls = cls_store();
+    let no_items = |_: u32| None;
+    let data = spawn_row(0);
+    for template_holy in [0, 100] {
+        let mut info = creature_info_with_auras(vec![]);
+        info.holy_res = template_holy;
+        let templates = CreatureTemplates::from_entries_for_tests(vec![info]);
+        let mut creature = Creature::spawn_from_db(
+            F5_SPAWN_LOW,
+            &data,
+            &templates,
+            None,
+            &equipment,
+            &no_items,
+            &cls,
+            &display_addons,
+            &resolver,
+            &rates,
+            0,
+            0,
+            false,
+            &mut test_rng(),
+        )
+        .expect("spawn holy-template creature");
+        let holy = creature
+            .unit
+            .values()
+            .get_i32(offsets::UNIT_FIELD_RESISTANCES + 1);
+        assert_eq!(
+            holy, 0,
+            "template holy_res {template_holy} must force holy field 0, got {holy}"
+        );
+    }
+}

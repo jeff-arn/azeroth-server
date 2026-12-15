@@ -943,7 +943,14 @@ impl Creature {
             self.unit.set_stat(i, value);
         }
         for school in 0..MAX_SPELL_SCHOOL {
-            let value = self.create_resistances[school] as i32;
+            // C++ forces creature holy to 0 on refresh
+            // (`StatSystem.cpp:744-751`); the create value
+            // keeps the template's (`Creature.cpp:543`).
+            let value = if school == 1 {
+                0
+            } else {
+                self.create_resistances[school] as i32
+            };
             if school == 0 {
                 self.unit.set_armor(value);
             } else {

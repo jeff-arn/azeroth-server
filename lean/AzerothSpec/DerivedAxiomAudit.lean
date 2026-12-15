@@ -252,7 +252,7 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.createArmor_eq
 #print axioms AzerothSpec.Derived.nakedField_eq
 #print axioms AzerothSpec.Derived.creatureResistanceField_eq
-#print axioms AzerothSpec.Derived.excDrv25_contrast
+#print axioms AzerothSpec.Derived.excDrv25_closure
 #print axioms AzerothSpec.Derived.excDrv25_holy_pin
 #print axioms AzerothSpec.Derived.clsAttackPowerField_eq
 #print axioms AzerothSpec.Derived.creatureStatField_eq

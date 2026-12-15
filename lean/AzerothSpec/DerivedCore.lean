@@ -141,7 +141,7 @@ def clampRat (lo hi q : Rat) : Rat :=
 
 /-- Rust `f32::round` (half away from zero) as a `Nat`
 for the non-negative creature-create inputs (Rust
-`round_u32`, `creature.rs:1116-1118`; negatives saturate
+`round_u32`, `creature.rs:1123-1125`; negatives saturate
 to 0 under the `as u32` cast). -/
 def roundRatToNat (q : Rat) : Nat :=
   if q ≥ 0 then (floorRatToInt (q + 1 / 2)).toNat else 0

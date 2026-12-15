@@ -75,7 +75,7 @@ def rateByRank (r0 r1 r2 r3 r4 : Rat) (rank : Nat) : Rat :=
 
 /-- `SetHealthPercent` shape: truncating
 `max * percent / 100` (Rust `set_percent`,
-`creature.rs:1122-1127`). -/
+`creature.rs:1129-1134`). -/
 def setPercent (max : Nat) (percent : Rat) : Nat :=
   truncRatToNat ((max : Rat) * percent / 100)
 
@@ -143,25 +143,27 @@ def createArmor (clsArmor armorMultiplier : Rat) : Rat :=
 
 /-- Naked spawn projection: create values truncate to
 the `i32` fields (Rust `apply_entry_tail`,
-`creature.rs:915-952` stat/resistance halves; C++
+`creature.rs:915-959` stat/resistance halves; C++
 resists `Creature.cpp:542-548`). P-DRV-19. -/
 def nakedField (create : Rat) : Int :=
   truncRatToInt create
 
-/-- Creature resistance field at spawn: the template
-value truncates for EVERY school including holy (Rust
-`creature.rs:915-952`). EXC-DRV-25 (named here): C++
-forces creature holy to `0` on refresh
-(`StatSystem.cpp:744-751`); Rust writes the template
-holy value, so the divergence is data-dependent
-(U-DRV-4: sizing it needs the creature_template DB,
-absent from the worktree). -/
-def creatureResistanceField (templateRes : Rat) : Int :=
-  nakedField templateRes
+/-- Creature resistance field at spawn: holy (school
+1) forced to `0`, every other school truncates the
+template value (Rust `apply_entry_tail`,
+`creature.rs:915-959`; C++ `StatSystem.cpp:744-751`,
+create keeps the template's `Creature.cpp:543`).
+EXC-DRV-25 CLOSED by JEF-490: the U-DRV-4 witness
+(entry 35013 holy_res -100) now forces field 0, and
+the model matches C++ on every school. -/
+def creatureResistanceField (school : Nat)
+    (templateRes : Rat) : Int :=
+  if school = 1 then 0 else nakedField templateRes
 
 /-- C++ contrast for EXC-DRV-25: holy (school 1) forced
-to `0`, other schools as in Rust. NOT applied anywhere;
-it pins the divergence shape for the theorems slice. -/
+to `0`, other schools as in Rust. KEPT after closure:
+the closed theorems prove the model equals it on
+every school and input. -/
 def excDrv25CppResistanceField (school : Nat)
     (templateRes : Rat) : Int :=
   if school = 1 then 0 else nakedField templateRes

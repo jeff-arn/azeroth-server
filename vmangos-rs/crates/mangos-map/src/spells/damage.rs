@@ -2598,11 +2598,16 @@ mod damage_log_tests {
 
     use mangos_db::character_load::{CharacterLoad, CharacterRow};
     use mangos_entities::aura::{AuraEffectState, AuraHolder};
+    use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, SpawnRng};
     use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
     use mangos_guid::ObjectGuid;
     use mangos_protocol::update_field_table::offsets;
     use mangos_spells::defines::{aura as aura_type, school};
-    use mangos_world_data::spawn_support::RespawnTimes;
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
+    use mangos_world_data::spawn_support::{
+        ClassLevelStats, DisplayInfoAddons, EquipmentTemplates, RespawnTimes,
+    };
+    use mangos_world_data::spawns::{CreatureSpawn, WorldLocation};
 
     use crate::WorldRng;
     use crate::map::MapConfig;
@@ -2914,6 +2919,107 @@ mod damage_log_tests {
         assert!(
             (mirror - (-50.0 / 100.0)).abs() < 1e-6,
             "mirror divisor must be caster level (-1/2), got {mirror}"
+        );
+    }
+
+    struct ProbeRng;
+
+    impl SpawnRng for ProbeRng {
+        fn urand(&mut self, min: u32, _max: u32) -> u32 {
+            min
+        }
+    }
+
+    // Entry-35013-shaped template: holy -100, fire..arcane 100.
+    fn holy_victim_info() -> CreatureInfo {
+        CreatureInfo {
+            entry: 35_013,
+            faction: 14,
+            level_min: 60,
+            level_max: 60,
+            inhabit_type: 1,
+            creature_type: 1,
+            detection_range: 25.0,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            base_attack_time: 2000,
+            ranged_attack_time: 2000,
+            damage_multiplier: 1.0,
+            damage_variance: 0.2,
+            armor_multiplier: 1.0,
+            health_multiplier: 1.0,
+            mana_multiplier: 1.0,
+            holy_res: -100,
+            fire_res: 100,
+            nature_res: 100,
+            frost_res: 100,
+            shadow_res: 100,
+            arcane_res: 100,
+            ..Default::default()
+        }
+    }
+
+    fn spawn_holy_victim() -> Creature {
+        let templates = CreatureTemplates::from_entries_for_tests(vec![holy_victim_info()]);
+        let equipment = EquipmentTemplates::default();
+        let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+            mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            },
+        ]);
+        let resolver = DisplayResolver {
+            scale_for_display: &|_| 1.0,
+            model_for_display: &|_| None,
+        };
+        let rates = CreatureRates::default();
+        let cls = ClassLevelStats::default();
+        let no_items = |_: u32| None;
+        let mut data = CreatureSpawn::default();
+        data.creature_id[0] = 35_013;
+        data.spawntimesecsmin = 300;
+        data.spawntimesecsmax = 300;
+        data.position = WorldLocation {
+            map_id: 0,
+            x: -8_948.0,
+            y: -130.0,
+            z: 83.5,
+            o: 0.0,
+        };
+        Creature::spawn_from_db(
+            500_001,
+            &data,
+            &templates,
+            None,
+            &equipment,
+            &no_items,
+            &cls,
+            &display_addons,
+            &resolver,
+            &rates,
+            0,
+            0,
+            false,
+            &mut ProbeRng,
+        )
+        .expect("spawn holy victim")
+    }
+
+    // JEF-490 regression (adopted Probe B): the entry-35013-shaped
+    // victim takes NORMAL holy damage (chance 0): its template holy -100
+    // forces field 0 at create, so the vuln arm never sees it.
+    #[test]
+    fn probe_490_holy_victim_takes_normal_damage() {
+        let (mut map, caster, _) = probe_map();
+        set_level(&mut map, caster, 60);
+        let victim_creature = spawn_holy_victim();
+        let victim = victim_creature.unit.guid();
+        map.creatures.insert(victim, victim_creature);
+        let chance = map.spell_resist_chance(caster, victim, school::HOLY, false);
+        assert!(
+            chance.abs() < 1e-6,
+            "holy victim must take normal damage (chance 0), got {chance}"
         );
     }
 }
