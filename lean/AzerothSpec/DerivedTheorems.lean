@@ -2569,49 +2569,125 @@ theorem combatPercentages_production_pin :
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-16 player block value, live arm: the
-truncation of `flat + strength/20 - 1`. EXC-DRV-15
-(modeled Rust side pinned, not closed): no PCT
-multiplier input exists on this value. -/
-theorem playerBlockValue_eq_of_nonneg {flat str : Rat}
-    (h : 0 ≤ flat + str / 20 - 1) :
-    playerBlockValue flat str
-      = truncRatToNat (flat + str / 20 - 1) := by
-  change (if flat + str / 20 - 1 < 0 then 0
-      else truncRatToNat (flat + str / 20 - 1))
-    = truncRatToNat (flat + str / 20 - 1)
-  rw [ite_eq_right (by linarith : ¬ flat + str / 20 - 1 < 0)]
+truncation of `(flat + strength/20 - 1) * (100 +
+pct)/100`. EXC-DRV-15 CLOSED (was: no PCT multiplier
+input; now the type-150 register feeds `pct`). -/
+theorem playerBlockValue_eq_of_nonneg {flat str pct : Rat}
+    (h : 0 ≤ (flat + str / 20 - 1) * (100 + pct) / 100) :
+    playerBlockValue flat str pct
+      = truncRatToNat
+        ((flat + str / 20 - 1) * (100 + pct) / 100) := by
+  change (if (flat + str / 20 - 1) * (100 + pct) / 100 < 0
+      then 0
+      else truncRatToNat
+        ((flat + str / 20 - 1) * (100 + pct) / 100))
+    = truncRatToNat ((flat + str / 20 - 1) * (100 + pct) / 100)
+  rw [ite_eq_right
+    (by linarith : ¬ (flat + str / 20 - 1) * (100 + pct) / 100 < 0)]
 
 /-- Below zero the block value writes 0 (the guard is
 on the exact value, before truncation). -/
-theorem playerBlockValue_of_neg {flat str : Rat}
-    (h : flat + str / 20 - 1 < 0) :
-    playerBlockValue flat str = 0 := by
-  change (if flat + str / 20 - 1 < 0 then 0
-      else truncRatToNat (flat + str / 20 - 1)) = 0
+theorem playerBlockValue_of_neg {flat str pct : Rat}
+    (h : (flat + str / 20 - 1) * (100 + pct) / 100 < 0) :
+    playerBlockValue flat str pct = 0 := by
+  change (if (flat + str / 20 - 1) * (100 + pct) / 100 < 0
+      then 0
+      else truncRatToNat
+        ((flat + str / 20 - 1) * (100 + pct) / 100)) = 0
   rw [ite_eq_left h]
 
 /-- Block pins across the guard edge: strength 19
 with no flat is still 0 (19/20 - 1 < 0), strength 20
-with flat 1 gives exactly 1. -/
+with flat 1 gives exactly 1; the pct arm multiplies
+(29/20/+10 is 31.9 -> 31, the Rust pin; doubling the
+factor doubles a whole value). -/
 theorem playerBlockValue_pins :
-    playerBlockValue 10 200 = 19 ∧
-      playerBlockValue 0 0 = 0 ∧
-        playerBlockValue 0 19 = 0 ∧
-          playerBlockValue 1 20 = 1 ∧
-            playerBlockValue 0 40 = 1 := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+    playerBlockValue 10 200 0 = 19 ∧
+      playerBlockValue 0 0 0 = 0 ∧
+        playerBlockValue 0 19 0 = 0 ∧
+          playerBlockValue 1 20 0 = 1 ∧
+            playerBlockValue 0 40 0 = 1 ∧
+              playerBlockValue 29 20 10 = 31 ∧
+                playerBlockValue 10 200 100 = 38 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- Block value is monotone in strength through the
-guard and the truncation. -/
+guard and the truncation, for pct factors at or above
+`-100` (a negative factor would flip the order). -/
 theorem playerBlockValue_mono_str {flat : Rat}
-    {s1 s2 : Rat} (h : s1 ≤ s2) :
-    playerBlockValue flat s1 ≤ playerBlockValue flat s2 := by
-  have hv : flat + s1 / 20 - 1 ≤ flat + s2 / 20 - 1 := by
+    {s1 s2 : Rat} (h : s1 ≤ s2) {pct : Rat}
+    (hp : -100 ≤ pct) :
+    playerBlockValue flat s1 pct
+      ≤ playerBlockValue flat s2 pct := by
+  have hb : flat + s1 / 20 - 1 ≤ flat + s2 / 20 - 1 := by
     linarith
-  by_cases h2 : flat + s2 / 20 - 1 < 0
+  have hf : (0 : Rat) ≤ (100 + pct) / 100 := by
+    linarith
+  have hmul := mul_le_mul_of_nonneg_right hb hf
+  have hv : (flat + s1 / 20 - 1) * (100 + pct) / 100
+      ≤ (flat + s2 / 20 - 1) * (100 + pct) / 100 := by
+    have e1 : (flat + s1 / 20 - 1) * (100 + pct) / 100
+        = (flat + s1 / 20 - 1) * ((100 + pct) / 100) := by
+      ring
+    have e2 : (flat + s2 / 20 - 1) * (100 + pct) / 100
+        = (flat + s2 / 20 - 1) * ((100 + pct) / 100) := by
+      ring
+    rw [e1, e2]
+    exact hmul
+  by_cases h2 : (flat + s2 / 20 - 1) * (100 + pct) / 100 < 0
   · rw [playerBlockValue_of_neg (lt_of_le_of_lt hv h2),
       playerBlockValue_of_neg h2]
-  · by_cases h1 : flat + s1 / 20 - 1 < 0
+  · by_cases h1 : (flat + s1 / 20 - 1) * (100 + pct) / 100 < 0
+    · rw [playerBlockValue_of_neg h1]
+      exact Nat.zero_le _
+    · rw [playerBlockValue_eq_of_nonneg (by linarith),
+        playerBlockValue_eq_of_nonneg (by linarith)]
+      exact truncRatToNat_mono hv
+
+/-- Pct identity reduces to the unmultiplied shape:
+with no pct aura the value is the guarded truncation
+of `flat + strength/20 - 1`. -/
+theorem playerBlockValue_pct_identity {flat str : Rat} :
+    playerBlockValue flat str 0
+      = (if flat + str / 20 - 1 < 0 then 0
+        else truncRatToNat (flat + str / 20 - 1)) := by
+  have e : (flat + str / 20 - 1) * (100 + (0 : Rat)) / 100
+      = flat + str / 20 - 1 := by
+    ring
+  change (if (flat + str / 20 - 1) * (100 + 0) / 100 < 0
+      then 0
+      else truncRatToNat
+        ((flat + str / 20 - 1) * (100 + 0) / 100))
+    = (if flat + str / 20 - 1 < 0 then 0
+      else truncRatToNat (flat + str / 20 - 1))
+  rw [e]
+
+/-- Block value is monotone in the pct input over a
+non-negative base: a bigger pct factor scales a
+non-negative base up, and a negative scaled value
+still guards to 0 below. -/
+theorem playerBlockValue_pct_mono {flat str : Rat}
+    (hb : 0 ≤ flat + str / 20 - 1) {p1 p2 : Rat}
+    (h : p1 ≤ p2) :
+    playerBlockValue flat str p1
+      ≤ playerBlockValue flat str p2 := by
+  have hf : (100 + p1) / 100 ≤ (100 + p2) / 100 := by
+    linarith
+  have hmul := mul_le_mul_of_nonneg_left hf hb
+  have hv : (flat + str / 20 - 1) * (100 + p1) / 100
+      ≤ (flat + str / 20 - 1) * (100 + p2) / 100 := by
+    have e1 : (flat + str / 20 - 1) * (100 + p1) / 100
+        = (flat + str / 20 - 1) * ((100 + p1) / 100) := by
+      ring
+    have e2 : (flat + str / 20 - 1) * (100 + p2) / 100
+        = (flat + str / 20 - 1) * ((100 + p2) / 100) := by
+      ring
+    rw [e1, e2]
+    exact hmul
+  by_cases h2 : (flat + str / 20 - 1) * (100 + p2) / 100 < 0
+  · rw [playerBlockValue_of_neg (lt_of_le_of_lt hv h2),
+      playerBlockValue_of_neg h2]
+  · by_cases h1 : (flat + str / 20 - 1) * (100 + p1) / 100 < 0
     · rw [playerBlockValue_of_neg h1]
       exact Nat.zero_le _
     · rw [playerBlockValue_eq_of_nonneg (by linarith),
@@ -3122,6 +3198,16 @@ theorem creatureBlockValue_bounds_mono {l1 l2 : Nat}
   · exact Nat.add_le_add_left
       (truncRatToNat_mono
         (div_le_div_of_nonneg_right hs (by norm_num))) _
+
+/-- DRV-14-finding remainder, landed in the DRV-15 fix:
+the creature arm reads a raw-int-planted strength word
+true (level 60, strength 100 -> 30 + 5). The Lean arm
+already took the extracted strength; the fix moved the
+Rust `unit_stat_f32` read to it (`GetStat`, u32->float,
+`ai.rs:2767-2773`). -/
+theorem creatureBlockValue_read_fix_pin :
+    creatureBlockValue 60 100 = 35 := by
+  drv_eval
 
 /-! ## P-DRV-22: the armor fraction and its cap -/
 

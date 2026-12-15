@@ -828,16 +828,23 @@ def blockChanceRead (casting canBlock shieldOk : Bool)
     (field : Rat) : Rat :=
   if casting then 0 else if canBlock && shieldOk then field else 0
 
-/-- P-DRV-16 player shield block value at pct identity:
-`flat + strength/20 - 1`, floored at `0` by the cast
-guard (Rust `unit_block_value` player arm,
-`ai.rs:2679-2698`; C++ `GetShieldBlockValue`,
-`Player.cpp:5178-5185` — MATCH modulo PCT).
-EXC-DRV-15 (named here): the C++ block-value PCT
-multiplier is absent in Rust, so no pct input exists
-here. The creature arm is in `CreatureStats`. -/
-def playerBlockValue (flat strength : Rat) : Nat :=
-  let value : Rat := flat + strength / 20 - 1
+/-- P-DRV-16 player shield block value with the PCT
+factor: `(flat + strength/20 - 1) * (100 + pct)/100`,
+floored at `0` by the cast guard (Rust
+`unit_block_value` player arm, `ai.rs:2735-2756`; C++
+`GetShieldBlockValue`, `Player.cpp:5178-5185` —
+EXACT). EXC-DRV-15 CLOSED by the DRV-15 fix (was: no
+PCT multiplier input; now the type-150 dispatch arm
+maintains `pct_aura_shield_blockvalue`, `unit.rs:380`,
+players only with no refresh gate — the oracle
+refreshes nothing for this group — and the reader
+multiplies `(100 + sum)/100`; single-aura exact,
+stacked pct auras add rather than compound, the
+DRV-13 sums precedent). The creature arm is in
+`CreatureStats`. -/
+def playerBlockValue (flat strength pct : Rat) : Nat :=
+  let value : Rat :=
+    (flat + strength / 20 - 1) * (100 + pct) / 100
   if value < 0 then 0 else truncRatToNat value
 
 /-- P-DRV-17 level-up health gain: create-health delta

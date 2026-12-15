@@ -265,6 +265,12 @@ pub mod aura {
     /// `SPELL_AURA_MOD_BLOCK_PERCENT`
     /// (`SpellAuraDefines.h:189`).
     pub const MOD_BLOCK_PERCENT: u32 = 51;
+    /// `SPELL_AURA_MOD_SHIELD_BLOCKVALUE_PCT`
+    /// (`SpellAuraDefines.h:288`): players-only
+    /// shield-block-value percent, maintained as the
+    /// block-value pct register by the aura dispatch
+    /// (`HandleShieldBlockValue`, `SpellAuras.cpp:5520`).
+    pub const MOD_SHIELD_BLOCKVALUE_PCT: u32 = 150;
     /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
     /// weapon-based hit bonus (the oracle filters by
     /// equipped-weapon fit; wired on the melee-spell

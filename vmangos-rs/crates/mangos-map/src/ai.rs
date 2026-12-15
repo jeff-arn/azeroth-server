@@ -2725,18 +2725,25 @@ impl Map {
         })
     }
 
-    /// Shield block value: creature arm (`level/2 +
-    /// strength/20`); players 0 (no shield).
+    /// Shield block value (`Player::GetShieldBlockValue`,
+    /// `Player.cpp:5178-5185`): the creature arm reads
+    /// `level/2 + strength/20`; the player arm reads
+    /// `(flat + strength/20 - 1) * pct`, floored at 0.
+    /// The flat group is the item-`Block` register; the
+    /// pct factor reads the dispatch-maintained
+    /// type-150 sum.
     pub(crate) fn unit_block_value(&self, guid: ObjectGuid) -> u32 {
         if guid.is_player() {
-            // Player shield-block value at pct identity:
-            // flat group + strength / 20 - 1, floored.
+            // Player shield-block value: flat group +
+            // strength / 20 - 1, times the pct factor.
             let Some(entry) = self.players.get(&guid) else {
                 return 0;
             };
-            let value = entry.player.shield_block_flat
+            let value = (entry.player.shield_block_flat
                 + entry.player.unit.stat(mangos_entities::unit::STAT_STRENGTH) / 20.0
-                - 1.0;
+                - 1.0)
+                * (100.0 + entry.player.unit.pct_aura_shield_blockvalue)
+                / 100.0;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             {
                 return if value < 0.0 { 0 } else { value as u32 };
@@ -2752,8 +2759,17 @@ impl Map {
         self.unit_value_u32(guid, offsets::UNIT_FIELD_BYTES_0) >> 8 & 0xFF
     }
 
+    /// Stat word read oracle-true (`GetStat`, `Unit.h:390`:
+    /// u32 -> float — stats are int words). DRV-14-finding
+    /// remainder: the same `from_bits` wart DRV-14 fixed
+    /// in `damage.rs` lived here, feeding this file's
+    /// creature block-value arm.
     fn unit_stat_f32(&self, guid: ObjectGuid, stat: u16) -> f32 {
-        f32::from_bits(self.unit_value_u32(guid, offsets::UNIT_FIELD_STAT0 + stat))
+        let index = offsets::UNIT_FIELD_STAT0 + stat;
+        #[allow(clippy::cast_precision_loss)]
+        {
+            self.unit_value_u32(guid, index) as f32
+        }
     }
 
     /// Critical chance: players read the percentage
@@ -4364,14 +4380,19 @@ mod tests {
     use mangos_db::character_load::{
         CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
     };
+    use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, SpawnRng};
     use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
     use mangos_guid::ObjectGuid;
     use mangos_protocol::update_field_table::offsets;
     use mangos_spells::defines::{aura as aura_type, effect};
     use mangos_spells::entry::{SpellEffectData, SpellEntry};
     use mangos_threat::{AddDecision, ThreatHost};
+    use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
     use mangos_world_data::item_prototype::ItemPrototype;
-    use mangos_world_data::spawn_support::RespawnTimes;
+    use mangos_world_data::spawn_support::{
+        ClassLevelStats, DisplayInfoAddons, EquipmentTemplates, RespawnTimes,
+    };
+    use mangos_world_data::spawns::{CreatureSpawn, WorldLocation};
 
     use super::{AiKind, CreatureAi};
     use crate::WorldRng;
@@ -4974,24 +4995,23 @@ mod tests {
         );
     }
 
-    // PARITY-PROBE JEF-452-DRV-15 (coordinator pre-fix red leg; fixer
-    // adopts): a +block-value-pct aura (type 150,
-    // SPELL_AURA_MOD_SHIELD_BLOCKVALUE_PCT) must multiply the block
-    // value (C++ Player.cpp:5178-5185). Pre-fix RED: flat+str/20-1.
+    // PARITY-PROBE JEF-452-DRV-15 (adopted): a +block-value-pct
+    // aura (type 150, SPELL_AURA_MOD_SHIELD_BLOCKVALUE_PCT) must
+    // multiply the block value (C++ Player.cpp:5178-5185). Pre-fix
+    // RED: flat+str/20-1 with no pct multiply.
     const DRV15_PCT_SPELL: u32 = 8032;
 
     #[test]
-    #[ignore = "JEF-452-DRV-15 red leg: block-value pct absent"]
     fn probe_drv15_blockvalue_pct_multiplies() {
-        const MOD_SHIELD_BLOCKVALUE_PCT: u32 = 150; // C++ SpellAuraDefines.h:288
         let mut stores = WorldStores::empty();
         stores.spells.spells.insert(
             DRV15_PCT_SPELL,
-            drv_aura_spell(DRV15_PCT_SPELL, MOD_SHIELD_BLOCKVALUE_PCT, 10, 0),
+            drv_aura_spell(DRV15_PCT_SPELL, aura_type::MOD_SHIELD_BLOCKVALUE_PCT, 10, 0),
         );
         let (mut map, guid) = drv_probe_map(stores);
         // Seed the flat input (shield block group) so the pct multiply
-        // has a nonzero base to move: 29 + 0/20 - 1 = 28 pre-fix.
+        // has a nonzero base to move: 29 + 20/20 - 1 = 29 with the
+        // fixture strength.
         map.players
             .get_mut(&guid)
             .expect("player")
@@ -5005,6 +5025,196 @@ mod tests {
             after > before,
             "block value must grow under +pct aura (flat {before}=={after})"
         );
+    }
+
+    // DRV-15 production: exact pct multiply on a seeded base —
+    // flat 29 plus a planted strength word 20 reads 29, and the
+    // +10 pct aura lands 29 * 1.1 = 31.9 -> 31. The stored
+    // register matches the holder amount exactly.
+    #[test]
+    fn drv15_pct_multiplies_seeded_base() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV15_PCT_SPELL,
+            drv_aura_spell(DRV15_PCT_SPELL, aura_type::MOD_SHIELD_BLOCKVALUE_PCT, 10, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .shield_block_flat = 29.0;
+        map.unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_STAT0, 20);
+        let before = map.unit_block_value(guid);
+        assert_eq!(before, 29, "seeded base must read 29, got {before}");
+        map.apply_aura_by_id(guid, DRV15_PCT_SPELL, guid);
+        let amount = drv13_holder_amount(&map, guid, DRV15_PCT_SPELL);
+        assert_eq!(amount, 10, "holder amount must be 10, got {amount}");
+        let register = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .unit
+            .pct_aura_shield_blockvalue;
+        assert!(
+            (register - 10.0).abs() < f32::EPSILON,
+            "stored pct total must be 10.0, got {register}"
+        );
+        let after = map.unit_block_value(guid);
+        assert_eq!(after, 31, "29 * 1.1 must truncate to 31, got {after}");
+    }
+
+    // DRV-15 production: removal restores the flat base and
+    // clears the stored total exactly (add/remove symmetry).
+    #[test]
+    #[allow(clippy::float_cmp)] // exact 0.0 store is the pin
+    fn drv15_remove_restores_flat() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV15_PCT_SPELL,
+            drv_aura_spell(DRV15_PCT_SPELL, aura_type::MOD_SHIELD_BLOCKVALUE_PCT, 10, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .shield_block_flat = 29.0;
+        map.unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_STAT0, 20);
+        let before = map.unit_block_value(guid);
+        assert_eq!(before, 29, "seeded base must read 29, got {before}");
+        map.apply_aura_by_id(guid, DRV15_PCT_SPELL, guid);
+        let moved = map.unit_block_value(guid);
+        assert!(
+            moved > before,
+            "block value must move under the aura, {before} -> {moved}"
+        );
+        map.remove_auras_due_to_spell(guid, DRV15_PCT_SPELL);
+        let cleared = map.unit_block_value(guid);
+        assert_eq!(
+            cleared, before,
+            "block value must return after removal, {before} -> {moved} -> {cleared}"
+        );
+        let total = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .unit
+            .pct_aura_shield_blockvalue;
+        assert_eq!(total, 0.0, "stored pct total must clear exactly");
+    }
+
+    // DRV-14-finding remainder (ai.rs unit_stat_f32): a
+    // raw-int-planted strength word must read true through
+    // the creature block-value arm (`GetStat` u32->float,
+    // `Unit.h:390`). Pre-fix the `from_bits` read saw ~0 for
+    // any small int, so a level-60/100-str creature read 30.
+    #[test]
+    fn drv15_creature_arm_reads_raw_int_strength() {
+        let (mut map, _) = drv_probe_map(WorldStores::empty());
+        let creature = drv15_spawn_creature();
+        let victim = creature.unit.guid();
+        assert!(!victim.is_player(), "fixture must be a creature");
+        map.creatures.insert(victim, creature);
+        map.unit_base_mut(victim)
+            .expect("creature base")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_LEVEL, 60);
+        map.unit_base_mut(victim)
+            .expect("creature base")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_STAT0, 100);
+        // Creature arm: level/2 + strength/20 = 30 + 5.
+        assert_eq!(map.unit_block_value(victim), 35);
+    }
+
+    // Minimal creature spawn for the DRV-15 creature-arm pin
+    // (the `damage.rs` holy-victim shape, trimmed: level and
+    // strength plant after spawn, so template stats do not
+    // matter).
+    struct Drv15Rng;
+
+    impl SpawnRng for Drv15Rng {
+        fn urand(&mut self, min: u32, _max: u32) -> u32 {
+            min
+        }
+    }
+
+    fn drv15_creature_info() -> CreatureInfo {
+        CreatureInfo {
+            entry: 35_015,
+            level_min: 60,
+            level_max: 60,
+            faction: 14,
+            inhabit_type: 1,
+            creature_type: 1,
+            detection_range: 25.0,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            base_attack_time: 2000,
+            ranged_attack_time: 2000,
+            damage_multiplier: 1.0,
+            damage_variance: 0.2,
+            armor_multiplier: 1.0,
+            health_multiplier: 1.0,
+            mana_multiplier: 1.0,
+            ..Default::default()
+        }
+    }
+
+    fn drv15_spawn_creature() -> Creature {
+        let templates = CreatureTemplates::from_entries_for_tests(vec![drv15_creature_info()]);
+        let equipment = EquipmentTemplates::default();
+        let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+            mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+                display_id: 100,
+                ..Default::default()
+            },
+        ]);
+        let resolver = DisplayResolver {
+            scale_for_display: &|_| 1.0,
+            model_for_display: &|_| None,
+        };
+        let rates = CreatureRates::default();
+        let cls = ClassLevelStats::default();
+        let no_items = |_: u32| None;
+        let mut data = CreatureSpawn::default();
+        data.creature_id[0] = 35_015;
+        data.spawntimesecsmin = 300;
+        data.spawntimesecsmax = 300;
+        data.position = WorldLocation {
+            map_id: 0,
+            x: -8_948.0,
+            y: -130.0,
+            z: 83.5,
+            o: 0.0,
+        };
+        Creature::spawn_from_db(
+            500_002,
+            &data,
+            &templates,
+            None,
+            &equipment,
+            &no_items,
+            &cls,
+            &display_addons,
+            &resolver,
+            &rates,
+            0,
+            0,
+            false,
+            &mut Drv15Rng,
+        )
+        .expect("spawn drv15 creature")
     }
 
     // PARITY-PROBE JEF-452-DRV-28 (coordinator pre-fix red leg; fixer

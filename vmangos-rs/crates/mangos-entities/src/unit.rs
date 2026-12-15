@@ -368,6 +368,16 @@ pub struct UnitBase {
     pub pct_aura_block: f32,
     pub pct_aura_crit_melee: f32,
     pub pct_aura_crit_ranged: f32,
+    /// Shield-block-value percent aura total (type 150),
+    /// maintained by the aura dispatch on players only
+    /// (`HandleShieldBlockValue`, `SpellAuras.cpp:5520`).
+    /// The block-value reader multiplies `(100 + sum) /
+    /// 100`, mirroring the oracle `PCT_MOD` maintenance
+    /// for single-aura inputs (stacked pct auras add
+    /// rather than compound, the DRV-13 sums precedent).
+    /// Creatures keep zero (same exclusion as the
+    /// avoidance/crit totals).
+    pub pct_aura_shield_blockvalue: f32,
     /// Maintained per-school spell-crit percentages
     /// (`m_modSpellCritChance`, `Unit.h:375`): normal forced 0,
     /// magic schools the intellect crit plus the aura-52 sum
@@ -480,6 +490,7 @@ impl UnitBase {
             pct_aura_block: 0.0,
             pct_aura_crit_melee: 0.0,
             pct_aura_crit_ranged: 0.0,
+            pct_aura_shield_blockvalue: 0.0,
             spell_crit_chance: [0.0; MAX_SPELL_SCHOOL],
             stat_mods: [StatModGroup::default(); MAX_STATS],
             gcd_until_ms: 0,

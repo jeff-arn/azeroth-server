@@ -351,7 +351,8 @@ impl Map {
                 | aura_type::MOD_PARRY_PERCENT
                 | aura_type::MOD_DODGE_PERCENT
                 | aura_type::MOD_BLOCK_PERCENT
-                | aura_type::MOD_CRIT_PERCENT => {
+                | aura_type::MOD_CRIT_PERCENT
+                | aura_type::MOD_SHIELD_BLOCKVALUE_PCT => {
                     Self::apply_stat_aura_mod(unit, eff, apply, pct_fit);
                 }
                 // Scale mod: multiplicative object-scale
@@ -416,7 +417,10 @@ impl Map {
     /// override-class-script branch is deferred with
     /// spell mods. The avoidance/crit percent arms
     /// (47/49/51/52) maintain the `pct_aura_*` totals
-    /// the percentage cascade reads; `pct_fit` carries
+    /// the percentage cascade reads, and the
+    /// block-value percent arm (150) maintains the
+    /// register the block-value reader multiplies;
+    /// `pct_fit` carries
     /// the holder's precomputed weapon-fit flags (the
     /// dispatch runs under a mutable unit borrow, so
     /// the add/remove call sites evaluate fit first).
@@ -509,6 +513,18 @@ impl Map {
                     Self::apply_pct_total(&mut unit.pct_aura_crit_ranged, amount, apply);
                 }
             }
+            // `HandleShieldBlockValue`
+            // (`SpellAuras.cpp:5520-5528`): players only
+            // (match guard), plain amount sum (the
+            // block-value reader multiplies `(100 + sum)
+            // / 100`, mirroring the oracle `PCT_MOD`
+            // maintenance for single-aura inputs). The
+            // guard form keeps this last arm
+            // `collapsible_match`-clean without
+            // disturbing the DRV-13 arm order.
+            aura_type::MOD_SHIELD_BLOCKVALUE_PCT if is_player => {
+                Self::apply_pct_total(&mut unit.pct_aura_shield_blockvalue, amount, apply);
+            }
             _ => {}
         }
     }
@@ -533,6 +549,14 @@ impl Map {
         })
     }
 
+    /// Pct-mod presence for the derived-stat refresh gate.
+    /// Type 150 (`MOD_SHIELD_BLOCKVALUE_PCT`) is deliberately
+    /// absent: the oracle refreshes nothing for the
+    /// `SHIELD_BLOCK_VALUE` group (`HandleBaseModValue`,
+    /// `Player.cpp:5134-5144`, only the crit groups refresh),
+    /// and the block-value reader is live (no stored field
+    /// derives from the register), so add/remove needs no
+    /// refresh — and must not wipe the flat register.
     fn holder_has_pct_mod(holder: &AuraHolder) -> bool {
         holder.effects.iter().flatten().any(|e| {
             matches!(
@@ -612,6 +636,7 @@ impl Map {
         let mut block = 0.0f32;
         let mut crit_melee = 0.0f32;
         let mut crit_ranged = 0.0f32;
+        let mut shield_blockvalue = 0.0f32;
         for holder in &holders {
             let fit = self.pct_aura_fit(victim, holder);
             for eff in holder.effects.iter().flatten() {
@@ -637,6 +662,9 @@ impl Map {
                             crit_ranged += amount;
                         }
                     }
+                    aura_type::MOD_SHIELD_BLOCKVALUE_PCT => {
+                        shield_blockvalue += amount;
+                    }
                     _ => {}
                 }
             }
@@ -647,6 +675,7 @@ impl Map {
             unit.pct_aura_block = block;
             unit.pct_aura_crit_melee = crit_melee;
             unit.pct_aura_crit_ranged = crit_ranged;
+            unit.pct_aura_shield_blockvalue = shield_blockvalue;
         }
     }
 

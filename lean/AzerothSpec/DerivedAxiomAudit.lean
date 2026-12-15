@@ -237,6 +237,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.playerBlockValue_of_neg
 #print axioms AzerothSpec.Derived.playerBlockValue_pins
 #print axioms AzerothSpec.Derived.playerBlockValue_mono_str
+#print axioms AzerothSpec.Derived.playerBlockValue_pct_identity
+#print axioms AzerothSpec.Derived.playerBlockValue_pct_mono
 #print axioms AzerothSpec.Derived.levelUpGains_no_rows
 #print axioms AzerothSpec.Derived.levelUpHealthGain_eq
 #print axioms AzerothSpec.Derived.levelUpManaGain_eq
@@ -295,6 +297,7 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.creatureBlockValue_eq
 #print axioms AzerothSpec.Derived.creatureBlockValue_pins
 #print axioms AzerothSpec.Derived.creatureBlockValue_bounds_mono
+#print axioms AzerothSpec.Derived.creatureBlockValue_read_fix_pin
 #print axioms AzerothSpec.Derived.tmpFraction_nonneg
 #print axioms AzerothSpec.Derived.tmpFraction_lt_one
 #print axioms AzerothSpec.Derived.tmpFraction_mono

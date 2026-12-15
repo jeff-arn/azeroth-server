@@ -1205,7 +1205,7 @@ JEF-446, gate JEF-447.
 | P-DRV-13 | min/max damage unit.rs:1060-1072 (AP/14*speed+weapon) | SpellCaster.cpp:1549-1556; StatSystem.cpp:353-437/:448-471 (MATCH at identity; EXC-DRV-18) | `calculateMinMaxDamage` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live AP/weapon state; identity-group shape pinned by theorems |
 | P-DRV-14 | offhand gating player.rs:1945-1954 + ai.rs:4304 (spell 674) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553 (STRUCTURAL; U-DRV-1, EXC-DRV-32) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSpellId` | 4 thms | 3 on [propext], 1 on no axioms | JEF-446 NOT-diffed: spell-knowledge reads over the live learned list / bot spellbook; gates pinned by theorems |
 | P-DRV-15 | combat pct cascade player.rs:1827-1914 + tables :735-771 (bases, (lvl1,lvl60) lerp /59, 0.04/pt skill deltas, aura totals, parry/block gates; triggers :1022/:1229/:1994/:2046/:2462) + production (dispatch pct arms aura.rs:470-511 + fit aura.rs:562-595 + recompute aura.rs:605-651 + stored totals unit.rs:366-370 + `produced_pct_totals` player.rs:1796-1804) + spell-crit store (update unit.rs:847-909 + `spell_crit_chance` unit.rs:383 + roll damage.rs:2549-2570 + save character_save.rs:279; EXC-DRV-14 CLOSED, CBT-5 inputs kept) + block reader ai.rs:2661-2726 (latch + live shield/Block/broken gates, then the field) | Player.cpp:5187-5273; StatSystem.cpp:505-631; Unit.cpp:2736-2775 (EXACT arms; EXC-DRV-5 CLOSED, EXC-DRV-6 CLOSED w/ sheath + feral-form residuals, EXC-DRV-13 CLOSED w/ crit-weapon residuals (creature half open), U-DRV-1) | `combatPercentages` + `skillDelta`, `CombatPctAuras`, `pctAuraDelta`, `pctAuraAdd`, `blockChanceRead`, `pctClassBase`, `dodgeRate`, `critRate`, `agiInterp`, `spellCritStoreEntry`, `updateSpellCritStore`, `spellCritSaveRead` (EXC-DRV-13 CLOSED, EXC-DRV-14 CLOSED) | 35 thms | 28 on [propext, Classical.choice, Quot.sound], 7 on [propext, Quot.sound] | JEF-446 NOT-diffed, still no golden vectors: live cascade pinned by targeted Rust tests (probe_drv5 adopted + drv5_level_up/agi_equip/defense_gain/aura_totals) + block reader pinned by targeted Rust tests (probe_drv6 adopted + 6 drv6_* gating arms) + production pinned by targeted Rust tests (probe_drv13 adopted + 7 drv13_* arms: parry/block/crit land, restricted fit + crit split, remove clears, refresh preserves) + spell-crit store pinned by targeted Rust tests (save-bytes leg + raw-int roll leg, both RED-before; 8 store/refresh arms; 52-dispatch apply/remove; combat DRT 51 crit vectors replay through the store, goldens byte-identical) + theorems |
-| P-DRV-16 | block value ai.rs:2730-2749 (player flat+str/20-1; creature lvl/2+str/20) | Player.cpp:5178-5185; Creature.h:229-232 (MATCH modulo PCT; EXC-DRV-15) | `PlayerStats.playerBlockValue`; `CreatureStats.creatureBlockValue` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: Map method over the live unit (player flat + stat reads); formulas pinned by theorems |
+| P-DRV-16 | block value ai.rs:2735-2756 (player (flat+str/20-1)*pct; creature lvl/2+str/20; read fix :2767-2773) + production (dispatch 150 arm aura.rs:516-527 + route :355 + recompute :665-667 + stored total unit.rs:380 + const defines.rs:273; has_pct gate untouched — oracle refreshes nothing for this group) | Player.cpp:5178-5185; Creature.h:229-232 (EXACT; EXC-DRV-15 CLOSED) | `PlayerStats.playerBlockValue`; `CreatureStats.creatureBlockValue` | 10 thms | 10 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: Map method over the live unit (player flat + stat reads + pct register); formulas pinned by theorems (pct identity + pct mono + read-fix pin) + targeted Rust tests (probe_drv15 adopted + exact-multiply 29->31 + remove-restores + creature read-fix pin 60/100->35) |
 | P-DRV-17 | level-up player.rs:2140-2200 (gains, creates, recompute, refill) | Player.cpp:3195-3246 (STRUCTURAL; EXC-DRV-30) | `levelUpHealthGain`, `levelUpManaGain`, `reportedManaGain`, `levelUpStatGain` | 6 thms | 4 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on no axioms | JEF-446 NOT-diffed: level-up over live class-level rows + create values; gains pinned by theorems |
 | P-DRV-18 | refresh topology player.rs:2026-2062, inventory.rs:1077-1093, aura.rs:843-851/:959-981/:2191/:2262 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5 CLOSED, EXC-DRV-14 CLOSED) | `playerRefreshOrder` (topology as data) | 2 thms | 1 on no axioms, 1 on [propext] | JEF-446 NOT-diffed: topology as data, no callable unit; seven-phase order (cascade second, spell-crit third) pinned by code pin + theorems |
 | P-DRV-19 | creature create init creature.rs:772-883/:918-962 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | 27 thms | 21 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 NOT-diffed: spawn init over live class-level rows + template multipliers; rounding pinned by theorems; JEF-490 holy force, no golden moves (DRT vectors inject field/aura directly, DRT templates default holy 0) |
@@ -1264,8 +1264,14 @@ aura-52 add/remove, read by both crit rolls and the Holy save
 slot; EXC-CBT-5 stays open — 57/71 inputs unchanged — and the
 stat-word read is corrected in-slice as a DRV-14 finding, no
 new issue: `unit_stat` + save stat columns + DRT plantings now
-read int words via `float(u32)` per `GetStat`); -15 block PCT
-absent (`playerBlockValue`); -16 enchant/equip-spell/ammo/set
+read int words via `float(u32)` per `GetStat`); -15 CLOSED by
+the DRV-15 fix (was: block PCT absent; now the type-150
+dispatch arm maintains `pct_aura_shield_blockvalue`
+players-only and `unit_block_value` multiplies
+`(100+sum)/100`, single-aura exact; DRV-14-finding
+remainder landed in-slice, no new issue: `unit_stat_f32`
+now reads int words via `float(u32)` per `GetStat`);
+-16 enchant/equip-spell/ammo/set
 absent (`equippedBonusesOf`); -17 weapon row-0-only (same def);
 -18 damage groups identity-only (`calculateMinMaxDamage`); -19
 druid forms absent (`attackPowerFromStats`); -20 disarm x0.4
@@ -1364,12 +1370,12 @@ the three still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the two kept
 contrasts (`excDrv3*`, `excDrv25*`) carried as closure
 pins by the 448/490 fixes; no new exception opened.
-Tally check: 388 theorems ==
-388 audit prints (both directions, same source order)
-== audited theorems; 332 on [propext, Classical.choice,
+Tally check: 391 theorems ==
+391 audit prints (both directions, same source order)
+== audited theorems; 335 on [propext, Classical.choice,
 Quot.sound], 26 on [propext, Quot.sound], 18 on [propext],
 12 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 388
+allowlist; per-pin allocations in the table sum to 391
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
