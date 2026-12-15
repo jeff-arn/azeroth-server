@@ -161,7 +161,8 @@ macro "drv_eval" : tactic =>
     botOffhandGate, pctClassBase, dodgeRate, critRate,
     agiInterp, skillDelta, combatPercentages, playerBlockValue,
     levelUpHealthGain, levelUpManaGain, reportedManaGain,
-    levelUpStatGain, playerRefreshOrder, powerRage,
+    levelUpStatGain, levelUpHealthRefill, levelUpPowerRefill,
+    levelUpPetSyncLevel, playerRefreshOrder, powerRage,
     powerEnergy, rankIndex, rateByRank, setPercent,
     spawnPowerType, spawnMaxHealth, createHealth,
     spawnMaxMana, spawnCurrent, damageAverage, weaponRange,
@@ -2799,9 +2800,8 @@ theorem reportedManaGain_arms (g : Int) :
 
 /-- P-DRV-17 stat gain: no row, no gain; with a row,
 new create minus the truncated old create.
-EXC-DRV-30 (modeled Rust side pinned, not closed):
-no refill or pet-sync step exists in the modeled
-level-up surface. -/
+EXC-DRV-30 CLOSED by JEF-453: the refill and pet-sync
+steps are modeled below. -/
 theorem levelUpStatGain_arms (nc : Int) (c : Rat) :
     levelUpStatGain false nc c = 0 ∧
       levelUpStatGain true nc c
@@ -2818,6 +2818,60 @@ theorem levelUpGains_pins :
         reportedManaGain false 175 = 0 ∧
           levelUpStatGain true 35 (65 / 2) = 3 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-17 refill gate: an alive level-up takes max
+HP, a dead one keeps current HP. -/
+theorem levelUpHealthRefill_arms (c m : Nat) :
+    levelUpHealthRefill true c m = m ∧
+      levelUpHealthRefill false c m = c := ⟨rfl, rfl⟩
+
+/-- P-DRV-17 power refill: mana and energy take max
+with no alive input to consult. -/
+theorem levelUpPowerRefill_eq (m : Nat) :
+    levelUpPowerRefill m = m := rfl
+
+/-- P-DRV-17 pet sync: SUMMON always matches the owner
+level, any other non-hunter pet type keeps its own. -/
+theorem levelUpPetSync_summon_other (p o : Nat) :
+    levelUpPetSyncLevel false true p o = o ∧
+      levelUpPetSyncLevel false false p o = p :=
+  ⟨rfl, rfl⟩
+
+/-- P-DRV-17 pet sync: a HUNTER pet above the owner
+caps down to the owner level. -/
+theorem levelUpPetSync_hunter_cap {p o : Nat}
+    (h : o ≤ p) :
+    levelUpPetSyncLevel true false p o = o := by
+  unfold levelUpPetSyncLevel
+  simp [Nat.min_eq_right h]
+
+/-- P-DRV-17 pet sync: a HUNTER pet at or below the
+owner keeps its level (no always-level). -/
+theorem levelUpPetSync_hunter_keep {p o : Nat}
+    (h : p ≤ o) :
+    levelUpPetSyncLevel true false p o = p := by
+  unfold levelUpPetSyncLevel
+  simp [Nat.min_eq_left h]
+
+/-- EXC-DRV-30 fix pins (CLOSED by JEF-453): the dead
+level-up keeps HP 0 (was: refilled to max -- the
+probe RED was 132 vs 0); the alive one takes max;
+powers refill either way. -/
+theorem excDrv30_refill_pins :
+    levelUpHealthRefill false 0 132 = 0 ∧
+      levelUpHealthRefill true 0 132 = 132 ∧
+        levelUpPowerRefill 90 = 90 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- EXC-DRV-30 fix pins (CLOSED by JEF-453): SUMMON 45
+follows the owner to 51 (was: stuck -- the probe RED
+was 45 vs 51); HUNTER 55 caps to 51 while HUNTER 45
+stays 45. -/
+theorem excDrv30_pet_sync_pins :
+    levelUpPetSyncLevel false true 45 51 = 51 ∧
+      levelUpPetSyncLevel true false 55 51 = 51 ∧
+        levelUpPetSyncLevel true false 45 51 = 45 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-18 refresh order, as data: stat totals, the
 percentage cascade, the spell-crit store recompute, max

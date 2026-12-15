@@ -253,6 +253,13 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.reportedManaGain_arms
 #print axioms AzerothSpec.Derived.levelUpStatGain_arms
 #print axioms AzerothSpec.Derived.levelUpGains_pins
+#print axioms AzerothSpec.Derived.levelUpHealthRefill_arms
+#print axioms AzerothSpec.Derived.levelUpPowerRefill_eq
+#print axioms AzerothSpec.Derived.levelUpPetSync_summon_other
+#print axioms AzerothSpec.Derived.levelUpPetSync_hunter_cap
+#print axioms AzerothSpec.Derived.levelUpPetSync_hunter_keep
+#print axioms AzerothSpec.Derived.excDrv30_refill_pins
+#print axioms AzerothSpec.Derived.excDrv30_pet_sync_pins
 #print axioms AzerothSpec.Derived.playerRefreshOrder_eq
 #print axioms AzerothSpec.Derived.playerRefreshOrder_shape
 #print axioms AzerothSpec.Derived.rankIndex_table

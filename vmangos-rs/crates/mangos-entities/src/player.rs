@@ -1983,10 +1983,13 @@ impl Player {
 
     /// Derived stats plus refill at the zero-aura modifier
     /// defaults: derived stats from the item bonuses, max
-    /// health/powers, weapon state, then health/mana/energy to
-    /// max, rage clamped, focus and happiness zeroed (both call
-    /// sites are alive-player contexts, matching the level-up
-    /// health gate).
+    /// health/powers, weapon state, then health to max only
+    /// when alive (`GiveLevel`, `Player.cpp:3239-3240`),
+    /// mana/energy to max ungated (`:3241-3242`), rage
+    /// clamped, focus and happiness zeroed. The level-up
+    /// caller can run on a dead player (the non-XP
+    /// `GiveLevel` path); the materialize caller restores
+    /// saved values after, so the gate is a no-op there.
     fn recompute_derived_stats(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         self.apply_stat_bonuses(bonuses, seed_pos_neg);
         // Percentage cascade (the level arm runs through here:
@@ -2007,8 +2010,10 @@ impl Player {
             self.update_max_power(power, base);
         }
         self.apply_weapon_state(bonuses);
-        let max_health = self.unit.max_health();
-        self.unit.set_health(max_health);
+        if self.unit.is_alive() {
+            let max_health = self.unit.max_health();
+            self.unit.set_health(max_health);
+        }
         let max_mana = self.unit.max_power(POWER_MANA);
         self.unit.set_power(POWER_MANA, max_mana);
         let max_energy = self.unit.max_power(POWER_ENERGY);
@@ -2352,8 +2357,9 @@ impl Player {
     }
 
     /// Level-up minus logging/GM-alert and battleground-queue sides
-    /// (handled outside this crate) and the pet level sync (no pet
-    /// runtime yet). The caller owns `PLAYER_XP`. Talent points:
+    /// (handled outside this crate) and the pet level sync (the
+    /// map runs it per level-up; this crate has no pet runtime).
+    /// The caller owns `PLAYER_XP`. Talent points:
     /// free = talent points for the level − used, floored at 0.
     /// The over-used forced-reset arm needs map spell removal;
     /// level-up can never trigger it.
@@ -3161,4 +3167,230 @@ fn parse_enchant_ids(data: &str) -> [u32; MAX_INSPECTED_ENCHANTMENT_SLOT] {
             .unwrap_or(0);
     }
     out
+}
+
+// Batch-5a red leg (JEF-453 DRV-30 ARMA, coordinator-written,
+// #[ignore]d for fixer adoption). `give_level` is crate-private, so
+// the leg lives here rather than in the integration tests.
+#[cfg(test)]
+mod probe_drv30_tests {
+    use std::collections::HashMap;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+
+    use super::*;
+    use crate::unit::DeathState;
+
+    fn infos() -> PlayerInfos {
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (2, 1),
+                PlayerCreateInfo {
+                    map_id: 1,
+                    area_id: 14,
+                    position_x: 0.0,
+                    position_y: 0.0,
+                    position_z: 0.0,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                (1..=60)
+                    .map(|l| PlayerClassLevelInfo {
+                        basehealth: 100 + l * 10,
+                        basemana: 50 + l * 5,
+                    })
+                    .collect::<Vec<_>>(),
+            )]),
+            HashMap::from([(
+                (2, 1),
+                (1..=60)
+                    .map(|l| PlayerLevelInfo { stats: [10 + l; 5] })
+                    .collect::<Vec<_>>(),
+            )]),
+            vec![400; 61],
+        )
+    }
+
+    fn load_at(level: u8) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid: 2,
+                account: 42,
+                name: "Drv30".into(),
+                race: 2,
+                class: 1,
+                gender: 0,
+                level,
+                xp: 350,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: 0.0,
+                position_y: 0.0,
+                position_z: 0.0,
+                map: 1,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 1_800_000_000,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 10,
+                power1: 0,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0,
+                create_time: 0,
+                instance: 0,
+                zone: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    // EXC-DRV-30 ARMA: the level-up HP refill must not resurrect —
+    // C++ gates current-HP refill on alive (`Player.cpp:3239-3240`)
+    // while powers refill ungated.
+    #[test]
+    fn probe_drv30_level_up_skips_dead_refill() {
+        let infos = infos();
+        let inputs = MaterializeInputs {
+            infos: &infos,
+            race: None,
+            power_type: 0,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        let mut player = Player::materialize(load_at(1), &inputs).expect("materialize");
+        player.unit.death_state = DeathState::Dead;
+        player.unit.set_health(0);
+        assert!(!player.unit.is_alive(), "fixture must be dead");
+        player.give_level(2, &infos, None, None);
+        assert_eq!(
+            player.unit.health(),
+            0,
+            "dead player must keep HP 0 across level-up"
+        );
+    }
+
+    // EXC-DRV-30 ARMA negative control: the alive gate covers
+    // current-HP only — powers refill ungated
+    // (`Player.cpp:3241-3242`), even on a dead level-up.
+    #[test]
+    fn probe_drv30_dead_level_up_still_refills_powers() {
+        let infos = infos();
+        let inputs = MaterializeInputs {
+            infos: &infos,
+            race: None,
+            power_type: 0,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        let mut player = Player::materialize(load_at(1), &inputs).expect("materialize");
+        player.unit.death_state = DeathState::Dead;
+        player.unit.set_health(0);
+        player.unit.set_power(POWER_MANA, 0);
+        player.unit.set_power(POWER_ENERGY, 0);
+        assert!(!player.unit.is_alive(), "fixture must be dead");
+        assert!(
+            player.unit.max_power(POWER_MANA) > 0,
+            "fixture must have nonzero max mana"
+        );
+        assert!(
+            player.unit.max_power(POWER_ENERGY) > 0,
+            "fixture must have nonzero max energy"
+        );
+        player.give_level(2, &infos, None, None);
+        assert_eq!(
+            player.unit.health(),
+            0,
+            "dead player must keep HP 0 across level-up"
+        );
+        assert_eq!(
+            player.unit.power(POWER_MANA),
+            player.unit.max_power(POWER_MANA),
+            "dead level-up must still refill mana to max"
+        );
+        assert_eq!(
+            player.unit.power(POWER_ENERGY),
+            player.unit.max_power(POWER_ENERGY),
+            "dead level-up must still refill energy to max"
+        );
+    }
 }

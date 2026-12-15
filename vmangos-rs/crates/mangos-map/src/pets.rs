@@ -1248,6 +1248,29 @@ impl Map {
         }
     }
 
+    /// `Pet::SynchronizeLevelWithOwner` (`Pet.cpp:2313-2333`),
+    /// run from the level-up emit path (the oracle runs it
+    /// inside `GiveLevel`, `Player.cpp:3250-3251`, which this
+    /// crate's entities side has no pet runtime for): SUMMON
+    /// pets always match the owner level, HUNTER pets cap to
+    /// it, other pet types ignore owner level-ups.
+    pub(crate) fn synchronize_pet_level_with_owner(&mut self, owner: ObjectGuid) {
+        let Some(pet) = self.pet_of(owner) else {
+            return;
+        };
+        let Some(state) = self.pets.get(&pet).cloned() else {
+            return;
+        };
+        let owner_level = self.unit_level(owner);
+        if state.is_hunter() {
+            if self.unit_level(pet) > owner_level {
+                self.give_pet_level(pet, owner_level);
+            }
+        } else if state.pet_type == PET_TYPE_SUMMON {
+            self.give_pet_level(pet, owner_level);
+        }
+    }
+
     /// Learn-pet-spell effect.
     pub fn learn_pet_spell_effect(&mut self, owner: ObjectGuid, learn_spell_id: u32) {
         let Some(pet) = self.pet_of(owner) else {

@@ -255,6 +255,9 @@ impl Map {
                 player: to,
                 new_level: info.level,
             });
+            // Pet level sync (`Player.cpp:3250-3251`): every
+            // map-layer level-up funnels through here.
+            self.synchronize_pet_level_with_owner(to);
         }
     }
 

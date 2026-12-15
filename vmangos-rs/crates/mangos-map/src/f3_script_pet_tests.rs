@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow};
 use mangos_db::pet::PetRow;
-use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_entities::unit::DeathState;
 use mangos_entities::{
     PET_SAVE_AS_CURRENT, PET_SAVE_NOT_IN_SLOT, PET_TYPE_HUNTER, PET_TYPE_SUMMON,
@@ -729,4 +729,191 @@ fn far_teleport_without_pet_just_emits() {
         "transfer must emit with no pet out"
     );
     assert!(save_modes(&events).is_empty(), "no pet means no pet save");
+}
+
+// Batch-5a red legs (JEF-453, coordinator-written, #[ignore]d for
+// fixer adoption). Each asserts the FIXED behavior and fails on
+// current code; quoted RED values recorded by the coordinator run.
+// EXC-DRV-30 ARMB: owner level-up must sync pet levels
+// (`Player::GiveLevel`, `Player.cpp:3250-3251`): SUMMON always-levels,
+// HUNTER caps to owner (`Pet::SynchronizeLevelWithOwner`).
+#[test]
+fn probe_drv30_level_up_syncs_pet() {
+    let infos = player_infos();
+    let mut load = player_load(71, vec![]);
+    load.row.level = 50;
+    let mut prow = pet_row(PET_NUMBER, PET_TYPE_SUMMON);
+    prow.level = 45;
+    load.pets = vec![prow];
+    // The shared stores carry no player infos; the map-layer XP
+    // path reads the map's copy, so install this probe's table.
+    let mut stores = f3_stores();
+    stores.player_infos = player_infos();
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::new(stores),
+        WorldRng::from_seed(93),
+    );
+    let owner_guid = ObjectGuid::with_entry(mangos_guid::HighGuid::PLAYER, 0, 71);
+    map.add_player(
+        Player::materialize(
+            load,
+            &MaterializeInputs {
+                infos: &infos,
+                race: None,
+                power_type: 1,
+                display_scale: 1.0,
+                model: None,
+                saved_map_known: true,
+                saved_map_is_instance: false,
+                max_money: MAX_MONEY_AMOUNT,
+                now_unix: 1_800_000_000,
+                rest_rates: RestRates::default(),
+                skills: None,
+                item_prototypes: None,
+                quest_templates: None,
+                taxi: None,
+            },
+        )
+        .expect("materialize"),
+        &RespawnTimes::default(),
+        1_800_000_000,
+        0,
+    );
+    map.load_current_pet(owner_guid);
+    let pet = map.pet_of(owner_guid).expect("pet loads as current");
+    // The load path clamps the pet to the owner level, so plant the
+    // below-owner start level post-load (level-up sync is the gap
+    // under test, not load).
+    map.creatures
+        .get_mut(&pet)
+        .expect("pet creature")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_u32(offsets::UNIT_FIELD_LEVEL, 45);
+    let pet_level = |map: &mut Map| {
+        map.creatures
+            .get_mut(&pet)
+            .expect("pet creature")
+            .unit
+            .world
+            .object
+            .values()
+            .get_u32(offsets::UNIT_FIELD_LEVEL)
+    };
+    assert_eq!(pet_level(&mut map), 45, "fixture must start the pet at 45");
+    // Enough XP to force at least one owner level, granted via
+    // the map layer so the level-up emit path (pet sync) runs.
+    let next = infos.xp_for_level(50);
+    map.reward_quest_xp(owner_guid, next.max(1));
+    let owner_level = map
+        .players
+        .get_mut(&owner_guid)
+        .expect("owner")
+        .player
+        .unit
+        .world
+        .object
+        .values()
+        .get_u32(offsets::UNIT_FIELD_LEVEL);
+    assert!(
+        owner_level > 50,
+        "fixture must level the owner, got {owner_level}"
+    );
+    assert_eq!(
+        pet_level(&mut map),
+        owner_level,
+        "SUMMON pet must level with the owner to {owner_level}"
+    );
+}
+
+// EXC-DRV-30 ARMB negative control: HUNTER pets cap to the
+// owner level instead of always-levelling
+// (`Pet::SynchronizeLevelWithOwner`, `Pet.cpp:2325-2330`).
+// Hunter rows load at row level (no clamp), so both cases
+// plant the start level in the row.
+#[test]
+fn probe_drv30_hunter_pet_caps_to_owner() {
+    for (start, expected) in [(45, 45), (55, 51)] {
+        let infos = player_infos();
+        let mut load = player_load(71, vec![]);
+        load.row.level = 50;
+        let mut prow = pet_row(PET_NUMBER, PET_TYPE_HUNTER);
+        prow.level = start;
+        load.pets = vec![prow];
+        let mut stores = f3_stores();
+        stores.player_infos = player_infos();
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(93),
+        );
+        let owner_guid = ObjectGuid::with_entry(mangos_guid::HighGuid::PLAYER, 0, 71);
+        map.add_player(
+            Player::materialize(
+                load,
+                &MaterializeInputs {
+                    infos: &infos,
+                    race: None,
+                    power_type: 1,
+                    display_scale: 1.0,
+                    model: None,
+                    saved_map_known: true,
+                    saved_map_is_instance: false,
+                    max_money: MAX_MONEY_AMOUNT,
+                    now_unix: 1_800_000_000,
+                    rest_rates: RestRates::default(),
+                    skills: None,
+                    item_prototypes: None,
+                    quest_templates: None,
+                    taxi: None,
+                },
+            )
+            .expect("materialize"),
+            &RespawnTimes::default(),
+            1_800_000_000,
+            0,
+        );
+        map.load_current_pet(owner_guid);
+        let pet = map.pet_of(owner_guid).expect("pet loads as current");
+        let pet_level = |map: &Map| {
+            map.creatures
+                .get(&pet)
+                .expect("pet creature")
+                .unit
+                .world
+                .object
+                .values()
+                .get_u32(offsets::UNIT_FIELD_LEVEL)
+        };
+        assert_eq!(
+            pet_level(&map),
+            start,
+            "fixture must start the hunter pet at {start}"
+        );
+        let next = infos.xp_for_level(50);
+        map.reward_quest_xp(owner_guid, next.max(1));
+        let owner_level = map
+            .players
+            .get(&owner_guid)
+            .expect("owner")
+            .player
+            .unit
+            .world
+            .object
+            .values()
+            .get_u32(offsets::UNIT_FIELD_LEVEL);
+        assert_eq!(owner_level, 51, "fixture must level the owner to 51");
+        assert_eq!(
+            pet_level(&map),
+            expected,
+            "HUNTER pet from {start} must sit at {expected} when the owner dings 51"
+        );
+    }
 }

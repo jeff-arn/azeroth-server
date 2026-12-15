@@ -853,12 +853,13 @@ def playerBlockValue (flat strength pct : Rat) : Nat :=
 /-- P-DRV-17 level-up health gain: create-health delta
 plus the truncating stamina-bonus delta, `0` when
 either info row is missing (Rust `give_level`,
-`player.rs:2140-2148`; C++ `GiveLevel` core,
-`Player.cpp:3195-3246` — STRUCTURAL). Stamina inputs
+`player.rs:2382-2389`; C++ `GiveLevel` core,
+`Player.cpp:3195-3246` -- STRUCTURAL). Stamina inputs
 are the create values before/after re-basing; the
 result is the signed packet gain before the caller's
-`as u32` wrap. EXC-DRV-30 rides at
-`levelUpStatGain`. -/
+`as u32` wrap. EXC-DRV-30 CLOSED by JEF-453 (refill
+at `levelUpHealthRefill`, sync at
+`levelUpPetSyncLevel`). -/
 def levelUpHealthGain (hasRows : Bool)
     (newBaseHealth createHealth : Int)
     (newStamina createStamina : Rat) : Int :=
@@ -868,7 +869,7 @@ def levelUpHealthGain (hasRows : Bool)
       - healthBonusFromStamina createStamina)
 
 /-- P-DRV-17 level-up mana gain: the intellect mirror
-(Rust `player.rs:2149-2157`). The caller zeroes it for
+(Rust `player.rs:2391-2398`). The caller zeroes it for
 non-mana power types; that gate is `reportedManaGain`. -/
 def levelUpManaGain (hasRows : Bool)
     (newBaseMana createMana : Int)
@@ -879,24 +880,54 @@ def levelUpManaGain (hasRows : Bool)
       - manaBonusFromIntellect createIntellect)
 
 /-- The reported mana gain: kept only for mana power
-types (Rust `player.rs:2190-2198`). P-DRV-17. -/
+types (Rust `player.rs:2433-2440`). P-DRV-17. -/
 def reportedManaGain (isManaPower : Bool) (gain : Int) :
     Int :=
   if isManaPower then gain else 0
 
 /-- P-DRV-17 per-stat level gain: new create minus old
 create, `0` without a level row (Rust
-`player.rs:2158-2166`). EXC-DRV-30 (named here): the
-C++ level-up HP refill alive-gate and pet level sync
-(`Player.cpp:3239-3244`) are absent in Rust — the
-modeled level-up surface is gains, create re-basing,
-and the equipped recompute (`equippedBonusesOf` then
-the refresh), with no refill or pet step that an input
-could trigger. -/
+`player.rs:2399-2407`). EXC-DRV-30 (named here)
+CLOSED by JEF-453: the C++ level-up HP refill
+alive-gate and pet level sync (`Player.cpp:3239-3244`,
+`:3250-3251`) are now modeled at
+`levelUpHealthRefill` / `levelUpPowerRefill` /
+`levelUpPetSyncLevel` alongside the gains, create
+re-basing, and equipped recompute. -/
 def levelUpStatGain (hasRow : Bool) (newCreate : Int)
     (create : Rat) : Int :=
   if !hasRow then 0
   else newCreate - truncRatToInt create
+
+/-- P-DRV-17 level-up HP refill: current HP jumps to max
+only when the unit is alive (Rust
+`recompute_derived_stats`, `player.rs:2013-2016`; C++
+`Player.cpp:3239-3240`). A dead level-up (the non-XP
+`GiveLevel` path) keeps its current HP. EXC-DRV-30
+CLOSED by JEF-453. -/
+def levelUpHealthRefill (alive : Bool) (cur max : Nat) :
+    Nat :=
+  if alive then max else cur
+
+/-- P-DRV-17 level-up power refill: mana and energy jump
+to max with NO alive gate (Rust `player.rs:2017-2020`;
+C++ `Player.cpp:3241-3242`) -- the function takes
+no alive input at all. EXC-DRV-30 CLOSED by JEF-453. -/
+def levelUpPowerRefill (max : Nat) : Nat :=
+  max
+
+/-- P-DRV-17 owner level-up pet sync
+(`Pet::SynchronizeLevelWithOwner`, `Pet.cpp:2313-2333`;
+Rust `Map::synchronize_pet_level_with_owner`,
+`pets.rs:1257-1275`, run per level-up from
+`emit_xp_outcome`, `xp.rs:260`): HUNTER pets cap to the
+owner level, SUMMON pets always match it, any other pet
+type keeps its level. EXC-DRV-30 CLOSED by JEF-453. -/
+def levelUpPetSyncLevel (isHunter isSummon : Bool)
+    (petLevel ownerLevel : Nat) : Nat :=
+  if isHunter then min petLevel ownerLevel
+  else if isSummon then ownerLevel
+  else petLevel
 
 /-- One refresh phase label (P-DRV-18 topology as data,
 `Aura.mapTickPhaseOrder` precedent). -/
