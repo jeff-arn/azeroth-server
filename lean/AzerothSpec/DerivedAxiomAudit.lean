@@ -226,6 +226,13 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.combatPercentages_rogue_pin
 #print axioms AzerothSpec.Derived.combatPercentages_defense_delta_pin
 #print axioms AzerothSpec.Derived.combatPercentages_aura_pin
+#print axioms AzerothSpec.Derived.pctAuraDelta_routing
+#print axioms AzerothSpec.Derived.pctAuraDelta_nonplayer_zero
+#print axioms AzerothSpec.Derived.pctAuraDelta_parry_fit
+#print axioms AzerothSpec.Derived.pctAuraDelta_crit_split
+#print axioms AzerothSpec.Derived.pctAuraDelta_remove_sign
+#print axioms AzerothSpec.Derived.pctAuraAdd_zero
+#print axioms AzerothSpec.Derived.combatPercentages_production_pin
 #print axioms AzerothSpec.Derived.playerBlockValue_eq_of_nonneg
 #print axioms AzerothSpec.Derived.playerBlockValue_of_neg
 #print axioms AzerothSpec.Derived.playerBlockValue_pins

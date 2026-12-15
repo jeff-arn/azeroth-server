@@ -1078,6 +1078,12 @@ impl Map {
         for packet in destroys {
             self.events.push(MapEvent::Packet { to: guid, packet });
         }
+        // Weapon fit can change under a live pct aura: refresh
+        // the maintained totals before the equip refresh
+        // re-runs the cascade over them.
+        if equip_touched {
+            self.recompute_pct_aura_totals(guid);
+        }
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.refresh_visible_equipment();
             if equip_touched {

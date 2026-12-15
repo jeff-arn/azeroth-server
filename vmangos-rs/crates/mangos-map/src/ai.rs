@@ -4361,7 +4361,9 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
+    use mangos_db::character_load::{
+        CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
+    };
     use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
     use mangos_guid::ObjectGuid;
     use mangos_protocol::update_field_table::offsets;
@@ -4943,7 +4945,6 @@ mod tests {
     const DRV13_DODGE_SPELL: u32 = 8031;
 
     #[test]
-    #[ignore = "JEF-452-DRV-13 red leg: avoidance auras unproduced"]
     fn probe_drv13_dodge_aura_moves_field() {
         let mut stores = WorldStores::empty();
         stores.spells.spells.insert(
@@ -5034,6 +5035,416 @@ mod tests {
         assert!(
             total != 0,
             "resist display fields must record the resist aura (all zero)"
+        );
+    }
+
+    // DRV-13 production: unrestricted parry/block/crit auras
+    // land on their fields through the maintained totals;
+    // restricted sources need a fitting weapon; removal
+    // clears; refreshes preserve.
+    const DRV13_PARRY_SPELL: u32 = 8041;
+    const DRV13_BLOCK_SPELL: u32 = 8042;
+    const DRV13_CRIT_SPELL: u32 = 8043;
+    const DRV13_RESTRICTED_PARRY_SPELL: u32 = 8044;
+    const DRV13_RESTRICTED_CRIT_SPELL: u32 = 8045;
+    const DRV13_SWORD_ITEM: u32 = 8046;
+    const DRV13_BOW_ITEM: u32 = 8048;
+
+    /// Weapon-restricted aura source (swords): the parry/crit
+    /// fit arms read these fields, not the effect.
+    fn drv13_restricted_spell(id: u32, aura: u32, base_points: i32) -> SpellEntry {
+        SpellEntry {
+            equipped_item_class: 2,              // weapons
+            equipped_item_subclass_mask: 1 << 7, // swords
+            ..drv_aura_spell(id, aura, base_points, 0)
+        }
+    }
+
+    fn drv13_sword_proto() -> ItemPrototype {
+        ItemPrototype {
+            item_id: DRV13_SWORD_ITEM,
+            class: 2,           // weapon
+            subclass: 7,        // sword
+            inventory_type: 13, // one-hand
+            allowable_class: 1,
+            allowable_race: 1,
+            ..Default::default()
+        }
+    }
+
+    fn drv13_bow_proto() -> ItemPrototype {
+        ItemPrototype {
+            item_id: DRV13_BOW_ITEM,
+            class: 2,           // weapon
+            subclass: 2,        // bow
+            inventory_type: 15, // ranged
+            allowable_class: 1,
+            allowable_race: 1,
+            ..Default::default()
+        }
+    }
+
+    fn drv13_ranged_row(item_guid: u32) -> InventoryRow {
+        let mut row = drv13_mainhand_row(item_guid);
+        row.item.item_id = DRV13_BOW_ITEM;
+        row.slot = 17; // SLOT_RANGED
+        row
+    }
+
+    fn drv13_mainhand_row(item_guid: u32) -> InventoryRow {
+        InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: String::new(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid,
+                item_id: DRV13_SWORD_ITEM,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 15, // SLOT_MAIN_HAND
+        }
+    }
+
+    fn drv13_field(map: &mut Map, guid: ObjectGuid, field: u16) -> f32 {
+        map.unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .get_f32(field)
+    }
+
+    fn drv13_holder_amount(map: &Map, guid: ObjectGuid, spell_id: u32) -> i32 {
+        map.aura_holders(guid)
+            .iter()
+            .find(|h| h.spell_id == spell_id)
+            .expect("holder")
+            .effects[0]
+            .expect("effect")
+            .amount
+    }
+
+    fn drv13_refresh(map: &mut Map, guid: ObjectGuid) {
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .refresh_derived_stats();
+    }
+
+    /// Seed one skill row at the level-60 max (creation
+    /// always seeds defense/unarmed; a skill-less 60 would
+    /// floor every field via the (0 - max) deltas — the s9b
+    /// precedent). The cascade reads the rows directly, so
+    /// a refresh picks them up.
+    fn drv13_seed_skill(map: &mut Map, guid: ObjectGuid, skill: u32) {
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .skills
+            .push(SkillRow {
+                skill,
+                value: 300,
+                max: 300,
+            });
+    }
+
+    #[test]
+    fn drv13_parry_aura_moves_field() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_PARRY_SPELL,
+            drv_aura_spell(DRV13_PARRY_SPELL, aura_type::MOD_PARRY_PERCENT, 40, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 95); // defense
+        // Latch the parry gate (unlatched gates read 0
+        // whatever the totals hold).
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .learn_spell(3127);
+        drv13_refresh(&mut map, guid);
+        let before = drv13_field(&mut map, guid, offsets::PLAYER_PARRY_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_PARRY_SPELL, guid);
+        drv13_refresh(&mut map, guid);
+        #[allow(clippy::cast_precision_loss)]
+        let amount = drv13_holder_amount(&map, guid, DRV13_PARRY_SPELL) as f32;
+        let after = drv13_field(&mut map, guid, offsets::PLAYER_PARRY_PERCENTAGE);
+        assert!(
+            (after - before - amount).abs() < 1e-6,
+            "parry must move by the aura amount, {before} -> {after} (amount {amount})"
+        );
+    }
+
+    #[test]
+    fn drv13_block_aura_moves_field() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_BLOCK_SPELL,
+            drv_aura_spell(DRV13_BLOCK_SPELL, aura_type::MOD_BLOCK_PERCENT, 25, 0),
+        );
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 95); // defense
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv6_shield_row(item_guid, 0));
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        drv6_latch(&mut map, guid);
+        let before = drv13_field(&mut map, guid, offsets::PLAYER_BLOCK_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_BLOCK_SPELL, guid);
+        drv13_refresh(&mut map, guid);
+        #[allow(clippy::cast_precision_loss)]
+        let amount = drv13_holder_amount(&map, guid, DRV13_BLOCK_SPELL) as f32;
+        let after = drv13_field(&mut map, guid, offsets::PLAYER_BLOCK_PERCENTAGE);
+        assert!(
+            (after - before - amount).abs() < 1e-6,
+            "block must move by the aura amount, {before} -> {after} (amount {amount})"
+        );
+    }
+
+    #[test]
+    fn drv13_crit_aura_moves_both_fields() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_CRIT_SPELL,
+            drv_aura_spell(DRV13_CRIT_SPELL, aura_type::MOD_CRIT_PERCENT, 30, 0),
+        );
+        stores.item_prototypes.insert_for_tests(drv13_bow_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 162); // unarmed
+        drv13_seed_skill(&mut map, guid, 45); // bows
+        // Bow in the ranged slot: an empty ranged arm reads
+        // skill 0 and floors the field.
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv13_ranged_row(item_guid));
+        drv_assert_equipped(&map, guid, item_guid, "bow");
+        drv6_latch(&mut map, guid);
+        let melee_before = drv13_field(&mut map, guid, offsets::PLAYER_CRIT_PERCENTAGE);
+        let ranged_before = drv13_field(&mut map, guid, offsets::PLAYER_RANGED_CRIT_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_CRIT_SPELL, guid);
+        // The add path already re-ran the cascade (the C++
+        // handler refreshes on apply): both fields move
+        // before any manual refresh.
+        let melee_mid = drv13_field(&mut map, guid, offsets::PLAYER_CRIT_PERCENTAGE);
+        #[allow(clippy::cast_precision_loss)]
+        let amount = drv13_holder_amount(&map, guid, DRV13_CRIT_SPELL) as f32;
+        assert!(
+            (melee_mid - melee_before - amount).abs() < 1e-6,
+            "melee crit must move on apply, {melee_before} -> {melee_mid} (amount {amount})"
+        );
+        drv13_refresh(&mut map, guid);
+        let melee_after = drv13_field(&mut map, guid, offsets::PLAYER_CRIT_PERCENTAGE);
+        let ranged_after = drv13_field(&mut map, guid, offsets::PLAYER_RANGED_CRIT_PERCENTAGE);
+        assert!(
+            (melee_after - melee_before - amount).abs() < 1e-6,
+            "melee crit must move by the aura amount, {melee_before} -> {melee_after}"
+        );
+        assert!(
+            (ranged_after - ranged_before - amount).abs() < 1e-6,
+            "ranged crit must move by the aura amount, {ranged_before} -> {ranged_after}"
+        );
+    }
+
+    #[test]
+    fn drv13_restricted_parry_needs_mainhand_fit() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_RESTRICTED_PARRY_SPELL,
+            drv13_restricted_spell(
+                DRV13_RESTRICTED_PARRY_SPELL,
+                aura_type::MOD_PARRY_PERCENT,
+                35,
+            ),
+        );
+        stores.item_prototypes.insert_for_tests(drv13_sword_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 95); // defense
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .learn_spell(3127);
+        drv13_refresh(&mut map, guid);
+        let before = drv13_field(&mut map, guid, offsets::PLAYER_PARRY_PERCENTAGE);
+        // No weapon: the restricted aura lands but counts
+        // nothing.
+        map.apply_aura_by_id(guid, DRV13_RESTRICTED_PARRY_SPELL, guid);
+        drv13_refresh(&mut map, guid);
+        let unfitted = drv13_field(&mut map, guid, offsets::PLAYER_PARRY_PERCENTAGE);
+        assert!(
+            (unfitted - before).abs() < 1e-6,
+            "unfitted parry aura must move nothing, {before} -> {unfitted}"
+        );
+        // Equip a fitting sword through the production
+        // inventory path: the recompute picks the live aura
+        // up with no manual refresh.
+        let pre = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .clone();
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv13_mainhand_row(item_guid));
+        map.sync_inventory(guid, &pre);
+        #[allow(clippy::cast_precision_loss)]
+        let amount = drv13_holder_amount(&map, guid, DRV13_RESTRICTED_PARRY_SPELL) as f32;
+        let fitted = drv13_field(&mut map, guid, offsets::PLAYER_PARRY_PERCENTAGE);
+        assert!(
+            (fitted - before - amount).abs() < 1e-6,
+            "fitted parry aura must move by the amount, {before} -> {fitted} (amount {amount})"
+        );
+    }
+
+    #[test]
+    fn drv13_restricted_crit_splits_arms() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_RESTRICTED_CRIT_SPELL,
+            drv13_restricted_spell(DRV13_RESTRICTED_CRIT_SPELL, aura_type::MOD_CRIT_PERCENT, 20),
+        );
+        stores.item_prototypes.insert_for_tests(drv13_sword_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 43); // swords
+        // Sword mainhand, empty ranged arm: fit is read at
+        // apply from the live rows.
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv13_mainhand_row(item_guid));
+        drv_assert_equipped(&map, guid, item_guid, "sword");
+        // Equip refresh so the weapon-skill routing sees
+        // the sword (unarmed fallback would tank the
+        // melee delta).
+        drv6_latch(&mut map, guid);
+        let melee_before = drv13_field(&mut map, guid, offsets::PLAYER_CRIT_PERCENTAGE);
+        let ranged_before = drv13_field(&mut map, guid, offsets::PLAYER_RANGED_CRIT_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_RESTRICTED_CRIT_SPELL, guid);
+        drv13_refresh(&mut map, guid);
+        #[allow(clippy::cast_precision_loss)]
+        let amount = drv13_holder_amount(&map, guid, DRV13_RESTRICTED_CRIT_SPELL) as f32;
+        let melee_after = drv13_field(&mut map, guid, offsets::PLAYER_CRIT_PERCENTAGE);
+        let ranged_after = drv13_field(&mut map, guid, offsets::PLAYER_RANGED_CRIT_PERCENTAGE);
+        assert!(
+            (melee_after - melee_before - amount).abs() < 1e-6,
+            "melee crit must move by the fitted amount, {melee_before} -> {melee_after}"
+        );
+        assert!(
+            (ranged_after - ranged_before).abs() < 1e-6,
+            "ranged crit must stay without a ranged fit, {ranged_before} -> {ranged_after}"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact 0.0 store is the pin
+    fn drv13_remove_clears_totals() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_DODGE_SPELL,
+            drv_aura_spell(DRV13_DODGE_SPELL, aura_type::MOD_DODGE_PERCENT, 45, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 95); // defense
+        drv13_refresh(&mut map, guid);
+        let before = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_DODGE_SPELL, guid);
+        drv13_refresh(&mut map, guid);
+        let moved = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        assert!(
+            moved > before,
+            "dodge must move under the aura, {before} -> {moved}"
+        );
+        // Removal re-runs the cascade itself (the C++
+        // handler refreshes on unapply): the field returns
+        // with no manual refresh, and the stored total is
+        // exactly zero.
+        map.remove_auras_due_to_spell(guid, DRV13_DODGE_SPELL);
+        let cleared = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        assert!(
+            (cleared - before).abs() < 1e-6,
+            "dodge must return after removal, {before} -> {moved} -> {cleared}"
+        );
+        let total = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .unit
+            .pct_aura_dodge;
+        assert_eq!(total, 0.0, "stored dodge total must clear exactly");
+    }
+
+    #[test]
+    fn drv13_refresh_preserves_totals() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_DODGE_SPELL,
+            drv_aura_spell(DRV13_DODGE_SPELL, aura_type::MOD_DODGE_PERCENT, 45, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        drv13_seed_skill(&mut map, guid, 95); // defense
+        drv13_refresh(&mut map, guid);
+        let before = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_DODGE_SPELL, guid);
+        drv13_refresh(&mut map, guid);
+        let moved = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        assert!(
+            moved > before,
+            "dodge must move under the aura, {before} -> {moved}"
+        );
+        // Every refresh entry re-reads the produced totals:
+        // a default-totals refresh would drop the field back
+        // to `before` here.
+        drv13_refresh(&mut map, guid);
+        let refreshed = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        assert!(
+            (refreshed - moved).abs() < 1e-6,
+            "refresh must preserve aura percentages, {moved} -> {refreshed}"
+        );
+        let stores = map.stores.clone();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+        let equipped = drv13_field(&mut map, guid, offsets::PLAYER_DODGE_PERCENTAGE);
+        assert!(
+            (equipped - moved).abs() < 1e-6,
+            "equip refresh must preserve aura percentages, {moved} -> {equipped}"
         );
     }
 }

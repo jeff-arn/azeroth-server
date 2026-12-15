@@ -256,9 +256,15 @@ pub mod aura {
     pub const REFLECT_SPELLS_SCHOOL: u32 = 74;
     pub const ADD_TARGET_TRIGGER: u32 = 109;
     pub const MOD_MECHANIC_RESISTANCE: u32 = 117;
+    /// `SPELL_AURA_MOD_PARRY_PERCENT`
+    /// (`SpellAuraDefines.h:185`).
+    pub const MOD_PARRY_PERCENT: u32 = 47;
     /// `SPELL_AURA_MOD_DODGE_PERCENT`
     /// (`SpellAuraDefines.h:187`).
     pub const MOD_DODGE_PERCENT: u32 = 49;
+    /// `SPELL_AURA_MOD_BLOCK_PERCENT`
+    /// (`SpellAuraDefines.h:189`).
+    pub const MOD_BLOCK_PERCENT: u32 = 51;
     /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
     /// weapon-based hit bonus (the oracle filters by
     /// equipped-weapon fit; wired on the melee-spell

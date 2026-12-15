@@ -597,11 +597,11 @@ pub fn mana_bonus_from_intellect(intellect: f32) -> f32 {
 /// Avoidance/crit aura totals feeding the combat-percentage
 /// cascade ([`Player::update_combat_percentages`]).
 ///
-/// The DRV-13 seam: writers take these totals as inputs so the
-/// aura-production slice lands independently. Until then every
-/// call site passes zero (no 47/49/51/52 plumbing exists yet),
-/// and an avoidance/crit aura apply moves nothing — the
-/// refresh runs, the totals stay zero.
+/// The dispatch-maintained `pct_aura_*` sums, read through
+/// `produced_pct_totals` at every call site: dodge/block are
+/// plain holder-amount sums, parry is weapon-fit-filtered, and
+/// the crit pair mirrors the oracle `FLAT_MOD` maintenance
+/// (non-weapon sources land on both arms).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PctAuraTotals {
     /// `SPELL_AURA_MOD_DODGE_PERCENT` total (dodge arm).
@@ -1019,7 +1019,7 @@ impl Player {
         player.load_skill_fields(inputs);
         player.init_position(&load, &create_info, inputs);
         player.init_stats_for_level(&load, inputs);
-        player.update_combat_percentages(PctAuraTotals::default());
+        player.update_combat_percentages(player.produced_pct_totals());
         player.restore_health_powers(&load);
         player.apply_offline_rest(inputs);
         player.convert_quest_timers(inputs);
@@ -1226,7 +1226,7 @@ impl Player {
         // Skill-gain arm (`UpdateSkill` defense/weapon sites,
         // `Player.cpp:5524`/`5551`): every skill mutation
         // re-runs the percentage cascade.
-        self.update_combat_percentages(PctAuraTotals::default());
+        self.update_combat_percentages(self.produced_pct_totals());
     }
 
     /// Remembered weapon-skill value (`m_forgottenSkills`): the
@@ -1788,6 +1788,21 @@ impl Player {
         }
     }
 
+    /// Live avoidance/crit aura totals for the cascade: the
+    /// dispatch-maintained `pct_aura_*` sums. Every
+    /// `update_combat_percentages` call site passes these —
+    /// a default (zero) totals refresh would silently drop
+    /// live aura percentages.
+    fn produced_pct_totals(&self) -> PctAuraTotals {
+        PctAuraTotals {
+            dodge: self.unit.pct_aura_dodge,
+            parry: self.unit.pct_aura_parry,
+            block: self.unit.pct_aura_block,
+            crit_melee: self.unit.pct_aura_crit_melee,
+            crit_ranged: self.unit.pct_aura_crit_ranged,
+        }
+    }
+
     /// Combat-percentage cascade (`StatSystem.cpp:505-631`):
     /// dodge, parry, block, melee crit, ranged crit (the melee
     /// outcome table reads these fields).
@@ -1806,8 +1821,9 @@ impl Player {
     ///
     /// Runs at materialize and after every stat, skill, equip,
     /// and aura refresh, so the fields track live state. The
-    /// `auras` input is the DRV-13 seam: every call site passes
-    /// zeros until avoidance/crit aura production lands.
+    /// `auras` input carries the dispatch-produced totals;
+    /// every call site passes `produced_pct_totals()`, never
+    /// a default.
     pub fn update_combat_percentages(&mut self, auras: PctAuraTotals) {
         let class = u32::from(self.unit.class());
         #[allow(clippy::cast_precision_loss)]
@@ -1975,7 +1991,7 @@ impl Player {
         self.apply_stat_bonuses(bonuses, seed_pos_neg);
         // Percentage cascade (the level arm runs through here:
         // the agility interpolation reads the new level).
-        self.update_combat_percentages(PctAuraTotals::default());
+        self.update_combat_percentages(self.produced_pct_totals());
         self.update_max_health(bonuses.health_base);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
@@ -2020,8 +2036,9 @@ impl Player {
         // Percentage cascade (the agility arm, `UpdateStats`
         // `STAT_AGILITY`; also covers the mainhand-parry equip
         // hook, `Player.cpp:6963`, for every equip change).
-        // Aura totals stay zero until DRV-13 production lands.
-        self.update_combat_percentages(PctAuraTotals::default());
+        // Produced totals ride along: the refresh never
+        // zeroes live aura percentages.
+        self.update_combat_percentages(self.produced_pct_totals());
         self.update_max_health(bonuses.health_base);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
@@ -2432,7 +2449,7 @@ impl Player {
         self.write_skill_fields(skills);
         // Level skill-max arm (`UpdateSkillsToMaxSkillsForLevel`,
         // `Player.cpp:5630`): the deltas read the new rows.
-        self.update_combat_percentages(PctAuraTotals::default());
+        self.update_combat_percentages(self.produced_pct_totals());
     }
 
     /// Offline rest accrual: the stored bonus plus rest for the

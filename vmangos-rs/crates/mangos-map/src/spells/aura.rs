@@ -26,6 +26,26 @@ pub struct VsSnapshot {
     pub entries: Vec<VsEntry>,
 }
 
+/// Weapon-fit flags for one holder's fit-gated pct effects
+/// (parry 47, crit 52), precomputed at the add/remove call
+/// sites (which hold `&self`) because the dispatch runs
+/// under a mutable unit borrow. Dodge 49 and block 51 are
+/// plain sums and ignore this.
+#[derive(Clone, Copy, Debug, Default)]
+struct PctFit {
+    /// The holder's 47 effects count (unrestricted sources
+    /// always; restricted sources iff the mainhand fits).
+    parry: bool,
+    /// The holder's 52 effects land on melee crit
+    /// (non-weapon sources always; restricted sources iff
+    /// the mainhand fits).
+    crit_melee: bool,
+    /// The holder's 52 effects land on ranged crit
+    /// (non-weapon sources always; restricted sources iff
+    /// the ranged weapon fits).
+    crit_ranged: bool,
+}
+
 impl Map {
     // ------------------------------------------------ auras
 
@@ -319,7 +339,7 @@ impl Map {
         }
     }
 
-    fn aura_effect_apply(unit: &mut UnitBase, holder: &AuraHolder, apply: bool) {
+    fn aura_effect_apply(unit: &mut UnitBase, holder: &AuraHolder, apply: bool, pct_fit: PctFit) {
         for eff in holder.effects.iter().flatten() {
             match eff.aura_type {
                 aura_type::MOD_ATTACK_POWER => {
@@ -327,8 +347,12 @@ impl Map {
                 }
                 aura_type::MOD_STAT
                 | aura_type::MOD_PERCENT_STAT
-                | aura_type::MOD_TOTAL_STAT_PERCENTAGE => {
-                    Self::apply_stat_aura_mod(unit, eff, apply);
+                | aura_type::MOD_TOTAL_STAT_PERCENTAGE
+                | aura_type::MOD_PARRY_PERCENT
+                | aura_type::MOD_DODGE_PERCENT
+                | aura_type::MOD_BLOCK_PERCENT
+                | aura_type::MOD_CRIT_PERCENT => {
+                    Self::apply_stat_aura_mod(unit, eff, apply, pct_fit);
                 }
                 // Scale mod: multiplicative object-scale
                 // change, inverted on removal.
@@ -390,11 +414,17 @@ impl Map {
     /// derived-stat refresh in the add/remove
     /// wrappers). The Scorpid Sting
     /// override-class-script branch is deferred with
-    /// spell mods.
+    /// spell mods. The avoidance/crit percent arms
+    /// (47/49/51/52) maintain the `pct_aura_*` totals
+    /// the percentage cascade reads; `pct_fit` carries
+    /// the holder's precomputed weapon-fit flags (the
+    /// dispatch runs under a mutable unit borrow, so
+    /// the add/remove call sites evaluate fit first).
     fn apply_stat_aura_mod(
         unit: &mut UnitBase,
         eff: &mangos_entities::aura::AuraEffectState,
         apply: bool,
+        pct_fit: PctFit,
     ) {
         let is_player = unit.guid().is_player();
         #[allow(clippy::cast_precision_loss)]
@@ -437,7 +467,58 @@ impl Map {
                     }
                 }
             }
+            aura_type::MOD_PARRY_PERCENT => {
+                // `HandleAuraModParryPercent`
+                // (`SpellAuras.cpp:4839-4845`): players only,
+                // weapon-fit-filtered (the cascade reads
+                // through `GetWeaponBasedAuraModifier`,
+                // `StatSystem.cpp:473-496`).
+                if is_player && pct_fit.parry {
+                    Self::apply_pct_total(&mut unit.pct_aura_parry, amount, apply);
+                }
+            }
+            aura_type::MOD_DODGE_PERCENT => {
+                // `HandleAuraModDodgePercent`
+                // (`SpellAuras.cpp:4847-4854`): players only,
+                // plain amount sum (the cascade reads
+                // `GetTotalAuraModifier`, `Unit.cpp:3201`).
+                if is_player {
+                    Self::apply_pct_total(&mut unit.pct_aura_dodge, amount, apply);
+                }
+            }
+            aura_type::MOD_BLOCK_PERCENT => {
+                // `HandleAuraModBlockPercent`
+                // (`SpellAuras.cpp:4856-4863`): players only,
+                // plain amount sum (same live-sum read as
+                // dodge).
+                if is_player {
+                    Self::apply_pct_total(&mut unit.pct_aura_block, amount, apply);
+                }
+            }
+            aura_type::MOD_CRIT_PERCENT => {
+                // `HandleAuraModCritPercent`
+                // (`SpellAuras.cpp:4877-4905`): players only.
+                // Non-weapon sources land on both
+                // `FLAT_MOD` groups; weapon-restricted
+                // sources land per attack-type fit
+                // (mainhand -> melee, ranged -> ranged).
+                if is_player && pct_fit.crit_melee {
+                    Self::apply_pct_total(&mut unit.pct_aura_crit_melee, amount, apply);
+                }
+                if is_player && pct_fit.crit_ranged {
+                    Self::apply_pct_total(&mut unit.pct_aura_crit_ranged, amount, apply);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Signed add/subtract on one maintained pct total.
+    fn apply_pct_total(total: &mut f32, amount: f32, apply: bool) {
+        if apply {
+            *total += amount;
+        } else {
+            *total -= amount;
         }
     }
 
@@ -450,6 +531,123 @@ impl Map {
                     | aura_type::MOD_TOTAL_STAT_PERCENTAGE
             )
         })
+    }
+
+    fn holder_has_pct_mod(holder: &AuraHolder) -> bool {
+        holder.effects.iter().flatten().any(|e| {
+            matches!(
+                e.aura_type,
+                aura_type::MOD_PARRY_PERCENT
+                    | aura_type::MOD_DODGE_PERCENT
+                    | aura_type::MOD_BLOCK_PERCENT
+                    | aura_type::MOD_CRIT_PERCENT
+            )
+        })
+    }
+
+    /// Fit flags for one holder's 47/52 effects (C++
+    /// `GetWeaponBasedAuraModifier`, `StatSystem.cpp:473-496`,
+    /// and the `HandleAuraModCritPercent` weapon arm,
+    /// `SpellAuras.cpp:4889-4904`). Unrestricted sources
+    /// count unconditionally (C++ counts parry for any
+    /// class below 0 and crit for exactly -1); restricted
+    /// sources need a fitting equipped weapon (mainhand
+    /// for parry and melee crit, ranged for ranged crit).
+    /// A holder whose source is unknown contributes
+    /// nothing (the `weapon_hit_chance_slot` missing-source
+    /// precedent). Residuals on the crit weapon arm: no
+    /// cast-item gating, no offhand arm, no applied-flag
+    /// dedup, and no broken/can-use gate (no Rust
+    /// readables for any of them).
+    fn pct_aura_fit(&self, victim: ObjectGuid, holder: &AuraHolder) -> PctFit {
+        const MAIN_HAND: u8 = 15;
+        const RANGED: u8 = 17;
+        let gated = holder.effects.iter().flatten().any(|e| {
+            matches!(
+                e.aura_type,
+                aura_type::MOD_PARRY_PERCENT | aura_type::MOD_CRIT_PERCENT
+            )
+        });
+        if !gated {
+            return PctFit::default();
+        }
+        let Some(source) = self.stores.spells.get(holder.spell_id) else {
+            return PctFit::default();
+        };
+        let parry = if source.equipped_item_class >= 0 {
+            self.equipped_weapon_fits(victim, source, MAIN_HAND)
+        } else {
+            true
+        };
+        let (crit_melee, crit_ranged) = if source.equipped_item_class == -1 {
+            (true, true)
+        } else {
+            (
+                self.equipped_weapon_fits(victim, source, MAIN_HAND),
+                self.equipped_weapon_fits(victim, source, RANGED),
+            )
+        };
+        PctFit {
+            parry,
+            crit_melee,
+            crit_ranged,
+        }
+    }
+
+    /// Recompute one unit's maintained pct totals from the
+    /// live holders (the equip-change path: weapon fit can
+    /// change under a live aura, which incremental
+    /// maintenance cannot see — C++ re-reads fit live in
+    /// `GetWeaponBasedAuraModifier`). The plain-sum arms
+    /// recompute to the identical value, so this is the
+    /// fixed point of the dispatch maintenance. Players
+    /// only, like the dispatch arms.
+    pub(crate) fn recompute_pct_aura_totals(&mut self, victim: ObjectGuid) {
+        if !victim.is_player() {
+            return;
+        }
+        let holders = self.aura_holders(victim);
+        let mut dodge = 0.0f32;
+        let mut parry = 0.0f32;
+        let mut block = 0.0f32;
+        let mut crit_melee = 0.0f32;
+        let mut crit_ranged = 0.0f32;
+        for holder in &holders {
+            let fit = self.pct_aura_fit(victim, holder);
+            for eff in holder.effects.iter().flatten() {
+                #[allow(clippy::cast_precision_loss)]
+                let amount = eff.amount as f32;
+                match eff.aura_type {
+                    aura_type::MOD_PARRY_PERCENT => {
+                        if fit.parry {
+                            parry += amount;
+                        }
+                    }
+                    aura_type::MOD_DODGE_PERCENT => {
+                        dodge += amount;
+                    }
+                    aura_type::MOD_BLOCK_PERCENT => {
+                        block += amount;
+                    }
+                    aura_type::MOD_CRIT_PERCENT => {
+                        if fit.crit_melee {
+                            crit_melee += amount;
+                        }
+                        if fit.crit_ranged {
+                            crit_ranged += amount;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(unit) = self.unit_base_mut(victim) {
+            unit.pct_aura_dodge = dodge;
+            unit.pct_aura_parry = parry;
+            unit.pct_aura_block = block;
+            unit.pct_aura_crit_melee = crit_melee;
+            unit.pct_aura_crit_ranged = crit_ranged;
+        }
     }
 
     /// Health/power total-group presence
@@ -688,6 +886,7 @@ impl Map {
             .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
         let has_stat = Self::holder_has_stat_mod(&holder);
         let has_health_energy = Self::holder_has_health_energy_mod(&holder);
+        let has_pct = Self::holder_has_pct_mod(&holder);
         let hp_before = if has_stat && self.hp_ratio_preserve(&holder) {
             self.unit_base_mut(victim)
                 .filter(|u| u.is_alive())
@@ -728,8 +927,9 @@ impl Map {
         // Snapshot the (possibly arm-adjusted) script state:
         // the holder moves into the unit below.
         let applied_state = holder.script_state;
+        let pct_fit = self.pct_aura_fit(victim, &holder);
         let landed = if let Some(unit) = self.unit_base_mut(victim) {
-            Self::aura_effect_apply(unit, &holder, true);
+            Self::aura_effect_apply(unit, &holder, true, pct_fit);
             Self::write_aura_slot(unit, &holder, false);
             unit.auras.push(holder);
             true
@@ -756,7 +956,7 @@ impl Map {
                 self.total_threat_aura_fanout(victim, caster, amount, true);
             }
         }
-        if has_stat || has_health_energy {
+        if has_stat || has_health_energy || has_pct {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
                 && max > 0
@@ -1859,6 +2059,7 @@ impl Map {
         self.vs_dirty.insert(victim);
         let mut has_ap = false;
         let mut has_stat = false;
+        let mut has_pct = false;
         let mut hp_before = None;
         let peek = self.unit_base_mut(victim).and_then(|u| {
             u.auras.get(index).map(|h| {
@@ -1961,11 +2162,13 @@ impl Map {
                 .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
             has_stat = Self::holder_has_stat_mod(&holder);
             has_health_energy = Self::holder_has_health_energy_mod(&holder);
+            has_pct = Self::holder_has_pct_mod(&holder);
             // Script on-before-apply (apply=false)
             // before the unapply handlers.
             self.aura_script_on_before_apply(victim, &mut holder, false, mode);
+            let pct_fit = self.pct_aura_fit(victim, &holder);
             if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &holder, false);
+                Self::aura_effect_apply(unit, &holder, false, pct_fit);
                 Self::write_aura_slot(unit, &holder, true);
             }
         }
@@ -1985,7 +2188,7 @@ impl Map {
         for (caster, amount) in total_threat_remove {
             self.total_threat_aura_fanout(victim, caster, amount, false);
         }
-        if has_stat || has_health_energy {
+        if has_stat || has_health_energy || has_pct {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
                 && max > 0

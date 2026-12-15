@@ -2478,6 +2478,96 @@ theorem combatPercentages_aura_pin :
         ⟨2, 0, 0, 0, 0⟩).dodge = 12 := by
   drv_eval
 
+/-- P-DRV-15 production routing: dodge lands on dodge
+only, block on block only, and non-pct types (stat 29,
+none 0, block-value-pct 150) contribute nothing. -/
+theorem pctAuraDelta_routing (amt : Rat) (p m r : Bool) :
+    pctAuraDelta auraModDodgePercent amt true p m r true
+        = ⟨amt, 0, 0, 0, 0⟩ ∧
+      pctAuraDelta auraModBlockPercent amt true p m r true
+        = ⟨0, 0, amt, 0, 0⟩ ∧
+      pctAuraDelta 29 amt true p m r true
+        = ⟨0, 0, 0, 0, 0⟩ ∧
+      pctAuraDelta 0 amt true p m r true
+        = ⟨0, 0, 0, 0, 0⟩ ∧
+      pctAuraDelta 150 amt true p m r true
+        = ⟨0, 0, 0, 0, 0⟩ := by
+  simp [pctAuraDelta, auraModParryPercent,
+    auraModDodgePercent, auraModBlockPercent,
+    auraModCritPercent]
+
+/-- P-DRV-15 production gate: every type contributes
+nothing for non-players. -/
+theorem pctAuraDelta_nonplayer_zero (ty : Nat)
+    (amt : Rat) (p m r a : Bool) :
+    pctAuraDelta ty amt false p m r a
+      = ⟨0, 0, 0, 0, 0⟩ := by
+  simp [pctAuraDelta]
+
+/-- P-DRV-15 parry fit: a fitted parry effect lands on
+parry only; an unfitted one contributes nothing. -/
+theorem pctAuraDelta_parry_fit (amt : Rat)
+    (m r : Bool) :
+    pctAuraDelta auraModParryPercent amt true true m r true
+        = ⟨0, amt, 0, 0, 0⟩ ∧
+      pctAuraDelta auraModParryPercent amt true false m r true
+        = ⟨0, 0, 0, 0, 0⟩ := by
+  simp [pctAuraDelta, auraModParryPercent]
+
+/-- P-DRV-15 crit split: a both-fit crit effect lands on
+both arms; single-fit lands on that arm only; neither
+fit contributes nothing. -/
+theorem pctAuraDelta_crit_split (amt : Rat) (p : Bool) :
+    pctAuraDelta auraModCritPercent amt true p true true true
+        = ⟨0, 0, 0, amt, amt⟩ ∧
+      pctAuraDelta auraModCritPercent amt true p true false true
+        = ⟨0, 0, 0, amt, 0⟩ ∧
+      pctAuraDelta auraModCritPercent amt true p false true true
+        = ⟨0, 0, 0, 0, amt⟩ ∧
+      pctAuraDelta auraModCritPercent amt true p false false true
+        = ⟨0, 0, 0, 0, 0⟩ := by
+  simp [pctAuraDelta, auraModParryPercent,
+    auraModDodgePercent, auraModBlockPercent,
+    auraModCritPercent]
+
+/-- P-DRV-15 remove sign: removal negates the apply
+delta on every arm (dodge, block, fitted parry,
+both-fit crit). -/
+theorem pctAuraDelta_remove_sign (amt : Rat)
+    (p m r : Bool) :
+    pctAuraDelta auraModDodgePercent amt true p m r false
+        = ⟨-amt, 0, 0, 0, 0⟩ ∧
+      pctAuraDelta auraModBlockPercent amt true p m r false
+        = ⟨0, 0, -amt, 0, 0⟩ ∧
+      pctAuraDelta auraModParryPercent amt true true m r false
+        = ⟨0, -amt, 0, 0, 0⟩ ∧
+      pctAuraDelta auraModCritPercent amt true p true true false
+        = ⟨0, 0, 0, -amt, -amt⟩ := by
+  simp [pctAuraDelta, auraModParryPercent,
+    auraModDodgePercent, auraModBlockPercent,
+    auraModCritPercent]
+
+/-- P-DRV-15 accumulation identity: adding the zero
+delta changes nothing, on either side. -/
+theorem pctAuraAdd_zero (t : CombatPctAuras) :
+    pctAuraAdd t ⟨0, 0, 0, 0, 0⟩ = t ∧
+      pctAuraAdd ⟨0, 0, 0, 0, 0⟩ t = t := by
+  refine ⟨?_, ?_⟩ <;> cases t <;> simp [pctAuraAdd]
+
+/-- P-DRV-15 production pin: produced parry/block/crit
+totals land verbatim through the cascade (warrior 60,
+maxed skills, gates latched). -/
+theorem combatPercentages_production_pin :
+    (combatPercentages 1 60 200 true false 300 300 300 300
+        ⟨0, 3, 0, 0, 0⟩).parry = 8 ∧
+      (combatPercentages 1 60 200 false true 300 300 300 300
+          ⟨0, 0, 4, 0, 0⟩).block = 9 ∧
+      (combatPercentages 1 60 200 false false 300 300 300 300
+          ⟨0, 0, 0, 2, 0⟩).crit = 12 ∧
+      (combatPercentages 1 60 200 false false 300 300 300 300
+          ⟨0, 0, 0, 0, 2⟩).rangedCrit = 12 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
 /-- P-DRV-16 player block value, live arm: the
 truncation of `flat + strength/20 - 1`. EXC-DRV-15
 (modeled Rust side pinned, not closed): no PCT

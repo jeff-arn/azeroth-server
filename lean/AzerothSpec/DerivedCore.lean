@@ -90,15 +90,15 @@ def statIntellect : Nat := 3
 def statSpirit : Nat := 4
 
 /-- `aura_type::MOD_STAT` (29; Rust dispatch at
-`aura.rs:402`). P-DRV-3. -/
+`aura.rs:432`). P-DRV-3. -/
 def auraModStat : Nat := 29
 
 /-- `aura_type::MOD_PERCENT_STAT` (80; Rust dispatch at
-`aura.rs:414`). P-DRV-3. -/
+`aura.rs:445`). P-DRV-3. -/
 def auraModPercentStat : Nat := 80
 
 /-- `aura_type::MOD_TOTAL_STAT_PERCENTAGE` (137; Rust
-dispatch at `aura.rs:425`). P-DRV-3. -/
+dispatch at `aura.rs:456`). P-DRV-3. -/
 def auraModTotalStatPercentage : Nat := 137
 
 /-- Health total-value aura id 34 (Rust
@@ -237,7 +237,7 @@ def statMatches (miscValue : Int) (stat : Nat) : Bool :=
   miscValue < 0 || miscValue = (stat : Int)
 
 /-- The register a stat aura writes, if any (Rust
-`apply_stat_aura_mod` dispatch, `aura.rs:394-442`;
+`apply_stat_aura_mod` dispatch, `aura.rs:423-514`;
 C++ `HandleAuraModStat` `SpellAuras.cpp:4507-4566`,
 `HandleModPercentStat` `:4568-4585`,
 `HandleModTotalPercentStat` `:4616-4644`). P-DRV-3. -/
@@ -251,11 +251,11 @@ def statAuraKind (auraType : Nat) : Option StatModKind :=
 /-- P-DRV-3 routing gate for one stat: aura 29 takes
 misc `-2..4`, aura 80 is players-only with misc
 `-1..4`, aura 137 takes misc `-1..4`; inside the range
-the misc must match the stat (Rust `aura.rs:402-440` —
+the misc must match the stat (Rust `aura.rs:431-468` —
 EXACT incl. ranges and the players-only gate).
 EXC-DRV-27 (named here): the C++ Scorpid Sting 19486
 override-class-script branch (`SpellAuras.cpp:4518-4549`)
-is deferred in Rust (`aura.rs:391-393`), so no input to
+is deferred in Rust (`aura.rs:415-417`), so no input to
 this gate can express it; the modeled gate is the Rust
 gate without that branch. -/
 def statAuraApplies (auraType : Nat) (miscValue : Int)
@@ -273,7 +273,7 @@ def statAuraApplies (auraType : Nat) (miscValue : Int)
 /-- One stat-aura register write: the routed
 `handleStatModifier` when the gate passes, else the
 group unchanged (Rust `apply_stat_aura_mod` register
-half, `aura.rs:394-442`). P-DRV-3; EXC-DRV-27 rides at
+half, `aura.rs:423-514`). P-DRV-3; EXC-DRV-27 rides at
 `statAuraApplies`. -/
 def applyStatAuraToGroup (g : StatModGroup) (auraType : Nat)
     (miscValue : Int) (isPlayer : Bool) (stat : Nat)
@@ -286,7 +286,7 @@ def applyStatAuraToGroup (g : StatModGroup) (auraType : Nat)
 
 /-- How a stat aura touches the player display halves:
 29 adds to the sign-picked half, 137 percent-scales both
-halves, 80 touches neither (Rust `aura.rs:406-440`;
+halves, 80 touches neither (Rust `aura.rs:432-468`;
 the asymmetry is EXACT against the C++ handlers).
 P-DRV-3/P-DRV-4. -/
 inductive DisplayEffect where

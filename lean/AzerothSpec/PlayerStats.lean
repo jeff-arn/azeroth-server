@@ -649,7 +649,7 @@ def critRate (classId : Nat) : Rat × Rat :=
 
 /-- Agility-over-lerped-rate quotient: `0` on the
 `(0, 0)` row, else `agi / (r1*(60-L)/59 + r60*(L-1)/59)`
-(Rust `interp`, `player.rs:1818-1824`). A zero lerped
+(Rust `interp`, `player.rs:1834-1840`). A zero lerped
 divisor off the zero row follows the `Rat` division
 convention; the table rows keep it positive on
 `1 ≤ L ≤ 60`. P-DRV-15. -/
@@ -661,7 +661,7 @@ def agiInterp (agility level : Rat) (rates : Rat × Rat) :
       + rates.2 * (level - 1) / 59)
 
 /-- The five percentage fields (Rust field writes at
-`player.rs:1893-1897`). -/
+`player.rs:1909-1913`). -/
 structure CombatPercentages where
   dodge : Rat
   parry : Rat
@@ -671,7 +671,7 @@ structure CombatPercentages where
 deriving DecidableEq
 
 /-- Skill delta at 0.04/pt against the level max (Rust
-`update_combat_percentages`, `player.rs:1835-1870`; C++
+`update_combat_percentages`, `player.rs:1851-1886`; C++
 `(int32(skill) - int32(max)) * 0.04`,
 `StatSystem.cpp:514/565/590/626`). The weapon-skill
 resolution (feral max, unarmed fallback, empty ranged
@@ -681,9 +681,11 @@ def skillDelta (value skillMax : Int) : Rat :=
   (value - skillMax : Rat) * 4 / 100
 
 /-- Avoidance/crit aura totals feeding the cascade
-(Rust `PctAuraTotals`, `player.rs:606-619`): the DRV-13
-seam as data. Every Rust call site passes zeros until
-avoidance/crit aura production lands. -/
+(Rust `PctAuraTotals`, `player.rs:606-619`): the
+dispatch-maintained `pct_aura_*` sums
+(`unit.rs:366-370`), read through
+`produced_pct_totals` (`player.rs:1796-1804`) at
+every cascade call site. -/
 structure CombatPctAuras where
   dodge : Rat
   parry : Rat
@@ -692,13 +694,69 @@ structure CombatPctAuras where
   critRanged : Rat
 deriving DecidableEq
 
+/-- Pct-aura ids producing the combat totals (Rust
+`defines.rs:259-267` `MOD_*`; C++
+`SpellAuraDefines.h:185-190`). -/
+def auraModParryPercent : Nat := 47
+def auraModDodgePercent : Nat := 49
+def auraModBlockPercent : Nat := 51
+def auraModCritPercent : Nat := 52
+
+/-- One pct-aura effect's maintained-total contribution as
+a `CombatPctAuras` delta (Rust `apply_stat_aura_mod` pct
+arms, `aura.rs:470-511`; C++
+`HandleAuraModParryPercent` / `HandleAuraModDodgePercent`
+/ `HandleAuraModBlockPercent` /
+`HandleAuraModCritPercent`, `SpellAuras.cpp:4839-4905`).
+`isPlayer` gates all four arms (the oracle handlers
+early-return for non-players); `fitParry`, `fitMelee`,
+and `fitRanged` are the holder's precomputed weapon-fit
+flags (Rust `PctFit`, `aura.rs:35-47`, evaluated in
+`pct_aura_fit`, `aura.rs:562-595` — unrestricted sources
+always fit, restricted sources need a fitting equipped
+weapon); `apply` signs the amount (+ on apply, - on
+remove). Dodge and block ignore the fit flags (plain
+`GetTotalAuraModifier` sums, `Unit.cpp:3201`); parry
+reads `fitParry` (`GetWeaponBasedAuraModifier`,
+`StatSystem.cpp:473-496`); crit lands per arm
+(`CRIT_PERCENTAGE` / `RANGED_CRIT_PERCENTAGE`
+`FLAT_MOD`, `Player.h:1557`). Every other aura type
+contributes nothing. -/
+def pctAuraDelta (auraType : Nat) (amount : Rat)
+    (isPlayer fitParry fitMelee fitRanged apply : Bool) :
+    CombatPctAuras :=
+  let s : Rat := if apply then amount else -amount
+  if !isPlayer then ⟨0, 0, 0, 0, 0⟩
+  else if auraType = auraModParryPercent then
+    ⟨0, if fitParry then s else 0, 0, 0, 0⟩
+  else if auraType = auraModDodgePercent then
+    ⟨s, 0, 0, 0, 0⟩
+  else if auraType = auraModBlockPercent then
+    ⟨0, 0, s, 0, 0⟩
+  else if auraType = auraModCritPercent then
+    ⟨0, 0, 0, if fitMelee then s else 0,
+      if fitRanged then s else 0⟩
+  else ⟨0, 0, 0, 0, 0⟩
+
+/-- Maintained-total accumulation: pointwise sum of the
+stored totals with one effect delta (Rust
+`apply_pct_total`, `aura.rs:517-524`, per arm; the
+equip-path `recompute_pct_aura_totals`,
+`aura.rs:605-651`, folds the same deltas from the live
+holders, so recompute is the fixed point of incremental
+maintenance). -/
+def pctAuraAdd (t d : CombatPctAuras) : CombatPctAuras :=
+  ⟨t.dodge + d.dodge, t.parry + d.parry,
+    t.block + d.block, t.critMelee + d.critMelee,
+    t.critRanged + d.critRanged⟩
+
 /-- P-DRV-15 combat percentage cascade: class base plus
 the agility quotient plus the skill delta plus the aura
 total, floored at `0`; parry/block add `5` to the
 defense delta and aura total under their gates (Rust
-`update_combat_percentages`, `player.rs:1811-1898`,
-called at materialize `:1022`, skill `:1229`/`:2435`,
-and refresh `:1978`/`:2024`; C++
+`update_combat_percentages`, `player.rs:1827-1914`,
+called at materialize `:1022`, skill `:1229`/`:2452`,
+and refresh `:1994`/`:2041`; C++
 `StatSystem.cpp:505-631` — EXACT arms).
 EXC-DRV-5 CLOSED by the cascade fix (was: fields frozen
 after materialize; now every stat/skill/equip/aura
@@ -712,12 +770,17 @@ sheath gate (`SHEATH_STATE_UNARMED` reads `0`,
 `Unit.cpp:2751-2752`) has no Rust readable, and the
 feral-form `OFF_ATTACK` arm
 (`SharedDefines.h:1469-1477`) is not sensed.
-EXC-DRV-13 (named here): the C++ avoidance/crit percent
-aura refreshes (aura ids 47/49/51/52,
-`SpellAuras.cpp:4839-4905`) have production inputs now
-(`CombatPctAuras`) but every call site passes zeros —
-no aura sum is produced yet (the getter-side formulas
-stay EXC-CBT-10/11).
+EXC-DRV-13 CLOSED by the production fix (player
+half): the 47/49/51/52 dispatch arms maintain the
+`pct_aura_*` sums (`pctAuraDelta`, `pctAuraAdd`), the
+equip path recomputes fit, and every cascade call site
+passes `produced_pct_totals()` — a refresh never zeroes
+live aura percentages. Residuals: the crit weapon arm
+has no cast-item gating, offhand arm, applied-flag
+dedup, or broken/can-use gate (no Rust readables); the
+creature half stays open (named at
+`CreatureStats.creatureApAfterRefresh`; the getter-side
+formulas stay EXC-CBT-10/11).
 EXC-DRV-14 (named here): there is no spell-crit percent
 store at all — Rust sums it live per cast
 (`damage.rs:2522-2563`) where C++ maintains
@@ -839,11 +902,11 @@ deriving DecidableEq
 armor/resistances inside `apply_stat_bonuses`), the
 combat-percentage cascade, max health, max powers,
 weapon state (Rust `refresh_derived_stats`,
-`player.rs:2017-2034`); the equip hook recomputes
+`player.rs:2033-2052`); the equip hook recomputes
 aggregates first and refreshes weapon damage fields
-after (`inventory.rs:1077-1087`), and the aura triggers
+after (`inventory.rs:1077-1093`), and the aura triggers
 re-enter the same order
-(`aura.rs:645-653,759-781,1989,2060`). C++ cascades
+(`aura.rs:843-851,959-981,2191,2262`). C++ cascades
 from `HandleStatModifier` (`Unit.cpp:7917-7971`) and
 equip/remove (`Player.cpp:6916-6965`) — STRUCTURAL.
 EXC-DRV-5 CLOSED by the cascade fix (was: no

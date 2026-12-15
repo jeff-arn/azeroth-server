@@ -352,6 +352,22 @@ pub struct UnitBase {
     /// Melee attack-power flat pos/neg sums (the multiplier lands
     /// with percentage auras).
     pub attack_power_mods: [f32; 2],
+    /// Avoidance/crit percent aura totals (47/49/51/52),
+    /// maintained by the aura dispatch on players only
+    /// (the C++ handlers early-return for non-players,
+    /// `SpellAuras.cpp:4839-4905`). The crit pair mirrors
+    /// the oracle `CRIT_PERCENTAGE` / `RANGED_CRIT_PERCENTAGE`
+    /// `FLAT_MOD` maintenance (`Player.h:1557`); dodge,
+    /// block, and parry mirror the live oracle reads
+    /// (`GetTotalAuraModifier` / `GetWeaponBasedAuraModifier`,
+    /// `StatSystem.cpp:473-496`) as maintained sums, since
+    /// the percentage cascade has no spell-store access.
+    /// Creatures keep zeros (EXC-CBT-10/11).
+    pub pct_aura_dodge: f32,
+    pub pct_aura_parry: f32,
+    pub pct_aura_block: f32,
+    pub pct_aura_crit_melee: f32,
+    pub pct_aura_crit_ranged: f32,
     /// Aura-fed stat-modifier rows (item stats compose separately as
     /// their own base-value aggregate on players).
     pub stat_mods: [StatModGroup; MAX_STATS],
@@ -446,6 +462,11 @@ impl UnitBase {
             transform_base_scale: None,
             auras: Vec::new(),
             attack_power_mods: [0.0, 0.0],
+            pct_aura_dodge: 0.0,
+            pct_aura_parry: 0.0,
+            pct_aura_block: 0.0,
+            pct_aura_crit_melee: 0.0,
+            pct_aura_crit_ranged: 0.0,
             stat_mods: [StatModGroup::default(); MAX_STATS],
             gcd_until_ms: 0,
             attack_timers: [0, 0],
