@@ -203,16 +203,15 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   shared-seam; DRV-14/15/28 disjoint SPLIT.
   ~7-8 commits. Behind: 453 (7 arms; DRV-25 closed by 490),
   454, 455, 456, pairs 478+486 / 485+488, sweep-severe (CBT-6, AUR-23).
-- Batch 4 PROPOSED (parent approval pending; no triage spawned):
-  sweep-severe JEF-506 (CBT-6 pen123) + JEF-539 (AUR-23 slots),
-  then pairs JEF-478+486 (liveness) and JEF-485+488 (distance),
-  then JEF-563 (offhand shields). ~6-8 commits. Shared roots:
-  478 vs 486 merge-or-split by triage proof (486 closes with
-  evidence if 478 covers it); 485 vs 488 distinct sub-gaps, shared
-  neighborhood; 506 checks overlap vs JEF-450 (not in batch) at
-  triage, standalone unless proven; 539 + 563 standalone. Triage
-  cap 3 in severity order; verdicts + pair adjudication to parent
-  before any fixer; serial fixers. Behind: 453 (7 arms), 454, 455,
+- Batch 4 APPROVED + triage/runtime COMPLETE 7/7 (verdicts posted,
+  awaiting parent GO before any fixer): 506, 539, 486, 478, 485,
+  488, 563 — 7 commits. Adjudicated: 478+486 SPLIT-ORDERED
+  (486 first; merge condition fails w/ locus proof); 485+488 SPLIT
+  (convergent, default holds, no merge sought); 506 vs 450 SPLIT
+  (shared atom = 123 const only). Scope Qs with parent: 478
+  backstop home (new issue recommended) + GO-caster 2nd divergence;
+  539 IsNeedVisibleSlot fold-vs-separate; 563 Lean greenfield-or-defer;
+  485-F5a pre-filing listing. Behind: 453 (7 arms), 454, 455,
   456, COE seam, rest of sweep.
 - Later sketch (Phase-0 order, placement TBD): COE seam
   430,431,432,436,437,438,439,440 (+441 gate).
@@ -253,42 +252,37 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ## Loop checklist (update before every wait)
 
-- Outstanding children: t1bq/triage-481, t1br/triage-452,
-  t1bs/triage-479 (evidence-slice, all READY turn 1, held for fixer
-  follow-up until their fixes land). Batch 3 APPROVED: 481 first, then
-  the 452 run (DRV-5,6,13,14,15,28) with 479 at proven overlap;
-  conditions a-d. Batch 2 DONE 4/4 + pushed (remote = 5c2d5530,
-  parent-verified); all Batch-2 terminals killed. Queue: 162 rows
-  (154 open, 8 done). Verdicts posted to 481/452/479; overlap map
-  adjudicated (DRV-5+479 MERGE proven; DRV-6 writer-rides/reader-splits;
-  DRV-13 shared-seam SPLIT; DRV-14/15/28 disjoint SPLIT); EXC-CBT-10
-  label on 479 corrected (player-block-0 = DRV-6). Fix-order notes:
-  481 states golden impact up front (47 lines bytes-only, 0 outcome
-  flips); DRV-6 probe places shield row directly (JEF-563 offhand gate
-  bypass, documented in probe); DRV-14 has NO runtime probe
-  (store nonexistent; save builder mangosd-private; source-proven at
-  character_save.rs:274; fix brief must require a save test).
-- Last-seen turns: Batch-3 source triage 3/3 READY 2026-12-15 (t1bq
-  silent finish harvested from history, missing-report noted; t1br all
-  6 arms STILL-REPRODUCES + overlap map; t1bs writers proven + overlap
-  map + CBT-10 contradiction). Batch-3 runtime legs COMPLETE (6/6):
-  481 flag-10 shape misclassifies; DRV-5 frozen 4.7503877==4.7503877;
-  DRV-6 reader got 0 on field 5.0 w/ shield; DRV-13 frozen 1==1;
-  DRV-15 flat 29==29; DRV-28 all zero; DRV-14 explicit no-probe
-  disposition. JEF-563 FILED (offhand gate rejects shields w/o
-  dual-wield; C++ Player.cpp:9701-9709 exempts non-weapons). Tree:
-  state file + 3 probe files uncommitted (entry.rs 481 #[ignore]d;
-  ai.rs DRV-6/13/15/28 #[ignore]d; skill_train_tests.rs DRV-5
-  #[ignore]d) for fixer adoption. HEAD 6d8dd819.
-- Rig queue order: Batch-3 legs done (serial coordinator runs).
+- Outstanding children: t1c2/triage-506, t1c3/triage-539,
+  t1c4/triage-478, t1c5/triage-486, t1c6/triage-485, t1c7/triage-488,
+  t1c8/triage-563 (evidence-slice, all READY turn 1, held for fixer
+  follow-up until their fixes land). Batch 4 APPROVED: 506, 539,
+  478+486, 485+488, 563; conditions 1-2. Batch 3 DONE 7/7 + pushed
+  (remote = 5fb2ed40, parent-verified); all Batch-3 terminals killed.
+  Queue: 162 rows (151 open, 11 done). Verdicts posted to all 7
+  Batch-4 issues; overlap adjudicated (478+486 SPLIT-ORDERED 486
+  first; 485+488 SPLIT convergent; 506/450 SPLIT). Scope Qs with
+  parent: 478 backstop home + GO-caster divergence; 539 alloc gate;
+  563 Lean greenfield-or-defer; 485-F5a pre-filing listing.
+- Last-seen turns: Batch-4 source triage 7/7 READY 2026-12-15
+  (all reported turn 1). Batch-4 runtime legs COMPLETE (7/7):
+  506 pen ignored 0.25000003 vs 0.125 + 448/449/490 pins green;
+  539 overflow 33 + 17 holders; 478 dead excluded; 486 holder lands
+  on dead; 485 raw 0.5 un-floored; 488 74.3+0.389 reads outside;
+  563 Err(14) vs Ok(16). Tree: state file + 4 probe files
+  uncommitted (damage.rs 506 #[ignore]d; aura.rs 478/486/539x2
+  #[ignore]d; target_select_tests.rs 485/488 #[ignore]d; ai.rs 563
+  #[ignore]d) for fixer adoption; rustfmt-clean. HEAD aecc5ed0.
+- Rig queue order: Batch-4 legs done (serial coordinator runs).
   No legs pending.
-- Next: merged DRV-5+479 LANDED 67096936 (t1bw/t1bs killed;
-  479 Done, 452 arm-noted). DRV-6 reader fixer SPAWNED
-  (fix-drv6-reader / t1bx, serial writer). WAIT on t1bx; verify diff +
-  gates on READY (esp. ai.rs same-file discipline: only DRV-6 probe
-  adopted, 13/15/28 byte-identical + RED), commit, post arm note to
-  452, report landing to parent. Then DRV-13 fixer. DRV-14 ruling
-  noted: fix must show failing-then-passing at an observable surface
+- Next: AWAIT parent GO on Batch-4 fixes (verdicts + adjudication +
+  scope Qs reported). On GO: spawn fix-506 first (design-impl,
+  serial writer; adopts only probe_506; siblings stay #[ignore]d +
+  RED). Then 539, 486, 478 (gated on backstop ruling), 485, 488,
+  563. Per landing: verify diff + gates, commit one issue per
+  commit, post tracker update, report to parent. Fix-order notes:
+  478-fill must not land before 486 (+ backstop home decided);
+  485 fix is doc-only on Lean (F1 cite); 488 expands to 6 sites;
+  563 needs a new spec-mapping row + Lean greenfield-or-defer ruling.
   (field or save round-trip), red observed before the store exists.
   Parent pins (67096936 review PASS): (1) Derived census in BOTH
   living cites, kept current by every Derived-touching commit
@@ -314,13 +308,8 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   (fix-drv15 / t1c0, killed). DRV-15 LANDED 51b0673f (parent PASS).
   DRV-28 LANDED a19f0b7a (fix-drv28 / t1c1, killed; triage-452 / t1br
   killed — no follow-up pending). JEF-452 CLOSED with six-arm evidence.
-  BATCH 3 DONE 7/7: ec4458fa (481), 67096936 (DRV-5+479+writer),
-  db20c7ce (DRV-6 reader), 6ba648e8 (DRV-13), 6c9bd431 (DRV-14),
-  51b0673f (DRV-15), a19f0b7a (DRV-28). Queue 162 rows / 151 open.
-  Tree: state file only; zero ignored probes left. Batch-3 pushed
-  (remote 5fb2ed40, parent-verified). Batch-4 proposal recorded
-  above; proposal sent to parent. Next: WAIT for parent approval.
-  No triage or fixer spawns until approved.
+  BATCH 3 DONE 7/7 + pushed (remote 5fb2ed40, parent-verified).
+  Queue 162 rows / 151 open.
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
@@ -350,7 +339,7 @@ Verdicts: `-` = not started.
 | JEF-440 | - | - | - | - | - | - | Backlog |
 | JEF-441 | - | - | - | - | - | - | Backlog |
 | JEF-487 | - | - | - | - | - | - | Backlog |
-| JEF-488 | - | - | - | - | - | - | Backlog |
+| JEF-488 | triage-488 / t1c7 | 1 READY | STILL-REPRODUCES (2D-center band, no radii; oracle adds r1+r2); scope EXPANDS to 6 Rust sites (same root, enumerated); overlap: SPLIT convergent w/ 485-slice (quantities + call graphs disjoint); P-LOT-32 doc gap + xp.rs stale comment ride fix commit | RED proven (74.3 + 0.389 radii reads outside, exact H1); verdict posted | queued (Batch 4, 6th; awaiting parent GO) | - | Backlog |
 | JEF-489 | - | - | - | - | - | - | Backlog |
 | JEF-490 | triage-490 / t1b6 | 1 READY | STILL-REPRODUCES proven C1-C5,C7 (witness 35013 holy-100; C++ HOLY arm :744-753; Rust passthrough :918/:945-952; amplified-holy chain; blast-radius mechanism); C6 fix-shape Lean list CORRECTED (CreatureStats/DerivedTheorems, not Mitigation; no goldens move). Cond-d: create vs read loci distinct (proven); no-448-golden-moves proven (DRTs template-free, coord-verified) | RED confirmed then GREEN (field 0, chance 0; zero golden moves) | fix-490 / t1bp (design-impl) | fd2410a8 | Done |
 | JEF-341 | - | - | - | - | - | - | Backlog |
@@ -413,15 +402,15 @@ Verdicts: `-` = not started.
 | JEF-475 | triage-475 / t1b4 | 1 READY | STILL-REPRODUCES claims 1/3/4 (equip_apply move+bind only :1272-1284, zero cooldown refs; no NO_EQUIP_COOLDOWN; 176 never emitted; cast gate unseeded); claim 2 SPLIT — C++ RESETS swapped weapon hand in combat (Player.cpp:7086-7091, 1.7.0 rule, coord-verified), Rust never resets => NEW defect to file; weaponChangeTimer throttle absent in Rust (zero refs, coord-verified) => NEW defect to file. Cond-c: blast radius bounded (Map.cooldowns + add_cooldowns forced exact match; C++ coverage = all slots/classes, ON_USE-only, 0x80 exempt, login exempt). Fix scope: 475 = 30s lockout store+gate ONLY; 176 send stays JEF-472 (residual) | RED confirmed: probe_475 equip lands, no cooldown entry; GREEN after | fix-475 / t1bb (design-impl) | 82325643 | Done |
 | JEF-476 | - | - | - | - | - | - | Backlog |
 | JEF-477 | - | - | - | - | - | - | Backlog |
-| JEF-478 | - | - | - | - | - | - | Backlog |
+| JEF-478 | triage-478 / t1c4 | 1 READY | fill-gap STILL-REPRODUCES (alive-only vs C++ dead-inclusive :8229); GO-caster clause CONTRADICTED (C++ GO fill EMPTY; Rust fallback ADDS victim — 2nd divergence, needs data check); execute-pin CONTRADICTED as blanket (dispatch true; per-arm gaps damage/heal/energize/threat MISSING Rust gates => NEEDS-SCOPE-REPORT, unfiled); std-AoE + script rows pins hold; Lean has NO victim model (U1 comment-only). Overlap: SPLIT-ORDERED ADJUDICATED (486 first; backstop-home scope Q with parent) | RED proven (dead excluded, live fill; exact H1); verdict posted | queued (Batch 4, 4th after 486; awaiting parent GO) | - | Backlog |
 | JEF-479 | triage-479 / t1bs | 1 READY | STILL-REPRODUCES (materialization pin confirmed; single writer player.rs:1700-1704 called once at :871; 3127-proxy + block-0 proven; C++ cascade confirmed); overlap agrees w/ 452 (DRV-6 writer-rides-479 nuance adopted); EXC-CBT-10 label CONTRADICTED + CORRECTED (CBT-10 = creature JEF-510; player-block-0 = DRV-6) | RED proven via DRV-5 probe (shared writers) + 4-stimulus draft; verdict posted | fix-drv5-479 / t1bw (killed) | 67096936 merged w/ 452-DRV-5 (see 452 row); residuals: aura totals zero till DRV-13, learn_spell latch at next refresh, feral hardcoded, no goldens for seam | Done |
 | JEF-480 | - | - | - | - | - | - | Backlog |
 | JEF-481 | triage-481 / t1bq | 1 READY (silent finish, harvested from history; missing-report noted) | all 6 claims verified (5 STILL-REPRODUCES + seal pin; 0x142 = chain mask entry.rs:524 correct there; family-gate nuance behavior-masked); golden impact predicted (47 lines bytes-only 322->1024, 0 outcome flips; fixture-only flip = must-trip) | RED proven (probe_481 flag-10 shape misclassifies); verdict posted | fix-481 / t1bv (killed) | ec4458fa fix(rust): bit-10 0x400 family-blind, gate dropped, probe adopted, goldens 47 lines bytes-only 0 flips, U-AUR-3 closed; coord-verified: golden JSON-proof, probe green, siblings RED, lean/ci.sh 16/16, hooks green | Done |
 | JEF-482 | - | - | - | - | - | - | Backlog |
 | JEF-483 | - | - | - | - | - | - | Backlog |
 | JEF-484 | - | - | - | - | - | - | Backlog |
-| JEF-485 | - | - | - | - | - | - | Backlog |
-| JEF-486 | - | - | - | - | - | - | Backlog |
+| JEF-485 | triage-485 / t1c6 | 1 READY | all 5 claims verify (gap STILL-REPRODUCES: no 1.5 floor at motion.rs:2687-2689 vs Unit.cpp:10418-10422; pins hold; fan-out superset incl anticheat); overlap: SPLIT from 488 w/ locus proof (no shared writers, convergent); 2 doc defects in scope (F1 rides 485, F3 rides 488); F5a = separate defect listed to parent pre-filing, F5b unresolved-needs-dedupe; full report on disk | RED proven (0.5 reads 0.5 want 1.5, exact H-REAL); verdict posted | queued (Batch 4, 5th; awaiting parent GO) | - | Backlog |
+| JEF-486 | triage-486 / t1c5 | 1 READY | STILL-REPRODUCES all claims (no execute backstop, no dead-target attrs; Lean caller-side comment FALSE for mid-exec window); overlap: SPLIT-ORDERED ADJUDICATED (486 first; merge condition fails w/ locus proof); fix = entry preds + apply backstop + Lean liveness input | RED proven (holder lands on dead victim, exact H-RED); verdict posted | queued (Batch 4, 3rd; awaiting parent GO) | - | Backlog |
 | JEF-492 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-1 swing; triage pending) | - | - | - | Backlog |
 | JEF-493 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-3 swing; triage pending) | - | - | - | Backlog |
 | JEF-494 | g1-evidence / t19x | 0 READY | NEW (G1 filing, TMR-4 swing; triage pending) | - | - | - | Backlog |
@@ -436,7 +425,7 @@ Verdicts: `-` = not started.
 | JEF-503 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-2 boss miss; triage pending) | - | - | - | Backlog |
 | JEF-504 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-3/4 white 2 arms; triage pending) | - | - | - | Backlog |
 | JEF-505 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-5 spellcrit; triage pending) | - | - | - | Backlog |
-| JEF-506 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-6 pen123 resist; triage pending) | - | - | - | Backlog |
+| JEF-506 | triage-506 / t1c2 | 1 READY | STILL-REPRODUCES proven (no attacker 123 term at :2224; C++ adds at :609-611); 448/449/490 path re-verified current; 450-overlap PROVED at bodies but SPLIT stands (disjoint loci, shared atom = 123 const only; no merge pre-authorized); dedupe holds | RED proven (probe_506 0.25000003 vs 0.125 exact H1; 448/449/490 pins all green); verdict posted | queued (Batch 4, 1st; awaiting parent GO) | - | Backlog |
 | JEF-507 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-7 meleespell; triage pending) | - | - | - | Backlog |
 | JEF-508 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-8 autohit; triage pending) | - | - | - | Backlog |
 | JEF-509 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CBT-9 evade; triage pending) | - | - | - | Backlog |
@@ -469,7 +458,7 @@ Verdicts: `-` = not started.
 | JEF-536 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-14/15/16/17/19 skips 5 arms; triage pending) | - | - | - | Backlog |
 | JEF-537 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-20/21 narrow 2 arms; triage pending) | - | - | - | Backlog |
 | JEF-538 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-22/24/26 funnel 3 arms; triage pending) | - | - | - | Backlog |
-| JEF-539 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-23 slots; triage pending) | - | - | - | Backlog |
+| JEF-539 | triage-539 / t1c3 | 1 READY | STILL-REPRODUCES proven (overflow not reject — precision correction); no eviction machinery; C++ limit subsystem fully read (scoring incl ~440-line debuff table); dedupe verified; SCOPE Q for parent: IsNeedVisibleSlot absence — fold alloc gate into fix or separate | RED proven (33 holders + 17 holders, both exact H1); verdict posted | queued (Batch 4, 2nd; awaiting parent GO) | - | Backlog |
 | JEF-540 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-25 single; triage pending) | - | - | - | Backlog |
 | JEF-541 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-27 dispelorder; triage pending) | - | - | - | Backlog |
 | JEF-542 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, TMR-2 separation; triage pending) | - | - | - | Backlog |
@@ -493,7 +482,7 @@ Verdicts: `-` = not started.
 | JEF-560 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, GATE-11 gatescope; triage pending) | - | - | - | Backlog |
 | JEF-561 | triage-475 / t1b4 (split) | 1 proven | NEW (weapon-swap swing reset; C++ :7086-7091 RESET_ATTACK_TIME; Rust never resets; deduped vs 492-496/543) | - (split of 475 triage) | - | - | Backlog |
 | JEF-562 | triage-475 / t1b4 (split) | 1 proven | NEW (weaponChangeTimer throttle; C++ :9658/:10286-10308/:1203-1209; Rust zero refs; 308 send stays 472) | - (split of 475 triage) | - | - | Backlog |
-| JEF-563 | coordinator legs | proven | NEW (offhand gate inventory.rs:956-958 demands dual-wield for ALL offhand; C++ Player.cpp:9701-9709 exempts shields/holdables; blocks DRV-6 shield setup) | RED proven (shield equip rejected w/ 433 skill; probe bypasses w/ direct row) | - | - | Backlog |
+| JEF-563 | coordinator legs | proven | NEW (offhand gate inventory.rs:956-958 demands dual-wield for ALL offhand; C++ Player.cpp:9701-9709 exempts shields/holdables; blocks DRV-6 shield setup) | RED proven (shield equip rejected w/ 433 skill; probe bypasses w/ direct row) | triage-563 / t1c8 (1 READY) | STILL-REPRODUCES (gate denies all offhand w/o 674; C++ weapons-only; 2H arm structural-only; relics N-A both; sigil nonexistent); C5: NO Lean equip model exists (greenfield-or-defer Q WITH PARENT); U2 aside: no 674-auto-learn equivalent (flagged, out of slice) | RED proven (Err(14) vs Ok(16), exact H1); verdict posted; queued (Batch 4, 7th; awaiting parent GO) | Backlog |
 
 ## By-design kept exceptions (no issue, one line each)
 
