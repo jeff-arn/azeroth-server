@@ -168,16 +168,34 @@ def excDrv25CppResistanceField (school : Nat)
     (templateRes : Rat) : Int :=
   if school = 1 then 0 else nakedField templateRes
 
-/-- Spawn/pet AP field: the CLS attack-power value
-verbatim (Rust spawn write `creature.rs:866-874`, pet
-write `:461-468`). EXC-DRV-8 (named here): C++ pets use
-`2*str - 20` / the entry-416 rule
-(`StatSystem.cpp:1019`) instead of the CLS value;
-U-DRV-2 covers the unread pet-create oracle. The
-modeled field is the Rust CLS passthrough for pets and
-non-pets alike. -/
+/-- Spawn AP field for non-pets: the CLS attack-power
+value verbatim (Rust spawn write
+`creature.rs:888-894`; C++
+`Creature::UpdateAttackPowerAndDamage`,
+`StatSystem.cpp:830-831` — EXACT on the base: C++
+also takes the base from the CLS row). EXC-DRV-8
+CLOSED by JEF-453: pets no longer share this
+passthrough — pet melee AP is `petAttackPowerField`
+below (the U-DRV-2 refinement resolves at the same
+arm: Rust computes the C++ post-update value directly
+at init and refresh). -/
 def clsAttackPowerField (clsAttackPower : Int) : Int :=
   clsAttackPower
+
+/-- Pet melee AP field from current strength (Rust
+`update_pet_attack_power`, `creature.rs:619-634`, run
+from the pet gate in `refresh_derived_stats`
+(`:931-932`), which `init_pet_stats_for_level` also
+calls; C++ `Pet::UpdateAttackPowerAndDamage`,
+`StatSystem.cpp:1014-1042`, formula `:1021`): entry 416
+takes `str - 10`, every other entry takes
+`2 * str - 20`. The strength input is the refreshed
+stat-word value, integer-valued (`GetStat` `float(u32)`);
+the model takes it as `Int`, on which the field
+write's truncation is exact. EXC-DRV-8 CLOSED by
+JEF-453. P-DRV-20. -/
+def petAttackPowerField (entry : Nat) (str : Int) : Int :=
+  if entry = 416 then str - 10 else 2 * str - 20
 
 /-- Refreshed creature stat field: composition with
 item base `0`, truncated (Rust `refresh_derived_stats`,

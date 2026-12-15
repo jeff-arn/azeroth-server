@@ -25,12 +25,14 @@
 
 use std::sync::Arc;
 
-use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver};
+use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, PetKind};
+use mangos_entities::unit::STAT_STRENGTH;
 use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{aura as aura_type, effect, target};
 use mangos_spells::entry::{DurationEntry, SpellEffectData, SpellEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::map_template::{MapEntry, MapStore, map_type};
+use mangos_world_data::pet_data::PetLevelInfo;
 use mangos_world_data::spawn_support::{
     ClassLevelStats, CreatureDataAddon, DisplayInfoAddons, EquipmentTemplates, RespawnTimes,
 };
@@ -593,4 +595,148 @@ fn probe_490_holy_force_zero_positive_noop() {
             "template holy_res {template_holy} must force holy field 0, got {holy}"
         );
     }
+}
+
+// Batch-5a red legs (JEF-453, coordinator-written, #[ignore]d for
+// fixer adoption). Each asserts the FIXED behavior and fails on
+// current code; quoted RED values recorded by the coordinator run.
+fn spawn_453(info: CreatureInfo) -> Creature {
+    let templates = CreatureTemplates::from_entries_for_tests(vec![info]);
+    let equipment = EquipmentTemplates::default();
+    let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
+        mangos_world_data::spawn_support::CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        },
+    ]);
+    let resolver = DisplayResolver {
+        scale_for_display: &|_| 1.0,
+        model_for_display: &|_| None,
+    };
+    let rates = CreatureRates::default();
+    let cls = cls_store();
+    let no_items = |_: u32| None;
+    let data = spawn_row(0);
+    Creature::spawn_from_db(
+        F5_SPAWN_LOW,
+        &data,
+        &templates,
+        None,
+        &equipment,
+        &no_items,
+        &cls,
+        &display_addons,
+        &resolver,
+        &rates,
+        0,
+        0,
+        false,
+        &mut test_rng(),
+    )
+    .expect("spawn 453 probe creature")
+}
+
+// EXC-DRV-8: pet AP must follow 2*str-20 (entry 416: str-10),
+// not the CLS row verbatim (`Pet::UpdateAttackPowerAndDamage`,
+// `StatSystem.cpp:1014-1042`).
+#[test]
+fn probe_drv8_pet_ap_uses_strength_formula() {
+    let mut creature = spawn_453(creature_info_with_auras(vec![]));
+    let cls = cls_store();
+    let rates = CreatureRates::default();
+    // STR 100 via level-info stats (the default CLS placeholder
+    // STR 20 would make 2*S-20 == CLS AP 20, a vacuous leg).
+    let level_info = PetLevelInfo {
+        health: 100,
+        mana: 100,
+        armor: 0,
+        dmg_min: 0.0,
+        dmg_max: 0.0,
+        stats: [100, 20, 20, 20, 20],
+    };
+    creature.init_pet_stats_for_level(60, PetKind::Summon, Some(&level_info), true, &cls, &rates);
+    let str_create = creature.unit.create_stats[STAT_STRENGTH];
+    assert!(
+        (str_create - 100.0).abs() < f32::EPSILON,
+        "fixture must set pet STR create 100"
+    );
+    let ap = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_ATTACK_POWER);
+    let expected = (2.0 * str_create - 20.0) as i32;
+    assert_eq!(
+        ap, expected,
+        "pet AP must be 2*STR-20 = {expected}, got {ap}"
+    );
+}
+
+// EXC-DRV-8 entry-416 arm (imp-shaped): entry 416 takes STR-10
+// instead of 2*STR-20 (`StatSystem.cpp:1021`). The spawn row
+// keys templates by F5_ENTRY, so the entry is planted after
+// spawn; the formula reads `info.entry` at refresh time.
+#[test]
+fn probe_drv8_pet_ap_entry_416_takes_str_minus_10() {
+    let mut creature = spawn_453(creature_info_with_auras(vec![]));
+    creature.info.entry = 416;
+    let cls = cls_store();
+    let rates = CreatureRates::default();
+    let level_info = PetLevelInfo {
+        health: 100,
+        mana: 100,
+        armor: 0,
+        dmg_min: 0.0,
+        dmg_max: 0.0,
+        stats: [100, 20, 20, 20, 20],
+    };
+    creature.init_pet_stats_for_level(60, PetKind::Summon, Some(&level_info), true, &cls, &rates);
+    let ap = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_ATTACK_POWER);
+    assert_eq!(ap, 90, "entry-416 pet AP must be STR-10 = 90, got {ap}");
+}
+
+// EXC-DRV-8 refresh arm: pets recompute the full base from
+// current STR on refresh (the STR arm of `Creature::UpdateStats`
+// during `Pet::UpdateAllStats`), not CLS-plus-delta — the AP
+// field moves while the mod halves stay identity.
+#[test]
+fn probe_drv8_pet_ap_recomputes_on_strength_refresh() {
+    let mut creature = spawn_453(creature_info_with_auras(vec![]));
+    let cls = cls_store();
+    let rates = CreatureRates::default();
+    let level_info = PetLevelInfo {
+        health: 100,
+        mana: 100,
+        armor: 0,
+        dmg_min: 0.0,
+        dmg_max: 0.0,
+        stats: [100, 20, 20, 20, 20],
+    };
+    creature.init_pet_stats_for_level(60, PetKind::Summon, Some(&level_info), true, &cls, &rates);
+    creature.unit.stat_mods[STAT_STRENGTH].total_value = 40.0;
+    creature.refresh_derived_stats();
+    assert!(
+        (creature.unit.stat(STAT_STRENGTH) - 140.0).abs() < f32::EPSILON,
+        "fixture must move the STR stat field"
+    );
+    let ap = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_ATTACK_POWER);
+    assert_eq!(
+        ap,
+        2 * 140 - 20,
+        "pet AP must recompute to 2*140-20 = 260, got {ap}"
+    );
+    let mods = creature.unit.attack_power_mods;
+    assert!(
+        mods[0].to_bits() == 0 && mods[1].to_bits() == 0,
+        "pet refresh must move the base field, not the mod halves, got {mods:?}"
+    );
+    assert!(
+        (creature.unit.base_attack_power - 260.0).abs() < f32::EPSILON,
+        "base_attack_power register must mirror the field"
+    );
 }

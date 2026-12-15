@@ -168,7 +168,7 @@ macro "drv_eval" : tactic =>
     spawnMaxMana, spawnCurrent, damageAverage, weaponRange,
     offhandRange, createArmor, nakedField,
     creatureResistanceField, excDrv25CppResistanceField,
-    clsAttackPowerField, creatureStatField,
+    clsAttackPowerField, petAttackPowerField, creatureStatField,
     creatureMaxHealth, creatureMaxMana, creatureArmorField,
     creatureApAfterRefresh, creatureApNow, excDrv21CppApNow,
     creatureApFactor, scaledRange, petHappinessMult, fallbackRanges,
@@ -3081,12 +3081,36 @@ theorem excDrv25_holy_pin :
         creatureResistanceField 2 (51 / 2) = 25 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
-/-- EXC-DRV-8 (modeled Rust side pinned, not closed):
-the spawn/pet AP field is the CLS value verbatim —
-there is no strength input (the C++ pet `2*str - 20`
-has no argument to arrive through). -/
+/-- EXC-DRV-8 CLOSED by JEF-453: the non-pet spawn
+AP field stays the CLS value verbatim (C++ takes the
+base from the CLS row too); pets moved to
+`petAttackPowerField`. -/
 theorem clsAttackPowerField_eq (v : Int) :
     clsAttackPowerField v = v := rfl
+
+/-- P-DRV-20 pet AP, entry-416 arm: the imp takes
+`str - 10`. -/
+theorem petAttackPowerField_imp (s : Int) :
+    petAttackPowerField 416 s = s - 10 := rfl
+
+/-- P-DRV-20 pet AP, general arm: any other entry
+takes `2 * str - 20`. -/
+theorem petAttackPowerField_other {entry : Nat} (s : Int)
+    (h : entry ≠ 416) :
+    petAttackPowerField entry s = 2 * s - 20 := by
+  unfold petAttackPowerField
+  simp [h]
+
+/-- EXC-DRV-8 fix pins (CLOSED by JEF-453): STR 100
+takes 180, except entry 416 which takes 90; the
+default-CLS STR 20 takes 20 off-416 (the vacuous leg)
+and 10 on-416. -/
+theorem excDrv8_pet_ap_pins :
+    petAttackPowerField 15001 100 = 180 ∧
+      petAttackPowerField 416 100 = 90 ∧
+        petAttackPowerField 15001 20 = 20 ∧
+          petAttackPowerField 416 20 = 10 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-! ## P-DRV-20/21: creature refresh and the 30% rule -/
 

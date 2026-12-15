@@ -45,7 +45,7 @@ use mangos_world_data::pet_data::PetLevelInfo;
 use crate::object::ObjectBase;
 use crate::unit::{
     DeathState, MAX_SPELL_SCHOOL, MAX_STATS, MOVE_RUN, MOVE_WALK, ModelData, POWER_ENERGY,
-    POWER_MANA, POWER_RAGE, STAT_INTELLECT, STAT_STAMINA, UnitBase, WorldObjectBase,
+    POWER_MANA, POWER_RAGE, STAT_INTELLECT, STAT_STAMINA, STAT_STRENGTH, UnitBase, WorldObjectBase,
     check_valid_scale,
 };
 
@@ -250,6 +250,11 @@ pub struct Creature {
     pub corpse_decay_timer: i64,
     /// Limited vendor stock counters.
     pub vendor_item_counts: Vec<VendorItemCount>,
+    /// Pet kind once `init_pet_stats_for_level` has run; `None`
+    /// for ordinary creatures. Gates the pet AP recompute in
+    /// `refresh_derived_stats` (EXC-DRV-8; the DRV-9 creature
+    /// arm rides the `None` side of the same gate).
+    pub pet_kind: Option<PetKind>,
 }
 
 impl Creature {
@@ -456,12 +461,14 @@ impl Creature {
         self.create_resistances[0] = create.2;
         self.set_pet_create_health_mana(create.3, create.4);
         self.set_pet_create_stats(create.5);
-        // Naked projections (stats/resistances/AP fields) at the new
-        // create values.
-        self.unit.base_attack_power = stats.attack_power as f32;
+        // Pet melee AP comes from strength, not the CLS row
+        // (EXC-DRV-8): mark pet-ness before the refresh so the pet
+        // gate in `refresh_derived_stats` computes the melee field
+        // from the STR word (entry-416 rule inside). Ranged keeps
+        // the CLS write (the C++ pet ranged arm is a no-op return).
+        self.pet_kind = Some(kind);
         {
             let v = self.unit.world.object.values_mut();
-            v.set_i32(offsets::UNIT_FIELD_ATTACK_POWER, stats.attack_power);
             v.set_i32(
                 offsets::UNIT_FIELD_RANGED_ATTACK_POWER,
                 stats.ranged_attack_power,
@@ -600,6 +607,32 @@ impl Creature {
         self.unit.create_stats = stats;
     }
 
+    /// Pet melee attack power from current strength
+    /// (`Pet::UpdateAttackPowerAndDamage`, `StatSystem.cpp:1014-1042`):
+    /// entry 416 (imp) takes STR-10, every other pet 2*STR-20.
+    /// Reached on the STR arm of `Creature::UpdateStats` (`:696-697`)
+    /// during `Pet::UpdateAllStats` (`:976-993`); here it runs after
+    /// the stat-word writes in `refresh_derived_stats`, which
+    /// `init_pet_stats_for_level` also calls. Updates both the
+    /// `base_attack_power` register and the field word (truncated,
+    /// player-arm convention).
+    fn update_pet_attack_power(&mut self) {
+        let strength = self.unit.stat(STAT_STRENGTH);
+        let base = if self.info.entry == 416 {
+            strength - 10.0
+        } else {
+            2.0 * strength - 20.0
+        };
+        self.unit.base_attack_power = base;
+        #[allow(clippy::cast_possible_truncation)]
+        // Precision loss is inherent to the truncation
+        self.unit
+            .world
+            .object
+            .values_mut()
+            .set_i32(offsets::UNIT_FIELD_ATTACK_POWER, base as i32);
+    }
+
     /// Builds a creature: base object, template entry, level stats,
     /// addon, and equipment.
     #[allow(clippy::too_many_arguments)]
@@ -660,6 +693,7 @@ impl Creature {
             is_dead_by_default: false,
             corpse_decay_timer: 0,
             vendor_item_counts: Vec::new(),
+            pet_kind: None,
         };
         creature.init_entry(
             addon,
@@ -890,6 +924,12 @@ impl Creature {
             #[allow(clippy::cast_possible_truncation)]
             let total = self.unit.total_stat_value(i, 0.0) as i32;
             self.unit.set_stat(i, total);
+        }
+        // Pet melee AP (EXC-DRV-8): pets recompute the full base
+        // from current STR on every refresh; the DRV-9 creature
+        // arm rides the `None` side of this gate (untouched here).
+        if self.pet_kind.is_some() {
+            self.update_pet_attack_power();
         }
         // Spell-crit store (`Creature::UpdateAllStats`,
         // `StatSystem.cpp:730`): flat 5.0 plus the aura-52 sum.
