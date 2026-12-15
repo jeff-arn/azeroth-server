@@ -1082,3 +1082,64 @@ fn victim_band_edges_match_oracle() {
     );
     assert_eq!(map.victim_in_range(monster, 8.0, 25.0), Some(player));
 }
+
+// JEF-565 (adopted): an absent victim contributes
+// 0.0 where C++ zeroes the victim term
+// (`Unit.cpp:10426`), instead of inflating to the 1.5
+// floor. Defensive-dead in live code (every caller
+// pre-gates membership) — this leg pins the oracle
+// shape, not a behavioral repro.
+#[test]
+fn probe_565_absent_victim_zeroes() {
+    let mut fx = setup(35, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0));
+    fx.map
+        .players
+        .get_mut(&fx.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    let got = fx.map.reach_between(fx.player, ObjectGuid::EMPTY);
+    assert!(
+        (got - 5.0).abs() < 0.001,
+        "absent victim must contribute 0.0 (3.0+0+1.333 floored 5.0), got {got}"
+    );
+}
+
+/// JEF-565 companion pin: a PRESENT victim with 0.0
+/// raw reach still floors to 1.5 — only an absent
+/// guid zeroes. Pins that the hardening cannot
+/// silently shift live (present-pair) behavior.
+#[test]
+fn probe_565_present_zero_victim_still_floors() {
+    let mut fx = setup(37, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .players
+        .get_mut(&fx.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    fx.map
+        .creatures
+        .get_mut(&fx.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.0);
+    let got = fx.map.reach_between(fx.player, fx.monster);
+    let want = 3.0f32 + 1.5 + 1.333_333_4;
+    assert!(want > 5.0, "pin pair must clear the 5.0 floor");
+    assert!(
+        (got - want).abs() < f32::EPSILON,
+        "present zero-reach victim must still floor to 1.5, got {got}, want {want}"
+    );
+}

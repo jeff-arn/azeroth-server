@@ -1323,6 +1323,23 @@ theorem withinLootRange_self (a : Pos) (reach : Rat)
     (h : 0 < reach) : withinLootRange a a reach = true := by
   simp [withinLootRange, distSq_self, mul_pos h h]
 
+/-- JEF-565 pin: an absent victim contributes 0.0,
+so owner 3.0 reads 3 + 0 + 4/3 = 13/3, floored at
+5.0 (Rust `probe_565_absent_victim_zeroes`). -/
+theorem reachBetween_absent_victim_zeroes :
+    reachBetween 3 false 0 = 5 := by
+  unfold reachBetween flooredReach
+  norm_num
+
+/-- Present pairs compose floored endpoints exactly
+as before: owner 3.0 with a present 0.0-reach
+victim reads 3 + 3/2 + 4/3 = 35/6 (Rust
+`probe_565_present_zero_victim_still_floors`). -/
+theorem reachBetween_present_pair_composes :
+    reachBetween 3 true 0 = 35 / 6 := by
+  unfold reachBetween flooredReach
+  norm_num
+
 /-- Raid maps always share money distance. -/
 theorem withinLootXpDist_raid (d ra rb : Rat) (a b : Pos) :
     withinLootXpDist true d ra rb a b = true := by

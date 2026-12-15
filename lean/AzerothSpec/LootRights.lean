@@ -346,13 +346,44 @@ def distSq2d (a b : Pos) : Rat :=
 def distSq3d (a b : Pos) : Rat :=
   distSq2d a b + (a.z - b.z) * (a.z - b.z)
 
+/-- P-LOT-32 per-endpoint melee floor
+(`combat_reach_for_melee`, motion.rs:2698-2700;
+C++ `GetCombatReach(true)`,
+`Unit.cpp:10418-10422`): raw mirror reach floored
+at 1.5. Exact `Rat` (the `f32`-as-`Rat`
+convention; binary rounding is not modeled). -/
+def flooredReach (raw : Rat) : Rat :=
+  if raw < 3 / 2 then 3 / 2 else raw
+
+/-- P-LOT-32 no-leeway reach composition
+(`reach_between`, motion.rs:2728-2741; C++
+`GetCombatReachToTarget` no-leeway arm,
+`Unit.cpp:10426-10432`): floored owner reach +
+victim term + base offset, floored at 5.0. The
+victim term is 0 when the victim has no record
+(absent guid; C++ `pVictim &&
+pVictim->IsInWorld()`, `:10426`) and the floored
+victim reach otherwise; the owner term floors
+unconditionally. Victim presence is an explicit
+input (every Rust caller passes present
+endpoints, so the zeroing arm is
+defensive-dead). The base offset reads 4/3 (the
+`f32`-as-`Rat` convention: the 1.333_333_4 bit
+pattern is not modeled bit-exactly). -/
+def reachBetween (ownerRaw : Rat) (victimPresent : Bool)
+    (victimRaw : Rat) : Rat :=
+  let victim := if victimPresent then flooredReach victimRaw else 0
+  let reach := flooredReach ownerRaw + victim + 4 / 3
+  if reach < 5 then 5 else reach
+
 /-- P-LOT-32 loot range (`within_loot_range`,
 loot.rs:735-745; C++ `Player.cpp:15202-15206`
 (`GetMaxLootDistance` → no-leeway
 `GetCombatReachToTarget`) + `Unit.cpp:10418-10435`
 (per-endpoint 1.5 floor + sum + base offset + 5.0
-floor)): center 3D distance strictly below the
-no-leeway combat reach. Missing positions refuse
+floor, with the victim-absent zeroing of `:10426`
+in `reachBetween`)): center 3D distance strictly
+below the no-leeway combat reach. Missing positions refuse
 in Rust; callers pass that as the surrounding verdict.
 EXC-LOT-9 (ghost-corpse live-pos): both endpoints read the
 live unit world position (`unit_position`), corpses

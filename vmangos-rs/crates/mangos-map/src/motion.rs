@@ -2713,15 +2713,25 @@ impl Map {
             .map_or(0.0, |c| c.unit.world.object.values().get_f32(index))
     }
 
-    /// `GetCombatReachToTarget(victim, false, 0, true)`
-    /// (no melee leeway): sum of FLOORED reaches
-    /// (`GetCombatReach(true)` both endpoints,
-    /// `Unit.cpp:10426-10428`) + base offset, floored
-    /// at `ATTACK_DISTANCE`.
+    /// `a.GetCombatReachToTarget(b, false, 0, true)`
+    /// (no melee leeway): FLOORED owner reach +
+    /// victim term + base offset, floored at
+    /// `ATTACK_DISTANCE` (`Unit.cpp:10426-10432`).
+    /// `a` is the C++ `this` (owner), `b` the victim:
+    /// the victim term is `GetCombatReach(true)`
+    /// when `b` has a record and 0.0 when it does not
+    /// (C++ `pVictim && pVictim->IsInWorld()`,
+    /// `:10426`); the owner term floors
+    /// unconditionally. Every caller passes present
+    /// endpoints, so the zeroing arm is
+    /// defensive-dead (an oracle-shape match).
     pub(crate) fn reach_between(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
-        let reach = self.combat_reach_for_melee(a)
-            + self.combat_reach_for_melee(b)
-            + BASE_MELEE_RANGE_OFFSET;
+        let victim = if self.unit_base(b).is_some() {
+            self.combat_reach_for_melee(b)
+        } else {
+            0.0
+        };
+        let reach = self.combat_reach_for_melee(a) + victim + BASE_MELEE_RANGE_OFFSET;
         if reach < ATTACK_DISTANCE {
             ATTACK_DISTANCE
         } else {
