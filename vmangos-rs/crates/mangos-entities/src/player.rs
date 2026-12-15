@@ -108,6 +108,26 @@ const SKILL_LOCKPICKING: u32 = 633;
 const SKILL_FISHING: u32 = 356;
 const SKILL_COOKING: u32 = 185;
 const SKILL_FIRST_AID: u32 = 129;
+/// Defense skill (`SKILL_DEFENSE`, `SharedDefines.h:960`): the
+/// avoidance/crit delta source.
+const SKILL_DEFENSE: u32 = 95;
+/// Unarmed skill (`SKILL_UNARMED`, `SharedDefines.h:986`): the
+/// mainhand fallback when no weapon is equipped.
+const SKILL_UNARMED: u32 = 162;
+/// Parry passive spell id, the parry-gate proxy (U-DRV-1: the
+/// id itself is still an open spell-data check — no spell DBC
+/// in the worktree — so the proxy stays until that check
+/// lands; the mechanism side is this cascade).
+const PARRY_PASSIVE_SPELL: u32 = 3127;
+/// Feral forms (`SharedDefines.h:1437-1444`): the
+/// `SHAPESHIFT_FLAG_DONT_USE_WEAPON` subset of
+/// `Unit::IsNoWeaponShapeShift`, whose weapon skill reads
+/// maxed. Hardcoded per form because this refresh runs
+/// without the map's shapeshift-form store (the aura-side
+/// precedent reads the live DBC flags).
+const FORM_CAT: u8 = 1;
+const FORM_BEAR: u8 = 5;
+const FORM_DIREBEAR: u8 = 8;
 const PLAYER_FLAGS_PVP_DESIRED: u32 = 0x0000_0200;
 const PLAYER_FLAGS_HIDE_HELM: u32 = 0x0000_0400;
 const PLAYER_FLAGS_HIDE_CLOAK: u32 = 0x0000_0800;
@@ -355,6 +375,7 @@ pub struct XpGainOutcome {
 
 /// The Player aggregate.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)] // one gate per oracle latch (parry/block) plus raid/offhand flags
 pub struct Player {
     pub unit: UnitBase,
     pub account_id: u32,
@@ -469,6 +490,18 @@ pub struct Player {
     /// Whether an offhand weapon is equipped at materialize (gates
     /// the offhand damage-field writes).
     pub has_offhand_weapon: bool,
+    /// `m_canParry` / `m_canBlock` (`Player.h:1530-1533`): the
+    /// parry/block percentage gates, recomputed (latched) by
+    /// every [`Player::update_combat_percentages`] run. C++
+    /// latches these from `EffectParry`/`EffectBlock` on spell
+    /// learn and never unsets them; Rust latches parry from
+    /// the 3127 spellbook proxy (U-DRV-1: kept, see
+    /// `PARRY_PASSIVE_SPELL`) and block from shield presence
+    /// (`EquippedBonuses::has_shield`), since neither learn
+    /// event exists yet. A set flag never clears, exactly like
+    /// the oracle latch.
+    pub can_parry: bool,
+    pub can_block: bool,
     pub deferred: DeferredLoad,
     /// Battleground queue/instance state, seeded from
     /// `deferred.bg_data` at materialize.
@@ -561,6 +594,30 @@ pub fn mana_bonus_from_intellect(intellect: f32) -> f32 {
     base + (intellect - base) * 15.0
 }
 
+/// Avoidance/crit aura totals feeding the combat-percentage
+/// cascade ([`Player::update_combat_percentages`]).
+///
+/// The DRV-13 seam: writers take these totals as inputs so the
+/// aura-production slice lands independently. Until then every
+/// call site passes zero (no 47/49/51/52 plumbing exists yet),
+/// and an avoidance/crit aura apply moves nothing — the
+/// refresh runs, the totals stay zero.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PctAuraTotals {
+    /// `SPELL_AURA_MOD_DODGE_PERCENT` total (dodge arm).
+    pub dodge: f32,
+    /// Weapon-fit-filtered `SPELL_AURA_MOD_PARRY_PERCENT` total
+    /// (`GetWeaponBasedAuraModifier`, parry arm).
+    pub parry: f32,
+    /// `SPELL_AURA_MOD_BLOCK_PERCENT` total (block arm).
+    pub block: f32,
+    /// `CRIT_PERCENTAGE` flat total (melee crit arm): aura
+    /// amounts plus weapon-fit mods, all `FLAT_MOD`.
+    pub crit_melee: f32,
+    /// `RANGED_CRIT_PERCENTAGE` flat total (ranged crit arm).
+    pub crit_ranged: f32,
+}
+
 /// Item-fed modifier-group base sums plus weapon state,
 /// accumulated per equipped item.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -588,6 +645,15 @@ struct EquippedBonuses {
     attack_time_ms: [f32; 3],
     /// Whether an offhand weapon is equipped.
     has_offhand_weapon: bool,
+    /// Proficiency skill per attack type (melee/offhand/ranged),
+    /// 0 when no weapon feeds that arm. The crit weapon-delta
+    /// input (`GetWeaponSkillValue`).
+    weapon_skill: [u32; 3],
+    /// Whether a shield (armor class, shield subclass) sits in
+    /// the offhand slot. The block-gate proxy: C++ latches
+    /// `m_canBlock` from `EffectBlock` on learning block, which
+    /// has no Rust event yet, so shield presence stands in.
+    has_shield: bool,
 }
 
 impl Default for EquippedBonuses {
@@ -604,6 +670,8 @@ impl Default for EquippedBonuses {
             weapon_damage: [(1.0, 2.0); 3],
             attack_time_ms: [2000.0; 3],
             has_offhand_weapon: false,
+            weapon_skill: [0; 3],
+            has_shield: false,
         }
     }
 }
@@ -626,6 +694,80 @@ impl EquippedBonuses {
 /// contribute nothing.
 fn equipped_bonuses(load: &CharacterLoad, items: Option<&ItemPrototypes>) -> EquippedBonuses {
     equipped_bonuses_from_rows(&load.inventory, items)
+}
+
+/// Weapon proficiency skill by weapon subclass
+/// (`ItemPrototype::GetProficiencySkill`, `Item.cpp:681-704`,
+/// weapon row only): axes 44/172, bows 45, guns 46, maces
+/// 54/160, polearms 229, swords 43/55, staves 136, fist
+/// 162 (unarmed), daggers 173, thrown 176, assassination
+/// 253, crossbows 226, wands 228, fishing 356; everything
+/// else 0. Armor proficiencies are not needed here (the shield
+/// check reads class/subclass directly). NOTE: the
+/// equip-gate copy in `mangos-map` `inventory.rs` maps
+/// fist 13 -> 473 and misc 14 -> 45; that table is out of
+/// scope for this slice and stays untouched.
+fn weapon_proficiency_skill(subclass: u32) -> u32 {
+    match subclass {
+        0 => 44,
+        1 => 172,
+        2 => 45,
+        3 => 46,
+        4 => 54,
+        5 => 160,
+        6 => 229,
+        7 => 43,
+        8 => 55,
+        10 => 136,
+        13 => SKILL_UNARMED,
+        15 => 173,
+        16 => 176,
+        17 => 253,
+        18 => 226,
+        19 => 228,
+        20 => SKILL_FISHING,
+        _ => 0,
+    }
+}
+
+/// Dodge/crit class base additions (`StatSystem.cpp:543-563`
+/// and `:602-622`, shared table).
+fn pct_class_base(class: u32) -> f32 {
+    match class {
+        11 => 0.9, // druid
+        8 => 3.2,  // mage
+        2 => 0.7,  // paladin
+        5 => 3.0,  // priest
+        7 => 1.7,  // shaman
+        9 => 2.0,  // warlock
+        _ => 0.0,
+    }
+}
+
+/// Per-class agility divisors (`GetDodgeFromAgility`,
+/// `Player.cpp:5231-5273`).
+fn pct_dodge_rate(class: u32) -> (f32, f32) {
+    match class {
+        2 | 7 | 11 => (4.6, 20.0),
+        8 => (12.9, 20.0),
+        4 => (1.1, 14.5),
+        3 => (1.8, 26.5),
+        5 => (11.0, 20.0),
+        9 => (8.4, 20.0),
+        1 => (3.9, 20.0),
+        _ => (0.0, 0.0),
+    }
+}
+
+/// Per-class agility divisors for crit
+/// (`GetMeleeCritFromAgility`, `Player.cpp:5187-5229`):
+/// rogue/hunter split from the dodge row.
+fn pct_crit_rate(class: u32) -> (f32, f32) {
+    match class {
+        4 => (2.2, 29.0),
+        3 => (3.5, 53.0),
+        other => pct_dodge_rate(other),
+    }
 }
 
 /// The row-set form of [`equipped_bonuses`]: level-up
@@ -698,6 +840,12 @@ fn equipped_bonuses_from_rows(
                 out.resist_base[school] += val;
             }
         }
+        // Shield in the offhand slot (16): armor class,
+        // shield subclass. Latches the block gate (see
+        // `EquippedBonuses::has_shield`).
+        if inv.slot == 16 && proto.class == 4 && proto.subclass == 6 {
+            out.has_shield = true;
+        }
         // Weapons (`ITEM_CLASS_WEAPON`).
         if proto.class == 2 {
             // Attack-type selection (ranged slot only counts for
@@ -708,6 +856,7 @@ fn equipped_bonuses_from_rows(
                 16 => 1,
                 _ => 0,
             };
+            out.weapon_skill[att] = weapon_proficiency_skill(proto.subclass);
             if proto.damages[0].max != 0.0 {
                 out.weapon_damage[att] = (proto.damages[0].min, proto.damages[0].max);
             }
@@ -824,6 +973,8 @@ impl Player {
             shield_block_flat: 0.0,
             equipped: EquippedBonuses::default(),
             has_offhand_weapon: false,
+            can_parry: false,
+            can_block: false,
             saved: SavedBaseline {
                 spells: load.spells.clone(),
                 skills: load.skills.clone(),
@@ -868,7 +1019,7 @@ impl Player {
         player.load_skill_fields(inputs);
         player.init_position(&load, &create_info, inputs);
         player.init_stats_for_level(&load, inputs);
-        player.init_combat_percentages();
+        player.update_combat_percentages(PctAuraTotals::default());
         player.restore_health_powers(&load);
         player.apply_offline_rest(inputs);
         player.convert_quest_timers(inputs);
@@ -1072,6 +1223,10 @@ impl Player {
             self.deferred.skills.push(SkillRow { skill, value, max });
         }
         self.write_skill_fields(skills);
+        // Skill-gain arm (`UpdateSkill` defense/weapon sites,
+        // `Player.cpp:5524`/`5551`): every skill mutation
+        // re-runs the percentage cascade.
+        self.update_combat_percentages(PctAuraTotals::default());
     }
 
     /// Remembered weapon-skill value (`m_forgottenSkills`): the
@@ -1633,43 +1788,27 @@ impl Player {
         }
     }
 
-    /// Naked dodge/parry/crit percentages at naked stats and maxed
-    /// skills (the melee outcome table reads these fields). Block
-    /// stays 0 until shield detection lands with item stats.
-    fn init_combat_percentages(&mut self) {
-        // (dodge/crit class base additions) and the per-class
-        // agility divisors shared by dodge/melee-crit except
-        // rogue/hunter crit divisors.
-        fn class_base(class: u32) -> f32 {
-            match class {
-                11 => 0.9, // druid
-                8 => 3.2,  // mage
-                2 => 0.7,  // paladin
-                5 => 3.0,  // priest
-                7 => 1.7,  // shaman
-                9 => 2.0,  // warlock
-                _ => 0.0,
-            }
-        }
-        fn dodge_rate(class: u32) -> (f32, f32) {
-            match class {
-                2 | 7 | 11 => (4.6, 20.0),
-                8 => (12.9, 20.0),
-                4 => (1.1, 14.5),
-                3 => (1.8, 26.5),
-                5 => (11.0, 20.0),
-                9 => (8.4, 20.0),
-                1 => (3.9, 20.0),
-                _ => (0.0, 0.0),
-            }
-        }
-        fn crit_rate(class: u32) -> (f32, f32) {
-            match class {
-                4 => (2.2, 29.0),
-                3 => (3.5, 53.0),
-                other => dodge_rate(other),
-            }
-        }
+    /// Combat-percentage cascade (`StatSystem.cpp:505-631`):
+    /// dodge, parry, block, melee crit, ranged crit (the melee
+    /// outcome table reads these fields).
+    ///
+    /// Class base plus the agility quotient, the
+    /// defense/weapon-skill deltas at 0.04/pt against `level *
+    /// 5`, the aura totals, and the can-parry/can-block gates —
+    /// mirroring `UpdateDodgePercentage`,
+    /// `UpdateParryPercentage`, `UpdateBlockPercentage`, and
+    /// both `UpdateCritPercentage` arms (the agility seed is
+    /// computed directly: C++ `SetBaseModValue` overwrites
+    /// `PCT_MOD`, and every crit aura/talent mod lands in
+    /// `FLAT_MOD`, so `FLAT + seed` is exact). The gates latch
+    /// here every run and never unset, like the oracle
+    /// `m_canParry`/`m_canBlock`.
+    ///
+    /// Runs at materialize and after every stat, skill, equip,
+    /// and aura refresh, so the fields track live state. The
+    /// `auras` input is the DRV-13 seam: every call site passes
+    /// zeros until avoidance/crit aura production lands.
+    pub fn update_combat_percentages(&mut self, auras: PctAuraTotals) {
         let class = u32::from(self.unit.class());
         #[allow(clippy::cast_precision_loss)]
         let level = self.unit.level() as f32;
@@ -1683,25 +1822,79 @@ impl Player {
                 agility / (lvl1 * (60.0 - level) / 59.0 + lvl60 * (level - 1.0) / 59.0)
             }
         };
-        let dodge = (class_base(class) + interp(dodge_rate(class))).max(0.0);
-        let crit = (class_base(class) + interp(crit_rate(class))).max(0.0);
-        // Parry passive spell 3127 gates PLAYER_PARRY.
-        let parry = if self
+        // Gate latches (never unset, like the oracle): parry
+        // from the 3127 spellbook proxy (kept per U-DRV-1),
+        // block from shield presence.
+        let knows_parry = self
             .deferred
             .spells
             .iter()
-            .any(|s| s.spell == 3127 && s.active != 0)
-        {
-            5.0
+            .any(|s| s.spell == PARRY_PASSIVE_SPELL && s.active != 0);
+        self.can_parry |= knows_parry;
+        self.can_block |= self.equipped.has_shield;
+        // Skill deltas (`int32` subtraction, then float, like
+        // the oracle arms).
+        #[allow(clippy::cast_possible_wrap)]
+        let max_skill = self.skill_max_for_level() as i32;
+        #[allow(clippy::cast_possible_wrap)]
+        let defense = self.skill_value(SKILL_DEFENSE) as i32;
+        #[allow(clippy::cast_precision_loss)]
+        let defense_delta = (defense - max_skill) as f32 * 0.04;
+        // Weapon skills (`GetWeaponSkillValue`): feral forms
+        // read maxed; an empty mainhand falls back to unarmed;
+        // an empty ranged arm reads 0.
+        let form = self
+            .unit
+            .world
+            .object
+            .values()
+            .get_byte(offsets::UNIT_FIELD_BYTES_1, 2);
+        let feral = matches!(form, FORM_CAT | FORM_BEAR | FORM_DIREBEAR);
+        #[allow(clippy::cast_possible_wrap)]
+        let main_skill = if feral {
+            max_skill
+        } else if self.equipped.weapon_skill[0] == 0 {
+            self.skill_value(SKILL_UNARMED) as i32
+        } else {
+            self.skill_value(self.equipped.weapon_skill[0]) as i32
+        };
+        #[allow(clippy::cast_possible_wrap)]
+        let ranged_skill = if self.equipped.weapon_skill[2] == 0 {
+            0
+        } else {
+            self.skill_value(self.equipped.weapon_skill[2]) as i32
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let main_delta = (main_skill - max_skill) as f32 * 0.04;
+        #[allow(clippy::cast_precision_loss)]
+        let ranged_delta = (ranged_skill - max_skill) as f32 * 0.04;
+        let dodge =
+            (pct_class_base(class) + interp(pct_dodge_rate(class)) + defense_delta + auras.dodge)
+                .max(0.0);
+        let parry = if self.can_parry {
+            (5.0 + defense_delta + auras.parry).max(0.0)
         } else {
             0.0
         };
+        let block = if self.can_block {
+            (5.0 + defense_delta + auras.block).max(0.0)
+        } else {
+            0.0
+        };
+        let crit_melee =
+            (pct_class_base(class) + interp(pct_crit_rate(class)) + main_delta + auras.crit_melee)
+                .max(0.0);
+        let crit_ranged = (pct_class_base(class)
+            + interp(pct_crit_rate(class))
+            + ranged_delta
+            + auras.crit_ranged)
+            .max(0.0);
         let v = self.unit.world.object.values_mut();
         v.set_f32(offsets::PLAYER_DODGE_PERCENTAGE, dodge);
         v.set_f32(offsets::PLAYER_PARRY_PERCENTAGE, parry);
-        v.set_f32(offsets::PLAYER_BLOCK_PERCENTAGE, 0.0);
-        v.set_f32(offsets::PLAYER_CRIT_PERCENTAGE, crit);
-        v.set_f32(offsets::PLAYER_RANGED_CRIT_PERCENTAGE, crit);
+        v.set_f32(offsets::PLAYER_BLOCK_PERCENTAGE, block);
+        v.set_f32(offsets::PLAYER_CRIT_PERCENTAGE, crit_melee);
+        v.set_f32(offsets::PLAYER_RANGED_CRIT_PERCENTAGE, crit_ranged);
     }
 
     /// Level stats plus the load-time item accumulation (zero aura
@@ -1780,6 +1973,9 @@ impl Player {
     /// health gate).
     fn recompute_derived_stats(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         self.apply_stat_bonuses(bonuses, seed_pos_neg);
+        // Percentage cascade (the level arm runs through here:
+        // the agility interpolation reads the new level).
+        self.update_combat_percentages(PctAuraTotals::default());
         self.update_max_health(bonuses.health_base);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
@@ -1821,6 +2017,11 @@ impl Player {
     pub fn refresh_derived_stats(&mut self) {
         let bonuses = self.equipped;
         self.apply_stat_bonuses(&bonuses, false);
+        // Percentage cascade (the agility arm, `UpdateStats`
+        // `STAT_AGILITY`; also covers the mainhand-parry equip
+        // hook, `Player.cpp:6963`, for every equip change).
+        // Aura totals stay zero until DRV-13 production lands.
+        self.update_combat_percentages(PctAuraTotals::default());
         self.update_max_health(bonuses.health_base);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
@@ -2229,6 +2430,9 @@ impl Player {
             }
         }
         self.write_skill_fields(skills);
+        // Level skill-max arm (`UpdateSkillsToMaxSkillsForLevel`,
+        // `Player.cpp:5630`): the deltas read the new rows.
+        self.update_combat_percentages(PctAuraTotals::default());
     }
 
     /// Offline rest accrual: the stored bonus plus rest for the

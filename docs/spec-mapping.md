@@ -358,7 +358,7 @@ per-effect mechanic roll; -19 attackerWeaponSkill gate unmodeled;
 
 Unresolved: U1 AoE-victim liveness [JEF-335 verdict JEF-468: SPLIT — execute-time/fill/script-row pins; party/raid dead-member gap filed JEF-478]; U2 NORMAL-school MAGIC spell in DBC [verdict: open-data, mechanism PIN, no issue]; U3
 creature MOD_HIT_CHANCE with EquippedItemClass [verdict: open-data, EXC-CBT-20 owns]; U4 BLOCK_CRIT reachability [verdict: PIN dead-arm parity];
-U5 percentage field maintenance [verdict: SPLIT — materialization PIN, writers gap filed JEF-479]; U6 resistance aura DBC usage [verdict: open-data, EXC-CBT-17 owns]; U7 level-0
+U5 percentage field maintenance [verdict: CLOSED by the cascade fix — the five fields refresh on every level/stat/skill/equip/aura trigger with the C++ `StatSystem.cpp:505-631` arms (0.04/pt deltas, aura-totals seam, parry/block gates); targeted Rust tests probe_drv5 + 4 drv5_* green, Lean `combatPercentages` extended + `playerRefreshOrder` gains the phase]; U6 resistance aura DBC usage [verdict: open-data, EXC-CBT-17 owns]; U7 level-0
 caster reachability [verdict: PIN unreachable-by-construction].
 
 ## Aura stacking and exclusivity (JEF-325)
@@ -1204,10 +1204,10 @@ JEF-446, gate JEF-447.
 | P-DRV-12 | AP fields+total aura.rs:306-320; unit.rs:1029-1053 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11) | `applyAttackPowerMod`, `apModFields`, `totalAttackPower` | 16 thms | 12 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems |
 | P-DRV-13 | min/max damage unit.rs:1060-1072 (AP/14*speed+weapon) | SpellCaster.cpp:1549-1556; StatSystem.cpp:353-437/:448-471 (MATCH at identity; EXC-DRV-18) | `calculateMinMaxDamage` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live AP/weapon state; identity-group shape pinned by theorems |
 | P-DRV-14 | offhand gating player.rs:1945-1954 + ai.rs:4253 (spell 674) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553 (STRUCTURAL; U-DRV-1, EXC-DRV-32) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSpellId` | 4 thms | 3 on [propext], 1 on no axioms | JEF-446 NOT-diffed: spell-knowledge reads over the live learned list / bot spellbook; gates pinned by theorems |
-| P-DRV-15 | combat pct production player.rs:1639-1705 (bases, (lvl1,lvl60) lerp /59; parry 5.0 iff 3127; block 0) | Player.cpp:5187-5273; StatSystem.cpp:522-568/:598-631 (EXACT tables, FROZEN; EXC-DRV-5/6, U-DRV-1) | `combatPercentages` + `pctClassBase`, `dodgeRate`, `critRate`, `agiInterp` (EXC-DRV-13/14 at the def) | 15 thms | 15 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: materialize over live class/level/agility + spell knowledge; frozen tables pinned by theorems |
+| P-DRV-15 | combat pct cascade player.rs:1811-1898 + tables :735-771 (bases, (lvl1,lvl60) lerp /59, 0.04/pt skill deltas, aura totals, parry/block gates; triggers :1022/:1229/:1978/:2024/:2435) | Player.cpp:5187-5273; StatSystem.cpp:505-631 (EXACT arms; EXC-DRV-5 CLOSED, EXC-DRV-6 writer landed/reader open, U-DRV-1) | `combatPercentages` + `skillDelta`, `CombatPctAuras`, `pctClassBase`, `dodgeRate`, `critRate`, `agiInterp` (EXC-DRV-13/14 at the def) | 20 thms | 20 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed, still no golden vectors: live cascade pinned by targeted Rust tests (probe_drv5 adopted + drv5_level_up/agi_equip/defense_gain/aura_totals) + theorems |
 | P-DRV-16 | block value ai.rs:2679-2698 (player flat+str/20-1; creature lvl/2+str/20) | Player.cpp:5178-5185; Creature.h:229-232 (MATCH modulo PCT; EXC-DRV-15) | `PlayerStats.playerBlockValue`; `CreatureStats.creatureBlockValue` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: Map method over the live unit (player flat + stat reads); formulas pinned by theorems |
 | P-DRV-17 | level-up player.rs:2140-2200 (gains, creates, recompute, refill) | Player.cpp:3195-3246 (STRUCTURAL; EXC-DRV-30) | `levelUpHealthGain`, `levelUpManaGain`, `reportedManaGain`, `levelUpStatGain` | 6 thms | 4 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on no axioms | JEF-446 NOT-diffed: level-up over live class-level rows + create values; gains pinned by theorems |
-| P-DRV-18 | refresh topology player.rs:1809-1834, inventory.rs:1077-1087, aura.rs:645-653/:759-781/:1989/:2060 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5/14) | `playerRefreshOrder` (topology as data) | 2 thms | 2 on no axioms | JEF-446 NOT-diffed: topology as data, no callable unit; order pinned by code pin + theorems |
+| P-DRV-18 | refresh topology player.rs:2005-2034, inventory.rs:1077-1087, aura.rs:645-653/:759-781/:1989/:2060 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5 CLOSED, EXC-DRV-14) | `playerRefreshOrder` (topology as data) | 2 thms | 1 on no axioms, 1 on [propext] | JEF-446 NOT-diffed: topology as data, no callable unit; six-phase order (cascade second) pinned by code pin + theorems |
 | P-DRV-19 | creature create init creature.rs:769-880/:915-959 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | 27 thms | 21 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 NOT-diffed: spawn init over live class-level rows + template multipliers; rounding pinned by theorems; JEF-490 holy force, no golden moves (DRT vectors inject field/aura directly, DRT templates default holy 0) |
 | P-DRV-20 | creature refresh creature.rs:885-909 | StatSystem.cpp:684-718/:766-797 (EXACT; EXC-DRV-7/8/9) | `creatureStatField`, `creatureMaxHealth`, `creatureMaxMana`, `creatureArmorField`, `creatureApAfterRefresh`, `clsAttackPowerField` | 12 thms | 9 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 2 on no axioms | JEF-446 NOT-diffed: refresh over live creature bases + aura state; EXC-DRV-7/8/9 pass-throughs pinned by theorems |
 | P-DRV-21 | creature 30pct rule ai.rs:4268-4292 (0.7+0.3*now/base) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-20/21 both named at the factor, numbering per divergence list) | `creatureApNow`, `creatureApFactor`, `scaledRange` (EXC-DRV-29 at the factor) | 12 thms | 12 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: 30% rule over live creature AP/range fields; factor shape pinned by theorems |
@@ -1231,9 +1231,19 @@ them at `rustResistanceRead`, contrast
 now raw caster level at `rustCasterSkillMax` /
 `rustResistChance`, C++ adjudicated caster-effective at bodies;
 world-boss caster remainder stays a named gap adjacent to
-EXC-CBT-2); -5 pct fields frozen
-(`combatPercentages`, `playerRefreshOrder`); -6 blockpct always
-0 (`combatPercentages`); -7 creature/pet armor agi absent
+EXC-CBT-2); -5 CLOSED by the cascade fix (was:
+pct fields frozen after materialize; now
+`update_combat_percentages` re-runs all five arms —
+class base + agility lerp + 0.04/pt skill deltas +
+aura totals under the parry/block gates — at
+materialize and every stat/skill/equip/aura refresh,
+`player.rs:1811-1898`, modeled by
+`combatPercentages` + `skillDelta` + `CombatPctAuras`,
+ordered second in `playerRefreshOrder`); -6 block pct
+reader still 0 (writer half landed: the
+`combatPercentages` block arm, `canBlock`-gated; the
+`ai.rs` outcome-table reader hard-0 keeps this open);
+-7 creature/pet armor agi absent
 (`creatureArmorField`); -8 pet AP CLS vs 2*str-20
 (`clsAttackPowerField`); -9 creature AP stat-delta absent
 (`creatureApAfterRefresh`); -10 ranged-AP + AP-PCT auras absent

@@ -158,7 +158,7 @@ macro "drv_eval" : tactic =>
     attackPowerField, totalAttackPower, weaponRangeOf,
     attackTimeOf, calculateMinMaxDamage, playerOffhandGate,
     botOffhandGate, pctClassBase, dodgeRate, critRate,
-    agiInterp, combatPercentages, playerBlockValue,
+    agiInterp, skillDelta, combatPercentages, playerBlockValue,
     levelUpHealthGain, levelUpManaGain, reportedManaGain,
     levelUpStatGain, playerRefreshOrder, powerRage,
     powerEnergy, rankIndex, rateByRank, setPercent,
@@ -2317,67 +2317,150 @@ theorem agiInterp_zero_agi (lvl : Rat) (rates : Rat × Rat) :
   unfold agiInterp
   split_ifs <;> simp
 
+/-- One skill point moves the delta by exactly
+`4/100`. -/
+theorem skillDelta_step (v mx : Int) :
+    skillDelta (v + 1) mx = skillDelta v mx + 4 / 100 := by
+  unfold skillDelta
+  push_cast
+  ring
+
+/-- A maxed skill reads a zero delta. -/
+theorem skillDelta_maxed (mx : Int) :
+    skillDelta mx mx = 0 := by
+  unfold skillDelta
+  simp
+
 /-- P-DRV-15 dodge/crit equations: class base plus the
-lerped agility quotient, floored at 0. -/
+lerped agility quotient plus the skill delta plus the
+aura total, floored at 0. -/
 theorem combatPercentages_dodge_crit_eq (c : Nat)
-    (lvl agi : Rat) (k : Bool) :
-    (combatPercentages c lvl agi k).dodge
+    (lvl agi : Rat) (k b : Bool)
+    (df mx mw rw : Int) (a : CombatPctAuras) :
+    (combatPercentages c lvl agi k b df mx mw rw a).dodge
         = max (pctClassBase c
-          + agiInterp agi lvl (dodgeRate c)) 0 ∧
-      (combatPercentages c lvl agi k).crit
+          + agiInterp agi lvl (dodgeRate c)
+          + skillDelta df mx + a.dodge) 0 ∧
+      (combatPercentages c lvl agi k b df mx mw rw a).crit
         = max (pctClassBase c
-          + agiInterp agi lvl (critRate c)) 0 := ⟨rfl, rfl⟩
-
-/-- Dodge and crit are floored at 0 — a negative
-agility quotient can never make them negative. -/
-theorem combatPercentages_nonneg (c : Nat) (lvl agi : Rat)
-    (k : Bool) :
-    0 ≤ (combatPercentages c lvl agi k).dodge ∧
-      0 ≤ (combatPercentages c lvl agi k).crit ∧
-        0 ≤ (combatPercentages c lvl agi k).rangedCrit :=
-  ⟨le_max_right _ _, le_max_right _ _, le_max_right _ _⟩
-
-/-- EXC-DRV-6 (modeled Rust side pinned, not closed):
-player block percent is always exactly 0. -/
-theorem combatPercentages_block_zero (c : Nat)
-    (lvl agi : Rat) (k : Bool) :
-    (combatPercentages c lvl agi k).block = 0 := rfl
-
-/-- Parry is 5 exactly when the passive is known, 0
-otherwise (U-DRV-1: the spell id behind this flag is
-unverified; the flag is the input). -/
-theorem combatPercentages_parry (c : Nat) (lvl agi : Rat) :
-    (combatPercentages c lvl agi true).parry = 5 ∧
-      (combatPercentages c lvl agi false).parry = 0 :=
+          + agiInterp agi lvl (critRate c)
+          + skillDelta mw mx + a.critMelee) 0 :=
   ⟨rfl, rfl⟩
 
-/-- Ranged crit copies melee crit verbatim. -/
+/-- All five fields are floored at 0 — negative
+quotients, deltas, or aura totals can never make them
+negative. -/
+theorem combatPercentages_nonneg (c : Nat) (lvl agi : Rat)
+    (k b : Bool) (df mx mw rw : Int)
+    (a : CombatPctAuras) :
+    0 ≤ (combatPercentages c lvl agi k b df mx mw rw a).dodge ∧
+      0 ≤ (combatPercentages c lvl agi k b df mx mw rw a).parry ∧
+      0 ≤ (combatPercentages c lvl agi k b df mx mw rw a).block ∧
+      0 ≤ (combatPercentages c lvl agi k b df mx mw rw a).crit ∧
+        0 ≤ (combatPercentages c lvl agi k b df mx mw rw a).rangedCrit := by
+  refine ⟨le_max_right _ _, ?_, ?_, le_max_right _ _,
+    le_max_right _ _⟩
+  · change 0 ≤ (if k then max (5 + skillDelta df mx + a.parry) 0
+      else (0 : Rat))
+    split_ifs with h
+    · exact le_max_right _ _
+    · exact le_refl 0
+  · change 0 ≤ (if b then max (5 + skillDelta df mx + a.block) 0
+      else (0 : Rat))
+    split_ifs with h
+    · exact le_max_right _ _
+    · exact le_refl 0
+
+/-- EXC-DRV-6 writer half (block production, still
+gated): block is `5` plus the defense delta plus the
+aura total, floored at 0, exactly when the block gate
+is set; `0` otherwise. The reader side keeps the
+exception open. -/
+theorem combatPercentages_block_gate (c : Nat)
+    (lvl agi : Rat) (k : Bool)
+    (df mx mw rw : Int) (a : CombatPctAuras) :
+    (combatPercentages c lvl agi k true df mx mw rw a).block
+        = max (5 + skillDelta df mx + a.block) 0 ∧
+      (combatPercentages c lvl agi k false df mx mw rw a).block
+        = 0 := ⟨rfl, rfl⟩
+
+/-- Parry is `5` plus the defense delta plus the aura
+total, floored at 0, exactly when the passive is
+known; `0` otherwise (U-DRV-1: the spell id behind
+this flag is unverified; the flag is the input). -/
+theorem combatPercentages_parry (c : Nat) (lvl agi : Rat)
+    (b : Bool) (df mx mw rw : Int) (a : CombatPctAuras) :
+    (combatPercentages c lvl agi true b df mx mw rw a).parry
+        = max (5 + skillDelta df mx + a.parry) 0 ∧
+      (combatPercentages c lvl agi false b df mx mw rw a).parry
+        = 0 := ⟨rfl, rfl⟩
+
+/-- Ranged crit runs the same equation as melee crit
+off the ranged weapon delta and the ranged aura
+total. -/
 theorem combatPercentages_ranged_eq (c : Nat)
-    (lvl agi : Rat) (k : Bool) :
-    (combatPercentages c lvl agi k).rangedCrit
-      = (combatPercentages c lvl agi k).crit := rfl
+    (lvl agi : Rat) (k b : Bool)
+    (df mx mw rw : Int) (a : CombatPctAuras) :
+    (combatPercentages c lvl agi k b df mx mw rw a).rangedCrit
+      = max (pctClassBase c
+        + agiInterp agi lvl (critRate c)
+        + skillDelta rw mx + a.critRanged) 0 := rfl
+
+/-- When the weapon skills and the crit aura totals
+agree, ranged crit still copies melee crit. -/
+theorem combatPercentages_crit_arms_agree (c : Nat)
+    (lvl agi : Rat) (k b : Bool)
+    (df mx w : Int) (a : CombatPctAuras)
+    (h : a.critMelee = a.critRanged) :
+    (combatPercentages c lvl agi k b df mx w w a).rangedCrit
+      = (combatPercentages c lvl agi k b df mx w w a).crit := by
+  change max (pctClassBase c + agiInterp agi lvl (critRate c)
+      + skillDelta w mx + a.critRanged) 0
+    = max (pctClassBase c + agiInterp agi lvl (critRate c)
+      + skillDelta w mx + a.critMelee) 0
+  rw [h]
 
 /-- Production pin: a level-60 warrior (class 1, base
-0, rate 20 at 60) with 200 agility fields 10 dodge and
-10 crit, no parry without the passive, 0 block.
-EXC-DRV-5, EXC-DRV-13, and EXC-DRV-14 (modeled Rust
-side pinned, not closed): this materialize is the ONLY write these
-fields ever take — no aura sum or spell-crit store
-reaches the definition. -/
+0, rate 20 at 60) with 200 agility, maxed skills, and
+zero aura totals fields 10 dodge and 10 crit, no parry
+without the passive, 0 block without the gate; the
+gates land `5` each. -/
 theorem combatPercentages_warrior_pin :
-    combatPercentages 1 60 200 false = ⟨10, 0, 0, 10, 10⟩ ∧
-      (combatPercentages 1 60 200 true).parry = 5 ∧
-        combatPercentages 0 60 200 false
-          = ⟨0, 0, 0, 0, 0⟩ := by
-  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+    combatPercentages 1 60 200 false false 300 300 300 300
+          ⟨0, 0, 0, 0, 0⟩ = ⟨10, 0, 0, 10, 10⟩ ∧
+      (combatPercentages 1 60 200 true false 300 300 300 300
+          ⟨0, 0, 0, 0, 0⟩).parry = 5 ∧
+      (combatPercentages 1 60 200 false true 300 300 300 300
+          ⟨0, 0, 0, 0, 0⟩).block = 5 ∧
+        combatPercentages 0 60 200 false false 300 300 300 300
+            ⟨0, 0, 0, 0, 0⟩ = ⟨0, 0, 0, 0, 0⟩ := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
-/-- Rogue crit splits from dodge at production too:
-level 60, 290 agility gives dodge 20 (rate 29/2) but
+/-- Rogue crit splits from dodge: level 60, 290
+agility, maxed skills gives dodge 20 (rate 29/2) but
 crit 10 (rate 29). -/
 theorem combatPercentages_rogue_pin :
-    (combatPercentages 4 60 290 false).dodge = 20 ∧
-      (combatPercentages 4 60 290 false).crit = 10 := by
+    (combatPercentages 4 60 290 false false 300 300 300 300
+        ⟨0, 0, 0, 0, 0⟩).dodge = 20 ∧
+      (combatPercentages 4 60 290 false false 300 300 300 300
+        ⟨0, 0, 0, 0, 0⟩).crit = 10 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- A 10-pt defense shortfall cuts dodge and gated
+block by exactly `0.4` each. -/
+theorem combatPercentages_defense_delta_pin :
+    (combatPercentages 1 60 200 false true 290 300 300 300
+        ⟨0, 0, 0, 0, 0⟩).block = 23 / 5 ∧
+      (combatPercentages 1 60 200 false false 290 300 300 300
+        ⟨0, 0, 0, 0, 0⟩).dodge = 48 / 5 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- A +2 dodge aura total lands verbatim on the dodge
+field. -/
+theorem combatPercentages_aura_pin :
+    (combatPercentages 1 60 200 false false 300 300 300 300
+        ⟨2, 0, 0, 0, 0⟩).dodge = 12 := by
+  drv_eval
 
 /-- P-DRV-16 player block value, live arm: the
 truncation of `flat + strength/20 - 1`. EXC-DRV-15
@@ -2489,16 +2572,18 @@ there is no percentage, spell-crit, or regen phase in
 this list. -/
 theorem playerRefreshOrder_eq :
     playerRefreshOrder
-      = [.statTotals, .maxHealth, .maxPowers, .weaponState,
-        .weaponDamageFields] := rfl
+      = [.statTotals, .combatPercentages, .maxHealth,
+        .maxPowers, .weaponState, .weaponDamageFields] := rfl
 
-/-- The refresh has five phases, starts at stat
-totals, and repeats none. -/
+/-- The refresh has six phases, starts at stat
+totals, runs the percentage cascade second, and
+repeats none. -/
 theorem playerRefreshOrder_shape :
-    playerRefreshOrder.length = 5 ∧
+    playerRefreshOrder.length = 6 ∧
       playerRefreshOrder.head? = some .statTotals ∧
+      playerRefreshOrder[1]? = some .combatPercentages ∧
         playerRefreshOrder.Nodup := by
-  refine ⟨rfl, rfl, ?_⟩
+  refine ⟨rfl, rfl, rfl, ?_⟩
   decide
 
 /-! ## P-DRV-19: creature spawn create values -/

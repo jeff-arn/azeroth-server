@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_db::character_load::{CharacterLoad, CharacterRow, SkillRow};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
@@ -174,7 +174,22 @@ fn test_load(guid: u32, level: u8) -> CharacterLoad {
         guild: None,
         bg_data: None,
         account_data: vec![],
-        skills: vec![],
+        // Defense + unarmed at level-max, as creation seeds
+        // with real data: the percentage cascade reads live
+        // skill rows, and a skill-less 60 would floor every
+        // avoidance/crit field at 0 via the (0 - max) deltas.
+        skills: vec![
+            SkillRow {
+                skill: 95,
+                value: u32::from(level) * 5,
+                max: u32::from(level) * 5,
+            },
+            SkillRow {
+                skill: 162,
+                value: u32::from(level) * 5,
+                max: u32::from(level) * 5,
+            },
+        ],
         mails: vec![],
         mailed_items: vec![],
         forgotten_skills: vec![],

@@ -603,9 +603,9 @@ def botOffhandGate (botKnows674 hasOffhandWeapon : Bool) :
     Bool :=
   hasOffhandWeapon && botKnows674
 
-/-- Dodge/crit class base additions (Rust `class_base`,
-`player.rs:1644-1653`; the C++ adds live in
-`StatSystem.cpp:522-568,598-631`). P-DRV-15. Decimals
+/-- Dodge/crit class base additions (Rust
+`pct_class_base`, `player.rs:735-747`; the C++ adds live
+in `StatSystem.cpp:522-568,598-631`). P-DRV-15. Decimals
 exact: `0.9 = 9/10`, `3.2 = 16/5`, `0.7 = 7/10`,
 `1.7 = 17/10`. -/
 def pctClassBase (classId : Nat) : Rat :=
@@ -619,7 +619,7 @@ def pctClassBase (classId : Nat) : Rat :=
   | _ => 0
 
 /-- Dodge agility divisors at levels 1 and 60 (Rust
-`dodge_rate`, `player.rs:1654-1666`; C++
+`pct_dodge_rate`, `player.rs:749-762`; C++
 `GetDodgeFromAgility`, `Player.cpp:5231-5273` — EXACT
 tables). P-DRV-15. -/
 def dodgeRate (classId : Nat) : Rat × Rat :=
@@ -637,7 +637,7 @@ def dodgeRate (classId : Nat) : Rat × Rat :=
 
 /-- Melee-crit agility divisors: rogue and hunter split
 from dodge, every other class reuses the dodge row
-(Rust `crit_rate`, `player.rs:1667-1673`; C++
+(Rust `pct_crit_rate`, `player.rs:765-771`; C++
 `GetMeleeCritFromAgility`, `Player.cpp:5187-5229`).
 P-DRV-15. -/
 def critRate (classId : Nat) : Rat × Rat :=
@@ -648,7 +648,7 @@ def critRate (classId : Nat) : Rat × Rat :=
 
 /-- Agility-over-lerped-rate quotient: `0` on the
 `(0, 0)` row, else `agi / (r1*(60-L)/59 + r60*(L-1)/59)`
-(Rust `interp`, `player.rs:1681-1687`). A zero lerped
+(Rust `interp`, `player.rs:1818-1824`). A zero lerped
 divisor off the zero row follows the `Rat` division
 convention; the table rows keep it positive on
 `1 ≤ L ≤ 60`. P-DRV-15. -/
@@ -659,8 +659,8 @@ def agiInterp (agility level : Rat) (rates : Rat × Rat) :
     / (rates.1 * (60 - level) / 59
       + rates.2 * (level - 1) / 59)
 
-/-- The five materialized percentage fields (Rust field
-writes at `player.rs:1700-1704`). -/
+/-- The five percentage fields (Rust field writes at
+`player.rs:1893-1897`). -/
 structure CombatPercentages where
   dodge : Rat
   parry : Rat
@@ -669,24 +669,49 @@ structure CombatPercentages where
   rangedCrit : Rat
 deriving DecidableEq
 
-/-- P-DRV-15 combat percentage production at
-materialize: class base plus the agility quotient,
-floored at `0`; parry `5` iff the parry passive is
-known; block `0`; ranged crit copies melee crit (Rust
-`init_combat_percentages`, `player.rs:1639-1705`; C++
-tables above — EXACT tables).
-EXC-DRV-5 (named here): these fields are FROZEN after
-materialize — `player.rs:1700-1704` are their sole
-writers, where C++ refreshes them in the
-`StatSystem.cpp:505-631` cascades on every stat change.
-EXC-DRV-6 (named here): player block percent is always
-`0` (see also `ai.rs:2663`), where C++ produces it at
-`StatSystem.cpp:505-520` plus `EffectBlock`.
+/-- Skill delta at 0.04/pt against the level max (Rust
+`update_combat_percentages`, `player.rs:1835-1870`; C++
+`(int32(skill) - int32(max)) * 0.04`,
+`StatSystem.cpp:514/565/590/626`). The weapon-skill
+resolution (feral max, unarmed fallback, empty ranged
+reads 0) happens Rust-side; this takes the resolved
+values. -/
+def skillDelta (value skillMax : Int) : Rat :=
+  (value - skillMax : Rat) * 4 / 100
+
+/-- Avoidance/crit aura totals feeding the cascade
+(Rust `PctAuraTotals`, `player.rs:606-619`): the DRV-13
+seam as data. Every Rust call site passes zeros until
+avoidance/crit aura production lands. -/
+structure CombatPctAuras where
+  dodge : Rat
+  parry : Rat
+  block : Rat
+  critMelee : Rat
+  critRanged : Rat
+deriving DecidableEq
+
+/-- P-DRV-15 combat percentage cascade: class base plus
+the agility quotient plus the skill delta plus the aura
+total, floored at `0`; parry/block add `5` to the
+defense delta and aura total under their gates (Rust
+`update_combat_percentages`, `player.rs:1811-1898`,
+called at materialize `:1022`, skill `:1229`/`:2435`,
+and refresh `:1978`/`:2024`; C++
+`StatSystem.cpp:505-631` — EXACT arms).
+EXC-DRV-5 CLOSED by the cascade fix (was: fields frozen
+after materialize; now every stat/skill/equip/aura
+refresh re-runs the five arms).
+EXC-DRV-6 (named here, writer half landed): block
+production is live and `canBlock`-gated, but the
+outcome-table reader still hard-codes `0`
+(`ai.rs:2663`), so the exception stays open.
 EXC-DRV-13 (named here): the C++ avoidance/crit percent
 aura refreshes (aura ids 47/49/51/52,
-`SpellAuras.cpp:4839-4905`) have no production input —
-no aura sum reaches this definition (the getter-side
-formulas stay EXC-CBT-10/11).
+`SpellAuras.cpp:4839-4905`) have production inputs now
+(`CombatPctAuras`) but every call site passes zeros —
+no aura sum is produced yet (the getter-side formulas
+stay EXC-CBT-10/11).
 EXC-DRV-14 (named here): there is no spell-crit percent
 store at all — Rust sums it live per cast
 (`damage.rs:2522-2563`) where C++ maintains
@@ -694,14 +719,31 @@ store at all — Rust sums it live per cast
 spell-crit field in `CombatPercentages` (the chance
 formula gap stays EXC-CBT-5). -/
 def combatPercentages (classId : Nat) (level agility : Rat)
-    (knowsParry : Bool) : CombatPercentages :=
+    (knowsParry canBlock : Bool)
+    (defenseValue skillMax mainWeapon rangedWeapon : Int)
+    (auras : CombatPctAuras) : CombatPercentages :=
+  let dDelta := skillDelta defenseValue skillMax
+  let mDelta := skillDelta mainWeapon skillMax
+  let rDelta := skillDelta rangedWeapon skillMax
   let dodge : Rat :=
     max (pctClassBase classId
-      + agiInterp agility level (dodgeRate classId)) 0
+      + agiInterp agility level (dodgeRate classId)
+      + dDelta + auras.dodge) 0
+  let parry : Rat :=
+    if knowsParry then max (5 + dDelta + auras.parry) 0
+    else 0
+  let block : Rat :=
+    if canBlock then max (5 + dDelta + auras.block) 0
+    else 0
   let crit : Rat :=
     max (pctClassBase classId
-      + agiInterp agility level (critRate classId)) 0
-  ⟨dodge, if knowsParry then 5 else 0, 0, crit, crit⟩
+      + agiInterp agility level (critRate classId)
+      + mDelta + auras.critMelee) 0
+  let rangedCrit : Rat :=
+    max (pctClassBase classId
+      + agiInterp agility level (critRate classId)
+      + rDelta + auras.critRanged) 0
+  ⟨dodge, parry, block, crit, rangedCrit⟩
 
 /-- P-DRV-16 player shield block value at pct identity:
 `flat + strength/20 - 1`, floored at `0` by the cast
@@ -767,6 +809,7 @@ def levelUpStatGain (hasRow : Bool) (newCreate : Int)
 `Aura.mapTickPhaseOrder` precedent). -/
 inductive RefreshPhase where
   | statTotals
+  | combatPercentages
   | maxHealth
   | maxPowers
   | weaponState
@@ -774,21 +817,24 @@ inductive RefreshPhase where
 deriving DecidableEq
 
 /-- P-DRV-18 player refresh order: stat totals (with
-armor/resistances inside `apply_stat_bonuses`), max
-health, max powers, weapon state (Rust
-`refresh_derived_stats`, `player.rs:1809-1834`); the
-equip hook recomputes aggregates first and refreshes
-weapon damage fields after (`inventory.rs:1077-1087`),
-and the aura triggers re-enter the same order
+armor/resistances inside `apply_stat_bonuses`), the
+combat-percentage cascade, max health, max powers,
+weapon state (Rust `refresh_derived_stats`,
+`player.rs:2017-2034`); the equip hook recomputes
+aggregates first and refreshes weapon damage fields
+after (`inventory.rs:1077-1087`), and the aura triggers
+re-enter the same order
 (`aura.rs:645-653,759-781,1989,2060`). C++ cascades
 from `HandleStatModifier` (`Unit.cpp:7917-7971`) and
 equip/remove (`Player.cpp:6916-6965`) — STRUCTURAL.
-EXC-DRV-5/EXC-DRV-14 (named here): no percentage,
-spell-crit, or regen phase exists in this order, where
-C++ runs all three inside every cascade. -/
+EXC-DRV-5 CLOSED by the cascade fix (was: no
+percentage phase; now `.combatPercentages` runs inside
+every refresh). EXC-DRV-14 (named here): no spell-crit
+or regen phase exists in this order, where C++ runs
+both inside every cascade. -/
 def playerRefreshOrder : List RefreshPhase :=
-  [.statTotals, .maxHealth, .maxPowers, .weaponState,
-    .weaponDamageFields]
+  [.statTotals, .combatPercentages, .maxHealth, .maxPowers,
+    .weaponState, .weaponDamageFields]
 
 end AzerothSpec.PlayerStats
 
