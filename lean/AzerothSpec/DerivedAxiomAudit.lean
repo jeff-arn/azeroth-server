@@ -254,6 +254,13 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.calculateMinMaxDamage_mono_ap
 #print axioms AzerothSpec.Derived.calculateMinMaxDamage_pin
 #print axioms AzerothSpec.Derived.calculateMinMaxDamage_zero_ap
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_phys_add
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_groups_pin
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_form_pin
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_disarm_pin
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_offhand_pins
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_index1_pins
+#print axioms AzerothSpec.Derived.calculateMinMaxDamage_pct_nonpos
 #print axioms AzerothSpec.Derived.ammoDamageTerm_pins
 #print axioms AzerothSpec.Derived.calculateMinMaxDamageAmmo_probe_pins
 #print axioms AzerothSpec.Derived.playerOffhandGate_iff

@@ -3238,13 +3238,23 @@ fn probe_455_intellect_armor_term() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-18 red leg: flat damage aura never moves the range"]
 fn probe_455_damage_group_flat_applies() {
+    // Adopted JEF-455 DRV-18 leg, oracle-corrected per the
+    // parent ruling (434 precedent): the flat aura plants
+    // misc 1 (`SPELL_SCHOOL_MASK_NORMAL` — the oracle gates
+    // the physical write on `misc & NORMAL`,
+    // `SpellAuras.cpp:5111`, so the filed misc-0 plant is a
+    // no-op in both stacks), and the source is inserted in
+    // the spell store so the generic fit resolves.
     let sword = item_proto(91_306, 2, 7, 13, 1);
     let Fixture {
         mut map, caster, ..
     } = setup_with(110, 1, vec![b5b_row(91_306, 507, 0, 15)], |stores| {
         stores.item_prototypes.insert_for_tests(sword.clone());
+        stores.spells.spells.insert(
+            B5B_DMG_FLAT_SPELL,
+            b5b_aura_entry(B5B_DMG_FLAT_SPELL, aura_type::MOD_DAMAGE_DONE, 1),
+        );
     });
     let min_before = map
         .players
@@ -3254,7 +3264,7 @@ fn probe_455_damage_group_flat_applies() {
         .unit
         .values()
         .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
-    let spell = b5b_aura_entry(B5B_DMG_FLAT_SPELL, aura_type::MOD_DAMAGE_DONE, 0);
+    let spell = map.stores.spells.spells[&B5B_DMG_FLAT_SPELL].clone();
     map.apply_spell_aura(
         caster,
         &spell,
@@ -3288,8 +3298,12 @@ fn probe_455_damage_group_flat_applies() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-18 red leg: cat form keeps the weapon range"]
 fn probe_455_shapeshift_overrides_range() {
+    // Adopted JEF-455 DRV-18 leg, oracle-corrected per the
+    // parent ruling (434 precedent): the form overrides the
+    // WEAPON only — the AP-fed base survives
+    // (`StatSystem.cpp:373` + `:444-445`), so CAT reads
+    // base + 51*speed/75*speed, not the filed pure weapon.
     let mut sword = item_proto(91_307, 2, 7, 13, 1);
     sword.damages[0] = mangos_world_data::item_prototype::ItemDamage {
         min: 10.0,
@@ -3326,15 +3340,32 @@ fn probe_455_shapeshift_overrides_range() {
         .unit
         .calculate_min_max_damage(0);
     let speed_s = attack_ms / 1000.0;
+    let live_ap = map
+        .players
+        .get(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .total_attack_power(0);
+    // The AP-fed base survives the override: base + weapon.
+    let base = live_ap / 14.0 * speed_s;
     assert!(
-        (min - 60.0 * 0.85 * speed_s).abs() < 0.01 && (max - 60.0 * 1.25 * speed_s).abs() < 0.01,
-        "cat form must override to lvl*0.85/1.25*speed, got ({min}, {max})"
+        (min - (base + 60.0 * 0.85 * speed_s)).abs() < 0.01
+            && (max - (base + 60.0 * 1.25 * speed_s)).abs() < 0.01,
+        "cat form must override to base+lvl*0.85/1.25*speed, got ({min}, {max})"
     );
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-18 leg: broken offhand damage shape"]
 fn probe_455_broken_offhand_fists() {
+    // Adopted JEF-455 DRV-18 leg, oracle-corrected per the
+    // parent ruling (434 precedent): a broken offhand reads
+    // weapon 0/0 (the `HaveOffhandWeapon` gate,
+    // `Unit.cpp:8165-8166`) with the AP base kept and the
+    // 0.5 offhand pct (`Unit.cpp:121`) — (base+0)*0.5, not
+    // the filed 1.0/2.0 (the 1.0/2.0 arm never fires for
+    // offhand: `CanUseEquippedWeapon` is always true there,
+    // `Unit.h:986-988`).
     let mut offhand = item_proto(91_308, 2, 7, 13, 1);
     offhand.damages[0] = mangos_world_data::item_prototype::ItemDamage {
         min: 10.0,
@@ -3349,10 +3380,380 @@ fn probe_455_broken_offhand_fists() {
         stores.item_prototypes.insert_for_tests(offhand.clone());
     });
     let player = &map.players.get(&caster).expect("caster").player;
+    let attack_ms = player
+        .unit
+        .world
+        .object
+        .values()
+        .get_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1);
     let (min, max) = player.unit.calculate_min_max_damage(1);
+    let base = player.unit.total_attack_power(1) / 14.0 * (attack_ms / 1000.0);
+    let want = base * 0.5;
     assert!(
-        (min - 1.0).abs() < 0.01 && (max - 2.0).abs() < 0.01,
-        "broken offhand must read 1.0/2.0 fists, got ({min}, {max})"
+        (min - want).abs() < 0.01 && (max - want).abs() < 0.01,
+        "broken offhand must read (base+0)*0.5, got ({min}, {max})"
+    );
+}
+
+#[test]
+fn probe_455_disarmed_mainhand_fists() {
+    // New JEF-455 DRV-18 leg per the parent ruling: the
+    // 1.0/2.0 arm belongs to a DISARMED mainhand
+    // (`CanUseEquippedWeapon` false for BASE while
+    // `UNIT_FLAG_DISARMED` is set, `Unit.h:976-990` →
+    // fists + no total, `StatSystem.cpp:425-430`). The
+    // AP-fed base survives, like the form override.
+    let mut sword = item_proto(91_320, 2, 7, 13, 1);
+    sword.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 10.0,
+        max: 20.0,
+        damage_type: 0,
+    };
+    sword.delay = 2000;
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(113, 1, vec![b5b_row(91_320, 510, 0, 15)], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+    });
+    let flags = map
+        .players
+        .get(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .world
+        .object
+        .values()
+        .get_u32(offsets::UNIT_FIELD_FLAGS);
+    map.players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .set_u32(
+            offsets::UNIT_FIELD_FLAGS,
+            flags | mangos_entities::unit::UNIT_FLAG_DISARMED,
+        );
+    let player = &map.players.get(&caster).expect("caster").player;
+    let attack_ms = player
+        .unit
+        .world
+        .object
+        .values()
+        .get_f32(offsets::UNIT_FIELD_BASEATTACKTIME);
+    let (min, max) = player.unit.calculate_min_max_damage(0);
+    let base = player.unit.total_attack_power(0) / 14.0 * (attack_ms / 1000.0);
+    assert!(
+        (min - (base + 1.0)).abs() < 0.01 && (max - (base + 2.0)).abs() < 0.01,
+        "disarmed mainhand must read base+fists, got ({min}, {max})"
+    );
+}
+
+#[test]
+fn probe_455_soc_reduces_mainhand_pct() {
+    // JEF-455 DRV-18 control pin (not a Group-B leg): a
+    // Seal-of-the-Crusader-family MOD_ATTACKSPEED aura
+    // reduces mainhand TOTAL_PCT by -100*m/(m+100)
+    // (`SpellAuras.cpp:4959-4965`) while a non-family
+    // haste aura leaves damage alone.
+    const SOC_SPELL: u32 = 91_323;
+    const HASTE_SPELL: u32 = 91_324;
+    let sword = item_proto(91_325, 2, 7, 13, 1);
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(114, 1, vec![b5b_row(91_325, 511, 0, 15)], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+        let mut soc = b5b_aura_entry(SOC_SPELL, aura_type::MOD_ATTACKSPEED, 0);
+        soc.spell_family_name = 10;
+        soc.spell_family_flags = 0x200;
+        stores.spells.spells.insert(SOC_SPELL, soc);
+        stores.spells.spells.insert(
+            HASTE_SPELL,
+            b5b_aura_entry(HASTE_SPELL, aura_type::MOD_ATTACKSPEED, 0),
+        );
+    });
+    let min_before = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
+    // Non-family haste first: the damage register must
+    // not move (the field may shift via the hasted base —
+    // only the register pins the no-write).
+    let haste = map.stores.spells.spells[&HASTE_SPELL].clone();
+    map.apply_spell_aura(
+        caster,
+        &haste,
+        caster,
+        None,
+        [Some(40), None, None],
+        false,
+        false,
+    );
+    let (plain_pct, min_haste) = {
+        let unit = &map.players.get(&caster).expect("caster").player.unit;
+        (
+            unit.damage_mods[0].total_pct,
+            unit.world
+                .object
+                .values()
+                .get_f32(offsets::UNIT_FIELD_MINDAMAGE),
+        )
+    };
+    assert!(
+        (plain_pct - 1.0).abs() < 0.0001,
+        "plain haste must not write mainhand pct, got {plain_pct}"
+    );
+    // SoC-family haste: pct 1.0 -> (100-4000/140)/100, and
+    // the field drops below its hasted level (pct cut on
+    // top of the hasted base).
+    let soc = map.stores.spells.spells[&SOC_SPELL].clone();
+    map.apply_spell_aura(
+        caster,
+        &soc,
+        caster,
+        None,
+        [Some(40), None, None],
+        false,
+        false,
+    );
+    let want_pct = (100.0 - 4000.0 / 140.0) / 100.0;
+    let (got_pct, min_soc) = {
+        let unit = &map.players.get(&caster).expect("caster").player.unit;
+        (
+            unit.damage_mods[0].total_pct,
+            unit.world
+                .object
+                .values()
+                .get_f32(offsets::UNIT_FIELD_MINDAMAGE),
+        )
+    };
+    assert!(
+        (got_pct - want_pct).abs() < 0.001,
+        "SoC must set mainhand pct to {want_pct}, got {got_pct}"
+    );
+    assert!(
+        min_soc < min_haste && min_soc < min_before,
+        "SoC must drop MINDAMAGE below {min_haste}, got {min_soc}"
+    );
+}
+
+#[test]
+fn probe_455_restricted_flat_lands_per_hand() {
+    // JEF-455 DRV-18 control pin (not a Group-B leg): a
+    // weapon-restricted MOD_DAMAGE_DONE aura lands on the
+    // fitted hand's TOTAL_VALUE
+    // (`_ApplyWeaponDependentAuraDamageMod`,
+    // `Player.cpp:7162-7204`) — never on physical — and a
+    // misfitted weapon takes nothing.
+    const FIT_SPELL: u32 = 91_326;
+    fn restricted() -> SpellEntry {
+        let mut entry = b5b_aura_entry(FIT_SPELL, aura_type::MOD_DAMAGE_DONE, 1);
+        entry.equipped_item_class = 2;
+        entry.equipped_item_subclass_mask = 1 << 7;
+        entry
+    }
+    // Fit: sword (subclass 7) mainhand takes +30 on the hand.
+    let sword = item_proto(91_327, 2, 7, 13, 1);
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(115, 1, vec![b5b_row(91_327, 512, 0, 15)], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+        stores.spells.spells.insert(FIT_SPELL, restricted());
+    });
+    let min_before = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
+    let spell = map.stores.spells.spells[&FIT_SPELL].clone();
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(30), None, None],
+        false,
+        false,
+    );
+    let (hand, phys, min_after) = {
+        let unit = &map.players.get(&caster).expect("caster").player.unit;
+        (
+            unit.damage_mods[0].total_value,
+            unit.damage_phys_mod.total_value,
+            unit.world
+                .object
+                .values()
+                .get_f32(offsets::UNIT_FIELD_MINDAMAGE),
+        )
+    };
+    assert!(
+        (hand - 30.0).abs() < 0.001 && phys.abs() < 0.001,
+        "fitted hand must take +30 with phys 0, got hand {hand} phys {phys}"
+    );
+    assert!(
+        (min_after - min_before - 30.0).abs() < 0.01,
+        "fitted MINDAMAGE must move 30, moved {}",
+        min_after - min_before
+    );
+    // Misfit: axe (subclass 0) mainhand takes nothing.
+    let axe = item_proto(91_328, 2, 0, 13, 1);
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(116, 1, vec![b5b_row(91_328, 513, 0, 15)], |stores| {
+        stores.item_prototypes.insert_for_tests(axe.clone());
+        stores.spells.spells.insert(FIT_SPELL, restricted());
+    });
+    let min_before = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
+    let spell = map.stores.spells.spells[&FIT_SPELL].clone();
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(30), None, None],
+        false,
+        false,
+    );
+    let (hand, phys, min_after) = {
+        let unit = &map.players.get(&caster).expect("caster").player.unit;
+        (
+            unit.damage_mods[0].total_value,
+            unit.damage_phys_mod.total_value,
+            unit.world
+                .object
+                .values()
+                .get_f32(offsets::UNIT_FIELD_MINDAMAGE),
+        )
+    };
+    assert!(
+        hand.abs() < 0.001 && phys.abs() < 0.001,
+        "misfit must take nothing, got hand {hand} phys {phys}"
+    );
+    assert!(
+        (min_after - min_before).abs() < 0.01,
+        "misfit MINDAMAGE must not move, moved {}",
+        min_after - min_before
+    );
+}
+
+#[test]
+fn probe_455_enchant_damage_applies() {
+    // JEF-455 DRV-18 control pin (not a Group-B leg): a
+    // DAMAGE enchant lands its amount on the hand's total
+    // (`Player.cpp:11703-11710`), and a TOTEM (Rockbiter)
+    // enchant lands amount × delay/1000 on main/off for
+    // shamans only (`:11768-11785`).
+    use mangos_world_data::item_enchantment::{
+        ITEM_ENCHANTMENT_TYPE_DAMAGE, ITEM_ENCHANTMENT_TYPE_TOTEM, ItemEnchantmentEffect,
+        ItemEnchantmentEntry,
+    };
+    fn sword_with(proto_id: u32, enchant_id: u32) -> (ItemPrototype, InventoryRow) {
+        let mut sword = item_proto(proto_id, 2, 7, 13, 1);
+        sword.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+            min: 10.0,
+            max: 20.0,
+            damage_type: 0,
+        };
+        sword.delay = 2000;
+        let mut row = b5b_row(proto_id, 520 + enchant_id, 0, 15);
+        row.item.enchantments = format!("{enchant_id} 0 0 0 0 0 0");
+        (sword, row)
+    }
+    fn damage_entry(id: u32) -> ItemEnchantmentEntry {
+        ItemEnchantmentEntry {
+            id,
+            effects: [
+                ItemEnchantmentEffect {
+                    effect_type: ITEM_ENCHANTMENT_TYPE_DAMAGE,
+                    amount: 5,
+                    spell_id: 0,
+                },
+                ItemEnchantmentEffect::default(),
+                ItemEnchantmentEffect::default(),
+            ],
+        }
+    }
+    fn totem_entry(id: u32) -> ItemEnchantmentEntry {
+        ItemEnchantmentEntry {
+            id,
+            effects: [
+                ItemEnchantmentEffect {
+                    effect_type: ITEM_ENCHANTMENT_TYPE_TOTEM,
+                    amount: 3,
+                    spell_id: 0,
+                },
+                ItemEnchantmentEffect::default(),
+                ItemEnchantmentEffect::default(),
+            ],
+        }
+    }
+    fn min_damage(map: &Map, caster: ObjectGuid) -> (f32, f32, f32) {
+        let unit = &map.players.get(&caster).expect("caster").player.unit;
+        let attack_ms = unit
+            .world
+            .object
+            .values()
+            .get_f32(offsets::UNIT_FIELD_BASEATTACKTIME);
+        let base = unit.total_attack_power(0) / 14.0 * (attack_ms / 1000.0);
+        let min = unit
+            .world
+            .object
+            .values()
+            .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
+        (base, unit.damage_enchant_total[0], min)
+    }
+    // DAMAGE +5 on a warrior mainhand: total 5, field base+10+5.
+    let (sword, row) = sword_with(91_330, 2);
+    let Fixture { map, caster, .. } = setup_with(117, 1, vec![row], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+        stores
+            .item_prototypes
+            .insert_enchantment_for_tests(damage_entry(2));
+    });
+    let (base, total, min) = min_damage(&map, caster);
+    assert!(
+        (total - 5.0).abs() < 0.001,
+        "DAMAGE enchant must set hand total 5, got {total}"
+    );
+    assert!(
+        (min - (base + 10.0 + 5.0)).abs() < 0.01,
+        "DAMAGE enchant must move MINDAMAGE 5, got {min} at base {base}"
+    );
+    // TOTEM on a warrior: nothing (shaman-only gate; the
+    // shaman-positive arm pins at the entities aggregate
+    // level — `probe_drv18_tests::totem_rockbiter_shaman_only`
+    // — because the s9x2 fixture race (human) cannot
+    // materialize a shaman).
+    let (sword, row) = sword_with(91_332, 3);
+    let Fixture { map, caster, .. } = setup_with(119, 1, vec![row], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+        stores
+            .item_prototypes
+            .insert_enchantment_for_tests(totem_entry(3));
+    });
+    let (base, total, min) = min_damage(&map, caster);
+    assert!(
+        total.abs() < 0.001,
+        "TOTEM enchant must not land for warriors, got {total}"
+    );
+    assert!(
+        (min - (base + 10.0)).abs() < 0.01,
+        "TOTEM enchant must not move warrior MINDAMAGE, got {min} at base {base}"
     );
 }
 

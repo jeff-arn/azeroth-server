@@ -1088,9 +1088,11 @@ impl Map {
         }
         // Weapon fit can change under a live pct aura: refresh
         // the maintained totals before the equip refresh
-        // re-runs the cascade over them.
+        // re-runs the cascade over them. Damage groups ride
+        // the same gate (per-hand fit can change the same way).
         if equip_touched {
             self.recompute_pct_aura_totals(guid);
+            self.recompute_damage_aura_totals(guid);
         }
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.refresh_visible_equipment();

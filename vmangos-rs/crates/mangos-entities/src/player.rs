@@ -44,7 +44,7 @@ use mangos_world_data::item_enchantment::{
     ITEM_ENCHANTMENT_TYPE_RESISTANCE, ITEM_ENCHANTMENT_TYPE_STAT, ITEM_ENCHANTMENT_TYPE_TOTEM,
 };
 use mangos_world_data::item_prototype::{
-    ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototypes, MAX_ITEM_PROTO_DAMAGES,
+    ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototype, ItemPrototypes, MAX_ITEM_PROTO_DAMAGES,
 };
 use mangos_world_data::item_set::ItemSetEntry;
 use mangos_world_data::player_info::{PlayerInfos, RaceDbc};
@@ -689,6 +689,12 @@ struct EquippedBonuses {
     /// same group as `resist_base`, kept separate so the item
     /// aggregate stays proto-only).
     resist_enchant: [f32; MAX_SPELL_SCHOOL],
+    /// Enchant damage sums per attack type (main/off/ranged;
+    /// C++ per-hand `TOTAL_VALUE` from `DAMAGE` enchants,
+    /// `Player.cpp:11703-11710`, + `TOTEM` Rockbiter main/off,
+    /// `:11768-11785`): recomputed from the live rows, fed to
+    /// the unit store by the weapon-state write.
+    weapon_damage_enchant: [f32; 3],
     /// Shield-block flat sum.
     block_flat: f32,
     /// Damage rows per attack type (`m_weaponDamage`
@@ -735,6 +741,7 @@ impl Default for EquippedBonuses {
             mana_enchant: 0.0,
             armor_enchant: 0.0,
             resist_enchant: [0.0; MAX_SPELL_SCHOOL],
+            weapon_damage_enchant: [0.0; 3],
             block_flat: 0.0,
             weapon_damage: [[(1.0, 2.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]; 3],
             weapon_damage_school: [[0; MAX_ITEM_PROTO_DAMAGES]; 3],
@@ -776,7 +783,7 @@ impl EquippedBonuses {
 /// Broken items (max durability > 0 with durability 0)
 /// contribute nothing.
 fn equipped_bonuses(load: &CharacterLoad, items: Option<&ItemPrototypes>) -> EquippedBonuses {
-    equipped_bonuses_from_rows(&load.inventory, items)
+    equipped_bonuses_from_rows(&load.inventory, items, load.row.class)
 }
 
 /// Weapon proficiency skill by weapon subclass
@@ -871,10 +878,12 @@ fn pct_crit_rate(class: u32) -> (f32, f32) {
 /// recomputes from the retained inventory rows (items
 /// are DB-backed by the service layer, so the loaded
 /// rows remain the equipped set for stat purposes,
-/// exactly as at materialize).
+/// exactly as at materialize). `class` feeds the
+/// shaman-only TOTEM enchant arm.
 fn equipped_bonuses_from_rows(
     inventory: &[InventoryRow],
     items: Option<&ItemPrototypes>,
+    class: u8,
 ) -> EquippedBonuses {
     let mut out = EquippedBonuses::default();
     let Some(items) = items else {
@@ -987,8 +996,11 @@ fn equipped_bonuses_from_rows(
             }
         }
         // Enchantments (C++ `_ApplyItemMods` runs them after the
-        // proto bonuses, `Player.cpp:6938-6944`).
-        apply_enchant_effects(&mut out, inv, items);
+        // proto bonuses, `Player.cpp:6938-6944`). Broken rows
+        // never reach here (skipped above), satisfying the
+        // `ApplyEnchantment` equipped-and-unbroken gate
+        // (`Player.cpp:11687`).
+        apply_enchant_effects(&mut out, inv, proto, items, class);
     }
     out
 }
@@ -1002,8 +1014,17 @@ fn equipped_bonuses_from_rows(
 /// display halves (`:11725-11767`); RESISTANCE feeds the enchant
 /// armor sum at spell-id 0 and the enchant resist sums at 1..7
 /// (`:11722-11724`; `UNIT_MOD_RESISTANCE_START` is armor,
-/// `UnitDefines.h:356`).
-fn apply_enchant_effects(out: &mut EquippedBonuses, inv: &InventoryRow, items: &ItemPrototypes) {
+/// `UnitDefines.h:356`); DAMAGE feeds the per-hand enchant
+/// damage sum by slot (`:11703-11710`); TOTEM (Rockbiter)
+/// feeds main/off for shamans as amount × delay/1000
+/// (`:11768-11785`).
+fn apply_enchant_effects(
+    out: &mut EquippedBonuses,
+    inv: &InventoryRow,
+    proto: &ItemPrototype,
+    items: &ItemPrototypes,
+    class: u8,
+) {
     let enchants = items.item_enchantments();
     for id in parse_all_enchant_ids(&inv.item.enchantments) {
         if id == 0 {
@@ -1015,11 +1036,9 @@ fn apply_enchant_effects(out: &mut EquippedBonuses, inv: &InventoryRow, items: &
         for effect in &entry.effects {
             #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the conversion
             let val = effect.amount as f32;
-            // The three skip arms share today's empty body but stay
-            // distinct on purpose: the EQUIP_SPELL redirect, the
-            // DRV-18 DAMAGE/TOTEM seam, and the no-effect types each
-            // carry their own oracle cite, and DRV-18 replaces one
-            // arm without restructuring the dispatch.
+            // The EQUIP_SPELL redirect and the no-effect types
+            // share today's empty body but stay distinct on
+            // purpose: each carries its own oracle cite.
             #[allow(clippy::match_same_arms)]
             match effect.effect_type {
                 ITEM_ENCHANTMENT_TYPE_STAT => match effect.spell_id {
@@ -1046,12 +1065,29 @@ fn apply_enchant_effects(out: &mut EquippedBonuses, inv: &InventoryRow, items: &
                 // EQUIP_SPELL joins the desired set in
                 // `equipped_equip_spell_ids`, not here.
                 ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL => {}
-                // DRV-18 owns the damage-group arms: DAMAGE and
-                // TOTEM per-hand TOTAL_VALUE (C++
-                // `:11703-11710`/`:11768-11785`) read live weapon
-                // state this refresh does not track, so the
-                // refresh skips them here.
-                ITEM_ENCHANTMENT_TYPE_DAMAGE | ITEM_ENCHANTMENT_TYPE_TOTEM => {}
+                // Per-hand TOTAL_VALUE by equipped slot
+                // (`:11703-11710`): main 15, off 16, ranged 17.
+                ITEM_ENCHANTMENT_TYPE_DAMAGE => match inv.slot {
+                    15 => out.weapon_damage_enchant[0] += val,
+                    16 => out.weapon_damage_enchant[1] += val,
+                    17 => out.weapon_damage_enchant[2] += val,
+                    _ => {}
+                },
+                // Rockbiter (`:11768-11785`): shamans
+                // (`CLASS_SHAMAN = 7`, `SharedDefines.h:88`),
+                // main/off only (no ranged arm), amount ×
+                // delay/1000. Non-shamans fall through to the
+                // skip arm below.
+                ITEM_ENCHANTMENT_TYPE_TOTEM if class == 7 => {
+                    #[allow(clippy::cast_precision_loss)]
+                    // Precision loss is inherent to the conversion
+                    let add = val * proto.delay as f32 / 1000.0;
+                    match inv.slot {
+                        15 => out.weapon_damage_enchant[0] += add,
+                        16 => out.weapon_damage_enchant[1] += add,
+                        _ => {}
+                    }
+                }
                 // NONE and COMBAT_SPELL (the proc path,
                 // `CastItemCombatSpell`) skip, as do unknown
                 // types (C++ logs them; this path has no log
@@ -2459,7 +2495,8 @@ impl Player {
         items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
     ) {
         let old = self.equipped;
-        let new = equipped_bonuses_from_rows(&self.deferred.inventory, items);
+        let class = self.unit.class();
+        let new = equipped_bonuses_from_rows(&self.deferred.inventory, items, class);
         self.equipped = new;
         self.refresh_enchant_display(&old, &new);
         // Ammo re-derives on every equip refresh (the C++ ranged-slot
@@ -2692,6 +2729,8 @@ impl Player {
         self.unit.base_weapon_damage = bonuses.weapon_damage;
         self.unit.weapon_damage_school = bonuses.weapon_damage_school;
         self.unit.weapon_damage_count = bonuses.weapon_damage_count;
+        self.unit.damage_enchant_total = bonuses.weapon_damage_enchant;
+        self.unit.has_usable_offhand = bonuses.has_offhand_weapon;
         {
             // Attack time: raw delay × attack-speed pct.
             let pct = self.unit.mod_attack_speed_pct;
@@ -2964,7 +3003,8 @@ impl Player {
             self.unit.create_health = u32::from(class.basehealth);
             self.unit.create_mana = u32::from(class.basemana);
         }
-        let bonuses = equipped_bonuses_from_rows(&self.deferred.inventory, items);
+        let class = self.unit.class();
+        let bonuses = equipped_bonuses_from_rows(&self.deferred.inventory, items, class);
         self.equipped = bonuses;
         self.recompute_derived_stats(&bonuses, false);
         LevelUpInfo {
@@ -3949,6 +3989,89 @@ mod probe_drv30_tests {
             player.unit.power(POWER_ENERGY),
             player.unit.max_power(POWER_ENERGY),
             "dead level-up must still refill energy to max"
+        );
+    }
+}
+
+#[cfg(test)]
+mod probe_drv18_tests {
+    use super::*;
+
+    fn totem_row() -> InventoryRow {
+        InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: "9 0 0 0 0 0 0".to_owned(),
+                random_property_id: 0,
+                durability: 100,
+                text: 0,
+                item_guid: 600,
+                item_id: 700,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 15,
+        }
+    }
+
+    fn totem_tables() -> ItemPrototypes {
+        use mangos_world_data::item_enchantment::{ItemEnchantmentEffect, ItemEnchantmentEntry};
+        let mut tables = ItemPrototypes::default();
+        tables.insert_for_tests(ItemPrototype {
+            item_id: 700,
+            class: 2,
+            subclass: 7,
+            inventory_type: 13,
+            delay: 2000,
+            max_durability: 100,
+            ..ItemPrototype::default()
+        });
+        tables.insert_enchantment_for_tests(ItemEnchantmentEntry {
+            id: 9,
+            effects: [
+                ItemEnchantmentEffect {
+                    effect_type: ITEM_ENCHANTMENT_TYPE_TOTEM,
+                    amount: 3,
+                    spell_id: 0,
+                },
+                ItemEnchantmentEffect::default(),
+                ItemEnchantmentEffect::default(),
+            ],
+        });
+        tables
+    }
+
+    #[test]
+    fn totem_rockbiter_shaman_only() {
+        // Rockbiter: amount 3 × delay 2000/1000 lands 6.0 on
+        // the mainhand total for shamans (class 7) and
+        // nothing for other classes (C++
+        // `Player.cpp:11768-11785`). The s9x2 fixture race
+        // cannot materialize a shaman, so the positive arm
+        // pins here at the aggregate level.
+        let tables = totem_tables();
+        let rows = vec![totem_row()];
+        let shaman = equipped_bonuses_from_rows(&rows, Some(&tables), 7);
+        assert!(
+            (shaman.weapon_damage_enchant[0] - 6.0).abs() < 0.001
+                && shaman.weapon_damage_enchant[1].abs() < 0.001
+                && shaman.weapon_damage_enchant[2].abs() < 0.001,
+            "TOTEM must land 6.0 on shaman mainhand only, got {:?}",
+            shaman.weapon_damage_enchant
+        );
+        let warrior = equipped_bonuses_from_rows(&rows, Some(&tables), 1);
+        assert!(
+            warrior
+                .weapon_damage_enchant
+                .iter()
+                .all(|v| v.abs() < 0.001),
+            "TOTEM must land nothing for warriors, got {:?}",
+            warrior.weapon_damage_enchant
         );
     }
 }

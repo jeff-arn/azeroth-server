@@ -26,6 +26,34 @@ pub struct VsSnapshot {
     pub entries: Vec<VsEntry>,
 }
 
+/// Weapon-fit flags for one holder's fit-gated damage
+/// effects (13/79), precomputed at the add/remove call
+/// sites (which hold `&self`) because the dispatch runs
+/// under a mutable unit borrow. Generic
+/// (`EquippedItemClass == -1`) sources take the
+/// physical/all-hands arms and ignore the per-hand fits;
+/// restricted sources land per fitted hand
+/// (`_ApplyWeaponDependentAuraDamageMod`,
+/// `Player.cpp:7162-7204`). 122 is ungated and ignores
+/// this.
+#[derive(Clone, Copy, Debug, Default)]
+struct DmgFit {
+    /// The source is weapon-independent.
+    generic: bool,
+    /// Per-hand landing flags (main/off/ranged) for
+    /// restricted sources: the hand's weapon fits and is
+    /// unbroken (slots 15/16/17; no dual-wield check — the
+    /// oracle loop covers all hands,
+    /// `SpellAuras.cpp:5092-5098`).
+    hands: [bool; 3],
+    /// Seal-of-the-Crusader family
+    /// (`SPELLFAMILY_PALADIN` + `CF_PALADIN_SEAL_OF_THE_CRUSADER`):
+    /// the holder's `MOD_ATTACKSPEED` effects also carry
+    /// the mainhand damage reduction
+    /// (`SpellAuras.cpp:4959-4965`).
+    soc: bool,
+}
+
 /// Weapon-fit flags for one holder's fit-gated pct effects
 /// (parry 47, crit 52), precomputed at the add/remove call
 /// sites (which hold `&self`) because the dispatch runs
@@ -417,7 +445,13 @@ impl Map {
         mask & CLASSMASK_WAND_USERS != 0
     }
 
-    fn aura_effect_apply(unit: &mut UnitBase, holder: &AuraHolder, apply: bool, pct_fit: PctFit) {
+    fn aura_effect_apply(
+        unit: &mut UnitBase,
+        holder: &AuraHolder,
+        apply: bool,
+        pct_fit: PctFit,
+        dmg_fit: DmgFit,
+    ) {
         for eff in holder.effects.iter().flatten() {
             match eff.aura_type {
                 aura_type::MOD_ATTACK_POWER => {
@@ -441,6 +475,20 @@ impl Map {
                     if !Self::is_wand_user(unit) {
                         Self::apply_attack_power_pct(unit, true, eff.amount, apply);
                     }
+                }
+                aura_type::MOD_DAMAGE_DONE | aura_type::MOD_DAMAGE_PERCENT_DONE => {
+                    Self::apply_damage_aura_mod(unit, eff, apply, dmg_fit);
+                }
+                aura_type::MOD_OFFHAND_DAMAGE_PCT => {
+                    // `HandleModOffhandDamagePercent`
+                    // (`SpellAuras.cpp:5229-5238`): ungated
+                    // offhand `TOTAL_PCT` (Real add/remove only).
+                    #[allow(clippy::cast_precision_loss)]
+                    let amount = eff.amount as f32;
+                    unit.handle_damage_modifier(1, StatModKind::TotalPct, amount, apply);
+                }
+                aura_type::MOD_ATTACKSPEED => {
+                    Self::apply_soc_damage_mod(unit, eff, apply, dmg_fit.soc);
                 }
                 aura_type::MOD_STAT
                 | aura_type::MOD_PERCENT_STAT
@@ -568,6 +616,87 @@ impl Map {
     /// the holder's precomputed weapon-fit flags (the
     /// dispatch runs under a mutable unit borrow, so
     /// the add/remove call sites evaluate fit first).
+    ///
+    /// Damage flat/pct arms (13/79; JEF-455 DRV-18):
+    /// `HandleModDamageDone` (`SpellAuras.cpp:5085-5169`)
+    /// and `HandleModDamagePercentDone` (`:5171-5227`).
+    /// Generic sources (`dmg_fit.generic`) with a NORMAL
+    /// school bit feed the physical group (13,
+    /// `TOTAL_VALUE`, `:5111-5117`) or all three hands
+    /// (79, `TOTAL_PCT`, `:5201-5209`); creatures take the
+    /// generic arms regardless of class (`:5114`, `:5204`
+    /// non-player clauses). Restricted sources on players
+    /// land per fitted, usable hand (13 `TOTAL_VALUE` / 79
+    /// `TOTAL_PCT`, `_ApplyWeaponDependentAuraDamageMod`,
+    /// `Player.cpp:7162-7204`, with its wand-user gate for
+    /// non-NORMAL misc, `:7164-7167`). The generic
+    /// `MOD_DAMAGE_DONE` display halves
+    /// (`PLAYER_FIELD_MOD_DAMAGE_DONE_POS/NEG`, `:5123-5129`)
+    /// stay unwritten: no Rust reader consumes them
+    /// (display-only residual, cited not silent).
+    fn apply_damage_aura_mod(
+        unit: &mut UnitBase,
+        eff: &mangos_entities::aura::AuraEffectState,
+        apply: bool,
+        dmg_fit: DmgFit,
+    ) {
+        const NORMAL_MASK: i32 = 1;
+        let is_player = unit.guid().is_player();
+        let is_flat = eff.aura_type == aura_type::MOD_DAMAGE_DONE;
+        #[allow(clippy::cast_precision_loss)]
+        let amount = eff.amount as f32;
+        if !is_player || dmg_fit.generic {
+            if eff.misc_value & NORMAL_MASK == 0 {
+                return;
+            }
+            if is_flat {
+                unit.handle_damage_phys_modifier(StatModKind::TotalValue, amount, apply);
+            } else {
+                for att in 0..3 {
+                    unit.handle_damage_modifier(att, StatModKind::TotalPct, amount, apply);
+                }
+            }
+            return;
+        }
+        if (eff.misc_value & NORMAL_MASK) == 0 && !Self::is_wand_user(unit) {
+            return;
+        }
+        let kind = if is_flat {
+            StatModKind::TotalValue
+        } else {
+            StatModKind::TotalPct
+        };
+        for (att, fit) in dmg_fit.hands.iter().enumerate() {
+            if *fit && unit.can_use_equipped_weapon(att) {
+                unit.handle_damage_modifier(att, kind, amount, apply);
+            }
+        }
+    }
+
+    /// Seal-of-the-Crusader damage side effect
+    /// (`HandleModAttackSpeed`, `SpellAuras.cpp:4959-4965`):
+    /// SoC-family `MOD_ATTACKSPEED` effects (gated by the
+    /// precomputed `soc` fit — the dispatch runs under a
+    /// mutable unit borrow, like the damage fits) reduce
+    /// mainhand `TOTAL_PCT` by `-100*m/(m+100)` so DPS
+    /// stays flat while swings hasten. No other gate (any
+    /// target kind). Non-SoC haste auras pass through with
+    /// no damage write.
+    fn apply_soc_damage_mod(
+        unit: &mut UnitBase,
+        eff: &mangos_entities::aura::AuraEffectState,
+        apply: bool,
+        soc: bool,
+    ) {
+        if !soc {
+            return;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let m = eff.amount as f32;
+        let reduction = (-100.0 * m) / (m + 100.0);
+        unit.handle_damage_modifier(0, StatModKind::TotalPct, reduction, apply);
+    }
+
     fn apply_stat_aura_mod(
         unit: &mut UnitBase,
         eff: &mangos_entities::aura::AuraEffectState,
@@ -752,6 +881,23 @@ impl Map {
         })
     }
 
+    /// Damage-mod presence for the weapon-damage field
+    /// refresh gate (JEF-455 DRV-18): flat 13, pct 79, and
+    /// offhand-pct 122 all feed maintained damage groups
+    /// whose fields re-derive on add/remove (the oracle
+    /// refreshes damage from `HandleStatModifier`,
+    /// `Unit.cpp:7954-7967`).
+    fn holder_has_dmg_mod(holder: &AuraHolder) -> bool {
+        holder.effects.iter().flatten().any(|e| {
+            matches!(
+                e.aura_type,
+                aura_type::MOD_DAMAGE_DONE
+                    | aura_type::MOD_DAMAGE_PERCENT_DONE
+                    | aura_type::MOD_OFFHAND_DAMAGE_PCT
+            )
+        })
+    }
+
     /// Predatory Strikes presence for the derived-stat
     /// refresh gate (JEF-455 DRV-19): the first
     /// `SPELL_AURA_DUMMY` effect amount under an
@@ -826,6 +972,77 @@ impl Map {
         }
     }
 
+    /// Whether the weapon in `slot` (15/16/17) is broken
+    /// (weapon class, max durability > 0, durability 0 —
+    /// `Item::IsBroken`, `Item.h:74`, the 16c nonbroken
+    /// read pattern). Missing rows and non-weapons read
+    /// unbroken (fit already fails there).
+    fn slot_weapon_broken(&self, victim: ObjectGuid, slot: u8) -> bool {
+        const ITEM_CLASS_WEAPON: u32 = 2;
+        let Some(player) = self.player(victim) else {
+            return false;
+        };
+        let Some(row) = player
+            .deferred
+            .inventory
+            .iter()
+            .find(|row| row.bag == 0 && row.slot == slot)
+        else {
+            return false;
+        };
+        let Some(proto) = self.stores.item_prototypes.get(row.item.item_id) else {
+            return false;
+        };
+        proto.class == ITEM_CLASS_WEAPON && proto.max_durability > 0 && row.item.durability == 0
+    }
+
+    /// Damage-fit flags for one holder's 13/79 effects (the
+    /// `pct_aura_fit` shape over all three weapon slots).
+    /// Generic sources pass through; restricted sources need
+    /// a fitted, unbroken weapon per slot (the oracle loops
+    /// `GetWeaponForAttack` nonbroken + useable per hand,
+    /// `SpellAuras.cpp:5092-5098`/:5182-5188 — useable is
+    /// read live in the dispatch, fit + broken here).
+    fn dmg_aura_fit(&self, victim: ObjectGuid, holder: &AuraHolder) -> DmgFit {
+        const MAIN_HAND: u8 = 15;
+        const OFF_HAND: u8 = 16;
+        const RANGED: u8 = 17;
+        let gated = holder.effects.iter().flatten().any(|e| {
+            matches!(
+                e.aura_type,
+                aura_type::MOD_DAMAGE_DONE
+                    | aura_type::MOD_DAMAGE_PERCENT_DONE
+                    | aura_type::MOD_ATTACKSPEED
+            )
+        });
+        if !gated {
+            return DmgFit::default();
+        }
+        let Some(source) = self.stores.spells.get(holder.spell_id) else {
+            return DmgFit::default();
+        };
+        // `SPELLFAMILY_PALADIN = 10` (`DBCEnums.h:204`),
+        // `CF_PALADIN_SEAL_OF_THE_CRUSADER` bit 9
+        // (`SpellClassMask.h:284`).
+        let soc = source.spell_family_name == 10 && source.spell_family_flags & 0x200 != 0;
+        if source.equipped_item_class == -1 {
+            return DmgFit {
+                generic: true,
+                hands: [false; 3],
+                soc,
+            };
+        }
+        let fit = |slot: u8| {
+            self.equipped_weapon_fits(victim, source, slot)
+                && !self.slot_weapon_broken(victim, slot)
+        };
+        DmgFit {
+            generic: false,
+            hands: [fit(MAIN_HAND), fit(OFF_HAND), fit(RANGED)],
+            soc,
+        }
+    }
+
     /// Recompute one unit's maintained pct totals from the
     /// live holders (the equip-change path: weapon fit can
     /// change under a live aura, which incremental
@@ -884,6 +1101,54 @@ impl Map {
             unit.pct_aura_crit_melee = crit_melee;
             unit.pct_aura_crit_ranged = crit_ranged;
             unit.pct_aura_shield_blockvalue = shield_blockvalue;
+        }
+    }
+
+    /// Recompute one unit's maintained damage groups from the
+    /// live holders (JEF-455 DRV-18): reset to init (offhand
+    /// pct 0.5) and re-apply every 13/79/122 effect through
+    /// the dispatch routing with fresh fits. The equip-change
+    /// path (weapon fit can change under a live aura — C++
+    /// `_ApplyWeaponDependentAuraMods` on equip) and the
+    /// disarm toggle (useable flips under live per-hand mods
+    /// — C++ `SpellAuras.cpp:3421-3422`) both funnel here.
+    /// Fixed point of the dispatch maintenance for players
+    /// and creatures (the routing branches on unit kind).
+    pub(crate) fn recompute_damage_aura_totals(&mut self, victim: ObjectGuid) {
+        let holders = self.aura_holders(victim);
+        let fits: Vec<DmgFit> = holders
+            .iter()
+            .map(|holder| self.dmg_aura_fit(victim, holder))
+            .collect();
+        let Some(unit) = self.unit_base_mut(victim) else {
+            return;
+        };
+        unit.damage_mods = [
+            StatModGroup::default(),
+            StatModGroup {
+                total_pct: 0.5,
+                ..StatModGroup::default()
+            },
+            StatModGroup::default(),
+        ];
+        unit.damage_phys_mod = StatModGroup::default();
+        for (holder, fit) in holders.iter().zip(fits.iter()) {
+            for eff in holder.effects.iter().flatten() {
+                match eff.aura_type {
+                    aura_type::MOD_DAMAGE_DONE | aura_type::MOD_DAMAGE_PERCENT_DONE => {
+                        Self::apply_damage_aura_mod(unit, eff, true, *fit);
+                    }
+                    aura_type::MOD_OFFHAND_DAMAGE_PCT => {
+                        #[allow(clippy::cast_precision_loss)]
+                        let amount = eff.amount as f32;
+                        unit.handle_damage_modifier(1, StatModKind::TotalPct, amount, true);
+                    }
+                    aura_type::MOD_ATTACKSPEED => {
+                        Self::apply_soc_damage_mod(unit, eff, true, fit.soc);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -1632,6 +1897,17 @@ impl Map {
             .iter()
             .flatten()
             .any(|e| e.aura_type == aura_type::MOD_DISARM);
+        let has_dmg = Self::holder_has_dmg_mod(&holder);
+        // The SoC damage side effect needs the family fit
+        // (store-backed), computed once here and reused by
+        // the dispatch below.
+        let dmg_fit_early = self.dmg_aura_fit(victim, &holder);
+        let has_soc = dmg_fit_early.soc
+            && holder
+                .effects
+                .iter()
+                .flatten()
+                .any(|e| e.aura_type == aura_type::MOD_ATTACKSPEED);
         let has_stat = Self::holder_has_stat_mod(&holder);
         let has_health_energy = Self::holder_has_health_energy_mod(&holder);
         let has_pct = Self::holder_has_pct_mod(&holder);
@@ -1677,11 +1953,12 @@ impl Map {
         // the holder moves into the unit below.
         let applied_state = holder.script_state;
         let pct_fit = self.pct_aura_fit(victim, &holder);
+        let dmg_fit = dmg_fit_early;
         // The slot write waits for the post-limit scan
         // below (C++ assigns the slot after the limit
         // check, `Unit.cpp:3520-3521`).
         let landed = if let Some(unit) = self.unit_base_mut(victim) {
-            Self::aura_effect_apply(unit, &holder, true, pct_fit);
+            Self::aura_effect_apply(unit, &holder, true, pct_fit, dmg_fit);
             unit.auras.push(holder);
             true
         } else {
@@ -1797,7 +2074,14 @@ impl Map {
                 }
             }
         }
-        if has_ap || has_disarm {
+        // Disarm toggles per-hand damage mods via the useable
+        // gate (the oracle unapplies/reapplies them around the
+        // flag flip, `SpellAuras.cpp:3421-3422`), so the groups
+        // re-derive before the fields re-read them.
+        if has_disarm {
+            self.recompute_damage_aura_totals(victim);
+        }
+        if has_ap || has_disarm || has_dmg || has_soc {
             self.refresh_weapon_damage_fields(victim);
         }
         self.send_aura_duration(victim, slot, holder_duration_ms);
@@ -2906,6 +3190,8 @@ impl Map {
         self.vs_dirty.insert(victim);
         let mut has_ap = false;
         let mut has_disarm = false;
+        let mut has_dmg = false;
+        let mut has_soc = false;
         let mut has_stat = false;
         let mut has_pct = false;
         let mut has_pred = false;
@@ -3010,6 +3296,7 @@ impl Map {
                 .iter()
                 .flatten()
                 .any(|e| e.aura_type == aura_type::MOD_DISARM);
+            has_dmg = Self::holder_has_dmg_mod(&holder);
             has_stat = Self::holder_has_stat_mod(&holder);
             has_health_energy = Self::holder_has_health_energy_mod(&holder);
             has_pct = Self::holder_has_pct_mod(&holder);
@@ -3018,8 +3305,15 @@ impl Map {
             // before the unapply handlers.
             self.aura_script_on_before_apply(victim, &mut holder, false, mode);
             let pct_fit = self.pct_aura_fit(victim, &holder);
+            let dmg_fit = self.dmg_aura_fit(victim, &holder);
+            has_soc = dmg_fit.soc
+                && holder
+                    .effects
+                    .iter()
+                    .flatten()
+                    .any(|e| e.aura_type == aura_type::MOD_ATTACKSPEED);
             if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &holder, false, pct_fit);
+                Self::aura_effect_apply(unit, &holder, false, pct_fit, dmg_fit);
                 Self::write_aura_slot(unit, &holder, true);
             }
         }
@@ -3064,7 +3358,12 @@ impl Map {
                 );
             }
         }
-        if has_ap || has_disarm {
+        // Disarm re-toggles per-hand damage mods on removal
+        // too (same oracle arm as the apply path).
+        if has_disarm {
+            self.recompute_damage_aura_totals(victim);
+        }
+        if has_ap || has_disarm || has_dmg || has_soc {
             self.refresh_weapon_damage_fields(victim);
         }
         // Cooldown-on-event conversion: the timed

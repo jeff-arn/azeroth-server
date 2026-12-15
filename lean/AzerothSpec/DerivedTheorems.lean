@@ -2955,45 +2955,55 @@ theorem weaponRangeOf_attackTimeOf_pins :
 
 /-! ## P-DRV-13/14: weapon damage and offhand gating -/
 
-/-- P-DRV-13 components: each end is the AP term plus
-the weapon end. EXC-DRV-18 (modeled Rust side pinned,
-not closed): the damage aura groups contribute their
-identities — there is no group input that could move
-either end off this formula. -/
+/-- P-DRV-13 identity-group components (DRV-18 keeps
+the old shape at identity inputs: no form, no disarm,
+usable offhand, mainhand row 0, zero totals, unit pct;
+EXC-DRV-18 CLOSED — group arms below). -/
 theorem calculateMinMaxDamage_components
     (ap t wmin wmax : Rat) :
-    (calculateMinMaxDamage ap t wmin wmax).1
+    (calculateMinMaxDamage ap t wmin wmax 0 1 0 60 0
+        false true 0 0).1
         = ap / 14 * (t / 1000) + wmin ∧
-      (calculateMinMaxDamage ap t wmin wmax).2
-        = ap / 14 * (t / 1000) + wmax := ⟨rfl, rfl⟩
+      (calculateMinMaxDamage ap t wmin wmax 0 1 0 60 0
+        false true 0 0).2
+        = ap / 14 * (t / 1000) + wmax := by
+  refine ⟨?_, ?_⟩ <;> unfold calculateMinMaxDamage <;> norm_num
 
 /-- The AP term shifts both ends together: the weapon
-gap is preserved exactly. -/
+gap is preserved exactly (at identity groups). -/
 theorem calculateMinMaxDamage_gap (ap t wmin wmax : Rat) :
-    (calculateMinMaxDamage ap t wmin wmax).2
-        - (calculateMinMaxDamage ap t wmin wmax).1
+    (calculateMinMaxDamage ap t wmin wmax 0 1 0 60 0
+        false true 0 0).2
+        - (calculateMinMaxDamage ap t wmin wmax 0 1 0 60 0
+          false true 0 0).1
       = wmax - wmin := by
   have c := calculateMinMaxDamage_components ap t wmin wmax
   rw [c.1, c.2]
   ring
 
 /-- Ordered weapon ends stay ordered after the AP
-shift. -/
+shift (at identity groups). -/
 theorem calculateMinMaxDamage_ordered {ap t wmin wmax : Rat}
     (h : wmin ≤ wmax) :
-    (calculateMinMaxDamage ap t wmin wmax).1
-      ≤ (calculateMinMaxDamage ap t wmin wmax).2 := by
+    (calculateMinMaxDamage ap t wmin wmax 0 1 0 60 0
+        false true 0 0).1
+      ≤ (calculateMinMaxDamage ap t wmin wmax 0 1 0 60 0
+        false true 0 0).2 := by
   have hg := calculateMinMaxDamage_gap ap t wmin wmax
   linarith
 
 /-- Both ends are monotone in attack power at
-non-negative attack time. -/
+non-negative attack time (at identity groups). -/
 theorem calculateMinMaxDamage_mono_ap {t wmin wmax : Rat}
     (ht : 0 ≤ t) {ap1 ap2 : Rat} (h : ap1 ≤ ap2) :
-    (calculateMinMaxDamage ap1 t wmin wmax).1
-        ≤ (calculateMinMaxDamage ap2 t wmin wmax).1 ∧
-      (calculateMinMaxDamage ap1 t wmin wmax).2
-        ≤ (calculateMinMaxDamage ap2 t wmin wmax).2 := by
+    (calculateMinMaxDamage ap1 t wmin wmax 0 1 0 60 0
+        false true 0 0).1
+        ≤ (calculateMinMaxDamage ap2 t wmin wmax 0 1 0 60 0
+          false true 0 0).1 ∧
+      (calculateMinMaxDamage ap1 t wmin wmax 0 1 0 60 0
+        false true 0 0).2
+        ≤ (calculateMinMaxDamage ap2 t wmin wmax 0 1 0 60 0
+          false true 0 0).2 := by
   have c1 := calculateMinMaxDamage_components ap1 t wmin wmax
   have c2 := calculateMinMaxDamage_components ap2 t wmin wmax
   rw [c1.1, c1.2, c2.1, c2.2]
@@ -3003,17 +3013,83 @@ theorem calculateMinMaxDamage_mono_ap {t wmin wmax : Rat}
   exact ⟨by linarith, by linarith⟩
 
 /-- Damage pin: AP 140 at 2000 ms adds exactly 20 to
-each end. -/
+each end (at identity groups). -/
 theorem calculateMinMaxDamage_pin :
-    calculateMinMaxDamage 140 2000 5 9 = (25, 29) := by
+    calculateMinMaxDamage 140 2000 5 9 0 1 0 60 0
+      false true 0 0 = (25, 29) := by
   drv_eval
 
-/-- Zero AP leaves the weapon range untouched. -/
+/-- Zero AP leaves the weapon range untouched (at
+identity groups). -/
 theorem calculateMinMaxDamage_zero_ap (t wmin wmax : Rat) :
-    calculateMinMaxDamage 0 t wmin wmax = (wmin, wmax) := by
-  change (0 / 14 * (t / 1000) + wmin,
-      0 / 14 * (t / 1000) + wmax) = (wmin, wmax)
+    calculateMinMaxDamage 0 t wmin wmax 0 1 0 60 0
+      false true 0 0 = (wmin, wmax) := by
+  unfold calculateMinMaxDamage
   norm_num
+
+/-- Physical-group additivity: the composed physical
+total shifts both ends together (at unit pct). -/
+theorem calculateMinMaxDamage_phys_add (ap t wmin wmax p : Rat) :
+    calculateMinMaxDamage ap t wmin wmax 0 1 p 60 0
+      false true 0 0
+      = (ap / 14 * (t / 1000) + wmin + p,
+        ap / 14 * (t / 1000) + wmax + p) := by
+  unfold calculateMinMaxDamage
+  norm_num
+
+/-- Group compose pin: total 10, phys 5, pct 3/2 over
+base 20 + weapon 5/9 lands (60, 66). -/
+theorem calculateMinMaxDamage_groups_pin :
+    calculateMinMaxDamage 140 2000 5 9 10 (3 / 2) 5 60 0
+      false true 0 0 = (60, 66) := by
+  drv_eval
+
+/-- Feral pin: CAT 60 at 2000 ms overrides the weapon to
+102/150 while the AP base 20 survives — (122, 170). -/
+theorem calculateMinMaxDamage_form_pin :
+    calculateMinMaxDamage 140 2000 5 9 0 1 0 60 1
+      false true 0 0 = (122, 170) := by
+  drv_eval
+
+/-- Disarm pin: disarmed mainhand reads fists 1/2 over
+the surviving base 20 — (21, 22). -/
+theorem calculateMinMaxDamage_disarm_pin :
+    calculateMinMaxDamage 140 2000 5 9 0 1 0 60 0
+      true true 0 0 = (21, 22) := by
+  drv_eval
+
+/-- Offhand pins: no usable offhand gates the weapon to
+0/0 so base 20 reads (10, 10) at the 0.5 pct; a usable
+offhand over 5/9 reads (25/2, 29/2). -/
+theorem calculateMinMaxDamage_offhand_pins :
+    calculateMinMaxDamage 140 2000 5 9 0 (1 / 2) 0 60 0
+        false false 1 0
+        = (10, 10) ∧
+      calculateMinMaxDamage 140 2000 5 9 0 (1 / 2) 0 60 0
+          false true 1 0
+        = (25 / 2, 29 / 2) := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Past-row-0 pins: the total + physical zero with the
+base (total 10 + phys 5 over row 10/20 at pct 3/2 reads
+(15, 30)), and feral past-row-0 reads (0, 0). -/
+theorem calculateMinMaxDamage_index1_pins :
+    calculateMinMaxDamage 140 2000 10 20 10 (3 / 2) 5 60 0
+        false true 0 1
+        = (15, 30) ∧
+      calculateMinMaxDamage 140 2000 10 20 0 1 0 60 1
+          false true 0 1
+        = (0, 0) := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- A non-positive total-pct reads 0: both ends collapse
+regardless of the other inputs. -/
+theorem calculateMinMaxDamage_pct_nonpos (ap t wmin wmax
+    tv tp phys lvl : Rat) (form : Nat) (dis off : Bool)
+    (att idx : Nat) (h : tp ≤ 0) :
+    calculateMinMaxDamage ap t wmin wmax tv tp phys lvl
+      form dis off att idx = (0, 0) := by
+  simp [calculateMinMaxDamage, h]
 
 /-- Ammo term gating: ranged row 0 adds DPS × seconds,
 melee and past-row-0 arms read 0. -/
@@ -3024,14 +3100,20 @@ theorem ammoDamageTerm_pins :
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- The adopted probe's shape end to end (bow 10..20 at
-2000 ms, ammo DPS 5): ranged row 0 lands (20, 30),
-melee and ranged row 1 keep the bare range. AP is 0 so
-the unmodeled AP-term zeroing stays invisible — this
+2000 ms, ammo DPS 5, identity groups): ranged row 0
+lands (20, 30), melee and ranged row 1 keep the bare
+range. AP is 0 so the AP term stays invisible — this
 pins ammo-term gating only. -/
 theorem calculateMinMaxDamageAmmo_probe_pins :
-    calculateMinMaxDamageAmmo 0 2000 10 20 5 2 0 = (20, 30) ∧
-      calculateMinMaxDamageAmmo 0 2000 10 20 5 0 0 = (10, 20) ∧
-        calculateMinMaxDamageAmmo 0 2000 10 20 5 2 1 = (10, 20) := by
+    calculateMinMaxDamageAmmo 0 2000 10 20 5 0 1 0 60 0
+        false true 2 0
+        = (20, 30) ∧
+      calculateMinMaxDamageAmmo 0 2000 10 20 5 0 1 0 60 0
+          false true 0 0
+        = (10, 20) ∧
+        calculateMinMaxDamageAmmo 0 2000 10 20 5 0 1 0 60 0
+            false true 2 1
+          = (10, 20) := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-14: the player offhand gate is exactly

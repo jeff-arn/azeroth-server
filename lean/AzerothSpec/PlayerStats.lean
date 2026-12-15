@@ -1222,25 +1222,60 @@ def attackTimeOf (b : EquippedBonuses) (att : Nat) : Rat :=
   | 2 => b.attackTimeRanged
   | _ => b.attackTimeMain
 
-/-- P-DRV-13 player min/max damage at identity damage
-groups: `AP/14 * (ms/1000) + weapon` per end, the
-non-normalized AP multiplier (Rust
-`calculate_min_max_damage`, `unit.rs:1060-1072`; C++
-`GetAPMultiplier` non-normalized arm,
-`SpellCaster.cpp:1549-1556`, inside
-`CalculateMinMaxDamage`, `StatSystem.cpp:353-437` —
-MATCH at identity groups). EXC-DRV-18 (named here):
-the C++ damage aura groups, shapeshift weapon
-override, and broken-weapon arms all contribute their
-identities in Rust — there are no group inputs that
-could move this result. The ammo-DPS term sub-arm is
-COVERED by the DRV-16c fix (JEF-455 DRV-18 must not
-reduplicate it): ranged row 0 adds `ammoDamageTerm`,
-modeled by `calculateMinMaxDamageAmmo`. -/
+/-- P-DRV-13 player min/max damage with live damage
+groups (Rust `calculate_min_max_damage_indexed`,
+`unit.rs`; C++ `Player::CalculateMinMaxDamage`,
+`StatSystem.cpp:353-446` — EXACT): `baseValue` is the
+AP term on row 0 only (`:373`, with the DRV-17 past-row-0
+zero); `base_pct` is the constant 1 (no C++ writer feeds
+damage `BASE_PCT`); `totalValue` is the composed
+per-hand total (aura + enchant, extraction inputs);
+`totalPct` is the per-hand register read 0 when
+non-positive (`Unit.cpp:7984-7985`; offhand starts at
+0.5); `totalPhys` is the composed physical group.
+`form` is the shapeshift byte (1 cat, 5 bear, 8 dire
+bear take the override, `SharedDefines.h:1469-1480`);
+`level` caps at 60 (`:396-398`); `disarmed` is the
+`UNIT_FLAG_DISARMED` read for mainhand
+(`Unit.h:976-990`); `offhandUsable` gates the offhand
+range to 0/0 (`Unit.cpp:8165-8166`). Feral row 0 reads
+`min(level,60) * 17/20 / 5/4 * speed` with no total
+(the post-1.6.1 default, `:414-417`); feral past-row-0
+reads 0/0 (`:387-393`); disarmed mainhand reads fists
+1/2 with no total (`:425-430`); past row 0 the total
+and physical zero (`:437-442`); compose `:444-445`.
+EXC-DRV-18 CLOSED by the DRV-18 fix (was: groups,
+shapeshift, and broken arms identity-only; now all
+live). The ammo-DPS term sub-arm stays COVERED by the
+DRV-16c fix (JEF-455 DRV-18 must not reduplicate it):
+ranged row 0 adds `ammoDamageTerm`, modeled by
+`calculateMinMaxDamageAmmo`. -/
 def calculateMinMaxDamage (totalAp attackTimeMs
-    weaponMin weaponMax : Rat) : Rat × Rat :=
-  let baseValue : Rat := totalAp / 14 * (attackTimeMs / 1000)
-  (baseValue + weaponMin, baseValue + weaponMax)
+    weaponMin weaponMax : Rat) (totalValue totalPct
+    totalPhys : Rat) (level : Rat) (form : Nat)
+    (disarmed offhandUsable : Bool) (att index : Nat) :
+    Rat × Rat :=
+  let baseValue : Rat :=
+    if index = 0 then totalAp / 14 * (attackTimeMs / 1000)
+    else 0
+  let pctRead : Rat := if totalPct ≤ 0 then 0 else totalPct
+  let gatedWeapon : Rat × Rat :=
+    if att = 1 && !offhandUsable then (0, 0)
+    else (weaponMin, weaponMax)
+  let feral : Bool := form = 1 || form = 5 || form = 8
+  let capped : Rat := if level ≤ 60 then level else 60
+  let speed : Rat := attackTimeMs / 1000
+  let shaped : (Rat × Rat) × Rat :=
+    if feral then
+      if index = 0 then
+        ((capped * 17 / 20 * speed, capped * 5 / 4 * speed), 0)
+      else ((0, 0), totalValue)
+    else if att = 0 && disarmed then ((1, 2), 0)
+    else (gatedWeapon, totalValue)
+  let totalRead : Rat := if index = 0 then shaped.2 else 0
+  let physRead : Rat := if index = 0 then totalPhys else 0
+  ((baseValue + shaped.1.1 + totalRead + physRead) * pctRead,
+    (baseValue + shaped.1.2 + totalRead + physRead) * pctRead)
 
 /-- Ranged row-0 ammo term (Rust
 `UnitBase::calculate_min_max_damage_indexed`, `unit.rs`;
@@ -1252,19 +1287,25 @@ def ammoDamageTerm (ammoDps attackTimeMs : Rat)
   if att == 2 && index == 0 then ammoDps * (attackTimeMs / 1000)
   else 0
 
-/-- Min/max damage with the ammo term: the identity-group
+/-- Min/max damage with the ammo term: the full group
 formula over weapon ends already shifted by
 `ammoDamageTerm` (Rust `calculate_min_max_damage_indexed`
 ammo arm; C++ `:431-435` composed under `:444-445`).
-`index` gates the ammo term only — the AP-term zeroing
-past row 0 is the DRV-17 Rust pin, not modeled here.
+The pre-add is sound under the arm chain: the form
+override discards the weapon (term included) and the
+disarm arm never fires for ranged, so the term survives
+exactly when the `else if att = 2 && index = 0` arm
+runs. Group/form/disarm inputs pass through.
 P-DRV-13. -/
 def calculateMinMaxDamageAmmo (totalAp attackTimeMs
-    weaponMin weaponMax ammoDps : Rat) (att index : Nat) :
+    weaponMin weaponMax ammoDps : Rat) (totalValue
+    totalPct totalPhys : Rat) (level : Rat) (form : Nat)
+    (disarmed offhandUsable : Bool) (att index : Nat) :
     Rat × Rat :=
   let term := ammoDamageTerm ammoDps attackTimeMs att index
   calculateMinMaxDamage totalAp attackTimeMs (weaponMin + term)
-    (weaponMax + term)
+    (weaponMax + term) totalValue totalPct totalPhys level
+    form disarmed offhandUsable att index
 
 /-- P-DRV-14 player-side offhand gate: the dual-wield
 passive in the LEARNED spell list and an offhand weapon

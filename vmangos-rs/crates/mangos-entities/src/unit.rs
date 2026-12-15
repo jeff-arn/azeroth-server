@@ -49,6 +49,11 @@ pub const UNIT_STATE_CAN_NOT_REACT: u32 =
 /// Cannot react, or possessed (lost control).
 pub const UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL: u32 =
     UNIT_STATE_CAN_NOT_REACT | UNIT_STATE_POSSESSED;
+/// `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`): set by the
+/// disarm aura (`SpellAuras.cpp:3427`), read by
+/// `CanUseEquippedWeapon` (`Unit.h:976-990`) for the
+/// mainhand damage arm.
+pub const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
 pub const UNIT_STATE_MOVING: u32 = UNIT_STATE_ROAMING_MOVE
     | UNIT_STATE_CHASE_MOVE
     | UNIT_STATE_FOLLOW_MOVE
@@ -465,6 +470,44 @@ pub struct UnitBase {
     /// [`Self::calculate_min_max_damage_indexed`]. Creatures keep
     /// 0.0 (no ammo channel).
     pub ammo_dps: f32,
+    /// Aura-fed per-hand damage groups (main/off/ranged;
+    /// C++ `m_auraModifiersGroup`
+    /// `UNIT_MOD_DAMAGE_MAINHAND/OFFHAND/RANGED`,
+    /// `UnitDefines.h:348-350`). The offhand total-pct
+    /// starts at 0.5 (the 50% offhand rule,
+    /// `Unit.cpp:121`); every other register starts at
+    /// its default. Maintained by the map aura dispatch
+    /// (generic + weapon-fit 13/79 arms, 122 offhand
+    /// arm); the enchant `TOTAL_VALUE` composes
+    /// separately via `damage_enchant_total` because the
+    /// refresh recomputes it while the dispatch maintains
+    /// these incrementally. `BASE_VALUE`/`BASE_PCT` carry
+    /// no C++ writer (exhaustive `UNIT_MOD_DAMAGE_*`
+    /// grep) and stay at 0/1 — constants, not residuals.
+    pub damage_mods: [StatModGroup; 3],
+    /// Aura-fed physical damage group (C++
+    /// `UNIT_MOD_DAMAGE_PHYSICAL`, `UnitDefines.h:351`):
+    /// generic `MOD_DAMAGE_DONE` (13) `TOTAL_VALUE`,
+    /// read composed (`GetTotalAuraModValue`,
+    /// `Unit.cpp:8036-8053`). No other register carries
+    /// a C++ writer.
+    pub damage_phys_mod: StatModGroup,
+    /// Recomputed per-hand enchant damage (C++
+    /// `ITEM_ENCHANTMENT_TYPE_DAMAGE` per-slot,
+    /// `Player.cpp:11703-11710`, + `TOTEM` Rockbiter
+    /// main/off shaman-only, `:11768-11785`): set by the
+    /// player equip refresh from the live rows, composed
+    /// with the aura `TOTAL_VALUE` at the damage read
+    /// (the stat `extra_total` precedent).
+    pub damage_enchant_total: [f32; 3],
+    /// Usable offhand weapon present (unbroken weapon in
+    /// slot 16; set by the player refresh, which skips
+    /// broken rows). Gates the offhand weapon range to
+    /// 0/0 when absent (C++
+    /// `GetWeaponDamageRange` offhand arm via
+    /// `HaveOffhandWeapon`, `Unit.cpp:8165-8166` +
+    /// `Player.cpp:8489` nonbroken gate).
+    pub has_usable_offhand: bool,
     /// Runtime-only visibility, default on, never persisted.
     pub visibility: UnitVisibility,
     /// Summoned totem guids by slot (runtime-only;
@@ -551,6 +594,17 @@ impl UnitBase {
             weapon_damage_school: [[0; MAX_ITEM_PROTO_DAMAGES]; 3],
             weapon_damage_count: [1; 3],
             ammo_dps: 0.0,
+            damage_mods: [
+                StatModGroup::default(),
+                StatModGroup {
+                    total_pct: 0.5,
+                    ..StatModGroup::default()
+                },
+                StatModGroup::default(),
+            ],
+            damage_phys_mod: StatModGroup::default(),
+            damage_enchant_total: [0.0; 3],
+            has_usable_offhand: false,
             visibility: UnitVisibility::On,
             totem_slots: [mangos_guid::ObjectGuid::EMPTY; 4],
             reactive_defense: None,
@@ -985,6 +1039,80 @@ impl UnitBase {
         }
     }
 
+    /// Updates one per-hand damage group register (the
+    /// `handle_stat_modifier` shape over `damage_mods`;
+    /// `att` clamps to main/off/ranged like the damage
+    /// read). The caller runs the weapon-damage field
+    /// refresh (map-side `has_dmg` gate, following the
+    /// `has_ap` precedent).
+    pub fn handle_damage_modifier(
+        &mut self,
+        att: usize,
+        kind: StatModKind,
+        amount: f32,
+        apply: bool,
+    ) {
+        let group = &mut self.damage_mods[att.min(2)];
+        match kind {
+            StatModKind::BaseValue => group.base_value += if apply { amount } else { -amount },
+            StatModKind::TotalValue => group.total_value += if apply { amount } else { -amount },
+            StatModKind::BasePct => apply_percent_mod_float_var(&mut group.base_pct, amount, apply),
+            StatModKind::TotalPct => {
+                apply_percent_mod_float_var(&mut group.total_pct, amount, apply);
+            }
+        }
+    }
+
+    /// Updates one physical-damage group register (generic
+    /// `MOD_DAMAGE_DONE`; same maintenance shape as the
+    /// per-hand arms above).
+    pub fn handle_damage_phys_modifier(&mut self, kind: StatModKind, amount: f32, apply: bool) {
+        let group = &mut self.damage_phys_mod;
+        match kind {
+            StatModKind::BaseValue => group.base_value += if apply { amount } else { -amount },
+            StatModKind::TotalValue => group.total_value += if apply { amount } else { -amount },
+            StatModKind::BasePct => apply_percent_mod_float_var(&mut group.base_pct, amount, apply),
+            StatModKind::TotalPct => {
+                apply_percent_mod_float_var(&mut group.total_pct, amount, apply);
+            }
+        }
+    }
+
+    /// Whether the equipped weapon for `att` is usable
+    /// (`CanUseEquippedWeapon`, `Unit.h:976-990`): false in
+    /// attack-speed-overridden forms (CAT/BEAR/DIREBEAR,
+    /// `SharedDefines.h:1469-1480`, read live off
+    /// `UNIT_FIELD_BYTES_1` byte 2 like the DRV-19
+    /// cascade), false for mainhand while the disarm flag
+    /// is set (`UNIT_FLAG_DISARMED`), true otherwise
+    /// (offhand/ranged ignore disarm). Broken is not read
+    /// here — the oracle checks it at the
+    /// `GetWeaponForAttack` nonbroken gate, which the
+    /// refresh mirrors by skipping broken rows.
+    #[must_use]
+    pub fn can_use_equipped_weapon(&self, att: usize) -> bool {
+        let form = self
+            .world
+            .object
+            .values()
+            .get_byte(offsets::UNIT_FIELD_BYTES_1, 2);
+        if matches!(form, FORM_CAT | FORM_BEAR | FORM_DIREBEAR) {
+            return false;
+        }
+        if att == 0
+            && self
+                .world
+                .object
+                .values()
+                .get_u32(offsets::UNIT_FIELD_FLAGS)
+                & UNIT_FLAG_DISARMED
+                != 0
+        {
+            return false;
+        }
+        true
+    }
+
     /// Total stat value with the item-fed base aggregate passed
     /// separately (players; creatures pass 0):
     /// `((create + base) * base_pct + total) * total_pct`,
@@ -1279,12 +1407,10 @@ impl UnitBase {
         ap * (1.0 + v.get_f32(index_mult))
     }
 
-    /// Min/max damage at identity damage-modifier groups: the aura-fed
-    /// pct/flat groups and the shapeshift weapon override contribute
-    /// their no-aura identities. The ranged ammo-DPS term is live
-    /// (the DRV-18 ammo sub-arm, covered by the DRV-16c fix —
-    /// JEF-455 DRV-18 must not reduplicate it). `att` as in
-    /// [`Self::total_attack_power`].
+    /// Min/max damage with live damage-modifier groups
+    /// (`Player::CalculateMinMaxDamage`,
+    /// `StatSystem.cpp:353-446`): row 0 of [`Self::calculate_min_max_damage_indexed`].
+    /// `att` as in [`Self::total_attack_power`].
     #[must_use]
     pub fn calculate_min_max_damage(&self, att: usize) -> (f32, f32) {
         self.calculate_min_max_damage_indexed(att, 0)
@@ -1292,17 +1418,32 @@ impl UnitBase {
 
     /// Row-indexed [`Self::calculate_min_max_damage`]
     /// (`Player::CalculateMinMaxDamage`, `StatSystem.cpp:353-446`):
-    /// row `index` reads its own weapon range (`:379-380`). Ranged
-    /// row 0 adds the ammo term (`:431-435`): ammo DPS × attack
-    /// speed on both weapon ends (the DRV-18 ammo sub-arm, covered
-    /// here by the DRV-16c fix). Past row 0 the AP-fed `base_value`
-    /// zeroes (`:437-442`; 454-clean). The `TOTAL_VALUE` + physical
-    /// zeroing on that same arm is the DRV-18 seam (JEF-455): Rust
-    /// carries no such terms yet, so there is nothing to zero here —
-    /// the zeroing lands with the terms. Named-unimplemented, not
-    /// forgotten.
+    /// row `index` reads its own weapon range (`:379-380`),
+    /// gated to 0/0 for the offhand without a usable weapon
+    /// (`GetWeaponDamageRange` offhand arm, `Unit.cpp:8165-8166`).
+    /// Groups (`:373-377`): `base_value` is the AP term (row 0
+    /// only), `base_pct` is the constant 1.0 (no C++ writer),
+    /// `total_value` is aura per-hand plus enchant per-hand,
+    /// `total_pct` is the per-hand register (0 when
+    /// non-positive, `Unit.cpp:7984-7985`; offhand starts at
+    /// 0.5), `total_phys` is the composed physical group
+    /// (`GetTotalAuraModValue`, `Unit.cpp:8036-8053`). Feral
+    /// forms (CAT/BEAR/DIREBEAR, `SharedDefines.h:1469-1480`)
+    /// override the row-0 weapon to `min(level,60) *
+    /// 0.85/1.25 * speed` and drop the total (`:382-424`;
+    /// post-1.6.1 default — the build pin is 1.12.1), rows
+    /// past 0 read 0/0 there (`:387-393`); an unusable
+    /// mainhand (disarmed, `Unit.h:976-990`) reads fists
+    /// 1.0/2.0 with no total (`:425-430`); ranged row 0
+    /// otherwise adds the ammo term (`:431-435`, the DRV-18
+    /// ammo sub-arm covered by the DRV-16c fix — not
+    /// reduplicated here). Past row 0 the base, total, and
+    /// physical terms zero (`:437-442`; the AP arm is
+    /// DRV-17, the total/phys arms land here with the
+    /// terms). Compose (`:444-445`).
     #[must_use]
     pub fn calculate_min_max_damage_indexed(&self, att: usize, index: usize) -> (f32, f32) {
+        let att = att.min(2);
         let v = self.world.object.values();
         let attack_time_ms = match att {
             1 => v.get_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1),
@@ -1316,14 +1457,58 @@ impl UnitBase {
         } else {
             0.0
         };
+        // No C++ writer feeds damage `BASE_PCT` — the constant default.
+        let base_pct = 1.0;
+        let group = &self.damage_mods[att];
+        let mut total_value = group.total_value + self.damage_enchant_total[att];
+        // `GetModifierValue` TOTAL_PCT arm: non-positive reads 0.
+        let total_pct = if group.total_pct <= 0.0 {
+            0.0
+        } else {
+            group.total_pct
+        };
+        // `GetTotalAuraModValue(UNIT_MOD_DAMAGE_PHYSICAL)`.
+        let phys = &self.damage_phys_mod;
+        let mut total_phys = if phys.total_pct <= 0.0 {
+            0.0
+        } else {
+            (phys.base_value * phys.base_pct + phys.total_value) * phys.total_pct
+        };
         let (mut weapon_min, mut weapon_max) =
-            self.base_weapon_damage[att.min(2)][index.min(MAX_ITEM_PROTO_DAMAGES - 1)];
-        if att == 2 && index == 0 {
+            self.base_weapon_damage[att][index.min(MAX_ITEM_PROTO_DAMAGES - 1)];
+        if att == 1 && !self.has_usable_offhand {
+            weapon_min = 0.0;
+            weapon_max = 0.0;
+        }
+        let form = v.get_byte(offsets::UNIT_FIELD_BYTES_1, 2);
+        if matches!(form, FORM_CAT | FORM_BEAR | FORM_DIREBEAR) {
+            if index > 0 {
+                weapon_min = 0.0;
+                weapon_max = 0.0;
+            } else {
+                #[allow(clippy::cast_precision_loss)]
+                // Precision loss is inherent to the conversion (capped at 60, exact)
+                let lvl = self.level().min(60) as f32;
+                weapon_min = lvl * 0.85 * att_speed;
+                weapon_max = lvl * 1.25 * att_speed;
+                total_value = 0.0;
+            }
+        } else if !self.can_use_equipped_weapon(att) {
+            weapon_min = 1.0;
+            weapon_max = 2.0;
+            total_value = 0.0;
+        } else if att == 2 && index == 0 {
             let ammo = self.ammo_dps * att_speed;
             weapon_min += ammo;
             weapon_max += ammo;
         }
-        (base_value + weapon_min, base_value + weapon_max)
+        if index != 0 {
+            total_value = 0.0;
+            total_phys = 0.0;
+        }
+        let min = ((base_value + weapon_min) * base_pct + total_value + total_phys) * total_pct;
+        let max = ((base_value + weapon_max) * base_pct + total_value + total_phys) * total_pct;
+        (min, max)
     }
 }
 
@@ -1650,7 +1835,8 @@ mod tests {
         assert_eq!(unit.calculate_min_max_damage_indexed(0, 0), (25.0, 29.0));
         // Past row 0 the AP-fed base value zeroes: the
         // weapon row stands alone (C++ `StatSystem.cpp:437-442`
-        // base arm; TOTAL_VALUE/phys zeroing is the DRV-18 seam).
+        // base arm; the TOTAL_VALUE/phys arms land with the
+        // DRV-18 terms below).
         assert_eq!(unit.calculate_min_max_damage_indexed(0, 1), (10.0, 20.0));
     }
 
@@ -1668,5 +1854,75 @@ mod tests {
         // Melee row 0 and ranged past row 0 never see the term.
         assert_eq!(unit.calculate_min_max_damage(0), (1.0, 2.0));
         assert_eq!(unit.calculate_min_max_damage_indexed(2, 1), (0.0, 0.0));
+    }
+
+    #[test]
+    fn damage_groups_compose_per_oracle() {
+        use super::StatModKind;
+        let mut unit = unit_with(1, 0);
+        // AP 140 at 2000 ms: base 20 per end.
+        unit.values().set_i32(offsets::UNIT_FIELD_ATTACK_POWER, 140);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.base_weapon_damage[0][0] = (5.0, 9.0);
+        unit.handle_damage_modifier(0, StatModKind::TotalValue, 10.0, true);
+        unit.handle_damage_phys_modifier(StatModKind::TotalValue, 5.0, true);
+        unit.handle_damage_modifier(0, StatModKind::TotalPct, 50.0, true);
+        // ((20 + 5/9) + 10 + 5) * 1.5 (C++ `:444-445`).
+        assert_eq!(unit.calculate_min_max_damage(0), (60.0, 66.0));
+        // Past row 0 the total + phys zero with the base.
+        unit.base_weapon_damage[0][1] = (10.0, 20.0);
+        assert_eq!(unit.calculate_min_max_damage_indexed(0, 1), (15.0, 30.0));
+    }
+
+    #[test]
+    fn damage_offhand_gate_and_half_pct() {
+        let mut unit = unit_with(1, 0);
+        unit.values().set_i32(offsets::UNIT_FIELD_ATTACK_POWER, 140);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1, 2000.0);
+        unit.base_weapon_damage[1][0] = (5.0, 9.0);
+        // No usable offhand: weapon reads 0/0, base halves
+        // (offhand TOTAL_PCT starts at 0.5, `Unit.cpp:121`).
+        assert_eq!(unit.calculate_min_max_damage(1), (10.0, 10.0));
+        unit.has_usable_offhand = true;
+        // (20 + 5/9) * 0.5.
+        assert_eq!(unit.calculate_min_max_damage(1), (12.5, 14.5));
+    }
+
+    #[test]
+    fn damage_cat_form_overrides_weapon_keeps_base() {
+        let mut unit = unit_with(11, 0);
+        unit.values().set_u32(offsets::UNIT_FIELD_LEVEL, 60);
+        unit.values().set_i32(offsets::UNIT_FIELD_ATTACK_POWER, 140);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.base_weapon_damage[0][0] = (5.0, 9.0);
+        unit.values().set_byte(offsets::UNIT_FIELD_BYTES_1, 2, 1);
+        // Base 20 + form weapon 102/150 (C++ `:414-417`
+        // post-1.6.1 default); the AP term survives the
+        // override, only the total drops.
+        assert_eq!(unit.calculate_min_max_damage(0), (122.0, 170.0));
+        // Form rows past 0 read 0/0 with zeroed terms.
+        unit.base_weapon_damage[0][1] = (10.0, 20.0);
+        assert_eq!(unit.calculate_min_max_damage_indexed(0, 1), (0.0, 0.0));
+    }
+
+    #[test]
+    fn damage_disarmed_mainhand_reads_fists_plus_base() {
+        use super::UNIT_FLAG_DISARMED;
+        let mut unit = unit_with(1, 0);
+        unit.values().set_i32(offsets::UNIT_FIELD_ATTACK_POWER, 140);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.base_weapon_damage[0][0] = (5.0, 9.0);
+        let flags = unit.values().get_u32(offsets::UNIT_FIELD_FLAGS);
+        unit.values()
+            .set_u32(offsets::UNIT_FIELD_FLAGS, flags | UNIT_FLAG_DISARMED);
+        // Base 20 + fists 1.0/2.0 (C++ `:425-430`).
+        assert_eq!(unit.calculate_min_max_damage(0), (21.0, 22.0));
+        assert!(!unit.can_use_equipped_weapon(0));
+        assert!(unit.can_use_equipped_weapon(1));
+        assert!(unit.can_use_equipped_weapon(2));
     }
 }
