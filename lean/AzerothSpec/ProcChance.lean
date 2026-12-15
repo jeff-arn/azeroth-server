@@ -111,56 +111,79 @@ def ppmProcChance (speedMs : Nat) (ppm : Rat) : Rat :=
   if ppm ≤ 0 then 0 else (speedMs : Rat) * ppm / 600
 
 /-- The PPM speed source as Rust reads it (Rust
-`unit_base_attack_time`, `procs.rs:1252-1278`): the
+`unit_base_attack_time`, `procs.rs:1251-1294`): the
 selected attack-time field word decoded as `f32`
-(`f32ToRat`), truncated toward zero (`truncRatToNat`)
-— the C++ `(uint32)` cast (`Unit.h:421`) — and
-saturated to `u32::MAX`, which is the Rust `as u32`
-cast exactly (negatives and `NaN` read 0, huge reads
-`u32::MAX`; the C++ cast is undefined there and no
-production writer emits such values). Off-hand takes
-the next field. Zero reads 0: the old 0-to-2000
-default is dropped (no production writer emits exact
-`0.0`). Two named divergences remain:
-- EXC-COE-5: no de-haste division: C++ divides by
-  `m_modAttackSpeedPct` (`Unit.h:421`); Rust uses the
-  hasted field raw, over-proccing under haste. The
-  correct in-tree pattern is the Seal of Righteousness
-  handler (`procs.rs:2768-2781`, `from_bits` then
-  `/ pct`).
+(`f32ToRat`), divided back by the stored attack-speed
+pct word for the attack-type slot (C++
+`m_modAttackSpeedPct[att]`, `Unit.h:421`), truncated
+toward zero (`truncRatToNat`) — the C++ `(uint32)`
+cast — and saturated to `u32::MAX`, which is the Rust
+`as u32` cast exactly (negatives and `NaN` read 0,
+huge reads `u32::MAX`; a `+0.0` pct overflows a
+positive field to `u32::MAX` via `+inf` — pinned,
+never clamped). Off-hand takes the next field. Zero
+reads 0: the old 0-to-2000 default is dropped (no
+production writer emits exact `0.0`).
+Rat-vs-`f32` choice (stated, JEF-434): the division is
+exact-`Rat` over the two decoded words. That matches
+`(field / pct) as u32` bit-for-bit except where `f32`
+rounding moves the quotient across a whole-ms
+boundary — `2400.0 / 1.2` reads 1999 on both sides by
+such a coincidence (`f32(1.2)` is 1.2000000477, both
+quotients truncate below 2000), and the model proves
+no rounding theorem there. Golden vectors therefore
+carry exactly-representable pcts with exact quotients
+only; the 2400/1.2 fidelity pin lives in Rust
+(`probe_434_division_saturation_domain`), where a
+future cleanup toward 2000 fails loudly.
+One named divergence remains:
 - EXC-COE-6: a RANGED attack type reads the main-hand
-  field (`procs.rs:1254-1257`); C++ indexes
-  `RANGEDATTACKTIME` (`Unit.h:421`).
+  field; C++ indexes `RANGEDATTACKTIME` (`Unit.h:421`).
+  The 435 seam: this def takes the already-selected
+  pct word, so the fix adds a ranged-field word input
+  beside the two stored field words below.
 EXC-COE-4 (the raw-bits misread) is CLOSED by the
 decoder: a 2000 ms weapon's word 1157234688 reads as
-2000 ms. Inputs are the two stored field words exactly
-as read. -/
+2000 ms. EXC-COE-5 (no de-haste) is CLOSED by the
+division: a hasted 3000.0 ms word at 1.5x reads as
+2000 ms. Inputs are the two stored field words plus
+the selected pct word, exactly as read. -/
 def unitBaseAttackTimeMs (baseFieldBits offFieldBits
-    attackType : Nat) : Nat :=
+    attackType pctBits : Nat) : Nat :=
   let w :=
     if attackType == attOff then offFieldBits
     else baseFieldBits
   let e := w / 2 ^ 23 % 256
   let s := w / 2 ^ 31 % 2
   let f := w % 2 ^ 23
-  -- Non-finite words (exponent 255): `+inf` saturates to
-  -- `u32::MAX` under Rust `as` (`f32ToRat` maps these to
-  -- 0 instead); `NaN` and `-inf` read 0 on both sides.
-  if e == 255 then
-    if (s == 0 && f == 0) then 4294967295 else 0
-  -- Finite words at exponent 159+ are ≥ 2^32 and saturate
-  -- (`as u32`); below that the truncation is exact.
-  else if 159 ≤ e then 4294967295
-  else truncRatToNat (f32ToRat w)
-
-/-- EXC-COE-5 contrast, NOT applied: the C++
-`GetAttackTime` value (`Unit.h:421`) — the stored
-hasted float divided back by the attack-speed percent,
-truncated to whole ms. Scoped to a positive percent
-(the C++ divisor is a maintained positive float). -/
-def excCoe5CppAttackTimeMs (fieldValue speedPct :
-    Rat) : Nat :=
-  truncRatToNat (fieldValue / speedPct)
+  let pe := pctBits / 2 ^ 23 % 256
+  let ps := pctBits / 2 ^ 31 % 2
+  -- Non-finite pct: `NaN` poisons the quotient and
+  -- `±inf` zeroes a finite field (`inf / inf` is `NaN`
+  -- too) — Rust reads 0 on every arm.
+  if pe == 255 then 0
+  -- Zero pct: `+0.0` keeps the field sign (a positive
+  -- field overflows via `+inf` to `u32::MAX`); `-0.0`
+  -- flips it. Zero and `NaN` fields read 0 on both.
+  else if pctBits == 0 then
+    if s == 0 && w != 0 && !(e == 255 && f != 0) then
+      4294967295
+    else 0
+  else if pctBits == 2 ^ 31 then
+    if s == 1 && w != 2 ^ 31 && !(e == 255 && f != 0) then
+      4294967295
+    else 0
+  -- Non-finite field over finite-nonzero pct: `NaN`
+  -- reads 0; `±inf` keeps `u32::MAX` iff the pct sign
+  -- agrees, else reads 0.
+  else if e == 255 then
+    if f != 0 then 0
+    else if s == ps then 4294967295 else 0
+  -- Finite quotient: exact `Rat` division, saturate at
+  -- 2^32, truncate toward zero (negatives read 0).
+  else
+    let q := f32ToRat w / f32ToRat pctBits
+    if 4294967296 ≤ q then 4294967295 else truncRatToNat q
 
 /-- P-COE-29/30 aura chance ladder (Rust
 `procs.rs:1089-1103`; C++

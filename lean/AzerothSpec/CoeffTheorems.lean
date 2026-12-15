@@ -183,7 +183,7 @@ macro "coe_eval" : tactic =>
     applySnapshotDamageDone, applySnapshotHealingDone,
     snapshotRoute, periodicTickBonus, rollChanceF,
     ppmProcChance, unitBaseAttackTimeMs, f32ToRat,
-    excCoe5CppAttackTimeMs, auraProcChance, auraProcRolls,
+    auraProcChance, auraProcRolls,
     wrathGateOk, wrathOfCenariusPreSection,
     omenOfClarityPreSection, itemCombatSpellChance,
     enchantProcChance, effectSchoolDamage, effectApplyAura,
@@ -2956,24 +2956,25 @@ theorem ppmProcChance_pins :
             ppmProcChance 2400 2 = 8 := by
   coe_eval
 
-/-! ## The decoded speed source (EXC-COE-4 fixed; EXC-COE-5/6 open) -/
+/-! ## The decoded speed source (EXC-COE-4/5 fixed; EXC-COE-6 open) -/
 
 /-- A zero field reads as 0, both hands: the old 0-to-2000
 default is dropped (no production writer emits exact
 `0.0`), so a zero word yields chance 0 like C++. -/
 theorem unitBaseAttackTimeMs_zero :
-    unitBaseAttackTimeMs 0 500 attBase = 0 ∧
-      unitBaseAttackTimeMs 500 0 attOff = 0 := by
+    unitBaseAttackTimeMs 0 500 attBase 1065353216 = 0 ∧
+      unitBaseAttackTimeMs 500 0 attOff 1065353216 = 0 := by
   coe_eval
 
 /-- Decode pins: a 2000 ms weapon's word reads as 2000
 ms, the off-hand selects its own field, and a 1999.5 ms
 field truncates toward zero to 1999 (the C++ `(uint32)`
-cast). -/
+cast). The pct is the 1.0 word throughout (unhasted
+passthrough). -/
 theorem unitBaseAttackTimeMs_decode_pins :
-    unitBaseAttackTimeMs 1157234688 0 attBase = 2000 ∧
-      unitBaseAttackTimeMs 0 1163575296 attOff = 3500 ∧
-        unitBaseAttackTimeMs 1157230592 0 attBase = 1999 := by
+    unitBaseAttackTimeMs 1157234688 0 attBase 1065353216 = 2000 ∧
+      unitBaseAttackTimeMs 0 1163575296 attOff 1065353216 = 3500 ∧
+        unitBaseAttackTimeMs 1157230592 0 attBase 1065353216 = 1999 := by
   coe_eval
 
 /-- Saturation pins (the Rust `as u32` policy off the
@@ -2982,17 +2983,17 @@ word read 0; a huge word (1e10) and `+inf` saturate to
 `u32::MAX`, pinned at both sides of the 2^32 boundary
 (4294967040 exact, 2^32 saturated). -/
 theorem unitBaseAttackTimeMs_saturation_pins :
-    unitBaseAttackTimeMs 3212836864 0 attBase = 0 ∧
-      unitBaseAttackTimeMs 2143289344 0 attBase = 0 ∧
-        unitBaseAttackTimeMs 4286578688 0 attBase = 0 ∧
-          unitBaseAttackTimeMs 2147483648 0 attBase = 0 ∧
-            unitBaseAttackTimeMs 1343554297 0 attBase =
+    unitBaseAttackTimeMs 3212836864 0 attBase 1065353216 = 0 ∧
+      unitBaseAttackTimeMs 2143289344 0 attBase 1065353216 = 0 ∧
+        unitBaseAttackTimeMs 4286578688 0 attBase 1065353216 = 0 ∧
+          unitBaseAttackTimeMs 2147483648 0 attBase 1065353216 = 0 ∧
+            unitBaseAttackTimeMs 1343554297 0 attBase 1065353216 =
               4294967295 ∧
-              unitBaseAttackTimeMs 2139095040 0 attBase =
+              unitBaseAttackTimeMs 2139095040 0 attBase 1065353216 =
                 4294967295 ∧
-                unitBaseAttackTimeMs 1333788671 0 attBase =
+                unitBaseAttackTimeMs 1333788671 0 attBase 1065353216 =
                   4294967040 ∧
-                  unitBaseAttackTimeMs 1333788672 0 attBase =
+                  unitBaseAttackTimeMs 1333788672 0 attBase 1065353216 =
                     4294967295 := by
   coe_eval
 
@@ -3002,9 +3003,12 @@ word, and so does every nonzero attack type but
 off-hand — pinned against the off-hand read, over
 realistic `f32` words. -/
 theorem excCoe6_ranged_reads_mainhand :
-    unitBaseAttackTimeMs 1157234688 1163575296 attRanged = 2000 ∧
-      unitBaseAttackTimeMs 1157234688 1163575296 attOff = 3500 ∧
-        unitBaseAttackTimeMs 1157234688 1163575296 99 = 2000 := by
+    unitBaseAttackTimeMs 1157234688 1163575296 attRanged 1065353216 =
+        2000 ∧
+      unitBaseAttackTimeMs 1157234688 1163575296 attOff 1065353216 =
+          3500 ∧
+        unitBaseAttackTimeMs 1157234688 1163575296 99 1065353216 =
+            2000 := by
   coe_eval
 
 /-- EXC-COE-4 (CLOSED): a 2000 ms weapon's stored word
@@ -3012,24 +3016,27 @@ theorem excCoe6_ranged_reads_mainhand :
 1 PPM — a high roll (99) now fails instead of
 auto-passing. -/
 theorem excCoe4_fixed_no_auto_pass :
-    unitBaseAttackTimeMs 1157234688 0 attBase = 2000 ∧
+    unitBaseAttackTimeMs 1157234688 0 attBase 1065353216 = 2000 ∧
       ppmProcChance 2000 1 = 10 / 3 ∧
         rollChanceF (ppmProcChance 2000 1) 99 = false := by
   coe_eval
 
-/-- EXC-COE-5 (no de-haste; named, not closed): the
-unapplied C++ contrast divides the hasted field back —
-pinned at 2400 over 6/5 giving 2000, and bounded by the
-exact quotient whenever the inputs are positive. -/
-theorem excCoe5_cpp_attack_time :
-    excCoe5CppAttackTimeMs 2400 (6 / 5) = 2000 ∧
-      ∀ (v pct : Rat), 0 ≤ v → 0 < pct →
-        (excCoe5CppAttackTimeMs v pct : Rat) ≤ v / pct := by
-  constructor
-  · coe_eval
-  · intro v pct hv hp
-    unfold excCoe5CppAttackTimeMs
-    exact truncRatToNat_cast_le (by positivity)
+/-- EXC-COE-5 (CLOSED): the pct word divides the hasted
+field back — pinned at hasted 3000.0 over 1.5x giving
+2000, the 1.0 passthrough, the off-hand slot over its
+own pct, and the zero-pct overflow to `u32::MAX`.
+Quotients are exact (no `f32` rounding involved), so
+these pins hold bit-for-bit on both sides; the
+rounding knife-edge 2400.0/1.2 is a Rust-side pin
+only. -/
+theorem excCoe5_fixed_dehastes :
+    unitBaseAttackTimeMs 1161527296 0 attBase 1069547520 = 2000 ∧
+      unitBaseAttackTimeMs 1157234688 0 attBase 1065353216 = 2000 ∧
+        unitBaseAttackTimeMs 1157234688 1153138688 attOff 1069547520 =
+            1000 ∧
+          unitBaseAttackTimeMs 1157234688 0 attBase 0 =
+            4294967295 := by
+  coe_eval
 
 /-! ## The aura ladder and pre-sections (P-COE-29..34) -/
 

@@ -1024,6 +1024,7 @@ structure UnitFx where
   baseTime : F32Input
   offTime : F32Input
   rangedTime : F32Input
+  pct : F32Input
   health : Nat
   holders : List HolderFx
 
@@ -1035,12 +1036,13 @@ def jUnitFx (u : UnitFx) : String :=
     ("base_time", jFloat u.baseTime),
     ("off_time", jFloat u.offTime),
     ("ranged_time", jFloat u.rangedTime),
+    ("pct", jFloat u.pct),
     ("health", toString u.health),
     ("auras", jArr (u.holders.map jHolderFx))]
 
 def mkUnitFx (player : Bool) : UnitFx :=
-  ⟨player, 0, 7, false, false, 0, false, t2000, t2000, t2000, 1000,
-    []⟩
+  ⟨player, 0, 7, false, false, 0, false, t2000, t2000, t2000, c1_0,
+    1000, []⟩
 
 /-- Creature-type mask exactly as Rust computes it
 (`creature_type_mask`, `damage.rs:11-27`): players read as
@@ -2655,10 +2657,11 @@ def procChanceOf (auraProc : Nat) (spe : Option SpeFx)
     (victimSide : Bool) (speedMs : Nat) : Rat :=
   auraProcChance (spe.map speLite) auraProc victimSide speedMs
 
-/-- Decoded speed selection over the owner's fields. -/
+/-- Decoded speed selection over the owner's fields
+and attack-speed pct. -/
 def procSpeedOf (owner : UnitFx) (att : Nat) : Rat :=
   (unitBaseAttackTimeMs owner.baseTime.bits owner.offTime.bits
-    att : Rat)
+    att owner.pct.bits : Rat)
 
 /-- Ladder-case constructor: chance from inputs, verdict from
 the fire side (`ok` / `rollFailed`). -/
@@ -2667,7 +2670,7 @@ def ladderCase (auraProc : Nat) (spe : Option SpeFx)
     (owner other : UnitFx) (sources : List SourceFx)
     (fireSide : Bool) : ProcCase :=
   let speed := unitBaseAttackTimeMs owner.baseTime.bits
-    owner.offTime.bits att
+    owner.offTime.bits att owner.pct.bits
   let chance := procChanceOf auraProc spe victimSide speed
   let aflags := match spe with | some s => s.flags | none => raised
   ⟨"proc_ladder", 10001, auraProc, aflags,
@@ -2925,7 +2928,7 @@ def wrathCase (auraProc : Nat) (spe : Option SpeFx)
     (victimSide : Bool) (raised : Nat) (kind : String)
     (owner other : UnitFx) (fireSide : Bool) : ProcCase :=
   let speed := unitBaseAttackTimeMs owner.baseTime.bits
-    owner.offTime.bits 0
+    owner.offTime.bits 0 owner.pct.bits
   -- On gate pass the pre-section rolls the DBC chance (spe
   -- ignored); on fallthrough the ladder chance rules.
   let ladder := procChanceOf auraProc spe victimSide speed
@@ -3056,7 +3059,7 @@ def pmodCase (auraProc : Nat) (owner other : UnitFx)
     (sources : List SourceFx) (fireSide : Bool)
     (auraEx3 : Nat) : ProcCase :=
   let speed := unitBaseAttackTimeMs owner.baseTime.bits
-    owner.offTime.bits 0
+    owner.offTime.bits 0 owner.pct.bits
   let base :=
     procChanceOf auraProc
       (some (mkSpeFx pfDealMeleeSwing c0_0 c0_0)) false speed
@@ -3078,7 +3081,7 @@ def pmodPayload (c : ProcCase) :
   let speed := procSpeedOf c.owner c.attType
   let raw :=
     unitBaseAttackTimeMs c.owner.baseTime.bits
-      c.owner.offTime.bits c.attType
+      c.owner.offTime.bits c.attType c.owner.pct.bits
   let base := procChanceOf c.auraProc c.spe false raw
   let sums :=
     scanModSums c.sources c.owner.holders 0 0x1
@@ -3133,11 +3136,48 @@ def pmodPayloads : List (String × String × String × String) :=
 
 /-! ## Assembly -/
 
+/-- `proc_ladder` hasted vectors (EXC-COE-5 closed):
+main-hand and off-hand dealer PPM at 1.5x, both fire
+sides. Quotients are exact (3000.0/1.5 is 2000,
+1500.0/1.5 is 1000), so the exact-`Rat` division
+agrees bit-for-bit with the `f32` read — the
+rounding knife-edge 2400.0/1.2 stays a Rust-side pin
+only. Appended after `pmodPayloads` so existing ids
+never shift. -/
+def ladderPctPayloads :
+    List (String × String × String × String) :=
+  let owner := procOwner 10001
+  let other := mkUnitFx false
+  [ladderPayload
+    (ladderCase 50
+      (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
+      pfDealMeleeSwing 0 "none"
+      ({ owner with baseTime := t3000, pct := c1_5 }) other []
+      true),
+    ladderPayload
+      (ladderCase 50
+        (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
+        pfDealMeleeSwing 0 "none"
+        ({ owner with baseTime := t3000, pct := c1_5 }) other []
+        false),
+    ladderPayload
+      (ladderCase 50
+        (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
+        pfDealMeleeSwing 1 "none"
+        ({ owner with offTime := t1500, pct := c1_5 }) other []
+        true),
+    ladderPayload
+      (ladderCase 50
+        (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
+        pfDealMeleeSwing 1 "none"
+        ({ owner with offTime := t1500, pct := c1_5 }) other []
+        false)]
+
 def mapPayloads : List (String × String × String × String) :=
   donePayloads ++ takenPayloads ++ meleePayloads
     ++ healDonePayloads ++ healTakenPayloads ++ modPayloads
     ++ routePayloads ++ ladderPayloads ++ wrathPayloads
-    ++ omenPayloads ++ pmodPayloads
+    ++ omenPayloads ++ pmodPayloads ++ ladderPctPayloads
 
 def allPayloads : List (String × String × String × String) :=
   spellsPayloads ++ mapPayloads

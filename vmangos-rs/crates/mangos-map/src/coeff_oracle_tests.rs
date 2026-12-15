@@ -84,7 +84,7 @@ use crate::procs::ProcRaiseCtx;
 use crate::stores::WorldStores;
 
 /// Expected map-side golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: usize = 233;
+const EXPECTED_VECTORS: usize = 237;
 
 /// Fixture spell ids (all outside golden id space).
 const TRIGGER_ID: u32 = 20001;
@@ -758,6 +758,10 @@ fn spawn_unit(
         offsets::UNIT_FIELD_RANGEDATTACKTIME,
         parse_float(obj(unit_map, "ranged_time"), &format!("{what} ranged_time")).to_bits(),
     );
+    let pct = parse_float(obj(unit_map, "pct"), &format!("{what} pct"));
+    map.unit_base_mut(unit)
+        .expect("spawned unit base")
+        .mod_attack_speed_pct = [pct; 3];
     let health = as_u32(get_int(unit_map, "health"), &format!("{what} health"));
     set(map, offsets::UNIT_FIELD_HEALTH, health);
     set(map, offsets::UNIT_FIELD_MAXHEALTH, health);

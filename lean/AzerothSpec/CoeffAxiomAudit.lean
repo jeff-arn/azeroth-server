@@ -264,7 +264,7 @@ source order.
 #print axioms AzerothSpec.Coeff.unitBaseAttackTimeMs_saturation_pins
 #print axioms AzerothSpec.Coeff.excCoe6_ranged_reads_mainhand
 #print axioms AzerothSpec.Coeff.excCoe4_fixed_no_auto_pass
-#print axioms AzerothSpec.Coeff.excCoe5_cpp_attack_time
+#print axioms AzerothSpec.Coeff.excCoe5_fixed_dehastes
 #print axioms AzerothSpec.Coeff.auraProcChance_none
 #print axioms AzerothSpec.Coeff.auraProcChance_ppm_overwrites
 #print axioms AzerothSpec.Coeff.auraProcChance_victim

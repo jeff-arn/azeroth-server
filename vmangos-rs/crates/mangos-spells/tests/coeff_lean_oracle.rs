@@ -820,7 +820,7 @@ const GOLDENS: &str = concat!(
 );
 
 const EXPECTED_SPELLS_VECTORS: usize = 158;
-const EXPECTED_TOTAL_VECTORS: usize = 391;
+const EXPECTED_TOTAL_VECTORS: usize = 395;
 
 fn load_goldens() -> Option<Vec<String>> {
     match std::fs::read_to_string(GOLDENS) {

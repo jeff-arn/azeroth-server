@@ -1251,16 +1251,22 @@ impl Map {
     /// Base attack time for PPM (`GetAttackTime`,
     /// `Unit.h:421`): the attack-time field holds an `f32`
     /// (written via `SetFloatValue`, `Unit.h:422-424`), so
-    /// decode the word as float and truncate to `u32`
-    /// (the `(uint32)` cast) before the `speed * PPM /
-    /// 600` step (`GetPPMProcChance`, `Unit.cpp:5949-5954`).
-    /// The `as` saturation is the policy off the valid
-    /// domain (negative and `NaN` read 0, huge reads
-    /// `u32::MAX`; the C++ cast is undefined there and the
-    /// writers never produce such values). No de-haste
-    /// division (stays a later slice: the C++ `/ pct` at
-    /// `Unit.h:421`); `RANGED` still reads the main-hand
-    /// field. A zero field reads 0 (no `2000` default: no
+    /// decode the word as float, divide back by the stored
+    /// attack-speed pct (`m_modAttackSpeedPct[att]`, kept
+    /// hasted by `refresh_attack_speed` exactly like C++
+    /// `ApplyAttackTimePercentMod`, `Unit.cpp:9740-9762`),
+    /// and truncate to `u32` (the `(uint32)` cast) before
+    /// the `speed * PPM / 600` step (`GetPPMProcChance`,
+    /// `Unit.cpp:5949-5954`). The `as` saturation is the
+    /// policy off the valid domain (negative and `NaN`
+    /// read 0, huge reads `u32::MAX`; a zero pct reads
+    /// `u32::MAX` via `+inf` — pinned, never clamped).
+    /// The division is `f32` like C++, rounding included:
+    /// `2400.0 / 1.2` reads 1999 on both sides (pinned
+    /// below). `RANGED` still reads the main-hand field
+    /// (stays JEF-435); its divisor is already the ranged
+    /// slot, mirroring `/ m_modAttackSpeedPct[att]`. A
+    /// zero field reads 0 (no `2000` default: no
     /// production writer emits `0.0`).
     fn unit_base_attack_time(&self, guid: ObjectGuid, attack_type: u32) -> u32 {
         use mangos_protocol::update_field_table::offsets;
@@ -1269,11 +1275,21 @@ impl Map {
         } else {
             offsets::UNIT_FIELD_BASEATTACKTIME
         };
+        let slot = if attack_type == att_type::OFF {
+            1
+        } else if attack_type == att_type::RANGED {
+            2
+        } else {
+            0
+        };
         let ms = f32::from_bits(self.unit_value_u32(guid, index));
+        let pct = self
+            .unit_base(guid)
+            .map_or(1.0, |unit| unit.mod_attack_speed_pct[slot]);
         #[allow(clippy::cast_possible_truncation)]
         // Truncation toward zero is the (uint32) cast semantic.
         {
-            ms as u32
+            (ms / pct) as u32
         }
     }
 
@@ -3167,6 +3183,123 @@ mod probe_jef433 {
             map.unit_base_attack_time(guid, att_type::BASE),
             0,
             "f32 0.0ms field must read as 0ms (no 2000 default)"
+        );
+    }
+
+    // PARITY-PROBE JEF-434 (coordinator pre-fix red leg; fixer adopts):
+    // a hasted 3000.0ms field at 1.5x must de-haste to 2000ms
+    // (C++ Unit.h:421 divides by m_modAttackSpeedPct[att]).
+    // Exactly-representable values (ruling t19q): 3000.0/1.5
+    // is exact in binary, unlike 2400.0/1.2 (which reads
+    // 1999 under f32 rounding — pinned separately below).
+    // Pre-fix RED: returns the raw hasted 3000.
+    #[test]
+    fn probe_434_hasted_field_dehastens() {
+        let (mut map, guid) = probe_map_with_player();
+        let unit = map.unit_base_mut(guid).expect("probe unit");
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 3000.0);
+        unit.mod_attack_speed_pct[0] = 1.5;
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::BASE),
+            2000,
+            "hasted 3000.0ms field at 1.5x must de-haste to 2000ms"
+        );
+    }
+
+    // JEF-434 unhasted passthrough: a 1.0 pct divides
+    // nothing away, so the decoded field stands.
+    #[test]
+    fn probe_434_unhasted_passthrough() {
+        let (mut map, guid) = probe_map_with_player();
+        let unit = map.unit_base_mut(guid).expect("probe unit");
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.mod_attack_speed_pct[0] = 1.0;
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::BASE),
+            2000,
+            "f32 2000.0ms field at 1.0x must read as 2000ms"
+        );
+    }
+
+    // JEF-434 off-hand slot: the off-hand field divides
+    // by the off-hand pct only (the 9.0 decoys in the
+    // other slots prove no cross-talk: a BASE leak would
+    // read 166, a main-hand field leak 1333).
+    #[test]
+    fn probe_434_offhand_slot_pct() {
+        let (mut map, guid) = probe_map_with_player();
+        let unit = map.unit_base_mut(guid).expect("probe unit");
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1, 1500.0);
+        unit.mod_attack_speed_pct = [9.0, 1.5, 9.0];
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::OFF),
+            1000,
+            "f32 1500.0ms off-hand field at 1.5x must de-haste to 1000ms"
+        );
+    }
+
+    // JEF-434 division saturation domain: Rust `as`
+    // saturation is the policy off the valid range, and
+    // the `f32` division rounds exactly like C++ — so
+    // 2400.0/1.2 reads 1999 on both sides (C++
+    // `(uint32)(2400.f/1.2f)` is 1999 too: `f32(1.2)` is
+    // 1.2000000477, the quotient lands one ulp below
+    // 2000.0, and the cast truncates). A future cleanup
+    // toward 2000 must fail loudly here.
+    #[test]
+    fn probe_434_division_saturation_domain() {
+        let (mut map, guid) = probe_map_with_player();
+        for (field, pct, want, why) in [
+            (
+                2000.0f32,
+                0.0f32,
+                u32::MAX,
+                "zero pct overflows to u32::MAX",
+            ),
+            (
+                2400.0f32,
+                1.2f32,
+                1999u32,
+                "f32 2400.0/1.2 truncates to 1999",
+            ),
+            (2000.0f32, -1.5f32, 0u32, "negative pct reads 0"),
+            (2000.0f32, f32::INFINITY, 0u32, "infinite pct reads 0"),
+            (2000.0f32, f32::NAN, 0u32, "NaN pct reads 0"),
+        ] {
+            let unit = map.unit_base_mut(guid).expect("probe unit");
+            unit.values()
+                .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, field);
+            unit.mod_attack_speed_pct[0] = pct;
+            assert_eq!(
+                map.unit_base_attack_time(guid, att_type::BASE),
+                want,
+                "{why}: field {field:?} pct {pct:?}"
+            );
+        }
+    }
+
+    // PARITY-PROBE JEF-435 (coordinator pre-fix red leg; fixer adopts):
+    // RANGED must read UNIT_FIELD_RANGEDATTACKTIME, not mainhand
+    // (C++ Unit.h:421 reads BASEATTACKTIME+att; att=2 lands on RANGED).
+    // Pre-fix RED: returns the mainhand 2000.
+    #[test]
+    #[ignore = "JEF-435 red leg: RANGED reads mainhand yet"]
+    fn probe_435_ranged_reads_ranged_field() {
+        let (mut map, guid) = probe_map_with_player();
+        let unit = map.unit_base_mut(guid).expect("probe unit");
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 2800.0);
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::RANGED),
+            2800,
+            "RANGED must read the 2800.0ms ranged field, not mainhand"
         );
     }
 
