@@ -929,7 +929,7 @@ fn fixture_spells() -> Vec<SpellEntry> {
     for id in [ES1, ES2] {
         let mut shield = buff_entry(id, 10, 60000);
         shield.spell_family_name = FAMILY_SHAMAN;
-        shield.spell_family_flags = 0x142;
+        shield.spell_family_flags = 0x400;
         push(shield);
     }
     for id in [PO1, PO2] {

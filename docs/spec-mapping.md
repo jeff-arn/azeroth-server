@@ -422,7 +422,7 @@ s4-5. Finding: all match.
 
 Unresolved: U-AUR-1 server-side cancelable enforcement [JEF-335 verdict JEF-469: SPLIT — enforcement core PIN, gates filed JEF-480]; U-AUR-2
 victim-liveness gating upstream of apply [verdict: routed to JEF-478; execute-time backstop filed separately JEF-486]; U-AUR-3 seal/elemental-shield
-bodies [verdict: SPLIT — seal PIN, elemshield mask filed JEF-481]; U-AUR-4 C++ EffectDispel count/order [verdict: SPLIT — mask/faction/resist/count pins, order named EXC-AUR-27, count gaps filed JEF-482]; U-AUR-5
+bodies [verdict: SPLIT — seal PIN, elemshield mask filed JEF-481; JEF-481 closed the elemshield half: mask 0x142→bit-10 0x400 family-blind per C++ IsElementalShield, seal half stays PIN]; U-AUR-4 C++ EffectDispel count/order [verdict: SPLIT — mask/faction/resist/count pins, order named EXC-AUR-27, count gaps filed JEF-482]; U-AUR-5
 Creature.cpp:3807 AURA_BOUNCED context [verdict: confirmed PIN].
 
 ## Loot generation, rights, and rolls (JEF-326)

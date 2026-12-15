@@ -355,9 +355,9 @@ def fixtureSpells : List SpellInfo :=
   , { baseRow MA2 [aa auraModStat 10 targetUnitCaster] 60000 with
       spellFamilyName := familyMage, spellFamilyFlags := 0x12000000 }
   , { baseRow ES1 [aa auraModStat 10 targetUnitCaster] 60000 with
-      spellFamilyName := familyShaman, spellFamilyFlags := 0x142 }
+      spellFamilyName := familyShaman, spellFamilyFlags := 0x400 }
   , { baseRow ES2 [aa auraModStat 10 targetUnitCaster] 60000 with
-      spellFamilyName := familyShaman, spellFamilyFlags := 0x142 }
+      spellFamilyName := familyShaman, spellFamilyFlags := 0x400 }
   , { baseRow PO1 [aa auraModConfuse 0 targetUnitCaster] 60000 with
       spellFamilyName := familyMage, preventionType := 1 }
   , { baseRow PO2 [aa auraModConfuse 0 targetUnitCaster] 60000 with

@@ -361,15 +361,23 @@ theorem hasSingleAura_pins :
     hasSingleAura (baseSpell 1 []) auraModDecreaseSpeed = false := by
   decide
 
-/-- Seal and elemental-shield shape pins (U-AUR-3: the Rust
-shapes, uncompared against C++). -/
+/-- Seal and elemental-shield shape pins (U-AUR-3: seal is
+the Rust shape, uncompared against C++; the shield is the
+C++ `IsElementalShield` shape — T2 proc 23552 or Lightning
+Shield bit 10, family-blind). -/
 theorem seal_and_shield_pins :
     isSealSpell sealSpell = true ∧ isSealSpell blessingSpell = false ∧
       isElementalShield (baseSpell 23552 []) = true ∧
       isElementalShield
         ({ baseSpell 500 [] with
           spellFamilyName := familyShaman
-          spellFamilyFlags := 0x142 }) = true ∧
+          spellFamilyFlags := 0x400 }) = true ∧
+      isElementalShield
+        ({ baseSpell 500 [] with spellFamilyFlags := 0x400 }) = true ∧
+      isElementalShield
+        ({ baseSpell 1064 [] with
+          spellFamilyName := familyShaman
+          spellFamilyFlags := 0x142 }) = false ∧
       isElementalShield (baseSpell 500 []) = false := by
   decide
 

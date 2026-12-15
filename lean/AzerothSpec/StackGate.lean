@@ -550,13 +550,11 @@ def isSealSpell (spell : SpellInfo) : Bool :=
       (0x200 ||| 0x2000000 ||| 0x8000000)
 
 /-- Elemental-shield shape (Rust `is_elemental_shield`,
-entry.rs:1468-1477): the T2 proc shield 23552, or shaman
-family with the Lightning Shield mask 0x142. See U-AUR-3 at
-`isSealSpell`. -/
+C++ `IsElementalShield` via `IsFitToFamilyMask`): the T2
+proc shield 23552, or any spell carrying the Lightning
+Shield bit 10 (0x400) — bit-only, no family gate. -/
 def isElementalShield (spell : SpellInfo) : Bool :=
-  spell.id = 23552
-    || (spell.spellFamilyName = familyShaman
-      && hasBit spell.spellFamilyFlags 0x142)
+  spell.id = 23552 || hasBit spell.spellFamilyFlags 0x400
 
 /-- Family-arm half of the classification (Rust
 `spell_specific` match, entry.rs:1336-1430): `none` falls

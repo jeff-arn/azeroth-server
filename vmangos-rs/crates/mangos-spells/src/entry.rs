@@ -1464,16 +1464,15 @@ impl SpellEntry {
             && self.spell_family_flags & (0x200 | 0x0200_0000 | 0x0800_0000) != 0
     }
 
-    /// True for elemental shields: the T2 proc shield or the
-    /// Lightning Shield family shape.
+    /// True for elemental shields: the T2 proc shield or any
+    /// spell carrying the Lightning Shield family bit (C++
+    /// `IsElementalShield`, `IsFitToFamilyMask` — bit-only, no
+    /// family gate).
     #[must_use]
     pub fn is_elemental_shield(&self) -> bool {
-        const FAMILY_SHAMAN: u32 = 11;
-        const LIGHTNING_SHIELD_MASK: u64 = 0x142;
+        const LIGHTNING_SHIELD_MASK: u64 = 0x400;
         const T2_PROC_SHIELD: u32 = 23552;
-        self.id == T2_PROC_SHIELD
-            || (self.spell_family_name == FAMILY_SHAMAN
-                && self.spell_family_flags & LIGHTNING_SHIELD_MASK != 0)
+        self.id == T2_PROC_SHIELD || self.spell_family_flags & LIGHTNING_SHIELD_MASK != 0
     }
 
     fn has_aura(&self, aura: u32) -> bool {
@@ -2210,5 +2209,44 @@ mod spell_specific_tests {
         assert!(is_single_ranks_per_target(Aura, Aura));
         assert!(!is_single_ranks_per_target(Seal, Seal));
         assert!(!is_single_ranks_per_target(Normal, Normal));
+    }
+
+    // JEF-481 regression: a Lightning-Shield-shaped spell
+    // (flag 10 = 0x400, the C++ CF_SHAMAN_LIGHTNING_SHIELD bit)
+    // classifies as an elemental shield family-blind per C++
+    // `IsFitToFamilyMask`, and a chain-shaped 0x142 spell does NOT.
+    #[test]
+    fn probe_481_elemental_shield_bit_10() {
+        let lightning = SpellEntry {
+            id: 324,
+            spell_family_name: 11,
+            spell_family_flags: 0x400,
+            ..Default::default()
+        };
+        assert!(
+            lightning.is_elemental_shield(),
+            "flag-10 Lightning Shield shape must classify as elemental shield"
+        );
+        let chain_shape = SpellEntry {
+            id: 1064,
+            spell_family_name: 11,
+            spell_family_flags: 0x142,
+            ..Default::default()
+        };
+        assert!(
+            !chain_shape.is_elemental_shield(),
+            "0x142 chain shape must NOT classify as elemental shield"
+        );
+        // C++ has no family gate (IsFitToFamilyMask checks bits only).
+        let no_family = SpellEntry {
+            id: 99999,
+            spell_family_name: 0,
+            spell_family_flags: 0x400,
+            ..Default::default()
+        };
+        assert!(
+            no_family.is_elemental_shield(),
+            "0x400 without shaman family must still classify (no C++ gate)"
+        );
     }
 }
