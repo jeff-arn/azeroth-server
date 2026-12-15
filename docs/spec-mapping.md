@@ -1198,7 +1198,7 @@ JEF-446, gate JEF-447.
 | P-DRV-6 | item accumulation player.rs:636-731 (equip/broken/zero skips, types 0/1/3/4/5/6/7, armor, block, 6 resists, class-2 weapon routing) | Player.cpp:6916-6923/:6968-7135; ItemPrototype.h:29-35 (STRUCTURAL; EXC-DRV-16/17) | `AzerothSpec.PlayerStats.equippedBonusesOf` + `ItemRow`, `applyItemStat`, `weaponAttackSlot` (`lean/AzerothSpec/PlayerStats.lean`) | 19 thms | 17 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on [propext] | JEF-446 NOT-diffed: accumulation over the live prototype table + equip/broken state; rows are extraction inputs |
 | P-DRV-7 | stat totals write player.rs:1877-1882 truncating i32 | StatSystem.cpp:89-96 (EXACT) | `playerStatField`, `composedStatField` (`PlayerStats.lean`) | 20 thms | 18 on [propext, Classical.choice, Quot.sound], 2 on [propext, Quot.sound] | JEF-446 NOT-diffed: field writes over live Player totals; truncation characterized by theorems |
 | P-DRV-8 | player armor player.rs:1892-1894 (armor_base+agi*2.0) as i32 | StatSystem.cpp:127-146 (MATCH at identity; EXC-DRV-12) | `playerArmorField` | 3 thms | 3 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: armor write over live Player fields; post-write-agility order pinned by theorems |
-| P-DRV-9 | player resistances player.rs:1895-1904 holy->0 else trunc | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) | `playerResistanceField` (EXC-DRV-28 at the def) | 3 thms | 1 on [propext, Classical.choice, Quot.sound], 2 on [propext, Quot.sound] | JEF-446 NOT-diffed: resistance write over live Player fields; read half diffed under P-DRV-26 |
+| P-DRV-9 | player resistances player.rs:2131-2139 holy->0 else trunc + display (dispatch arms aura.rs:591-598 + route :356-358 + halves aura.rs:397-408/:425-433 + zeroing player.rs:2121-2126) | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) + SpellAuras.cpp:4415/:4436/:4469 + Player.cpp:3382-3389 (EXACT display; EXC-DRV-28 CLOSED) | `playerResistanceField` + `applyResistBuffMod`, `resistBuffModsZero` (`DerivedCore.lean`) (EXC-DRV-28 CLOSED) | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound] | JEF-446 NOT-diffed: resistance write over live Player fields + display halves over live aura state; read half diffed under P-DRV-26; halves pinned by targeted Rust tests (probe_drv28 adopted + 7 drv28_* arms: pos/neg land, remove clears, materialize zeroes, pct/exclusive record, refresh preserves, roll independence) + theorems |
 | P-DRV-10 | maxima player.rs:552-555/:559-561/:1839-1851/:1856-1869 | StatSystem.cpp:148-191 (EXACT; EXC-DRV-24) | `healthBonusFromStamina`, `manaBonusFromIntellect`, `playerMaxHealth`, `playerMaxPower` over `DerivedCore.healthModifierGroups`/`powerModifierGroups` | 41 thms | 40 on [propext, Classical.choice, Quot.sound], 1 on [propext] | JEF-446 NOT-diffed: maxima over live Player/Unit state + aura sums; floor/saturation pinned by theorems |
 | P-DRV-11 | AP from stats unit.rs:995-1023 every class arm | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19) | `attackPowerFromStats` | 9 thms | 9 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live class/level/stats; every class arm pinned by theorems |
 | P-DRV-12 | AP fields+total aura.rs:306-320; unit.rs:1029-1053 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11) | `applyAttackPowerMod`, `apModFields`, `totalAttackPower` | 16 thms | 12 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems |
@@ -1285,8 +1285,11 @@ projection forces holy to `0` at `creatureResistanceField`,
 proved equal to the C++ contrast
 `excDrv25CppResistanceField`); -26 increase-HP/power specials
 (`preservePercentTrunc`); -27 Scorpid branch deferred
-(`statAuraApplies`); -28 resist display stores unwritten
-(`playerResistanceField`); -29 pet happiness melee absent
+(`statAuraApplies`); -28 CLOSED by the DRV-28 fix
+(was: resist display stores unwritten; now the 22/101/143
+dispatch arms write the pos/neg halves per the oracle sign
+rule and materialize zeroes them, roll path untouched);
+-29 pet happiness melee absent
 (`creatureApFactor`); -30 level-up refill/sync absent
 (`levelUpStatGain`); -31 base_value register dead
 (`totalStatValue`); -32 dual-wield 674 sources disagree
@@ -1370,12 +1373,12 @@ the three still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the two kept
 contrasts (`excDrv3*`, `excDrv25*`) carried as closure
 pins by the 448/490 fixes; no new exception opened.
-Tally check: 391 theorems ==
-391 audit prints (both directions, same source order)
-== audited theorems; 335 on [propext, Classical.choice,
-Quot.sound], 26 on [propext, Quot.sound], 18 on [propext],
+Tally check: 399 theorems ==
+399 audit prints (both directions, same source order)
+== audited theorems; 342 on [propext, Classical.choice,
+Quot.sound], 27 on [propext, Quot.sound], 18 on [propext],
 12 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 391
+allowlist; per-pin allocations in the table sum to 399
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->

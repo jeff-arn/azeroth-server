@@ -378,12 +378,15 @@ EXC-DRV-12 (named here): the C++ resistance aura slots
 83 BASE_VALUE, 142 BASE_PCT, 101 TOTAL_PCT
 (`SpellAuras.cpp:4452-4489`) are unmodeled — Rust folds
 only aura 22 at read (see `Mitigation`), so this field
-never sees them. EXC-DRV-28 (named here): the C++
-resist buff-mod display stores (`Player.h:1546-1549`)
-are never written in Rust; this write is the whole
-Rust resistance-field surface. The negative-resistance
-half of this pin (EXC-DRV-3) lives at the read in
-`Mitigation.rustResistanceRead`. -/
+never sees them. EXC-DRV-28 CLOSED by the DRV-28
+fix (was: the C++ resist buff-mod display stores
+(`Player.h:1546-1549`) were never written in Rust; now
+the 22/101/143 dispatch arms write them per the oracle
+sign rule and materialize zeroes them —
+`DerivedCore.applyResistBuffMod` +
+`DerivedCore.resistBuffModsZero`). The
+negative-resistance half of this pin (EXC-DRV-3) lives
+at the read in `Mitigation.rustResistanceRead`. -/
 def playerResistanceField (school : Nat) (base : Rat) :
     Int :=
   if school = schoolHoly then 0 else truncRatToInt base

@@ -147,6 +147,14 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.playerResistanceField_holy
 #print axioms AzerothSpec.Derived.playerResistanceField_other
 #print axioms AzerothSpec.Derived.playerResistanceField_pins
+#print axioms AzerothSpec.Derived.applyResistBuffMod_of_pos_apply
+#print axioms AzerothSpec.Derived.applyResistBuffMod_of_pos_remove
+#print axioms AzerothSpec.Derived.applyResistBuffMod_of_nonpos_apply
+#print axioms AzerothSpec.Derived.applyResistBuffMod_of_nonpos_remove
+#print axioms AzerothSpec.Derived.applyResistBuffMod_pins
+#print axioms AzerothSpec.Derived.applyResistBuffMod_undo
+#print axioms AzerothSpec.Derived.resistBuffModsZero_eq
+#print axioms AzerothSpec.Derived.resistBuffModsZero_then_buff
 #print axioms AzerothSpec.Derived.healthBonusFromStamina_of_lt
 #print axioms AzerothSpec.Derived.healthBonusFromStamina_of_ge
 #print axioms AzerothSpec.Derived.healthBonusFromStamina_at_20

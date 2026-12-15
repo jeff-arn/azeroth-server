@@ -325,6 +325,33 @@ def applyStatPercentBuffMod (pos neg amount : Rat)
   (applyPercentModFloatVar pos amount apply,
     applyPercentModFloatVar neg amount apply)
 
+/-- P-DRV-9 resist display halves: the aura amount lands
+on the amount-signed half (positive amounts grow the
+positive half, non-positive amounts the negative half);
+apply adds, remove subtracts (Rust
+`apply_resistance_buff_mod`, `aura.rs:397-408`, via the
+dispatch arm `:591-598` and route `:356-358`; C++
+`ApplyResistanceBuffModsMod`, `Player.h:1548` — EXACT at
+identity: the oracle writes the total-resist `change`,
+which equals the aura amount with no interacting pct/base
+production). All three oracle handlers (flat 22, pct 101,
+exclusive 143) share this shape
+(`SpellAuras.cpp:4415/:4436/:4469`, half by `m_amount >
+0`, net `field += change` through
+`ApplyModSignedFloatValue`, `Object.cpp:1217-1221`). -/
+def applyResistBuffMod (pos neg amount : Rat) (apply : Bool) :
+    Rat × Rat :=
+  let delta : Rat := if apply then amount else -amount
+  if amount > 0 then (pos + delta, neg) else (pos, neg + delta)
+
+/-- P-DRV-9 resist display zero state: both halves read
+zero at materialize (Rust load-only seed gate,
+`player.rs:2121-2126`; C++ `InitStatsForLevel`,
+`Player.cpp:3382-3389` — EXACT). The aura handlers adjust
+the halves incrementally afterwards, so recomputes never
+re-zero under live auras. -/
+def resistBuffModsZero : Rat × Rat := (0, 0)
+
 /-- One active aura effect amount for the modifier sums
 (extraction input: aura id, misc value, signed amount;
 Rust holder effects at `unit.rs:740-748,760-768`). -/

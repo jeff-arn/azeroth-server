@@ -2100,7 +2100,9 @@ impl Player {
     /// composed with the aura stat registers: stat totals, armor,
     /// and resistances (holy is written 0). The display halves are
     /// seeded from the item split only at load (`seed_pos_neg`);
-    /// aura handlers adjust them incrementally afterwards.
+    /// aura handlers adjust them incrementally afterwards. The
+    /// resist display halves are zeroed at load in the same
+    /// gate (mirrors `InitStatsForLevel`, `Player.cpp:3382-3389`).
     fn apply_stat_bonuses(&mut self, bonuses: &EquippedBonuses, seed_pos_neg: bool) {
         for i in 0..MAX_STATS {
             let total = self.unit.total_stat_value(i, bonuses.stat_base[i]);
@@ -2115,6 +2117,12 @@ impl Player {
                 let idx = i as u16;
                 v.set_f32(offsets::PLAYER_FIELD_POSSTAT0 + idx, bonuses.pos_stat[i]);
                 v.set_f32(offsets::PLAYER_FIELD_NEGSTAT0 + idx, bonuses.neg_stat[i]);
+            }
+            for school in 0..MAX_SPELL_SCHOOL {
+                #[allow(clippy::cast_possible_truncation)]
+                let idx = school as u16;
+                v.set_f32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSPOSITIVE + idx, 0.0);
+                v.set_f32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSNEGATIVE + idx, 0.0);
             }
         }
         #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation

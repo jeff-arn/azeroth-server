@@ -352,7 +352,10 @@ impl Map {
                 | aura_type::MOD_DODGE_PERCENT
                 | aura_type::MOD_BLOCK_PERCENT
                 | aura_type::MOD_CRIT_PERCENT
-                | aura_type::MOD_SHIELD_BLOCKVALUE_PCT => {
+                | aura_type::MOD_SHIELD_BLOCKVALUE_PCT
+                | aura_type::MOD_RESISTANCE
+                | aura_type::MOD_RESISTANCE_PCT
+                | aura_type::MOD_RESISTANCE_EXCLUSIVE => {
                     Self::apply_stat_aura_mod(unit, eff, apply, pct_fit);
                 }
                 // Scale mod: multiplicative object-scale
@@ -388,6 +391,47 @@ impl Map {
         values.set_f32(field, if apply { cur + amount } else { cur - amount });
     }
 
+    /// Signed float mod on one resist display half
+    /// (the stat-half shape over the resist buff-mod
+    /// fields: `Player.h:1548`).
+    fn apply_resistance_buff_mod(unit: &mut UnitBase, school: usize, amount: f32, apply: bool) {
+        #[allow(clippy::cast_possible_truncation)]
+        let idx = school as u16;
+        let field = if amount > 0.0 {
+            offsets::PLAYER_FIELD_RESISTANCEBUFFMODSPOSITIVE + idx
+        } else {
+            offsets::PLAYER_FIELD_RESISTANCEBUFFMODSNEGATIVE + idx
+        };
+        let values = unit.values();
+        let cur = values.get_f32(field);
+        values.set_f32(field, if apply { cur + amount } else { cur - amount });
+    }
+
+    /// Resist display write for one aura effect: every
+    /// school in the misc mask accumulates the amount on
+    /// the amount-signed half. All three oracle handlers
+    /// share this shape (`SpellAuras.cpp:4415`, `:4436`,
+    /// `:4469` route the half by `m_amount > 0` and net
+    /// `field += change` through `ApplyModSignedFloatValue`,
+    /// `Object.cpp:1217-1221`). The oracle writes the
+    /// total-resist `change`, which equals the aura amount
+    /// with no interacting pct/base production — true for
+    /// every current Rust input (resist value production
+    /// is EXC-CBT-17 scope and folds type 22 at read, so
+    /// the flat arm is exact; the pct/exclusive arms record
+    /// the stated magnitude until totals exist to diff).
+    /// Display only: no registers, so add/remove needs no
+    /// refresh gate (the type-150 precedent).
+    fn apply_resistance_display(unit: &mut UnitBase, misc_value: i32, amount: f32, apply: bool) {
+        for school in 0..MAX_SPELL_SCHOOL {
+            #[allow(clippy::cast_possible_truncation)]
+            let bit = 1i32 << school as u32;
+            if misc_value & bit != 0 {
+                Self::apply_resistance_buff_mod(unit, school, amount, apply);
+            }
+        }
+    }
+
     /// Percent-scale both display halves.
     fn apply_stat_percent_buff_mod(unit: &mut UnitBase, stat: usize, amount: f32, apply: bool) {
         #[allow(clippy::cast_possible_truncation)]
@@ -419,7 +463,10 @@ impl Map {
     /// (47/49/51/52) maintain the `pct_aura_*` totals
     /// the percentage cascade reads, and the
     /// block-value percent arm (150) maintains the
-    /// register the block-value reader multiplies;
+    /// register the block-value reader multiplies. The
+    /// resistance arms (22/101/143) write the resist
+    /// display halves only — no value production, no
+    /// refresh gate (EXC-CBT-17 owns the roll path);
     /// `pct_fit` carries
     /// the holder's precomputed weapon-fit flags (the
     /// dispatch runs under a mutable unit borrow, so
@@ -524,6 +571,30 @@ impl Map {
             // disturbing the DRV-13 arm order.
             aura_type::MOD_SHIELD_BLOCKVALUE_PCT if is_player => {
                 Self::apply_pct_total(&mut unit.pct_aura_shield_blockvalue, amount, apply);
+            }
+            // Resistance display arms (players only):
+            // `HandleAuraModResistance`
+            // (`SpellAuras.cpp:4420-4447`, display
+            // `:4434-4436`), `HandleModResistancePercent`
+            // (`:4452-4473`, display `:4466-4469`), and
+            // `HandleAuraModResistanceExclusive`
+            // (`:4372-4418`, display `:4412-4415`). The
+            // flat arm is oracle-exact for every current
+            // Rust input (no pct/base resist production
+            // exists, so the written `change` equals the
+            // amount); the pct/exclusive arms record the
+            // stated magnitude until EXC-CBT-17 maintains
+            // totals (pct) and race tracking (exclusive)
+            // to diff. One body: all three handlers route
+            // the half by `m_amount > 0` and net `field +=
+            // change`.
+            aura_type::MOD_RESISTANCE
+            | aura_type::MOD_RESISTANCE_PCT
+            | aura_type::MOD_RESISTANCE_EXCLUSIVE => {
+                if amount == 0.0 || !is_player {
+                    return;
+                }
+                Self::apply_resistance_display(unit, eff.misc_value, amount, apply);
             }
             _ => {}
         }

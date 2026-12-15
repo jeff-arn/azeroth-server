@@ -271,6 +271,16 @@ pub mod aura {
     /// block-value pct register by the aura dispatch
     /// (`HandleShieldBlockValue`, `SpellAuras.cpp:5520`).
     pub const MOD_SHIELD_BLOCKVALUE_PCT: u32 = 150;
+    /// `SPELL_AURA_MOD_RESISTANCE_PCT`
+    /// (`SpellAuraDefines.h:239`): resist `TOTAL_PCT` arm;
+    /// the dispatch writes the display halves only
+    /// (resist value production is EXC-CBT-17 scope).
+    pub const MOD_RESISTANCE_PCT: u32 = 101;
+    /// `SPELL_AURA_MOD_RESISTANCE_EXCLUSIVE`
+    /// (`SpellAuraDefines.h:281`): exclusive-max resist
+    /// arm; the dispatch writes the display halves only
+    /// (resist value production is EXC-CBT-17 scope).
+    pub const MOD_RESISTANCE_EXCLUSIVE: u32 = 143;
     /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
     /// weapon-based hit bonus (the oracle filters by
     /// equipped-weapon fit; wired on the melee-spell

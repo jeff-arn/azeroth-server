@@ -142,7 +142,8 @@ macro "drv_eval" : tactic =>
     handleStatModifier, totalStatValue, statRead,
     statMatches, statAuraKind, statAuraApplies,
     applyStatAuraToGroup, statAuraDisplay, applyStatBuffMod,
-    applyStatPercentBuffMod, healthModifierGroups,
+    applyStatPercentBuffMod, applyResistBuffMod,
+    resistBuffModsZero, healthModifierGroups,
     powerModifierGroups, preservePercentTrunc, powerMana,
     maxSpellSchool, schoolHoly, equipmentSlotEnd,
     dualWieldSpellId, parrySpellId, statVecZero, statVecAt,
@@ -1628,11 +1629,13 @@ theorem playerResistanceField_holy (base : Rat) :
     playerResistanceField 1 base = 0 := by drv_eval
 
 /-- P-DRV-9: every other school writes the truncating
-item base. EXC-DRV-28 (modeled Rust side pinned, not
-closed): the C++ resist display stores are never
-written in Rust — this field write is the whole
-resistance-field surface. EXC-DRV-12 rides here too:
-aura slots 83/142/101 never reach the base. -/
+item base. EXC-DRV-28 CLOSED by the DRV-28 fix (was: the
+C++ resist display stores were never written in Rust;
+now the 22/101/143 dispatch arms write the pos/neg halves
+per the oracle sign rule and materialize zeroes them —
+`applyResistBuffMod` + `resistBuffModsZero` below).
+EXC-DRV-12 rides here too: aura slots 83/142/101 never
+reach the base. -/
 theorem playerResistanceField_other {school : Nat}
     (h : school ≠ 1) (base : Rat) :
     playerResistanceField school base
@@ -1652,6 +1655,77 @@ theorem playerResistanceField_pins :
         playerResistanceField 0 30 = 30 ∧
           playerResistanceField 6 (-7) = -7 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-9 resist display, positive amount on apply: the
+positive half grows, the negative half is kept. -/
+theorem applyResistBuffMod_of_pos_apply {p n a : Rat}
+    (h : 0 < a) :
+    applyResistBuffMod p n a true = (p + a, n) := by
+  simp [applyResistBuffMod, h]
+
+/-- P-DRV-9 resist display, positive amount on remove:
+the positive half shrinks by the amount. -/
+theorem applyResistBuffMod_of_pos_remove {p n a : Rat}
+    (h : 0 < a) :
+    applyResistBuffMod p n a false = (p + -a, n) := by
+  simp [applyResistBuffMod, h]
+
+/-- P-DRV-9 resist display, non-positive amount on apply:
+the NEGATIVE half moves (zero included — the sign test
+is strict). -/
+theorem applyResistBuffMod_of_nonpos_apply {p n a : Rat}
+    (h : a ≤ 0) :
+    applyResistBuffMod p n a true = (p, n + a) := by
+  simp [applyResistBuffMod,
+    show ¬ (0 : Rat) < a by linarith]
+
+/-- P-DRV-9 resist display, non-positive amount on
+remove: the negative half moves back. -/
+theorem applyResistBuffMod_of_nonpos_remove {p n a : Rat}
+    (h : a ≤ 0) :
+    applyResistBuffMod p n a false = (p, n + -a) := by
+  simp [applyResistBuffMod,
+    show ¬ (0 : Rat) < a by linarith]
+
+/-- Resist display pins across the sign test: +100 (fire
+buff) grows the positive half, -40 (curse) shrinks the
+negative half, a zero amount writes the negative half
+(invisibly), and remove restores. -/
+theorem applyResistBuffMod_pins :
+    applyResistBuffMod 0 0 100 true = (100, 0) ∧
+      applyResistBuffMod 0 0 (-40) true = (0, -40) ∧
+        applyResistBuffMod 5 (-2) 0 true = (5, -2) ∧
+          applyResistBuffMod 100 0 100 false = (0, 0) := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Resist display remove undoes apply on both halves, on
+either side of the sign test (no drift). -/
+theorem applyResistBuffMod_undo (p n a : Rat) :
+    applyResistBuffMod (applyResistBuffMod p n a true).1
+        (applyResistBuffMod p n a true).2 a false
+      = (p, n) := by
+  by_cases h : 0 < a
+  · rw [applyResistBuffMod_of_pos_apply h,
+      applyResistBuffMod_of_pos_remove h]
+    congr 1
+    ring
+  · have h' : a ≤ 0 := by linarith
+    rw [applyResistBuffMod_of_nonpos_apply h',
+      applyResistBuffMod_of_nonpos_remove h']
+    congr 1
+    ring
+
+/-- The materialize zero state reads (0, 0). -/
+theorem resistBuffModsZero_eq :
+    resistBuffModsZero = (0, 0) := rfl
+
+/-- A fire buff on zeroed halves lands exactly (zeroing +
+write-rule composition). -/
+theorem resistBuffModsZero_then_buff :
+    applyResistBuffMod resistBuffModsZero.1
+        resistBuffModsZero.2 100 true = (100, 0) := by
+  rw [resistBuffModsZero_eq]
+  drv_eval
 
 /-! ## P-DRV-10: stamina/intellect bonuses and maxima -/
 

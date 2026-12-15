@@ -5223,7 +5223,6 @@ mod tests {
     const DRV28_RESIST_SPELL: u32 = 8033;
 
     #[test]
-    #[ignore = "JEF-452-DRV-28 red leg: resist display never written"]
     fn probe_drv28_resist_display_written() {
         let mut stores = WorldStores::empty();
         stores.spells.spells.insert(
@@ -5245,6 +5244,215 @@ mod tests {
         assert!(
             total != 0,
             "resist display fields must record the resist aura (all zero)"
+        );
+    }
+
+    // DRV-28 production: the resist display halves land per
+    // the oracle sign rule (amount-signed half, apply adds,
+    // remove subtracts), zeroed at materialize, invisible
+    // to the combat roll.
+    const DRV28_CURSE_SPELL: u32 = 8034;
+    const DRV28_PCT_SPELL: u32 = 8035;
+    const DRV28_EXCLUSIVE_SPELL: u32 = 8036;
+    const DRV28_FIRE: u16 = 2;
+
+    fn drv28_halves(map: &mut Map, guid: ObjectGuid, school: u16) -> (f32, f32) {
+        let values = map.unit_base_mut(guid).expect("unit").values();
+        (
+            values.get_f32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSPOSITIVE + school),
+            values.get_f32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSNEGATIVE + school),
+        )
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact half pins are the point
+    fn drv28_pos_half_lands_on_fire_buff() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_RESIST_SPELL,
+            drv_aura_spell(DRV28_RESIST_SPELL, aura_type::MOD_RESISTANCE, 100, 4),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.apply_aura_by_id(guid, DRV28_RESIST_SPELL, guid);
+        for school in 0..7u16 {
+            let (pos, neg) = drv28_halves(&mut map, guid, school);
+            if school == DRV28_FIRE {
+                assert_eq!(pos, 100.0, "fire pos half must land 100.0");
+                assert_eq!(neg, 0.0, "fire neg half must stay 0.0");
+            } else {
+                assert_eq!(
+                    (pos, neg),
+                    (0.0, 0.0),
+                    "school {school} halves must stay zero"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact half pins are the point
+    fn drv28_neg_half_lands_on_curse() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_CURSE_SPELL,
+            drv_aura_spell(DRV28_CURSE_SPELL, aura_type::MOD_RESISTANCE, -40, 4),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.apply_aura_by_id(guid, DRV28_CURSE_SPELL, guid);
+        for school in 0..7u16 {
+            let (pos, neg) = drv28_halves(&mut map, guid, school);
+            if school == DRV28_FIRE {
+                assert_eq!(pos, 0.0, "fire pos half must stay 0.0");
+                assert_eq!(neg, -40.0, "fire neg half must land -40.0");
+            } else {
+                assert_eq!(
+                    (pos, neg),
+                    (0.0, 0.0),
+                    "school {school} halves must stay zero"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact zero is the pin
+    fn drv28_remove_clears_halves() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_RESIST_SPELL,
+            drv_aura_spell(DRV28_RESIST_SPELL, aura_type::MOD_RESISTANCE, 100, 4),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.apply_aura_by_id(guid, DRV28_RESIST_SPELL, guid);
+        let (pos, _) = drv28_halves(&mut map, guid, DRV28_FIRE);
+        assert_eq!(pos, 100.0, "fire pos half must land before removal");
+        map.remove_auras_due_to_spell(guid, DRV28_RESIST_SPELL);
+        for school in 0..7u16 {
+            let (pos, neg) = drv28_halves(&mut map, guid, school);
+            assert_eq!(
+                (pos, neg),
+                (0.0, 0.0),
+                "school {school} halves must clear exactly on removal"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact zero is the pin
+    fn drv28_materialize_zeroes_halves() {
+        let (mut map, guid) = drv_probe_map(WorldStores::empty());
+        for school in 0..7u16 {
+            let (pos, neg) = drv28_halves(&mut map, guid, school);
+            assert_eq!(
+                (pos, neg),
+                (0.0, 0.0),
+                "school {school} halves must be zero at materialize"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact half pins are the point
+    fn drv28_pct_and_exclusive_record_magnitude() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_PCT_SPELL,
+            drv_aura_spell(DRV28_PCT_SPELL, aura_type::MOD_RESISTANCE_PCT, 25, 4),
+        );
+        stores.spells.spells.insert(
+            DRV28_EXCLUSIVE_SPELL,
+            drv_aura_spell(
+                DRV28_EXCLUSIVE_SPELL,
+                aura_type::MOD_RESISTANCE_EXCLUSIVE,
+                30,
+                4,
+            ),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.apply_aura_by_id(guid, DRV28_PCT_SPELL, guid);
+        map.apply_aura_by_id(guid, DRV28_EXCLUSIVE_SPELL, guid);
+        let (pos, neg) = drv28_halves(&mut map, guid, DRV28_FIRE);
+        assert_eq!(pos, 55.0, "fire pos half must sum 25 + 30");
+        assert_eq!(neg, 0.0, "fire neg half must stay 0.0");
+        map.remove_auras_due_to_spell(guid, DRV28_PCT_SPELL);
+        map.remove_auras_due_to_spell(guid, DRV28_EXCLUSIVE_SPELL);
+        for school in 0..7u16 {
+            let (pos, neg) = drv28_halves(&mut map, guid, school);
+            assert_eq!(
+                (pos, neg),
+                (0.0, 0.0),
+                "school {school} halves must clear exactly on removal"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact half pins are the point
+    fn drv28_refresh_preserves_halves() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_RESIST_SPELL,
+            drv_aura_spell(DRV28_RESIST_SPELL, aura_type::MOD_RESISTANCE, 100, 4),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.apply_aura_by_id(guid, DRV28_RESIST_SPELL, guid);
+        // The load-only seed gate must not re-zero under a
+        // live aura: neither refresh entry moves the halves.
+        drv13_refresh(&mut map, guid);
+        let (pos, _) = drv28_halves(&mut map, guid, DRV28_FIRE);
+        assert_eq!(pos, 100.0, "derived refresh must preserve halves");
+        let stores = map.stores.clone();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+        let (pos, _) = drv28_halves(&mut map, guid, DRV28_FIRE);
+        assert_eq!(pos, 100.0, "equip refresh must preserve halves");
+    }
+
+    // DRV-28 boundary: the combat roll reads the resist
+    // field plus the type-22 fold (`unit_resistance`,
+    // EXC-CBT-17 owned) — clobbering every display half
+    // must not move it. Display writes change bytes only.
+    #[test]
+    #[allow(clippy::float_cmp)] // exact half pins are the point
+    fn drv28_combat_roll_independent_of_display() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_RESIST_SPELL,
+            drv_aura_spell(DRV28_RESIST_SPELL, aura_type::MOD_RESISTANCE, 100, 4),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        let school = u32::from(DRV28_FIRE);
+        let unbuffed = map.unit_resistance(guid, school);
+        map.apply_aura_by_id(guid, DRV28_RESIST_SPELL, guid);
+        let buffed = map.unit_resistance(guid, school);
+        assert_eq!(
+            buffed,
+            unbuffed + 100,
+            "roll input must fold the aura, {unbuffed} -> {buffed}"
+        );
+        {
+            let values = map.unit_base_mut(guid).expect("unit").values();
+            for s in 0..7u16 {
+                values.set_f32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSPOSITIVE + s, 9999.0);
+                values.set_f32(
+                    offsets::PLAYER_FIELD_RESISTANCEBUFFMODSNEGATIVE + s,
+                    -9999.0,
+                );
+            }
+        }
+        let clobbered = map.unit_resistance(guid, school);
+        assert_eq!(
+            clobbered, buffed,
+            "roll input must ignore the display halves, {buffed} -> {clobbered}"
+        );
+        let (pos, neg) = drv28_halves(&mut map, guid, DRV28_FIRE);
+        assert_eq!(
+            (pos, neg),
+            (9999.0, -9999.0),
+            "clobber must really land (non-vacuous)"
         );
     }
 

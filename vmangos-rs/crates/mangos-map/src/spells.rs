@@ -83,7 +83,7 @@ use mangos_entities::aura::{
 };
 use mangos_entities::aura::{CooldownSnapshot, SavableAura};
 use mangos_entities::unit::{
-    DeathState, MAX_STATS, StatModKind, UnitBase, apply_percent_mod_float_var,
+    DeathState, MAX_SPELL_SCHOOL, MAX_STATS, StatModKind, UnitBase, apply_percent_mod_float_var,
 };
 
 /// `STAT_STAMINA` as an aura miscvalue.
