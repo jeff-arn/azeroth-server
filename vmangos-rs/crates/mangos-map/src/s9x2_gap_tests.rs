@@ -2197,3 +2197,223 @@ fn thrown_nonstackable_loses_durability() {
         .expect("thrown row");
     assert_eq!(durability, 9, "one durability point lost");
 }
+
+// Batch-5a red legs (JEF-453, coordinator-written, #[ignore]d for
+// fixer adoption). Each asserts the FIXED behavior and fails on
+// current code; quoted RED values recorded by the coordinator run.
+const DISARM_SPELL: u32 = 91_114;
+
+fn disarm_entry() -> SpellEntry {
+    SpellEntry {
+        id: DISARM_SPELL,
+        effects: [
+            SpellEffectData {
+                effect: effect::APPLY_AURA,
+                apply_aura_name: aura_type::MOD_DISARM,
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+fn mindamage_of(map: &mut Map, guid: ObjectGuid) -> f32 {
+    map.creatures
+        .get_mut(&guid)
+        .expect("victim creature")
+        .unit
+        .world
+        .object
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE)
+}
+
+/// `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`); the production
+/// const lives in `spells.rs` (module-private), so the DRV-20
+/// legs pin the bit value here.
+const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
+
+/// Plant a BASE virtual weapon on a creature: the INFO word's
+/// class byte = weapon, the `HasWeapon` shape
+/// (`Creature.cpp:4081`). Direct field plant (the DRV-21 leg's
+/// precedent): the lite item store has no test ctor.
+fn plant_virtual_weapon(map: &mut Map, guid: ObjectGuid) {
+    map.creatures
+        .get_mut(&guid)
+        .expect("victim creature")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_u32(offsets::UNIT_VIRTUAL_ITEM_INFO, 2);
+}
+
+fn damage_field_of(map: &mut Map, guid: ObjectGuid, field: u16) -> f32 {
+    map.creatures
+        .get_mut(&guid)
+        .expect("victim creature")
+        .unit
+        .world
+        .object
+        .values()
+        .get_f32(field)
+}
+
+fn has_disarm_flag(map: &mut Map, guid: ObjectGuid) -> bool {
+    map.creatures
+        .get_mut(&guid)
+        .expect("victim creature")
+        .unit
+        .world
+        .object
+        .values()
+        .get_u32(offsets::UNIT_FIELD_FLAGS)
+        & UNIT_FLAG_DISARMED
+        != 0
+}
+
+// EXC-DRV-20 CLOSED by JEF-453: a disarmed weaponed creature
+// deals x0.4 BASE damage (`Creature::UpdateDamagePhysical`,
+// `StatSystem.cpp:904-909`); offhand/ranged keep the uncut
+// factor (`CanUseEquippedWeapon` bites BASE only,
+// `Unit.h:976-990`), and the victim carries the disarm flag.
+#[test]
+fn probe_drv20_disarm_cuts_creature_damage() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(45, 1, Vec::new());
+    plant_virtual_weapon(&mut map, victim);
+    map.refresh_weapon_damage_fields(victim);
+    let base = mindamage_of(&mut map, victim);
+    assert!(base > 0.0, "fixture must give the victim nonzero damage");
+    let off_base = damage_field_of(&mut map, victim, offsets::UNIT_FIELD_MINOFFHANDDAMAGE);
+    let rng_base = damage_field_of(&mut map, victim, offsets::UNIT_FIELD_MINRANGEDDAMAGE);
+    assert!(
+        !has_disarm_flag(&mut map, victim),
+        "victim starts without the disarm flag"
+    );
+    let spell = disarm_entry();
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == DISARM_SPELL),
+        "fixture must land the disarm aura on the victim"
+    );
+    assert!(
+        has_disarm_flag(&mut map, victim),
+        "disarm aura must set the disarm flag"
+    );
+    map.refresh_weapon_damage_fields(victim);
+    let disarmed = mindamage_of(&mut map, victim);
+    assert!(
+        (disarmed - base * 0.4).abs() < 0.001,
+        "disarmed damage must be x0.4 of {base}, got {disarmed}"
+    );
+    let off = damage_field_of(&mut map, victim, offsets::UNIT_FIELD_MINOFFHANDDAMAGE);
+    let rng = damage_field_of(&mut map, victim, offsets::UNIT_FIELD_MINRANGEDDAMAGE);
+    assert!(
+        (off - off_base).abs() < 0.001,
+        "offhand keeps the uncut factor: {off_base} vs {off}"
+    );
+    assert!(
+        (rng - rng_base).abs() < 0.001,
+        "ranged keeps the uncut factor: {rng_base} vs {rng}"
+    );
+}
+
+// EXC-DRV-20 control (CLOSED by JEF-453): a disarmed creature
+// with NO virtual weapon keeps its damage (`HasWeapon` false,
+// `Creature.cpp:4081`), flag set or not.
+#[test]
+fn drv20_unarmed_disarm_changes_nothing() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(145, 1, Vec::new());
+    map.refresh_weapon_damage_fields(victim);
+    let base = mindamage_of(&mut map, victim);
+    assert!(base > 0.0, "fixture must give the victim nonzero damage");
+    let spell = disarm_entry();
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == DISARM_SPELL),
+        "fixture must land the disarm aura on the victim"
+    );
+    assert!(
+        has_disarm_flag(&mut map, victim),
+        "flag still lands on the unarmed victim"
+    );
+    map.refresh_weapon_damage_fields(victim);
+    let disarmed = mindamage_of(&mut map, victim);
+    assert!(
+        (disarmed - base).abs() < 0.001,
+        "unarmed damage must stay {base}, got {disarmed}"
+    );
+}
+
+// EXC-DRV-20 removal (CLOSED by JEF-453): when the disarm aura
+// leaves, the flag clears and BASE damage restores without a
+// manual refresh (the remove funnel triggers it,
+// `SpellAuras.cpp:3436`).
+#[test]
+fn drv20_disarm_removal_restores_damage() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(245, 1, Vec::new());
+    plant_virtual_weapon(&mut map, victim);
+    map.refresh_weapon_damage_fields(victim);
+    let base = mindamage_of(&mut map, victim);
+    assert!(base > 0.0, "fixture must give the victim nonzero damage");
+    let spell = disarm_entry();
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    map.refresh_weapon_damage_fields(victim);
+    let disarmed = mindamage_of(&mut map, victim);
+    assert!(
+        (disarmed - base * 0.4).abs() < 0.001,
+        "setup must cut damage to x0.4 of {base}, got {disarmed}"
+    );
+    map.remove_spells_causing_aura(victim, aura_type::MOD_DISARM);
+    assert!(
+        !has_disarm_flag(&mut map, victim),
+        "removal must clear the disarm flag"
+    );
+    let restored = mindamage_of(&mut map, victim);
+    assert!(
+        (restored - base).abs() < 0.001,
+        "removal must restore damage to {base}, got {restored}"
+    );
+}

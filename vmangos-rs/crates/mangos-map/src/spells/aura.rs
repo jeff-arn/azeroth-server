@@ -1344,6 +1344,11 @@ impl Map {
             .iter()
             .flatten()
             .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
+        let has_disarm = holder
+            .effects
+            .iter()
+            .flatten()
+            .any(|e| e.aura_type == aura_type::MOD_DISARM);
         let has_stat = Self::holder_has_stat_mod(&holder);
         let has_health_energy = Self::holder_has_health_energy_mod(&holder);
         let has_pct = Self::holder_has_pct_mod(&holder);
@@ -1484,6 +1489,10 @@ impl Map {
                 Self::write_aura_slot(unit, &snapshot, false);
             }
         }
+        // Disarm flag before the derived refreshes: the damage
+        // arm reads it (the oracle sets the flag, then updates
+        // damage, `SpellAuras.cpp:3427/:3436`).
+        self.refresh_disarm_flag(victim);
         if has_stat || has_health_energy || has_pct {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
@@ -1504,7 +1513,7 @@ impl Map {
                 }
             }
         }
-        if has_ap {
+        if has_ap || has_disarm {
             self.refresh_weapon_damage_fields(victim);
         }
         self.send_aura_duration(victim, slot, holder_duration_ms);
@@ -1576,6 +1585,32 @@ impl Map {
             let next = (cur & !UNIT_FLAG_CC_MASK) | bits;
             if next != cur {
                 values.set_u32(offsets::UNIT_FIELD_FLAGS, next);
+            }
+        }
+    }
+
+    /// Holder-derived disarm bit (`HandleAuraModDisarm`,
+    /// `SpellAuras.cpp:3393-3436`): set while any
+    /// `MOD_DISARM` effect is present, cleared when the
+    /// last one leaves (the oracle's `:3400` early
+    /// return, removal-safe by recompute). Players and
+    /// creatures alike take the flag
+    /// (`CanUseEquippedWeapon`, `Unit.h:976-990`); the
+    /// player weapon-mod juggling (`:3409-3430`) and
+    /// attack-time resets have no Rust path and stay
+    /// out.
+    pub(crate) fn refresh_disarm_flag(&mut self, guid: ObjectGuid) {
+        let disarmed = self
+            .aura_holders(guid)
+            .iter()
+            .flat_map(|h| h.effects.iter().flatten())
+            .any(|e| e.aura_type == aura_type::MOD_DISARM);
+        if let Some(unit) = self.unit_base_mut(guid) {
+            let values = unit.world.object.values_mut();
+            if disarmed {
+                values.set_flag(offsets::UNIT_FIELD_FLAGS, UNIT_FLAG_DISARMED);
+            } else {
+                values.remove_flag(offsets::UNIT_FIELD_FLAGS, UNIT_FLAG_DISARMED);
             }
         }
     }
@@ -2586,6 +2621,7 @@ impl Map {
         // Every removal dirties, regardless of `mode`.
         self.vs_dirty.insert(victim);
         let mut has_ap = false;
+        let mut has_disarm = false;
         let mut has_stat = false;
         let mut has_pct = false;
         let mut hp_before = None;
@@ -2688,6 +2724,11 @@ impl Map {
                 .iter()
                 .flatten()
                 .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
+            has_disarm = holder
+                .effects
+                .iter()
+                .flatten()
+                .any(|e| e.aura_type == aura_type::MOD_DISARM);
             has_stat = Self::holder_has_stat_mod(&holder);
             has_health_energy = Self::holder_has_health_energy_mod(&holder);
             has_pct = Self::holder_has_pct_mod(&holder);
@@ -2716,6 +2757,10 @@ impl Map {
         for (caster, amount) in total_threat_remove {
             self.total_threat_aura_fanout(victim, caster, amount, false);
         }
+        // Disarm flag before the derived refreshes: the damage
+        // arm reads it (the oracle clears the flag, then updates
+        // damage, `SpellAuras.cpp:3417/:3436`).
+        self.refresh_disarm_flag(victim);
         if has_stat || has_health_energy || has_pct {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
@@ -2737,7 +2782,7 @@ impl Map {
                 );
             }
         }
-        if has_ap {
+        if has_ap || has_disarm {
             self.refresh_weapon_damage_fields(victim);
         }
         // Cooldown-on-event conversion: the timed

@@ -173,7 +173,7 @@ macro "drv_eval" : tactic =>
     creatureMaxHealth, creatureMaxMana, creatureArmorField,
     creatureApAfterRefresh, creatureApStatDelta,
     creatureApDeltaHalves, creatureApNow, excDrv21CppApNow,
-    creatureApFactor, scaledRange, petHappinessMult, fallbackRanges,
+    creatureApFactor, scaledRange, petHappinessMult, disarmMult, fallbackRanges,
     creatureBlockValue, schoolNormal, executeSpellId,
     executeTriggeredId, armorFractionRaw, armorFraction,
     armorReducedDamage, excDrv1CppArmorReducedDamage,
@@ -3317,8 +3317,8 @@ theorem creatureApFactor_of_nonpos {base now : Rat}
   rw [ite_eq_right (by linarith : ¬ (0 : Rat) < base)]
 
 /-- P-DRV-21 live arm: `7/10 + 3/10 * (now/base)`.
-EXC-DRV-20 (no disarm 0.4 input) rides here: the two AP
-numbers are the factor's entire input surface.
+EXC-DRV-20 CLOSED by JEF-453: the BASE range takes this
+factor times `disarmMult` below.
 EXC-DRV-29 CLOSED by JEF-453: pet happiness multiplies
 the written ranges after this factor
 (`petHappinessMult`). -/
@@ -3427,6 +3427,30 @@ theorem excDrv29_threshold_pins :
           petHappinessMult true 332999 = 3 / 4 ∧
             petHappinessMult false 700000 = 1 := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-21 disarm cut: a weaponed disarmed creature
+takes x2/5 on the BASE range. -/
+theorem disarmMult_cut : disarmMult true true = 2 / 5 := rfl
+
+/-- P-DRV-21 disarm clean arm: a weaponed creature that
+is NOT disarmed takes x1. -/
+theorem disarmMult_armed_clean : disarmMult true false = 1 := rfl
+
+/-- P-DRV-21 disarm unarmed control: with no virtual
+weapon the flag changes nothing — x1 either way. -/
+theorem disarmMult_unarmed_control (d : Bool) :
+    disarmMult false d = 1 := by
+  cases d <;> rfl
+
+/-- EXC-DRV-20 fix pins (CLOSED by JEF-453): the full
+truth table — the cut lands only when weaponed AND
+disarmed. -/
+theorem excDrv20_disarm_pins :
+    disarmMult true true = 2 / 5 ∧
+      disarmMult true false = 1 ∧
+        disarmMult false true = 1 ∧
+          disarmMult false false = 1 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-16 creature block: integer-halved level
 plus the truncated strength twentieth. -/

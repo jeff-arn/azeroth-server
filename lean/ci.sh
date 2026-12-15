@@ -64,7 +64,7 @@
 #         `AzerothSpec/CombatAxiomAudit.lean`, 211 theorems;
 #         `AzerothSpec/AuraStackAxiomAudit.lean`, 279 theorems over
 #         two theorems files and two namespaces;
-#         `AzerothSpec/LootAxiomAudit.lean`, 254 theorems;
+#         `AzerothSpec/LootAxiomAudit.lean`, 255 theorems;
 #         `AzerothSpec/SrpAxiomAudit.lean`, 191 theorems;
 #         `AzerothSpec/OpcodeAxiomAudit.lean`, 230 theorems;
 #         `AzerothSpec/ThreatAxiomAudit.lean`, 222 theorems;
@@ -72,7 +72,7 @@
 #         `AzerothSpec/GateAxiomAudit.lean`, 351 theorems;
 #         `AzerothSpec/HonorAxiomAudit.lean`, 353 theorems;
 #         `AzerothSpec/CoeffAxiomAudit.lean`, 285 theorems;
-#         `AzerothSpec/DerivedAxiomAudit.lean`, 421 theorems;
+#         `AzerothSpec/DerivedAxiomAudit.lean`, 425 theorems;
 #         `AzerothSpec/RegenAxiomAudit.lean`, 326 theorems;
 #         `AzerothSpec/EquipAxiomAudit.lean`, 8 theorems) is
 #         elaborated directly via `lake env lean`, its capture

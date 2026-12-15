@@ -167,6 +167,11 @@ const UNIT_FLAG_STUNNED: u32 = 0x0004_0000;
 const UNIT_FLAG_CONFUSED: u32 = 0x0040_0000;
 const UNIT_FLAG_FLEEING: u32 = 0x0080_0000;
 const UNIT_FLAG_POSSESSED: u32 = 0x0100_0000;
+/// `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`),
+/// holder-derived by `refresh_disarm_flag`. Not a CC
+/// bit: it gates weapon use, not control, so it stays
+/// out of the CC mask.
+const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
 const UNIT_FLAG_CC_MASK: u32 = UNIT_FLAG_SILENCED
     | UNIT_FLAG_PACIFIED
     | UNIT_FLAG_STUNNED

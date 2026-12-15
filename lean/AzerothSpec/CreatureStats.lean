@@ -326,20 +326,20 @@ def excDrv21CppApNow (baseAp modPos modNeg mult : Rat) :
 and `1` when the base is non-positive (Rust `factor`,
 `ai.rs:4281-4285`; C++ `UpdateDamagePhysical`,
 `StatSystem.cpp:872-947` — MATCH shape under `if dbAP`).
-EXC-DRV-20 (divergence-list numbering, named here): the
-C++ disarm arm scales `total_pct` by `0.4`
-(`StatSystem.cpp:906-911`); Rust applies this factor to
-the raw ranges with no disarm input and no modifier
-groups at all. EXC-DRV-29 CLOSED by JEF-453 (pet
-happiness multiplies the written ranges after this
-factor, at `petHappinessMult`). Decimals exact:
+EXC-DRV-20 CLOSED by JEF-453 (the BASE range takes
+this factor times `disarmMult`; offhand/ranged take
+this factor alone; the C++ modifier groups beyond the
+factor stay unmodeled). EXC-DRV-29 CLOSED by JEF-453
+(pet happiness multiplies the written ranges after
+this factor, at `petHappinessMult`). Decimals exact:
 `0.7 = 7/10`, `0.3 = 3/10`. -/
 def creatureApFactor (baseAp apNow : Rat) : Rat :=
   if baseAp > 0 then 7 / 10 + 3 / 10 * (apNow / baseAp)
   else 1
 
-/-- One weapon range under the 30% factor (Rust field
-writes, `ai.rs:4286-4292`, all three ranges alike).
+/-- One weapon range under a factor (Rust field writes,
+`ai.rs`): the BASE range takes the 30% factor times
+`disarmMult`, offhand/ranged take the 30% factor alone.
 P-DRV-21. -/
 def scaledRange (range : Rat × Rat) (factor : Rat) :
     Rat × Rat :=
@@ -361,6 +361,21 @@ def petHappinessMult (isHunterPet : Bool) (happiness : Nat) :
   else if happiness ≥ 666000 then 5 / 4
   else if happiness < 333000 then 3 / 4
   else 1
+
+/-- P-DRV-21 creature disarm multiplier (Rust
+`refresh_weapon_damage_fields` creature arm, `ai.rs`;
+C++ `Creature::UpdateDamagePhysical`,
+`StatSystem.cpp:904-909`): a weaponed creature
+(`HasWeapon`, BASE virtual-item class is
+`ITEM_CLASS_WEAPON`, `Creature.cpp:4081`) that cannot
+use its BASE weapon (the disarm flag,
+`CanUseEquippedWeapon`, `Unit.h:976-990`) scales the
+BASE range by x2/5; every other case takes x1.
+Offhand/ranged never take the cut — the BASE-only
+bite (`Unit.h:986-989`). Decimal exact: `0.4 = 2/5`.
+EXC-DRV-20 CLOSED by JEF-453. -/
+def disarmMult (hasWeapon disarmed : Bool) : Rat :=
+  if hasWeapon && disarmed then 2 / 5 else 1
 
 /-- Fallback ranges for a unit with no creature record
 (Rust `ai.rs:4276-4279`): main/ranged `(1, 2)`, offhand

@@ -56,6 +56,10 @@ const CREATURE_TYPE_CRITTER: u32 = 8;
 const CREATURE_TYPE_TOTEM: u32 = 11;
 /// `UNIT_FLAG_IN_COMBAT`.
 const UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
+/// `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`).
+const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
+/// `ITEM_CLASS_WEAPON` (`ItemPrototype.h:139`).
+const ITEM_CLASS_WEAPON: u32 = 2;
 /// `CREATURE_Z_ATTACK_RANGE`.
 const CREATURE_Z_ATTACK_RANGE: f32 = 3.0;
 /// `MAX_LEVEL_DIFF_FOR_AGGRO_RANGE`.
@@ -4369,10 +4373,27 @@ impl Map {
             1.0
         };
         let factor = factor * happy_mult;
+        // Disarm cut (`Creature::UpdateDamagePhysical`,
+        // `StatSystem.cpp:904-909`): a weaponed creature
+        // that cannot use its BASE weapon deals x0.4.
+        // `HasWeapon` is the BASE virtual-item class
+        // (`Creature.cpp:4081`); `CanUseEquippedWeapon`
+        // is false for BASE only while disarmed
+        // (`Unit.h:976-990`) — offhand/ranged keep the
+        // uncut factor.
+        let base_info = self.unit_value_u32(guid, offsets::UNIT_VIRTUAL_ITEM_INFO);
+        let has_weapon = base_info & 0xFF == ITEM_CLASS_WEAPON;
+        let disarmed =
+            self.unit_value_u32(guid, offsets::UNIT_FIELD_FLAGS) & UNIT_FLAG_DISARMED != 0;
+        let base_factor = if has_weapon && disarmed {
+            factor * 0.4
+        } else {
+            factor
+        };
         if let Some(u) = self.unit_base_mut(guid) {
             let v = u.values();
-            v.set_f32(offsets::UNIT_FIELD_MINDAMAGE, ranges[0].0 * factor);
-            v.set_f32(offsets::UNIT_FIELD_MAXDAMAGE, ranges[0].1 * factor);
+            v.set_f32(offsets::UNIT_FIELD_MINDAMAGE, ranges[0].0 * base_factor);
+            v.set_f32(offsets::UNIT_FIELD_MAXDAMAGE, ranges[0].1 * base_factor);
             v.set_f32(offsets::UNIT_FIELD_MINOFFHANDDAMAGE, ranges[1].0 * factor);
             v.set_f32(offsets::UNIT_FIELD_MAXOFFHANDDAMAGE, ranges[1].1 * factor);
             v.set_f32(offsets::UNIT_FIELD_MINRANGEDDAMAGE, ranges[2].0 * factor);

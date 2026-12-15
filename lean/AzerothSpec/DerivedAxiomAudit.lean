@@ -324,6 +324,10 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.petHappinessMult_unhappy
 #print axioms AzerothSpec.Derived.petHappinessMult_content
 #print axioms AzerothSpec.Derived.excDrv29_threshold_pins
+#print axioms AzerothSpec.Derived.disarmMult_cut
+#print axioms AzerothSpec.Derived.disarmMult_armed_clean
+#print axioms AzerothSpec.Derived.disarmMult_unarmed_control
+#print axioms AzerothSpec.Derived.excDrv20_disarm_pins
 #print axioms AzerothSpec.Derived.creatureBlockValue_eq
 #print axioms AzerothSpec.Derived.creatureBlockValue_pins
 #print axioms AzerothSpec.Derived.creatureBlockValue_bounds_mono
