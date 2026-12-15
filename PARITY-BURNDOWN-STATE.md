@@ -192,24 +192,47 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ## Loop checklist (update before every wait)
 
-- Outstanding children: t19z/fix-433 (design-impl, ONE writer). READY-idle:
-  t19s/triage-433, t19t/triage-448, t19v/triage-449, t19w/triage-463,
-  t19x/g1-evidence. Queued: fix-448, fix-449, fix-463 (serial, in
-  parent-approved order 433->448->449->463).
-- Last-seen turns: t19z turn 0 (spawned, task delivered); all triage +
-  G1 READY. Batch-1 runtime legs COMPLETE (4/4 red, exact predicted
-  values, t19y removed): 433 got 1157234688 vs 2000; 448 got -0.25 vs 0;
-  449 got -0.5 vs -1/6; 463 got 0 vs 5000. Verdicts posted to all 4
-  tracker issues. Tree: 3 probe files uncommitted (433 probe active;
-  448/449/463 probes #[ignore]d until their fixer spawns). Next: verify
-  fix-433 diff + gates myself, commit, update tracker, report commit to
-  parent, then spawn fix-448. Fix-order notes: 433 fix must not
-  absorb 434/435 (same def, masked pair); 433 needs zero/neg/NaN policy
-  decision (U3); golden id 352 + ladder small-int words flip meaning
-  post-fix (must-trip leg). 448 fix MUST be faithful port (raw<0 and
-  field>=0 -> 0), not naive max(0): protects innate-vuln (C++ :619-628,
-  JEF-490, rd-vuln goldens) and 449 scope. 448/449 confirmed distinct
-  arms by both slices; separate commits stand.
+- Outstanding children: NONE (Batch 1 COMPLETE 4/4: 62be8b5d,
+  f91f3ba8, 05fd90b7, 01249ef4; all triage + fix terminals killed; no
+  live children remain).
+  Parent review of f91f3ba8: PASS (golden multiset delta exact, pins
+  flipped in place, 449 hygiene right); JEF-448 closure accepted pending
+  parent Linear check.
+  READY-idle: t19t/triage-448, t19v/triage-449, t19w/triage-463
+  (t19x/g1-evidence killed per parent housekeeping: filings recorded,
+  no follow-up pending). Parent review of 62be8b5d: PASS; JEF-433
+  parent-verified Done. Queued: fix-448, fix-449, fix-463
+  (serial, parent-approved order 433->448->449->463).
+- Last-seen turns: fix-433 turn 1 READY (all gates green, report
+  delivered). JEF-433 LANDED as 62be8b5d. Batch-1 runtime legs COMPLETE
+  (4/4 red, exact predicted values, t19y removed): 433 got 1157234688 vs
+  2000; 448 got -0.25 vs 0; 449 got -0.5 vs -1/6; 463 got 0 vs 5000.
+  Verdicts posted to all 4 tracker issues; 433 fix comment posted and
+  issue moved to Done. Tree: 2 probe files uncommitted (448/449 in
+  damage.rs #[ignore]d, 463 in aura_stack_tests.rs #[ignore]d; 433 probe
+  landed in 62be8b5d un-ignored as regression). JEF-448 LANDED as
+  f91f3ba8 (fix comment posted, issue Done). HEAD f91f3ba8. Tree: 2 probe
+  files uncommitted (449 in damage.rs #[ignore]d, byte-identical re-add
+  post-commit, still red -0.5; 463 in aura_stack_tests.rs #[ignore]d).
+  JEF-449 LANDED as 05fd90b7 (fix comment posted, issue Done). HEAD
+  05fd90b7. Tree: state file + 463 probe (#[ignore]d) uncommitted.
+  JEF-463 LANDED as 01249ef4 (fix comment posted with eat-emote aside
+  disposition, issue Done). HEAD 01249ef4. Tree: state file only
+  uncommitted; no probes pending. BATCH 1 DONE 4/4. Next: propose Batch 2
+  to parent (must include the EXC-without-issue sweep per standing
+  requirement) and await parent batch order before spawning triage.
+  Parent review of 05fd90b7: PASS (multiset compares confirm both golden
+  deltas; divisor + CBT-8 adjudication match parent body read). Standing
+  Batch-2 requirement: proposal must include an EXC-without-issue sweep
+  (named EXCs in spec-mapping with no tracker issue, deduped against the
+  queue; EXC-CBT-2 is a known example with no Backlog issue) so
+  owned-by-reference gaps cannot slip the queue.
+  Fix-order notes: 448 fix MUST be faithful port (raw<0 and field>=0 ->
+  0), not naive max(0): protects innate-vuln (C++ :619-628, JEF-490,
+  rd-vuln goldens) and 449 scope. 448/449 confirmed distinct arms by
+  both slices; separate commits stand. U3.3 outcome (433): 0->2000
+  DROPPED, 0.0 unreachable (player.rs:717/:605, creature_template
+  0 fix-up).
 - Rig queue order: none yet (runtime triage legs scheduled after source
   triage Batch 1).
 - Next: wait children; reconcile every return; spawn triage-463 on first
@@ -226,10 +249,10 @@ Verdicts: `-` = not started.
 
 | issue | triage child / terminal | last turn | source verdict | runtime verdict | fix child | commit | tracker |
 |-------|-------------------------|-----------|----------------|-----------------|-----------|--------|---------|
-| JEF-433 | triage-433 / t19s | 1 READY | STILL-REPRODUCES proven claims 1-5 (procs.rs:1098/:1259 raw u32, Unit.h:421 float/pct, golden id 352 encodes bug, excCoe4 pin); claim 6 SPLIT (unit-test gap stands, suite no-coverage CONTRADICTED by bug-encoding DRT) | RED proven (probe 1157234688 vs 2000, t19y) | fix-433 / t19z | - | Backlog |
-| JEF-448 | triage-448 / t19t | 0 READY | STILL-REPRODUCES proven all claims (unit_resistance:2247-2254 unclamped; C++ clamp :8029-8030 w/ vuln exception :8016; pen-only zeroing :613-616; amplify entry :1215/:1231; innate negatives DO amplify in C++ too). Fix shape: faithful port only. | RED proven (probe -0.25 vs 0, t19y) | queued 2nd | - | Backlog |
-| JEF-449 | triage-449 / t19v | 0 READY | STILL-REPRODUCES proven (:2230 victim*5; C++ :622 caster via h:320; excDrv4 pins exist; :621 comment stale) | RED proven (probe -0.5 vs -1/6 + mirror, t19y) | queued 3rd | - | Backlog |
-| JEF-463 | triage-463 / t19w | 1 READY | STILL-REPRODUCES proven (periodic list lacks 84; else-arm seeds 0; is_periodic lacks 84; guard :316; always-add Player.cpp:2429-2431; id 146 food=0). Claim 6 SPLIT (Unit.cpp:2431 citation wrong file). Stronger: ALL food dead incl reloaded. | RED proven (probe 0 vs 5000, t19y) | queued 4th | - | Backlog |
+| JEF-433 | triage-433 / t19s (killed) | 1 READY | STILL-REPRODUCES proven claims 1-5 (procs.rs:1098/:1259 raw u32, Unit.h:421 float/pct, golden id 352 encodes bug, excCoe4 pin); claim 6 SPLIT (unit-test gap stands, suite no-coverage CONTRADICTED by bug-encoding DRT) | RED proven (probe 1157234688 vs 2000, t19y) | fix-433 / t19z (killed) | 62be8b5d fix(rust): decode PPM attack-time field as f32 ms (from_bits+as-u32, 0->2000 dropped per writer trace, Lean Ms model + fixed pins, goldens 350/351/352 flip, EXC-COE-4 closed); coord-verified: 5/5 probes, lean/ci.sh 16/16, must-trip [340..362] exact, hooks green | Done |
+| JEF-448 | triage-448 / t19t (killed) | 1 READY | STILL-REPRODUCES proven all claims (unit_resistance:2247-2254 unclamped; C++ clamp :8029-8030 w/ vuln exception :8016; pen-only zeroing :613-616; amplify entry :1215/:1231; innate negatives DO amplify in C++ too). Fix shape: faithful port only. | RED proven (probe -0.25 vs 0, t19y) | fix-448 / t1b0 (killed) | f91f3ba8 fix(rust): patch-1.9 floor at read (raw<0+field>=0->0, innate passes); Lean unitResistance+rustResistanceRead clamp, excDrv3 fix pins, goldens id80 flip + id85 add +1 shift, EXC-DRV-3 closed; coord-verified: probes green, 449 still red -0.5, lean/ci.sh 16/16, hooks green | Done |
+| JEF-449 | triage-449 / t19v (killed) | 1 READY | STILL-REPRODUCES proven (:2230 victim*5; C++ :622 caster via h:320; excDrv4 pins exist; :621 comment stale) | RED proven (probe -0.5 vs -1/6 + mirror, t19y) | fix-449 / t1b1 (killed) | 05fd90b7 fix(rust): vuln divisor victim->caster; Lean caster-skill rewire, excDrv4 replaced by victim-irrelevant, CBT-8 prose adjudicated, goldens id604 + 4 flips + 4 adds, EXC-DRV-4 closed; coord-verified: probes green both pairs, 448 intact, lean/ci.sh 16/16, hooks green | Done |
+| JEF-463 | triage-463 / t19w (killed) | 1 READY | STILL-REPRODUCES proven (periodic list lacks 84; else-arm seeds 0; is_periodic lacks 84; guard :316; always-add Player.cpp:2429-2431; id 146 food=0). Claim 6 SPLIT (Unit.cpp:2431 citation wrong file). Stronger: ALL food dead incl reloaded. | RED proven (probe 0 vs 5000, t19y) | fix-463 / t1b2 (killed) | 01249ef4 fix(rust): MOD_REGEN both lists + 0->5000 at apply+reload, guard kept totality-only; Lean food arm + EXC-REG-1 fix pins, golden id146 +40, EXC-REG-1+U-REG-2 closed; coord-verified: 4/4 tests, 433/448/449 green, lean/ci.sh 16/16 (Timer 333), hooks green | Done |
 | JEF-423 | - | - | - | - | - | - | Backlog |
 | JEF-424 | - | - | - | - | - | - | Backlog |
 | JEF-430 | - | - | - | - | - | - | Backlog |
