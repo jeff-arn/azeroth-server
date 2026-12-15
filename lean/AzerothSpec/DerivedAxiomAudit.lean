@@ -292,6 +292,10 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.petAttackPowerField_imp
 #print axioms AzerothSpec.Derived.petAttackPowerField_other
 #print axioms AzerothSpec.Derived.excDrv8_pet_ap_pins
+#print axioms AzerothSpec.Derived.creatureApStatDelta_eq
+#print axioms AzerothSpec.Derived.excDrv9_fix_pins
+#print axioms AzerothSpec.Derived.excDrv9_halves_sum
+#print axioms AzerothSpec.Derived.excDrv9_halves_sign
 #print axioms AzerothSpec.Derived.creatureStatField_eq
 #print axioms AzerothSpec.Derived.creatureStatField_default
 #print axioms AzerothSpec.Derived.creatureMaxHealth_ge_one

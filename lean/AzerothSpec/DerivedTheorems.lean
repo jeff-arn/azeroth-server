@@ -171,7 +171,8 @@ macro "drv_eval" : tactic =>
     petResistanceField,
     clsAttackPowerField, petAttackPowerField, creatureStatField,
     creatureMaxHealth, creatureMaxMana, creatureArmorField,
-    creatureApAfterRefresh, creatureApNow, excDrv21CppApNow,
+    creatureApAfterRefresh, creatureApStatDelta,
+    creatureApDeltaHalves, creatureApNow, excDrv21CppApNow,
     creatureApFactor, scaledRange, petHappinessMult, fallbackRanges,
     creatureBlockValue, schoolNormal, executeSpellId,
     executeTriggeredId, armorFractionRaw, armorFraction,
@@ -3141,6 +3142,42 @@ theorem excDrv8_pet_ap_pins :
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-! ## P-DRV-20/21: creature refresh and the 30% rule -/
+
+/-- P-DRV-20 stat-delta equation: current-table minus
+create-table at the same class and level. -/
+theorem creatureApStatDelta_eq (c L s a s0 a0 : Rat) :
+    creatureApStatDelta c L s a s0 a0
+      = attackPowerFromStats c L s a false
+        - attackPowerFromStats c L s0 a0 false := rfl
+
+/-- EXC-DRV-9 fix pins (CLOSED by JEF-453): warrior +40
+STR takes +80 (the adopted probe); warrior -10 STR
+from create 20 takes -20 (the negative leg); the
+split sends +80 to `(80, 0)` and -20 to `(0, -20)`;
+class 0 takes 0 (the table default, both stacks). -/
+theorem excDrv9_fix_pins :
+    creatureApStatDelta 1 60 140 50 100 50 = 80 ∧
+      creatureApStatDelta 1 60 10 50 20 50 = -20 ∧
+        creatureApDeltaHalves 80 = (80, 0) ∧
+          creatureApDeltaHalves (-20) = (0, -20) ∧
+            creatureApStatDelta 0 60 140 50 100 50
+              = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The split halves always sum back to the delta. -/
+theorem excDrv9_halves_sum (d : Rat) :
+    (creatureApDeltaHalves d).1
+      + (creatureApDeltaHalves d).2 = d := by
+  unfold creatureApDeltaHalves
+  split_ifs with h <;> simp
+
+/-- The split keeps the sign discipline: pos never
+negative, neg never positive. -/
+theorem excDrv9_halves_sign (d : Rat) :
+    0 ≤ (creatureApDeltaHalves d).1
+      ∧ (creatureApDeltaHalves d).2 ≤ 0 := by
+  unfold creatureApDeltaHalves
+  split_ifs with h <;> simp <;> linarith
 
 /-- Refreshed creature stats compose with item base 0
 and truncate (the creature half of P-DRV-2 at its

@@ -1,4 +1,5 @@
 import AzerothSpec.DerivedCore
+import AzerothSpec.PlayerStats
 
 /-
 Creature derived stats — Lean 4 model (JEF-333, slice 2).
@@ -43,7 +44,7 @@ definition here.
 
 namespace AzerothSpec.CreatureStats
 
-open AzerothSpec.DerivedCore
+open AzerothSpec.DerivedCore AzerothSpec.PlayerStats
 
 /-- `POWER_RAGE` index for the power-type rule (Rust
 `creature.rs:800-812` via `create_power`). -/
@@ -255,19 +256,51 @@ could move this result. -/
 def creatureArmorField (createArmorValue : Rat) : Int :=
   nakedField createArmorValue
 
-/-- Creature AP after a stat refresh: the spawn CLS
-value, untouched (Rust `refresh_derived_stats` writes
-no AP field). EXC-DRV-9 (named here): C++ folds the
-stat-delta AP bonus (current minus create
-`GetAttackPowerFromStrengthAndAgility`) into the mods
-halves (`StatSystem.cpp:831-845`); Rust has no such
-term, so a strength/agility aura never moves creature
-AP through this path. EXC-DRV-13 creature half (named
-here): the C++ live avoidance/crit aura sums
-(`Unit.cpp:2701-2775`) likewise have no refresh output
-in Rust (getter formulas stay EXC-CBT-10/11). -/
+/-- Creature AP base after a stat refresh: the spawn
+CLS value, untouched (Rust `refresh_derived_stats`
+writes no AP base field). EXC-DRV-9 CLOSED by JEF-453:
+the stat-delta AP bonus (current minus create
+`GetAttackPowerFromStrengthAndAgility`) now lands in
+the mods halves (`update_creature_attack_power_mods`,
+`creature.rs:665-705`, on the `None` side of the pet
+gate at `:1003-1007`; C++ `StatSystem.cpp:837-853`) —
+`creatureApStatDelta` + `creatureApDeltaHalves` below.
+EXC-DRV-13 creature half (named here): the C++ live
+avoidance/crit aura sums (`Unit.cpp:2701-2775`)
+likewise have no refresh output in Rust (getter
+formulas stay EXC-CBT-10/11). -/
 def creatureApAfterRefresh (spawnAp : Int) : Int :=
   spawnAp
+
+/-- P-DRV-20 creature melee AP stat-delta: the class
+table (`attackPowerFromStats`, melee arm) at the
+current STR/AGI words minus the value at the create
+words (Rust `update_creature_attack_power_mods`,
+`creature.rs:679-682`; C++
+`Creature::UpdateAttackPowerAndDamage`,
+`StatSystem.cpp:839-844`). The class input is the
+spawn class byte (template `unit_class` via
+`init_entry`, the port of `Creature.cpp:317`); both
+table calls take the live level, so the level term
+cancels. Stat words are integer-valued (`GetStat`
+`float(u32)`) but the Rust delta runs in `f32`, so the
+model takes `Rat`, on which the table arms are exact. -/
+def creatureApStatDelta (classId level curStr curAgi
+    createStr createAgi : Rat) : Rat :=
+  attackPowerFromStats classId level curStr curAgi false
+    - attackPowerFromStats classId level createStr
+      createAgi false
+
+/-- P-DRV-20 stat-delta half split: positive deltas
+land pos, everything else (zero included) lands neg
+(Rust `creature.rs:683-687`; C++
+`StatSystem.cpp:845-848`). The refresh reconciles
+these halves into the aura-owned `attack_power_mods`
+register (`+= new - old`, `:691-704`) and rewrites
+both field words, so repeat refreshes are no-ops and
+a return to create stats unwinds the applied delta. -/
+def creatureApDeltaHalves (delta : Rat) : Rat × Rat :=
+  if delta > 0 then (delta, 0) else (0, delta)
 
 /-- Current AP for the 30% rule: spawn base plus both
 bucket halves, with NO multiplier (Rust `ap_now`,

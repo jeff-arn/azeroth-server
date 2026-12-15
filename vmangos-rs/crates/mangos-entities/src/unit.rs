@@ -1101,13 +1101,33 @@ impl UnitBase {
     /// Shapeshift-form arms take their default (caster-form) branches:
     /// no form state exists in the aggregates yet.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the float stat math
     pub fn attack_power_from_stats(&self, ranged: bool) -> f32 {
-        let strength = self.stat(STAT_STRENGTH);
-        let agility = self.stat(STAT_AGILITY);
+        #[allow(clippy::cast_precision_loss)] // Precision loss is inherent to the float stat math
         let level = self.level() as f32;
+        Self::attack_power_for_stats(
+            self.class(),
+            level,
+            self.stat(STAT_STRENGTH),
+            self.stat(STAT_AGILITY),
+            ranged,
+        )
+    }
+
+    /// Attack power from explicit strength/agility over the class
+    /// table (C++ `GetAttackPowerFromStrengthAndAgility`,
+    /// `StatSystem.cpp:193-303`). The current-field reader above
+    /// delegates here; the creature refresh (EXC-DRV-9) calls it
+    /// twice (current minus create words) for the mods-half delta.
+    #[must_use]
+    pub fn attack_power_for_stats(
+        class: u8,
+        level: f32,
+        strength: f32,
+        agility: f32,
+        ranged: bool,
+    ) -> f32 {
         if ranged {
-            match self.class() {
+            match class {
                 // hunter
                 3 => level * 2.0 + agility * 2.0 - 10.0,
                 // rogue, warrior
@@ -1116,7 +1136,7 @@ impl UnitBase {
                 _ => agility - 10.0,
             }
         } else {
-            match self.class() {
+            match class {
                 // warrior, paladin
                 1 | 2 => level * 3.0 + strength * 2.0 - 20.0,
                 // rogue, hunter

@@ -26,7 +26,7 @@
 use std::sync::Arc;
 
 use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, PetKind};
-use mangos_entities::unit::STAT_STRENGTH;
+use mangos_entities::unit::{STAT_AGILITY, STAT_STRENGTH};
 use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{aura as aura_type, effect, target};
 use mangos_spells::entry::{DurationEntry, SpellEffectData, SpellEntry};
@@ -634,6 +634,125 @@ fn spawn_453(info: CreatureInfo) -> Creature {
         &mut test_rng(),
     )
     .expect("spawn 453 probe creature")
+}
+
+// EXC-DRV-9: creature AP mods must follow strength deltas
+// (`Creature::UpdateAttackPowerAndDamage`, `StatSystem.cpp:830-849`).
+// Adopted (was RED: `creature AP mods must move on +40 STR,
+// got [0.0, 0.0]`). The template plants warrior: the class-0
+// table default is 0.0 in both stacks, so an unclassed
+// creature cannot move its mods by oracle design.
+#[test]
+fn probe_drv9_creature_ap_follows_strength() {
+    let mut info = creature_info_with_auras(vec![]);
+    info.unit_class = 1;
+    let mut creature = spawn_453(info);
+    creature.unit.stat_mods[STAT_STRENGTH].total_value = 40.0;
+    creature.refresh_derived_stats();
+    assert!(
+        (creature.unit.stat(STAT_STRENGTH) - (creature.unit.create_stats[STAT_STRENGTH] + 40.0))
+            .abs()
+            < f32::EPSILON,
+        "fixture must move the STR stat field"
+    );
+    let mods = creature.unit.attack_power_mods;
+    assert!(
+        mods != [0.0, 0.0],
+        "creature AP mods must move on +40 STR, got {mods:?}"
+    );
+    assert_eq!(
+        mods.map(f32::to_bits),
+        [80.0f32, 0.0].map(f32::to_bits),
+        "warrior +40 STR must land +80 in the positive half"
+    );
+    let values = creature.unit.values();
+    assert_eq!(
+        (
+            values.get_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 0),
+            values.get_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 1)
+        ),
+        (80, 0),
+        "field halves must mirror the register"
+    );
+}
+
+// EXC-DRV-9 negative leg: a strength loss lands in the
+// negative half and leaves the positive half alone
+// (`StatSystem.cpp:845-848`: positive deltas add pos,
+// everything else adds neg). Plants -10 (create STR is
+// the CLS placeholder 20, so no `set_stat` clamp); the
+// warrior table prices it at -20.
+#[test]
+fn probe_drv9_negative_delta_moves_negative_half() {
+    let mut info = creature_info_with_auras(vec![]);
+    info.unit_class = 1;
+    let mut creature = spawn_453(info);
+    let create = creature.unit.create_stats[STAT_STRENGTH];
+    creature.unit.stat_mods[STAT_STRENGTH].total_value = -10.0;
+    creature.refresh_derived_stats();
+    assert!(
+        (creature.unit.stat(STAT_STRENGTH) - (create - 10.0)).abs() < f32::EPSILON,
+        "fixture must move the STR stat field down without clamping"
+    );
+    let mods = creature.unit.attack_power_mods;
+    assert_eq!(
+        mods.map(f32::to_bits),
+        [0.0f32, -20.0].map(f32::to_bits),
+        "warrior -10 STR must land -20 in the negative half, got {mods:?}"
+    );
+    let values = creature.unit.values();
+    assert_eq!(
+        (
+            values.get_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 0),
+            values.get_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 1)
+        ),
+        (0, -20),
+        "field halves must mirror the register"
+    );
+    // Repeat refreshes reconcile, never double-apply.
+    creature.refresh_derived_stats();
+    assert_eq!(
+        creature.unit.attack_power_mods.map(f32::to_bits),
+        [0.0f32, -20.0].map(f32::to_bits),
+        "second refresh must be a no-op"
+    );
+}
+
+// EXC-DRV-9 class-sourcing leg: the delta runs through
+// the class table keyed by the spawn class byte (the
+// template `unit_class`, `init_entry`). A rogue prices
+// agility 1:1 where a warrior prices it 0 — so +50 AGI
+// on a rogue must land +50, proving the byte (not a
+// hardcoded row) drives the table. The unclassed
+// control stays put: class 0 is the table default 0.0
+// in both stacks.
+#[test]
+fn probe_drv9_class_byte_drives_table() {
+    let mut info = creature_info_with_auras(vec![]);
+    info.unit_class = 4;
+    let mut creature = spawn_453(info);
+    assert_eq!(
+        creature.unit.class(),
+        4,
+        "spawn must carry the template class into the byte"
+    );
+    creature.unit.stat_mods[STAT_AGILITY].total_value = 50.0;
+    creature.refresh_derived_stats();
+    let mods = creature.unit.attack_power_mods;
+    assert_eq!(
+        mods.map(f32::to_bits),
+        [50.0f32, 0.0].map(f32::to_bits),
+        "rogue +50 AGI must land +50 in the positive half, got {mods:?}"
+    );
+    let mut control = spawn_453(creature_info_with_auras(vec![]));
+    assert_eq!(control.unit.class(), 0, "default fixture is class 0");
+    control.unit.stat_mods[STAT_STRENGTH].total_value = 40.0;
+    control.refresh_derived_stats();
+    assert_eq!(
+        control.unit.attack_power_mods.map(f32::to_bits),
+        [0.0f32, 0.0].map(f32::to_bits),
+        "class-0 table default keeps unclassed mods at zero"
+    );
 }
 
 // EXC-DRV-8: pet AP must follow 2*str-20 (entry 416: str-10),

@@ -45,8 +45,8 @@ use mangos_world_data::pet_data::PetLevelInfo;
 use crate::object::ObjectBase;
 use crate::unit::{
     DeathState, MAX_SPELL_SCHOOL, MAX_STATS, MOVE_RUN, MOVE_WALK, ModelData, POWER_ENERGY,
-    POWER_MANA, POWER_RAGE, STAT_INTELLECT, STAT_STAMINA, STAT_STRENGTH, UnitBase, WorldObjectBase,
-    check_valid_scale,
+    POWER_MANA, POWER_RAGE, STAT_AGILITY, STAT_INTELLECT, STAT_STAMINA, STAT_STRENGTH, UnitBase,
+    WorldObjectBase, check_valid_scale,
 };
 
 /// Inclusive `urand(min, max)`; the map layer owns the RNG, tests
@@ -255,6 +255,13 @@ pub struct Creature {
     /// `refresh_derived_stats` (EXC-DRV-8; the DRV-9 creature
     /// arm rides the `None` side of the same gate).
     pub pet_kind: Option<PetKind>,
+    /// Last stat-delta AP halves applied to
+    /// `attack_power_mods` by the DRV-9 arm (pos, neg).
+    /// The aura dispatch owns that register incrementally,
+    /// so the refresh reconciles (`+= new - old`) instead
+    /// of recomputing: repeat refreshes are no-ops and a
+    /// return to create stats unwinds the applied delta.
+    pub attack_power_stat_delta: [f32; 2],
 }
 
 impl Creature {
@@ -642,6 +649,61 @@ impl Creature {
             .set_i32(offsets::UNIT_FIELD_ATTACK_POWER, base as i32);
     }
 
+    /// Creature melee AP stat-delta (EXC-DRV-9): when current
+    /// STR/AGI differ from create, the class-table value at
+    /// current stats minus the value at create stats lands in
+    /// the `attack_power_mods` halves (positive deltas pos,
+    /// the rest neg) and both halves rewrite their field
+    /// words (`Creature::UpdateAttackPowerAndDamage`,
+    /// `StatSystem.cpp:837-853`). The class is the spawn byte
+    /// (`init_entry` carries the template `unit_class`, the
+    /// port of `Creature.cpp:317`; C++ `GetClass` reads the
+    /// same byte, `Unit.h:531`). Runs on the `None` side of
+    /// the pet gate: pets keep the DRV-8 base recompute and
+    /// never touch these halves. Melee only: no ranged-mods
+    /// register exists (EXC-DRV-10 territory).
+    fn update_creature_attack_power_mods(&mut self) {
+        let str_cur = self.unit.stat(STAT_STRENGTH);
+        let agi_cur = self.unit.stat(STAT_AGILITY);
+        let str_create = self.unit.create_stats[STAT_STRENGTH];
+        let agi_create = self.unit.create_stats[STAT_AGILITY];
+        // Bit compare: both sides are integer-valued words,
+        // mirroring the C++ int comparison (`:839`).
+        let new = if str_cur.to_bits() != str_create.to_bits()
+            || agi_cur.to_bits() != agi_create.to_bits()
+        {
+            #[allow(clippy::cast_precision_loss)]
+            // Precision loss is inherent to the float stat math
+            let level = self.unit.level() as f32;
+            let class = self.unit.class();
+            let current = UnitBase::attack_power_for_stats(class, level, str_cur, agi_cur, false);
+            let default =
+                UnitBase::attack_power_for_stats(class, level, str_create, agi_create, false);
+            let delta = current - default;
+            if delta > 0.0 {
+                [delta, 0.0]
+            } else {
+                [0.0, delta]
+            }
+        } else {
+            [0.0, 0.0]
+        };
+        for (i, half) in new.iter().enumerate() {
+            self.unit.attack_power_mods[i] += *half - self.attack_power_stat_delta[i];
+            #[allow(clippy::cast_possible_truncation)]
+            // Precision loss is inherent to the truncation
+            let value = self.unit.attack_power_mods[i] as i16;
+            #[allow(clippy::cast_possible_truncation)]
+            // `i` is 0 or 1
+            self.unit.world.object.values_mut().set_i16(
+                offsets::UNIT_FIELD_ATTACK_POWER_MODS,
+                i as u8,
+                value,
+            );
+        }
+        self.attack_power_stat_delta = new;
+    }
+
     /// Builds a creature: base object, template entry, level stats,
     /// addon, and equipment.
     #[allow(clippy::too_many_arguments)]
@@ -703,6 +765,7 @@ impl Creature {
             corpse_decay_timer: 0,
             vendor_item_counts: Vec::new(),
             pet_kind: None,
+            attack_power_stat_delta: [0.0, 0.0],
         };
         creature.init_entry(
             addon,
@@ -936,9 +999,11 @@ impl Creature {
         }
         // Pet melee AP (EXC-DRV-8): pets recompute the full base
         // from current STR on every refresh; the DRV-9 creature
-        // arm rides the `None` side of this gate (untouched here).
+        // arm rides the `None` side of this gate.
         if self.pet_kind.is_some() {
             self.update_pet_attack_power();
+        } else {
+            self.update_creature_attack_power_mods();
         }
         // Spell-crit store (`Creature::UpdateAllStats`,
         // `StatSystem.cpp:730`): flat 5.0 plus the aura-52 sum.
