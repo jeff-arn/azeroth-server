@@ -330,7 +330,7 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.executeTakesTriggered_iff
 #print axioms AzerothSpec.Derived.executeTakesTriggered_pins
 #print axioms AzerothSpec.Derived.rustResistanceRead_eq
-#print axioms AzerothSpec.Derived.rustVictimSkillMax_eq
+#print axioms AzerothSpec.Derived.rustCasterSkillMax_eq
 #print axioms AzerothSpec.Derived.skillFloor_bounds
 #print axioms AzerothSpec.Derived.skillFloor_pins
 #print axioms AzerothSpec.Derived.rustResistChance_bounds
@@ -338,8 +338,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.excDrv3_amplify_pin
 #print axioms AzerothSpec.Derived.excDrv3_cpp_clamp_pin
 #print axioms AzerothSpec.Derived.excDrv3CppClampedResistance_nonneg
-#print axioms AzerothSpec.Derived.excDrv4_caster_irrelevant
-#print axioms AzerothSpec.Derived.excDrv4_victim_divisor_pins
+#print axioms AzerothSpec.Derived.excDrv4_victim_irrelevant
+#print axioms AzerothSpec.Derived.excDrv4_caster_divisor_pins
 #print axioms AzerothSpec.Derived.partialResistApplies_iff
 #print axioms AzerothSpec.Derived.partialResistApplies_negative_bypass_pins
 #print axioms AzerothSpec.Derived.partialResistApplies_normal

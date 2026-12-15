@@ -60,21 +60,22 @@ Centerpieces, per the slice brief:
   level 60, the last CBT-9 row).
 
 Named exceptions stay named, except EXC-DRV-3, which
-the JEF-448 patch-1.9 floor closes. Where Rust
+the JEF-448 patch-1.9 floor closes, and EXC-DRV-4, which
+the JEF-449 caster divisor closes. Where Rust
 and the C++ oracle diverge (EXC-DRV-1, EXC-DRV-2,
-EXC-DRV-4..EXC-DRV-32), the
+EXC-DRV-5..EXC-DRV-32), the
 theorems pin the modeled Rust side only and say so at
 the theorem; the unapplied C++ contrast definitions
 (`excDrv1*`, `excDrv2*`, `excDrv3*`, `excDrv21*`,
 `excDrv25*`) get contrast pins showing the two sides
-differ on reachable inputs. The remaining SEVERE
-divergence is pinned with exact values: EXC-DRV-4 (the
-vulnerability divisor is the victim's raw level, so the
-negative arm is provably independent of the caster
-level). EXC-DRV-3 was the other SEVERE divergence (a
-curse-driven negative read amplified to -1/4 where the
-C++ field clamp gives 0); its pins are now fix pins of
-the closed floor.
+differ on reachable inputs. Both SEVERE divergences are
+now closed fix pins: EXC-DRV-4 (the vulnerability
+divisor is the caster's raw level, so the negative arm
+is provably independent of the victim level; the
+world-boss caster remainder stays a named gap adjacent
+to EXC-CBT-2) and EXC-DRV-3 (a curse-driven negative
+read amplified to -1/4 where the C++ field clamp gives
+0); its pins are now fix pins of the closed floor.
 
 Proof methods are decidable/Nat automation (`omega`,
 `split_ifs`, `interval_cases`) plus
@@ -170,7 +171,7 @@ macro "drv_eval" : tactic =>
     excDrv23CppMeleeArmors, spellArmorApplies,
     spellArmorStep, armorReduced100, reconstitutedAmount,
     executeTakesTriggered, rustResistanceRead,
-    excDrv3CppClampedResistance, rustVictimSkillMax,
+    excDrv3CppClampedResistance, rustCasterSkillMax,
     rustResistChance, partialResistApplies, resistedProduct,
     armorCapFraction, vulnerabilityFloor, skillFloor,
     armorForCap, resistForCap,
@@ -3483,9 +3484,10 @@ theorem rustResistanceRead_eq (f a : Int) :
   exact AzerothSpec.Combat.unitResistance_eq _ _
 
 /-- The Rust vulnerability divisor input is the
-victim's raw level times 5. -/
-theorem rustVictimSkillMax_eq (lvl : Nat) :
-    rustVictimSkillMax lvl = lvl * 5 := rfl
+caster's raw level times 5 (EXC-DRV-4 closed by
+JEF-449). -/
+theorem rustCasterSkillMax_eq (lvl : Nat) :
+    rustCasterSkillMax lvl = lvl * 5 := rfl
 
 /-- P-DRV-27 skill floor: at least 100, and always one
 of the two ends. -/
@@ -3548,17 +3550,16 @@ theorem excDrv3CppClampedResistance_nonneg
         false_and]
       exact le_of_not_gt hv
 
-/-- EXC-DRV-4 SEVERE (modeled Rust side pinned, not
-closed): on the negative arm the Rust chance is
-provably INDEPENDENT of the caster level — the
-divisor is built from the victim's raw level alone,
-where C++ uses the caster's effective level for the
-victim. -/
-theorem excDrv4_caster_irrelevant {f a : Int}
-    {vl c1 c2 : Nat} (ir vp : Bool) (diff : Int)
+/-- EXC-DRV-4 fix pin (CLOSED by JEF-449): on the
+negative arm the Rust chance is provably INDEPENDENT
+of the VICTIM level — the divisor is built from the
+caster's raw level alone, matching C++ up to the named
+world-boss caster remainder. -/
+theorem excDrv4_victim_irrelevant {f a : Int}
+    {v1 v2 : Nat} (cl : Nat) (ir vp : Bool) (diff : Int)
     (h : rustResistanceRead f a < 0) :
-    rustResistChance f a vl c1 ir vp diff
-      = rustResistChance f a vl c2 ir vp diff := by
+    rustResistChance f a v1 cl ir vp diff
+      = rustResistChance f a v2 cl ir vp diff := by
   have hr : ((rustResistanceRead f a : Int) : Rat) < 0 := by
     exact_mod_cast h
   unfold rustResistChance AzerothSpec.Combat.spellResistChance
@@ -3566,11 +3567,11 @@ theorem excDrv4_caster_irrelevant {f a : Int}
     linarith]
 
 /-- EXC-DRV-4 divisor actually varies with the
-VICTIM: at fixed caster 60, a -50 read gives -1/2
-against a level-10 victim (divisor floored to 100) but
--1/6 against a level-60 victim (divisor 300). -/
-theorem excDrv4_victim_divisor_pins :
-    rustResistChance (-50) 0 10 60 false false 0
+CASTER: at fixed victim 60, a -50 read gives -1/2
+against a level-10 caster (divisor floored to 100) but
+-1/6 against a level-60 caster (divisor 300). -/
+theorem excDrv4_caster_divisor_pins :
+    rustResistChance (-50) 0 60 10 false false 0
         = -1 / 2 ∧
       rustResistChance (-50) 0 60 60 false false 0
         = -1 / 6 := by
@@ -4185,7 +4186,7 @@ theorem rustResistChance_at_resistForCap {L vl : Nat}
     unfold rustResistanceRead
     exact AzerothSpec.Combat.unitResistance_zero_aura _
   norm_num [hzero, rustResistChance,
-    rustVictimSkillMax, resistForCap,
+    rustCasterSkillMax, resistForCap,
     AzerothSpec.Combat.spellResistChance,
     AzerothSpec.Combat.clampRat, AzerothSpec.Combat.ratTrunc,
     AzerothSpec.Combat.ratFloor, hLne,

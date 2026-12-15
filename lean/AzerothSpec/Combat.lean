@@ -906,7 +906,7 @@ means vulnerability) behind binary spells and partial resists
 `GetSpellResistChance`, `Objects/SpellCaster.cpp:603-646`).
 Order: base plus penetration; a penetration-driven negative is
 zeroed when the base itself is non-negative; a remaining
-negative divides by `max(victimSkillMax, 100)` and floors at
+negative divides by `max(casterSkillMax, 100)` and floors at
 `-3/4`; otherwise an optional truncated innate term
 (`(8 * diff * casterLevel / 63)` toward zero, creature victims
 only) joins, the sum scales by `(3/20) / casterLevel`, and the
@@ -917,10 +917,17 @@ result clamps to `[0, 3/4]`. `casterLevel` is used as
 aura, so extraction passes `0` and the zeroing branch is dead in
 Rust. The innate difference is effective-level based in C++
 (boss-aware) and raw-level based in Rust (EXC-CBT-2);
-`victimSkillMax` likewise (`GetSkillMaxForLevel(victim)` vs
-`unit_level * 5`). -/
+`casterSkillMax` likewise: C++ `this->GetSkillMaxForLevel(victim)`
+on the caster (`SpellCaster.cpp:622`) is the CASTER's effective
+(boss-aware) level for the victim — adjudicated at bodies
+(JEF-449; the `:621` comment says victim-based but the code
+passes the victim as the target argument to the caster's own
+`GetLevelForTarget`, so code wins) — while Rust feeds raw
+`unit_level(caster) * 5` (EXC-DRV-4 closed by JEF-449; the
+world-boss caster remainder stays a named gap here, since
+`GetLevelForTarget`'s boss arm has no Rust counterpart). -/
 def spellResistChance (baseResistance penetration : Int)
-    (victimSkillMax casterLevel : Nat)
+    (casterSkillMax casterLevel : Nat)
     (innateResists victimIsPlayer : Bool)
     (innateLevelDiff : Int) : Rat :=
   let casterLevel1 : Nat := max casterLevel 1
@@ -928,7 +935,7 @@ def spellResistChance (baseResistance penetration : Int)
   let c1 : Rat :=
     if c0 < 0 && (baseResistance : Rat) ≥ 0 then 0 else c0
   if c1 < 0 then
-    max (c1 / ((max victimSkillMax 100 : Nat) : Rat)) (-3 / 4 : Rat)
+    max (c1 / ((max casterSkillMax 100 : Nat) : Rat)) (-3 / 4 : Rat)
   else
     let c2 : Rat :=
       if innateResists && !victimIsPlayer then

@@ -237,40 +237,47 @@ def excDrv3CppClampedResistance (create : Rat)
       + g.totalValue) * g.totalPct
   if value < 0 && create ≥ 0 then 0 else value
 
-/-- Rust victim skill-max divisor input: raw victim
+/-- Rust caster skill-max divisor input: raw caster
 level times 5 (Rust `damage.rs:2230`,
-`(unit_level(victim) * 5).max(100)` with the max inside
-CBT-8). EXC-DRV-4 SEVERE (named here): C++ computes
+`(unit_level(caster) * 5).max(100)` with the max inside
+CBT-8). EXC-DRV-4 (CLOSED by JEF-449): C++ computes
 `this->GetSkillMaxForLevel(victim)` on the CASTER
 (`SpellCaster.cpp:622`; `GetSkillMaxForLevel(t) =
 GetLevelForTarget(t) * 5`, `SpellCaster.h:320`) — the
 caster's effective (boss-aware) level for the victim —
-where Rust uses the victim's raw level. The CBT-8 pin
-prose and the `Combat.spellResistChance` doc currently
-describe the C++ side as victim-based; JEF-443 flags
-that for coordinator adjudication and DRV does not
-re-pin CBT-8 — this wrapper pins only the RUST input
-choice, by reference to the CBT-8 formula. -/
-def rustVictimSkillMax (victimLevel : Nat) : Nat :=
-  victimLevel * 5
+where Rust used the victim's raw level. Adjudicated at
+bodies: the C++ `:621` comment and the old CBT-8 prose
+said victim-based, but the code passes the victim as the
+target argument to the caster's own `GetLevelForTarget`,
+so the level is the caster's; code is Tier-1 truth. Named
+remainder adjacent to EXC-CBT-2: a world-boss caster's
+effective level (`GetLevelForTarget` boss arm,
+`SpellCaster.cpp:78`) has no Rust counterpart — Rust
+feeds the raw caster level. -/
+def rustCasterSkillMax (casterLevel : Nat) : Nat :=
+  casterLevel * 5
 
 /-- P-DRV-26 Rust resist chance, BY REFERENCE to CBT-8:
 `Combat.spellResistChance` fed with the Rust extraction
 choices — clamped read (EXC-DRV-3 closed by JEF-448),
-penetration `0` (EXC-CBT-6 by reference), raw victim
-skill-max (EXC-DRV-4), raw innate level difference
-(EXC-CBT-2 by reference). The formula itself stays pinned
-in the combat seam (Rust `spell_resist_chance`,
-`damage.rs:2216-2245`; C++ `GetSpellResistChance`,
-`SpellCaster.cpp:603-646`). DRV adds only the
-expectation operator and caps below. -/
+penetration `0` (EXC-CBT-6 by reference), raw caster
+skill-max (EXC-DRV-4 closed by JEF-449; boss-caster
+remainder by reference), raw innate level difference
+(EXC-CBT-2 by reference). The victim level stays an
+extraction input (it drives the DRT spawn and the
+`level_diff` consistency check) but provably does not
+reach the divisor (`excDrv4_victim_irrelevant`). The
+formula itself stays pinned in the combat seam (Rust
+`spell_resist_chance`, `damage.rs:2216-2245`; C++
+`GetSpellResistChance`, `SpellCaster.cpp:603-646`).
+DRV adds only the expectation operator and caps below. -/
 def rustResistChance (fieldValue aura22Sum : Int)
-    (victimLevel casterLevel : Nat)
+    (_victimLevel casterLevel : Nat)
     (innateResists victimIsPlayer : Bool)
     (innateLevelDiff : Int) : Rat :=
   AzerothSpec.Combat.spellResistChance
     (rustResistanceRead fieldValue aura22Sum) 0
-    (rustVictimSkillMax victimLevel) casterLevel
+    (rustCasterSkillMax casterLevel) casterLevel
     innateResists victimIsPlayer innateLevelDiff
 
 /-- P-DRV-26 partial-resist gate: positive integer

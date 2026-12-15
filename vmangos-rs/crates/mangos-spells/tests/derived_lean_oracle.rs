@@ -51,7 +51,7 @@ const EXPECTED_SPELLS_VECTORS: u32 = 45;
 
 /// Expected total golden lines (both sides). Pins the checked-in file
 /// against truncation/hand-edits when the emitter is absent.
-const EXPECTED_TOTAL_VECTORS: u32 = 268;
+const EXPECTED_TOTAL_VECTORS: u32 = 272;
 
 /// Relative tolerance for the `f32`-returning function (see module
 /// docs for the rounding-count justification).

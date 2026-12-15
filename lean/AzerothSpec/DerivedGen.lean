@@ -272,8 +272,10 @@ def chanceSplits : List ChanceCase :=
     (0, -100)].map fun (f, a) => ⟨f, a, 60, 60, true, false⟩
 
 /-- Skill-floor sweep on the vuln arm (`field -50`, no innate,
-creature, caster 60): `victim * 5` below/at/above the `100`
-floor, plus a deep-vuln floor-bind. -/
+creature, caster 60): victim-varying at a fixed caster divisor
+(`300`), kept as the divisor-constant regression shape; the
+discriminating caster-varying sweep is `chanceCasterSkill`
+(EXC-DRV-4 closed by JEF-449). -/
 def chanceSkill : List ChanceCase :=
   [⟨-50, 0, 10, 60, false, false⟩, ⟨-50, 0, 19, 60, false, false⟩,
     ⟨-50, 0, 20, 60, false, false⟩, ⟨-100, 0, 1, 60, false, false⟩]
@@ -286,9 +288,21 @@ innate, creature). -/
 def chanceAmplifyPin : List ChanceCase :=
   [⟨10, -35, 20, 60, false, false⟩]
 
+/-- EXC-DRV-4 fix pins (CLOSED by JEF-449): caster-varying
+skill-floor sweep on the vuln arm (`field -50`, no innate,
+creature, victim 60) mirroring `chanceSkill` — `caster * 5`
+below/at the `100` floor, plus a deep-vuln floor-bind. The
+old sweep fixed caster 60, so it could not catch the
+victim-vs-caster divisor swap; this one does (mirrors
+`excDrv4_caster_divisor_pins`). -/
+def chanceCasterSkill : List ChanceCase :=
+  [⟨-50, 0, 60, 10, false, false⟩, ⟨-50, 0, 60, 19, false, false⟩,
+    ⟨-50, 0, 60, 20, false, false⟩, ⟨-100, 0, 60, 1, false, false⟩]
+
 def chancePayloads : List (String × String × String × String) :=
   (chanceResists ++ chanceGaps ++ chanceInnate ++ chanceSplits
-    ++ chanceSkill ++ chanceAmplifyPin).map chancePayload
+    ++ chanceSkill ++ chanceAmplifyPin
+    ++ chanceCasterSkill).map chancePayload
 
 /-! ## Map-side vectors: resist outcome -/
 

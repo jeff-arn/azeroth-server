@@ -2226,8 +2226,12 @@ impl Map {
             chance = 0.0;
         }
         if chance < 0.0 {
-            // Magic vulnerability: skill = max(level*5, 100).
-            let skill = (self.unit_level(victim) * 5).max(100) as f32;
+            // Magic vulnerability: skill = max(caster level*5, 100)
+            // (`SpellCaster.cpp:622`, called on the caster; the
+            // `:621` comment is stale). Raw caster level only: Rust
+            // spell math has no world-boss effective level, so the
+            // C++ `GetLevelForTarget` boss arm stays a named gap.
+            let skill = (self.unit_level(caster) * 5).max(100) as f32;
             chance /= skill;
             return chance.max(-0.75);
         }
@@ -2881,5 +2885,35 @@ mod damage_log_tests {
         assert_eq!(Map::clamp_resistance_read(-50, 0), -50);
         // ... and the zero corner reads zero.
         assert_eq!(Map::clamp_resistance_read(0, 0), 0);
+    }
+
+    // PARITY-PROBE JEF-449 (coordinator pre-fix red leg; fixer adopts/extends):
+    // innate negative read (-50) with victim 10 / caster 60 must divide by
+    // the caster level (-1/6), with the mirror pair proving the swap.
+    #[test]
+    fn probe_449_vuln_divisor_uses_caster_level() {
+        let (mut map, caster, victim) = probe_map();
+        set_level(&mut map, caster, 60);
+        set_level(&mut map, victim, 10);
+        map.unit_base_mut(victim)
+            .expect("victim base")
+            .values()
+            .set_u32(
+                offsets::UNIT_FIELD_RESISTANCES + school::FIRE as u16,
+                (-50i32) as u32,
+            );
+        let chance = map.spell_resist_chance(caster, victim, school::FIRE, false);
+        assert!(
+            (chance - (-50.0 / 300.0)).abs() < 1e-6,
+            "divisor must be caster level (-1/6), got {chance}"
+        );
+        // Mirror pair: victim 60 / caster 10 must give -1/2 post-fix.
+        set_level(&mut map, caster, 10);
+        set_level(&mut map, victim, 60);
+        let mirror = map.spell_resist_chance(caster, victim, school::FIRE, false);
+        assert!(
+            (mirror - (-50.0 / 100.0)).abs() < 1e-6,
+            "mirror divisor must be caster level (-1/2), got {mirror}"
+        );
     }
 }

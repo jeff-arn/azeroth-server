@@ -18,7 +18,7 @@
 //!   (field, aura-22 sum, victim/caster levels, innate flag,
 //!   victim-player flag, derived level diff); the test asserts the
 //!   exact-integer wiring (`read = field + aura22`,
-//!   `skill_max = 5 * victim`, `diff = victim - caster`) and diffs
+//!   `skill_max = 5 * caster`, `diff = victim - caster`) and diffs
 //!   the Lean exact chance against a test-side `f64` mirror within
 //!   `1e-12` (the coeff validated-mirror precedent). The mirror
 //!   failing means the mirror or the model mistranscribed;
@@ -71,11 +71,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected `side = map` vector count. Bump together with the generator.
-const EXPECTED_MAP_VECTORS: u32 = 223;
+const EXPECTED_MAP_VECTORS: u32 = 227;
 
 /// Expected total golden lines (both sides). Pins the checked-in file
 /// against truncation/hand-edits when the emitter is absent.
-const EXPECTED_TOTAL_VECTORS: u32 = 268;
+const EXPECTED_TOTAL_VECTORS: u32 = 272;
 
 /// Relative tolerance for folded averages (one `/100` rounding plus
 /// at most two more `f32` ops; worst-case rounding stays two orders
@@ -595,7 +595,9 @@ fn quarters_to_f32(quarters: i128) -> Option<f32> {
 fn mirror_chance(
     field: i32,
     aura22: i32,
-    victim_lvl: u32,
+    // Retained extraction input (mirrors the Lean `_victimLevel`):
+    // the divisor no longer consults it (EXC-DRV-4 closed).
+    _victim_lvl: u32,
     caster_lvl: u32,
     innate: bool,
     victim_player: bool,
@@ -612,7 +614,7 @@ fn mirror_chance(
     let c0 = base;
     let c1 = if c0 < 0.0 && base >= 0.0 { 0.0 } else { c0 };
     if c1 < 0.0 {
-        let skill = (u64::from(victim_lvl) * 5).max(100) as f64;
+        let skill = (u64::from(caster_lvl) * 5).max(100) as f64;
         return (c1 / skill).max(-0.75);
     }
     let caster1 = f64::from(caster_lvl.max(1));
@@ -734,7 +736,7 @@ fn check_chance(
                 ));
             }
         }
-        if u64::from(victim_lvl) * 5 < 100 {
+        if u64::from(caster_lvl) * 5 < 100 {
             ctx.hit("ch.skill.bind");
         } else {
             ctx.hit("ch.skill.loose");

@@ -1226,12 +1226,12 @@ def magPayload (c : MagCase) : (String × String × String × List String) :=
   let att55Sum : Int := (c.att55.filter (·.aura = 55)).foldl
     (fun acc h => acc + h.amount) 0
   let res22Sum := maskedResistSum c.spell.school c.res22
-  let victimSkillMax := Nat.max (c.vicLvl * 5) 100
+  let casterSkillMax := Nat.max (c.attLvl * 5) 100
   -- `magic_hit_chance` passes `innate_resists = false` (damage.rs), so the
   -- innate bump never fires on this path; the victim/player and level-diff
   -- args are moot here.
   let resist := spellResistChance (c.resField + res22Sum) 0
-    victimSkillMax c.attLvl false false 0
+    casterSkillMax c.attLvl false false 0
   -- Unrounded pre-truncation hit, mirroring `magicHitChance100`, so the
   -- verifier can prove no vector sits on an f32 truncation boundary.
   let lChance : Int := if c.vicPlayer then 7 else 11
@@ -1687,10 +1687,10 @@ structure ResistCase where
 def resistPayload (c : ResistCase)
     : (String × String × String × List String) :=
   let res22Sum := maskedResistSum c.spell.school c.res22
-  let victimSkillMax := Nat.max (c.victLvl * 5) 100
+  let casterSkillMax := Nat.max (c.casterLvl * 5) 100
   -- The damage path passes `innate_resists = true` (damage.rs).
   let res := spellResistChance (c.resField + res22Sum) 0
-    victimSkillMax c.casterLvl true c.victPlayer
+    casterSkillMax c.casterLvl true c.victPlayer
     ((c.victLvl : Int) - (c.casterLvl : Int))
   -- `school_damage` resist gates (damage.rs:1208-1215), emitter-side:
   -- the Lean model covers the roll, not the gates. Skip vectors carry

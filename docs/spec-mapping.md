@@ -330,7 +330,7 @@ pushback), `spells.rs`, `ai.rs` (white swing), `spells/cooldown.rs` + entry
 | CBT-5 | magic hit D:2373-2450 | SpellCaster.cpp:516-601 | `magicHitChance100`, `magicOutcome` | combat thms | combat audit | JEF-339 green: `magic_hit` (59: always, clamp-hi/lo, kink3, diff0/1/2, floor22, steep, mech ±mismatch, debuff ±mismatch, mods, ignore-mods, creature, vic186 ±unmasked, aoe-*) |
 | CBT-6 | binary S:519-542 | SpellMgr.cpp:3173-3226 | `spellIsBinary` | combat thms | combat audit | JEF-339 green: `mag-binary-*` (26 pins in `magic_hit`: auras 7/12/14/22/25/26/27/33/67, clamphi/lo, id/id2, interrupt, knockback, melee, phys, pvp, scales, vuln, zerores) + `rd-binary-skip/vuln` |
 | CBT-7 | AoE ids E:357-362 | SpellEntry.h:374-398 + SpellDefines.h | `isAreaEffectTarget`, `isAreaOfEffectSpell` | combat thms | combat audit | JEF-339 green: `area_target` (74: all 15 true ids 7/8/15/16/20/24/28/30/31/33/34/37/52/56/61 + false incl. 100/255/1000) |
-| CBT-8 | resist D:2216-2245 | SpellCaster.cpp:603-646 | `spellResistChance` | combat thms | combat audit | JEF-339 green: `resist_damage` (20: buckets, interp, clamp-hi, vuln ±clamp, innate hi/neg/zero, masked22, player-noinnate, zero, ex4-skip, dot-exempt/tenth, binary-skip/vuln) |
+| CBT-8 | resist D:2216-2245 | SpellCaster.cpp:603-646 | `spellResistChance` | combat thms | combat audit | JEF-339 green: `resist_damage` (20: buckets, interp, clamp-hi, vuln ±clamp, innate hi/neg/zero, masked22, player-noinnate, zero, ex4-skip, dot-exempt/tenth, binary-skip/vuln) + JEF-449 fix (caster divisor, C++ adjudicated caster-effective at bodies; id604 mag-binary-vuln flips resist -1/4 -> -15/52, hit100 3500 -> 3607; all `resist_damage` invariant) |
 | CBT-9 | partial table S:547-621 (31 rows) | Unit.cpp:1789-1831 + :2536-2598 | `partialResistRow`, `partialResistOutcome` | combat thms | combat audit | JEF-339 green: partial rows via `resist_damage` buckets (`rd-bucket-0/25/50/75`) + interp (`rd-interp-0/75`) |
 | CBT-10 | resistance D:2263-2272 | Unit.h:393 + StatSystem.cpp:116-125 | `unitResistance` | combat thms | combat audit | JEF-339 green + JEF-448 (patch-1.9 floor; all 6 `resist_read` invariant: armor, field-only, masked/unmasked, multi, decoy, negative) |
 | CBT-11 | crit intellect D:2529-2549 | Unit.cpp:2831-2864 | `critData`, `spellCritFromIntellect`, `rustSpellCritPercent` | combat thms | combat audit | JEF-339 green: `spell_crit_pct` (26: classes 0-11 + clamp12/255, creature ±modsskip, level1/60, floors, mods, aura52, negfinal) + `damage_crit` (14: gates, rolls, 52, mods7, creature, level1) + `heal_crit` (11: gates, noclassgate, rolls, 52, mods7, creature, level1) |
@@ -1167,10 +1167,12 @@ EXC-DRV-3; vuln victim-vs-caster level EXC-DRV-4), 7 unresolved
 U-DRV-1..7. Verdict: shared core `DerivedCore` + 3 families
 (`PlayerStats`/`CreatureStats`/`Mitigation`); E-operator new
 Lean math over CBT-9 table; talents arrive as auras/spellmods.
-Also flagged by the inventory: CBT-8 pin prose +
-`Combat.spellResistChance` doc claim victimSkillMax for C++
-too — code says caster (coordinator adjudication; DRV does not
-re-pin CBT-8). Average mitigation has NO C++ function: Tier-1
+The inventory's CBT-8 prose flag (pin prose +
+`Combat.spellResistChance` doc claimed victimSkillMax for C++
+too) adjudicated at bodies by JEF-449: code says caster
+(`SpellCaster.cpp:622` on `this` = caster; the `:621` comment
+is stale), so the prose now reads caster-effective.
+Average mitigation has NO C++ function: Tier-1
 truth is the CBT-9 table+roll+chance. DRT = golden vectors
 (pure fns, no time), all aura sums/levels/records explicit
 extraction inputs. Aura content + lifecycle stay with the AUR
@@ -1208,7 +1210,7 @@ JEF-446, gate JEF-447.
 | P-DRV-23 | melee armor site ai.rs:2832-2866 (roll->armor(attacker lvl)->dither) | Unit.cpp:1336-1347 (MATCH order; EXC-DRV-2/23) | `meleeArmorStep` | 3 thms | 2 on [propext, Classical.choice, Quot.sound], 1 on no axioms | JEF-446 PARTIAL: formula arm = `armorReducedDamage`, diffed via P-DRV-22 vectors; site order (roll→armor→dither) NOT-diffed (live Map `melee_base_damage`, ai.rs:2832-2866) |
 | P-DRV-24 | spell armor site damage.rs:1191-1198 (NORMAL + direct + >0, caster lvl) | SpellCaster.cpp:951-1010; SpellAuras.cpp:5675-5765 armor-free (MATCH; EXC-DRV-22) | `spellArmorApplies`, `spellArmorStep` | 4 thms | 3 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-446 PARTIAL: armor arm shared with P-DRV-22 at caster level; gate+site NOT-diffed (inline damage.rs:1191, live Map, no callable unit) |
 | P-DRV-25 | reconstitution procs.rs:2126-2132/:2407-2416 (Execute 26654 arm)/:2650-2658 | UnitAuraProcHandler.cpp:619/628/635/:948 (EXACT shape modulo EXC-DRV-1/2) | `armorReduced100`, `reconstitutedAmount`, `executeTakesTriggered` | 9 thms | 7 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on no axioms | JEF-446 PARTIAL: divisor/amount arms share `armorReducedDamage` (P-DRV-22); reconstitution sites + Execute gate NOT-diffed (live map + rng, procs.rs inline) |
-| P-DRV-26 | chance-table chain spells.rs:547-621 + gate damage.rs:1211-1232 + signed rounding | Unit.cpp:1798-1828/:2536-2605/:1831-1870 (EXACT = CBT-9; EXC-DRV-3 closed, EXC-DRV-4 + EXC-CBT-2/6 by ref) | `rustResistanceRead`, `rustResistChance` (CBT-8/10 by reference), `partialResistApplies`, `expectedResistFraction` (E-operator, new math), `averageMitigatedDamage` | 46 thms | 42 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 green + JEF-448 fix: 41 `resist_chance` (mirror 2.8e-17; gaps low/equal/high, vuln slope/floor, innate matrix, skill floor, clamp zero/mid/hi; id80 (0,-100) flips -1/3 -> 0, new id85 (10,-35) amplify-pin -> 0, id79 innate -1/3 preserved) + 158 `resist_outcome` (explicit rolls vs real outcome fn + exact buckets, 3-way) + 14 `resist_expectation` + 10 `average_mitigated` (exact sums/products + folded real outcomes; max rel 4.0e-8; 44/44 map branches); CBT-8/9 formula-vs-Rust owned by combat DRT (by ref); gate + `resistedProduct` inline NOT-diffed (damage.rs:1211-1232, live Map) |
+| P-DRV-26 | chance-table chain spells.rs:547-621 + gate damage.rs:1211-1232 + signed rounding | Unit.cpp:1798-1828/:2536-2605/:1831-1870 (EXACT = CBT-9; EXC-DRV-3/4 closed, EXC-CBT-2/6 by ref; boss-caster remainder named) | `rustResistanceRead`, `rustResistChance` (CBT-8/10 by reference), `partialResistApplies`, `expectedResistFraction` (E-operator, new math), `averageMitigatedDamage` | 46 thms | 43 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 2 on no axioms | JEF-446 green + JEF-448 fix + JEF-449 fix: 45 `resist_chance` (mirror 2.8e-17; gaps low/equal/high, vuln slope/floor, innate matrix, skill floor, clamp zero/mid/hi; id80/id85 pins preserved; id81-83 flip -1/2 -> -1/6, id84 -3/4 -> -1/3, new id86-89 caster sweep -> -1/2 x3 + -3/4 floor-bind, later ids shift +4) + 158 `resist_outcome` (explicit rolls vs real outcome fn + exact buckets, 3-way) + 14 `resist_expectation` + 10 `average_mitigated` (exact sums/products + folded real outcomes; max rel 4.0e-8; 44/44 map branches); CBT-8/9 formula-vs-Rust owned by combat DRT (by ref); gate + `resistedProduct` inline NOT-diffed (damage.rs:1211-1232, live Map) |
 | P-DRV-27 | level caps (armor 75%+min1; chance [0,.75], vuln -.75; skill max(.,100); innate creature-only trunc; A=255L+1200, R=5L) | SpellCaster.cpp:603-646/:850-874 (CAP INVENTORY for JEF-445) | `armorCapFraction`, `vulnerabilityFloor`, `skillFloor`, `armorForCap`, `resistForCap` | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 2 on [propext], 1 on no axioms | JEF-446 PARTIAL: armor 75% cap + min-1 pinned via P-DRV-22 cap vectors; vuln floor + skill max pinned via P-DRV-26 vectors; `armorForCap`/`resistForCap`/`skillFloor` inventory data NOT-diffed (no Rust fn; characterized by theorems) |
 
 Derived-stats named exceptions (JEF-443; never silent drift;
@@ -1219,9 +1221,12 @@ C++ u32 trunc (same def, contrast `excDrv2CppArmorReducedU32`);
 -3 CLOSED by the JEF-448 fix (was SEVERE: curse-driven
 negatives reached the vuln arm; now the patch-1.9 floor zeroes
 them at `rustResistanceRead`, contrast
-`excDrv3CppClampedResistance`); -4 SEVERE vuln divisor
-victim-raw vs caster-effective (`rustVictimSkillMax`/
-`rustResistChance`); -5 pct fields frozen
+`excDrv3CppClampedResistance`); -4 CLOSED by the JEF-449 fix
+(was SEVERE: vuln divisor victim-raw vs caster-effective;
+now raw caster level at `rustCasterSkillMax` /
+`rustResistChance`, C++ adjudicated caster-effective at bodies;
+world-boss caster remainder stays a named gap adjacent to
+EXC-CBT-2); -5 pct fields frozen
 (`combatPercentages`, `playerRefreshOrder`); -6 blockpct always
 0 (`combatPercentages`); -7 creature/pet armor agi absent
 (`creatureArmorField`); -8 pet AP CLS vs 2*str-20
@@ -1314,20 +1319,20 @@ E in [-3/4,3/4] and sign-preserving; monotonicity in
 the chance is FALSE - row-28 bucket-sum dip pinned by
 `partialResistOutcome_not_mono_pin`, roll 99 resists a
 quarter at chance 7/10 but nothing at 3/4). Both SEVERE
-divergences pinned with exact numbers, none closed:
-EXC-DRV-3 `excDrv3_amplify_pin` (-1/4 through the
-unclamped read vs C++ clamp 0, clamp non-negativity
-proven on the unapplied contrast), EXC-DRV-4
-`excDrv4_caster_irrelevant` (negative arm provably
-independent of caster level; victim-divisor pins -1/2
-vs -1/6). EXC-DRV-1..32 each named at their theorem(s),
+divergences closed as fix pins: EXC-DRV-3
+`excDrv3_amplify_pin` (JEF-448: curse shape reads 0
+through the patch-1.9 floor; clamp non-negativity proven
+on the unapplied contrast), EXC-DRV-4
+`excDrv4_victim_irrelevant` (JEF-449: negative arm
+provably independent of victim level; caster-divisor pins
+-1/2 vs -1/6). EXC-DRV-1..32 each named at their theorem(s),
 the five unapplied C++ contrasts (`excDrv1*`, `excDrv2*`,
 `excDrv3*`, `excDrv21*`, `excDrv25*`) given direction
-theorems + numeric divergence pins; no exception closed,
-no new exception opened. Tally check: 368 theorems ==
+theorems + numeric divergence pins; no new exception opened.
+Tally check: 368 theorems ==
 368 audit prints (both directions, same source order)
-== audited theorems; 318 on [propext, Classical.choice,
-Quot.sound], 19 on [propext, Quot.sound], 18 on [propext],
+== audited theorems; 319 on [propext, Classical.choice,
+Quot.sound], 19 on [propext, Quot.sound], 17 on [propext],
 13 axiom-free; no `sorryAx`, nothing outside the
 allowlist; per-pin allocations in the table sum to 368
 exactly (shared substrate allocated by primary consumer:
