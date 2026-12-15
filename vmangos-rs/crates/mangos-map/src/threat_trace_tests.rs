@@ -69,7 +69,9 @@
 //! C'Thun newest-first head (outright win, far skip, dead skip);
 //! flat effect routing and creature-only gating; execute-gate
 //! deny steps (JEF-564: dead-victim/dead-caster flat arms plus
-//! school-damage/heal/energize dead-victim identity).
+//! school-damage/heal/energize dead-victim identity); group-fill
+//! selection steps (JEF-478: dead member/caster fill, all-live
+//! control, radius + level arms).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/threat.jsonl` beside the workspace root, located via
@@ -104,10 +106,10 @@ use crate::map::{Map, MapConfig};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 203;
+const EXPECTED_LIVE_STEPS: u32 = 208;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 664;
+const EXPECTED_TOTAL_LINES: u32 = 669;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -2405,6 +2407,79 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 ctx.fail(format!("{here}: caster unexpectedly dead"));
             }
         }
+        "group_fill" => {
+            let caster_idx = step.nat("caster")?;
+            let roster = step.nat_list("roster")?;
+            let radius = step.nat("radius")?;
+            let spell_level = step.nat("spelllevel")?;
+            // Roster cross-checks: the caster and every
+            // member are present players (the fill scans
+            // players only; group ids are not fixture
+            // facts — the op installs them below).
+            for member in std::iter::once(&caster_idx).chain(roster.iter()) {
+                let unit = step.fix.unit(*member).ok_or_else(|| {
+                    format!("{here}: roster member {member} missing from fixture")
+                })?;
+                if !unit.present {
+                    return Err(format!("{here}: roster member {member} absent"));
+                }
+                if !unit.is_player {
+                    return Err(format!("{here}: roster member {member} is not a player"));
+                }
+            }
+            for member in &roster {
+                let guid = state.resolve(&step.fix, *member)?;
+                match state.map.players.get_mut(&guid) {
+                    Some(entry) => entry.player.group_id = Some(7),
+                    None => {
+                        return Err(format!(
+                            "{here}: roster member {member} has no player record"
+                        ));
+                    }
+                }
+            }
+            let caster = state.resolve(&step.fix, caster_idx)?;
+            // The fill reads only the spell level (the
+            // `level + 10 >= spellLevel` arm).
+            let spell = SpellEntry {
+                id: 9024,
+                spell_level,
+                ..Default::default()
+            };
+            #[allow(clippy::cast_precision_loss)]
+            let radius_f = radius as f32;
+            let filled = state
+                .map
+                .group_fill_targets(caster, &spell, radius_f, false, true, true);
+            let val = get(&step.verdict, "filled").map_err(|err| format!("{here}: {err}"))?;
+            let mut want = as_arr(val, "filled")
+                .map_err(|err| format!("{here}: {err}"))?
+                .iter()
+                .map(|v| as_u32(v, "filled"))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|err| format!("{here}: {err}"))?;
+            // Non-empty authorship: the Rust empty-fallback
+            // push has no C++ counterpart and no trace pins
+            // it.
+            if want.is_empty() {
+                return Err(format!("{here}: empty fill verdict has no golden"));
+            }
+            let mut rust: Vec<u32> = Vec::new();
+            for guid in &filled {
+                match unresolve(state, *guid) {
+                    Some(idx) => rust.push(idx),
+                    None => return Err(format!("{here}: filled unknown guid {guid:?}")),
+                }
+            }
+            // Order-insensitive: the fill iterates the
+            // player `HashMap`, so emission order is not
+            // part of the pin — the filled SET is.
+            want.sort_unstable();
+            rust.sort_unstable();
+            if rust != want {
+                ctx.fail(format!("{here}: group fill {rust:?} != {want:?}"));
+            }
+        }
         other => return Err(format!("{here}: unknown op '{other}'")),
     }
     Ok(())
@@ -2647,6 +2722,11 @@ const TRACE_PINS: &[&str] = &[
     "live-exec-deaddmg",
     "live-exec-deadheal",
     "live-exec-deadnrg",
+    "live-fill-deadmember",
+    "live-fill-deadcaster",
+    "live-fill-alllive",
+    "live-fill-far",
+    "live-fill-level",
 ];
 
 /// Value pins: (trace, op) occurrence plus the named behavior they
@@ -2732,6 +2812,11 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
     ("exec-dead-dmg", "live-exec-deaddmg", "exec_gate"),
     ("exec-dead-heal", "live-exec-deadheal", "exec_gate"),
     ("exec-dead-nrg", "live-exec-deadnrg", "exec_gate"),
+    ("fill-dead-member", "live-fill-deadmember", "group_fill"),
+    ("fill-dead-caster", "live-fill-deadcaster", "group_fill"),
+    ("fill-all-live", "live-fill-alllive", "group_fill"),
+    ("fill-far", "live-fill-far", "group_fill"),
+    ("fill-level", "live-fill-level", "group_fill"),
 ];
 
 fn record_pins(ctx: &mut Ctx, step: &Step) {

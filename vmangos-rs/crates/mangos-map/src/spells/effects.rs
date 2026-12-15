@@ -112,10 +112,15 @@ impl Map {
         };
         let group_id = self.player(anchor).and_then(|p| p.group_id);
         let mut out = Vec::new();
-        // Dead members take no buffs (same convention
-        // as `units_around` and the raid-class arm).
-        let usable =
-            |guid: ObjectGuid| self.unit_is_alive(guid) && !Self::is_hostile_pair(caster, guid);
+        // The fill lists dead members
+        // (`FillRaidOrPartyTargets`, `Spell.cpp:8229`:
+        // the gate is null + raid/subgroup + level +
+        // hostility only, no alive check). The
+        // execute-time backstops skip the dead at arm
+        // time (aura `:1611`, damage `:297`, heal
+        // `:1748`, energize `:1958`, threat `:3403`),
+        // so the fill stays dead-inclusive.
+        let usable = |guid: ObjectGuid| !Self::is_hostile_pair(caster, guid);
         let in_radius = |map: &Self, guid: ObjectGuid| {
             if guid == caster {
                 // `withcaster` (`Spell.cpp:8243`): the
@@ -168,8 +173,9 @@ impl Map {
         if usable(anchor) && in_radius(self, anchor) {
             out.push(anchor);
         } else if with_caster {
-            // Dead-or-far anchors keep the old
-            // caster-only fallback.
+            // Far-or-hostile anchors keep the old
+            // caster-only fallback (dead anchors now
+            // fill directly, like the oracle).
             out.push(caster);
         }
         let member = anchor;

@@ -1,8 +1,8 @@
 import AzerothSpec.ExecuteGateTheorems
 
 /-!
-Axiom audit for the execute-gate theorems (parity slice
-JEF-564).
+Axiom audit for the execute-gate theorems (parity slices
+JEF-564, JEF-478).
 
 Every theorem in `AzerothSpec.ExecuteGateTheorems` is listed
 below with `#print axioms`. A clean audit prints, per
@@ -22,3 +22,7 @@ full audit on every build.
 #print axioms AzerothSpec.ExecuteGate.threatGate_deny_pins
 #print axioms AzerothSpec.ExecuteGate.threatGate_allow_pin
 #print axioms AzerothSpec.ExecuteGate.exec_gate_closure
+/-! ## Group fill (JEF-478) -/
+#print axioms AzerothSpec.ExecuteGate.groupFillUsable_pins
+#print axioms AzerothSpec.ExecuteGate.groupFillMember_pins
+#print axioms AzerothSpec.ExecuteGate.fill_exec_dead_compose

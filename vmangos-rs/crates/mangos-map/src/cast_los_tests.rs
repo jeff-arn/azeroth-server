@@ -30,6 +30,7 @@ use std::sync::Arc;
 use mangos_db::character_load::{CharacterLoad, CharacterRow};
 use mangos_entities::corpse::{Corpse, CorpseAppearance, CorpseType};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::DeathState;
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
@@ -67,6 +68,9 @@ const LOS_MIN_SPELL: u32 = 92_011;
 const LOS_AOE_SPELL: u32 = 92_012;
 /// `IGNORE_LINE_OF_SIGHT` twin of the dest-AoE spell.
 const LOS_AOE_IGNORE_SPELL: u32 = 92_013;
+/// Stand-in dead-target unit spell (EX2
+/// `ALLOW_DEAD_TARGET` twin of the unit spell).
+const LOS_DEAD_SPELL: u32 = 92_014;
 /// Stand-in pet-target spell (first-effect A = PET).
 const LOS_PET_SPELL: u32 = 92_007;
 /// Stand-in next-swing combat spell.
@@ -375,6 +379,23 @@ fn los_stores() -> WorldStores {
             id: LOS_MIN_SPELL,
             range_index: LOS_MIN_RANGE,
             custom: 0x080,
+            effects: [
+                unit_effect(effect::SCHOOL_DAMAGE, tgt::UNIT),
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    // Dead-target twin of the unit spell (EX2
+    // `ALLOW_DEAD_TARGET`): casts through the
+    // explicit-unit dead rejection (`Spell.cpp:5706`).
+    stores.spells.spells.insert(
+        LOS_DEAD_SPELL,
+        SpellEntry {
+            id: LOS_DEAD_SPELL,
+            range_index: LOS_RANGE,
+            attributes_ex2: 0x0000_0001,
             effects: [
                 unit_effect(effect::SCHOOL_DAMAGE, tgt::UNIT),
                 SpellEffectData::default(),
@@ -715,6 +736,51 @@ fn unit_los_open_ray_starts() {
         &mut fx.map,
         &fx.stores,
         LOS_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(outcome, CastOutcome::Started);
+}
+
+/// A normal explicit-unit cast on a dead victim fails
+/// with `FAILED_TARGETS_DEAD` (JEF-478 keeps the
+/// rejection for non-dead-target spells).
+#[test]
+fn explicit_unit_dead_victim_normal_spell_fails_targets_dead() {
+    let mut fx = setup_pair(31);
+    if let Some(u) = fx.map.unit_base_mut(fx.victim) {
+        u.death_state = DeathState::JustDied;
+    }
+    assert!(!fx.map.unit_is_alive(fx.victim), "victim must be dead");
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_SPELL,
+        fx.caster,
+        CastTarget::Unit(fx.victim),
+        false,
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD)
+    );
+}
+
+/// A dead-target explicit-unit cast on a dead victim
+/// starts (JEF-478 `Spell.cpp:5706` exception,
+/// `CanTargetDeadTarget`).
+#[test]
+fn explicit_unit_dead_victim_dead_target_spell_starts() {
+    let mut fx = setup_pair(32);
+    if let Some(u) = fx.map.unit_base_mut(fx.victim) {
+        u.death_state = DeathState::JustDied;
+    }
+    assert!(!fx.map.unit_is_alive(fx.victim), "victim must be dead");
+    let outcome = check(
+        &mut fx.map,
+        &fx.stores,
+        LOS_DEAD_SPELL,
         fx.caster,
         CastTarget::Unit(fx.victim),
         false,

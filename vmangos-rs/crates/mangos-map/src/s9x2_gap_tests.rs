@@ -1508,6 +1508,186 @@ fn probe_564_threat_skips_dead_caster() {
 }
 
 // ---------------------------------------------------------------------------
+// Fill+execute anti-regression (JEF-478).
+// ---------------------------------------------------------------------------
+
+/// Grouped trio for the 478 fill+execute legs: three
+/// materialized players in group 7, the third dead.
+/// Positions ride the create point (in radius); the
+/// spell_level-0 stand-ins keep the level gate open.
+fn group_trio(seed: u64) -> (Map, ObjectGuid, ObjectGuid, ObjectGuid) {
+    let infos = test_infos();
+    let stores = Arc::new(s9x2_stores());
+    let config = MapConfig {
+        proc_delay_ms: 0,
+        ..MapConfig::default()
+    };
+    let mut map = Map::new(0, 0, config, Arc::clone(&stores), WorldRng::from_seed(seed));
+    let mut guids = Vec::new();
+    for guid in [7u32, 8, 9] {
+        let player = materialize(guid, 1, &infos, Vec::new(), &stores.item_prototypes);
+        guids.push(player.unit.guid());
+        map.add_player(
+            player,
+            &mangos_world_data::spawn_support::RespawnTimes::default(),
+            1_800_000_000,
+            60_000,
+        );
+    }
+    let [caster, ally, dead] = guids[..] else {
+        panic!("trio needs three players");
+    };
+    for member in [caster, ally, dead] {
+        map.players
+            .get_mut(&member)
+            .expect("group member")
+            .player
+            .group_id = Some(7);
+    }
+    kill(&mut map, dead);
+    let _ = map.drain_events();
+    (map, caster, ally, dead)
+}
+
+/// Party fill for one stand-in spell (the
+/// `probe_478` shape: radius 30, pets + caster
+/// riding).
+fn trio_fill(map: &Map, caster: ObjectGuid, spell_id: u32) -> Vec<ObjectGuid> {
+    let spell = map.stores.spells.spells[&spell_id].clone();
+    map.group_fill_targets(caster, &spell, 30.0, false, true, true)
+}
+
+// JEF-478 anti-regression (damage leg): the dead
+// member fills end-to-end and still takes no damage
+// (the 564 `:297` backstop holds past the
+// dead-inclusive fill); the live member takes it.
+#[test]
+fn antireg_478_dead_member_fills_but_takes_no_damage() {
+    let (mut map, caster, ally, dead) = group_trio(60);
+    for member in [caster, ally, dead] {
+        if let Some(u) = map.unit_base_mut(member) {
+            u.world
+                .object
+                .values_mut()
+                .set_u32(offsets::UNIT_FIELD_RESISTANCES, 0);
+        }
+    }
+    let filled = trio_fill(&map, caster, MAGIC_SPELL);
+    assert!(
+        filled.contains(&dead),
+        "dead group member must fill (C++ lists dead)"
+    );
+    let before = health(&map, ally);
+    for filled_victim in filled {
+        apply_one(&mut map, caster, MAGIC_SPELL, filled_victim);
+    }
+    assert_eq!(
+        health(&map, dead),
+        0,
+        "dead filled member takes no damage (C++ :297 backstop)"
+    );
+    assert!(
+        health(&map, ally) < before,
+        "live filled member takes damage"
+    );
+    assert!(
+        !in_combat(&map, dead),
+        "dead filled member takes no combat flag"
+    );
+    assert!(in_combat(&map, ally), "live hit flags combat");
+}
+
+// JEF-478 anti-regression (heal leg): the dead
+// member fills end-to-end and still takes no heal
+// (the 564 `:1748` backstop); the live member takes
+// it.
+#[test]
+fn antireg_478_dead_member_fills_but_takes_no_heal() {
+    let (mut map, caster, ally, dead) = group_trio(61);
+    if let Some(u) = map.unit_base_mut(ally) {
+        u.world
+            .object
+            .values_mut()
+            .set_u32(offsets::UNIT_FIELD_MAXHEALTH, 5000);
+        u.set_health(4000);
+    }
+    let filled = trio_fill(&map, caster, HEAL_SPELL);
+    assert!(
+        filled.contains(&dead),
+        "dead group member must fill (C++ lists dead)"
+    );
+    for filled_victim in filled {
+        apply_one(&mut map, caster, HEAL_SPELL, filled_victim);
+    }
+    assert_eq!(
+        health(&map, dead),
+        0,
+        "dead filled member takes no heal (C++ :1748 backstop)"
+    );
+    assert!(
+        health(&map, ally) > 4000,
+        "live filled member takes the heal"
+    );
+}
+
+// JEF-478 anti-regression (energize leg): the dead
+// member fills end-to-end and still takes no power
+// (the 564 `:1958` backstop); live members take it.
+#[test]
+fn antireg_478_dead_member_fills_but_takes_no_energize() {
+    let (mut map, caster, ally, dead) = group_trio(62);
+    for member in [caster, ally, dead] {
+        if let Some(u) = map.unit_base_mut(member) {
+            u.world
+                .object
+                .values_mut()
+                .set_u32(offsets::UNIT_FIELD_MAXPOWER1, 5000);
+        }
+        map.unit_set_power(member, power::MANA, 0);
+    }
+    let filled = trio_fill(&map, caster, ENERGIZE_SPELL);
+    assert!(
+        filled.contains(&dead),
+        "dead group member must fill (C++ lists dead)"
+    );
+    for filled_victim in filled {
+        apply_one(&mut map, caster, ENERGIZE_SPELL, filled_victim);
+    }
+    assert_eq!(
+        mana(&map, dead),
+        0,
+        "dead filled member takes no power (C++ :1958 backstop)"
+    );
+    assert_eq!(mana(&map, ally), 100, "live filled member takes the power");
+    assert_eq!(mana(&map, caster), 100, "live caster takes the power");
+}
+
+// JEF-478 anti-regression (threat leg): the dead
+// member fills end-to-end and the threat arm writes
+// nothing for it (the 564 `:3403` backstop: player
+// victims take no flat threat and gain no table).
+#[test]
+fn antireg_478_dead_member_fills_but_takes_no_threat() {
+    let (mut map, caster, ally, dead) = group_trio(63);
+    let filled = trio_fill(&map, caster, THREAT_SPELL);
+    assert!(
+        filled.contains(&dead),
+        "dead group member must fill (C++ lists dead)"
+    );
+    for filled_victim in filled {
+        apply_one(&mut map, caster, THREAT_SPELL, filled_victim);
+    }
+    assert_threat(&map, dead, caster, 0.0);
+    assert_threat(&map, ally, caster, 0.0);
+    for member in [caster, ally, dead] {
+        assert!(
+            !map.ai.contains_key(&member),
+            "fill+execute creates no threat state for group members"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Melee AP + weapon-fit + ranged-AP (`SpellCaster.cpp:1017`).
 // ---------------------------------------------------------------------------
 

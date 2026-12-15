@@ -1544,6 +1544,7 @@ inductive LiveOp where
   | cthun (boss : Nat) (targetable : List Nat) (melee : List Nat)
   | flatEffect (caster victim : Nat) (spell : FlatSpell)
   | execGate (caster victim : Nat) (spell : FlatExecSpell)
+  | groupFill (caster : Nat) (roster : List Nat) (radius spellLevel : Nat)
 
 def liveOpName : LiveOp → String
   | .hostProbe .. => "host_probe"
@@ -1572,6 +1573,7 @@ def liveOpName : LiveOp → String
   | .cthun .. => "cthun"
   | .flatEffect .. => "flat_effect"
   | .execGate .. => "exec_gate"
+  | .groupFill .. => "group_fill"
 
 def jLiveOpParams : LiveOp → List (String × String)
   | .hostProbe o a t s m =>
@@ -1642,6 +1644,10 @@ def jLiveOpParams : LiveOp → List (String × String)
   | .execGate c v s =>
       [ ("caster", toString c), ("victim", toString v)
       , ("spell", jFlatExecSpell s) ]
+  | .groupFill c roster r sl =>
+      [ ("caster", toString c)
+      , ("roster", jArr (roster.map toString))
+      , ("radius", toString r), ("spelllevel", toString sl) ]
 
 structure LiveStep where
   fix : LiveFix
@@ -1736,6 +1742,42 @@ def execGateVerdict (eff : Nat) (victimAlive : Bool) : String :=
     | 30 => energizeGate victimAlive
     | _ => false
   if allow then "allow" else "deny"
+
+/-- Fixture (x, y) of one unit (missing units read the
+origin; every authored roster member is present). -/
+def fixPos (f : LiveFix) (u : Nat) : Int × Int :=
+  match f.units.find? (fun x => x.idx = u) with
+  | some x => (x.x, x.y)
+  | none => (0, 0)
+
+/-- Group-fill verdict for one `groupFill` step (JEF-478):
+the `group_fill_targets` grouped scan over fixture
+facts. The roster rides the op (the harness installs
+the group); the fold filters it through
+`ExecuteGate.groupFillMember` over fixture hostility
+(player-vs-creature kind, the Rust pair check),
+the `level + 10 >= spellLevel` arm, and the radius
+arm (exact-Int squared distance; the caster rides via
+`withcaster`). Liveness is not a conjunct — dead
+roster members fill, and the execute gates deny them
+at arm time. Fixed probe shape: party (`raid =
+false`), pets + caster riding, non-empty verdicts
+only (the Rust empty-fallback push has no C++
+counterpart and no trace pins it). -/
+def groupFillVerdict (f : LiveFix) (caster : Nat) (roster : List Nat)
+    (radius spellLevel : Nat) : List Nat :=
+  roster.filter fun u =>
+    let hostile := fixIsPlayer f caster != fixIsPlayer f u
+    let levelOk := fixLevel f u + 10 >= spellLevel
+    let inRadius :=
+      if u = caster then true
+      else
+        let (ux, uy) := fixPos f u
+        let (cx, cy) := fixPos f caster
+        let dx := ux - cx
+        let dy := uy - cy
+        dx * dx + dy * dy <= (radius : Int) * radius
+    groupFillMember (fixAlive f u) hostile levelOk inRadius
 
 def runLiveStep (table : ManagerTable) (step : LiveStep) :
     String × ManagerTable :=
@@ -1867,6 +1909,9 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
           (fixAlive f v) (fixAlive f c) (fixRowPresent f v))
   | .execGate _ v s =>
       (jObj [("gate", jStr (execGateVerdict s.eff (fixAlive f v)))],
+        table)
+  | .groupFill c roster r sl =>
+      (jObj [("filled", jArr ((groupFillVerdict f c roster r sl).map toString))],
         table)
 
 /-! ## Live traces -/
@@ -2501,10 +2546,39 @@ def execGateTraces : List LiveTrace :=
             (LiveOp.execGate 0 10 SP_EXEC_NRG) ] }
   ]
 
+/-- Group-fill selection traces (JEF-478): the dead
+member and the dead caster fill (both must-trip
+against the old alive-only scan); the all-live
+control, the far-member radius arm, and the
+level-gate arm pin the passing shape. The fold emits
+the filled roster; the harness drives the real
+`group_fill_targets` and diffs the filled set. -/
+def groupFillTraces : List LiveTrace :=
+  [ { name := "live-fill-deadmember", steps :=
+        [ LS (withDead stdFix 1)
+            (LiveOp.groupFill 0 [0, 1, 2] 30 1) ] }
+  , { name := "live-fill-deadcaster", steps :=
+        [ LS (withDead stdFix 0)
+            (LiveOp.groupFill 0 [0, 1, 2] 30 1) ] }
+  , { name := "live-fill-alllive", steps :=
+        [ LS stdFix
+            (LiveOp.groupFill 0 [0, 1, 2] 30 1) ] }
+  , { name := "live-fill-far", steps :=
+        [ -- P3 sits at x = 100, past the 30 radius.
+          LS stdFix
+            (LiveOp.groupFill 0 [0, 3] 30 1) ] }
+  , { name := "live-fill-level", steps :=
+        [ -- spellLevel 71: P0 (60 + 10) misses, P2
+          -- (70 + 10) rides.
+          LS stdFix
+            (LiveOp.groupFill 0 [0, 2] 30 71) ] }
+  ]
+
 def liveTraces : List LiveTrace :=
   hostAddTraces ++ healAssistTraces ++ damageBonusTraces
     ++ modCritTraces ++ fanoutAuraTraces ++ lifecycleTraces
     ++ liveSelectTraces ++ cthunFlatTraces ++ execGateTraces
+    ++ groupFillTraces
 
 /-! ## Live line assembly -/
 

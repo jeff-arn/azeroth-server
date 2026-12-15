@@ -4858,11 +4858,12 @@ mod seal_exclusivity_tests {
         );
     }
 
-    // PARITY-PROBE JEF-478 (coordinator pre-fix red leg; fixer adopts/extends):
-    // C++ FillRaidOrPartyTargets lists dead members (no alive check,
-    // Spell.cpp:8215-8252); Rust group_fill_targets excludes them.
+    // PARITY-PROBE JEF-478 (adopted): C++
+    // FillRaidOrPartyTargets lists dead members (no
+    // alive check, Spell.cpp:8215-8252); the fill
+    // stays dead-inclusive and the execute-time
+    // backstops skip the dead at arm time.
     #[test]
-    #[ignore = "JEF-478 red leg: dead member excluded from group fill"]
     fn probe_478_dead_group_member_fills() {
         use mangos_entities::unit::DeathState;
 
@@ -4890,6 +4891,54 @@ mod seal_exclusivity_tests {
         assert!(
             filled.contains(&victim),
             "dead group member must fill (C++ lists dead)"
+        );
+    }
+
+    // JEF-478 anti-regression (aura leg): the dead
+    // member fills end-to-end and still takes no
+    // aura (the 486 `:1611` backstop holds past the
+    // dead-inclusive fill); live members take it.
+    #[test]
+    fn antireg_478_dead_member_fills_but_takes_no_aura() {
+        use mangos_entities::unit::DeathState;
+
+        let (mut map, paladin, ally, victim) = three_player_map();
+        for member in [paladin, ally, victim] {
+            map.players
+                .get_mut(&member)
+                .expect("group member")
+                .player
+                .group_id = Some(7);
+        }
+        map.player_mut(victim).expect("victim").unit.death_state = DeathState::JustDied;
+        assert!(!map.unit_is_alive(victim), "fixture victim must be dead");
+        let spell = map
+            .stores
+            .spells
+            .get(SEAL_A)
+            .cloned()
+            .expect("stand-in spell");
+        let filled = map.group_fill_targets(paladin, &spell, 30.0, false, true, true);
+        assert!(
+            filled.contains(&victim),
+            "dead group member must fill (C++ lists dead)"
+        );
+        for filled_victim in filled {
+            apply(&mut map, paladin, SEAL_A, filled_victim);
+        }
+        assert!(
+            holder_ids(&map, victim).is_empty(),
+            "dead filled member takes no aura (C++ :1611 backstop)"
+        );
+        assert_eq!(
+            holder_ids(&map, ally),
+            vec![SEAL_A],
+            "live filled member takes the aura"
+        );
+        assert_eq!(
+            holder_ids(&map, paladin),
+            vec![SEAL_A],
+            "live caster takes the aura"
         );
     }
 

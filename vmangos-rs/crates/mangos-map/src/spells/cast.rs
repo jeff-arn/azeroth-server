@@ -818,7 +818,13 @@ impl Map {
                         .players
                         .get(&victim)
                         .is_some_and(|p| p.player.unit.is_alive());
-                if !alive {
+                // Dead-target spells (`CanTargetDeadTarget`,
+                // `SpellEntry.h:881`) cast on dead
+                // explicit-unit targets (`Spell.cpp:5706`).
+                // Resurrection offers ride the corpse arm
+                // above; this exception covers dead-target
+                // unit spells without touching it.
+                if !alive && !spell.can_target_dead_target() {
                     return CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD);
                 }
                 // Unit LOS gate (`Spell.cpp:5621`): a

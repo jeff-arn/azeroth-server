@@ -63,4 +63,34 @@ theorem exec_gate_closure :
     threatGate true true false = false := by
   decide
 
+/-- The group-fill usability gate passes non-hostile
+candidates and rejects hostile ones (C++
+`Spell.cpp:8229`). Liveness is not a conjunct. -/
+theorem groupFillUsable_pins :
+    groupFillUsable false = true ∧
+    groupFillUsable true = false := by
+  decide
+
+/-- The group-fill member gate passes a dead,
+non-hostile, level-open, in-radius member, and denies
+each failing arm (hostile, level-closed,
+out-of-radius). The allow pin carries `memberAlive =
+false`: dead members fill. -/
+theorem groupFillMember_pins :
+    groupFillMember false false true true = true ∧
+    groupFillMember false true true true = false ∧
+    groupFillMember false false false true = false ∧
+    groupFillMember false false true false = false := by
+  decide
+
+/-- Fill/execute composition (JEF-478 H2): a dead
+member fills, and every execute gate denies it. -/
+theorem fill_exec_dead_compose :
+    groupFillMember false false true true = true ∧
+    schoolDamageGate false = false ∧
+    healGate false = false ∧
+    energizeGate false = false ∧
+    threatGate true false true = false := by
+  decide
+
 end AzerothSpec.ExecuteGate
