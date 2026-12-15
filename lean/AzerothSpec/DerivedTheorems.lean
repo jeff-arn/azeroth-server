@@ -67,10 +67,10 @@ and the C++ oracle diverge (EXC-DRV-1, EXC-DRV-2,
 EXC-DRV-5..EXC-DRV-24, EXC-DRV-26..EXC-DRV-32), the
 theorems pin the modeled Rust side only and say so at
 the theorem; the unapplied C++ contrast definitions
-(`excDrv1*`, `excDrv2*`, `excDrv21*`) get contrast
-pins showing the two sides differ on reachable
-inputs, while the kept contrasts (`excDrv3*`,
-`excDrv25*`) carry the 448/490 closure pins. Both
+(`excDrv1*`, `excDrv2*`) get contrast pins showing
+the two sides differ on reachable inputs, while the
+kept contrasts (`excDrv3*`, `excDrv21*`, `excDrv25*`)
+carry the 448/490/453 closure pins. Both
 SEVERE divergences are
 now closed fix pins: EXC-DRV-4 (the vulnerability
 divisor is the caster's raw level, so the negative arm
@@ -3287,26 +3287,32 @@ verbatim — no stat-delta input reaches it. -/
 theorem creatureApAfterRefresh_eq (ap : Int) :
     creatureApAfterRefresh ap = ap := rfl
 
-/-- Current AP for the 30% rule is the plain bucket
-sum, multiplier omitted. -/
-theorem creatureApNow_eq (b p n : Rat) :
-    creatureApNow b p n = b + p + n := rfl
+/-- Current AP for the 30% rule is the floored
+multiplier-scaled total (EXC-DRV-21 CLOSED). -/
+theorem creatureApNow_eq (b p n m : Rat) :
+    creatureApNow b p n m
+      = (if b + p + n < 0 then 0
+        else (b + p + n) * (1 + m)) := rfl
 
-/-- The unapplied C++ contrast, unfolded: floor the
+/-- The C++ contrast, unfolded: floor the
 sum at 0, then scale by `1 + mult`. -/
 theorem excDrv21CppApNow_unfold (b p n m : Rat) :
     excDrv21CppApNow b p n m
       = (if b + p + n < 0 then 0
         else (b + p + n) * (1 + m)) := rfl
 
-/-- EXC-DRV-21 contrast (C++ side NOT applied, not
-closed): at multiplier 0 the two agree on non-negative
-sums; at multiplier 1/10 they differ by exactly the
-scaling the Rust sum omits (132 vs 120). -/
-theorem excDrv21_contrast_pins :
-    excDrv21CppApNow 100 20 0 0 = creatureApNow 100 20 0 ∧
-      excDrv21CppApNow 100 20 0 (1 / 10) = 132 ∧
-        creatureApNow 100 20 0 = 120 := by
+/-- EXC-DRV-21 closure (CLOSED by JEF-453): the applied
+total IS the C++ contrast, argument for argument. -/
+theorem creatureApNow_eq_contrast (b p n m : Rat) :
+    creatureApNow b p n m = excDrv21CppApNow b p n m := rfl
+
+/-- EXC-DRV-21 fix pins (CLOSED by JEF-453): multiplier
+0 leaves 120 alone, multiplier 1/10 scales it to 132,
+and a negative sum floors at 0 whatever the mult. -/
+theorem excDrv21_fix_pins :
+    creatureApNow 100 20 0 0 = 120 ∧
+      creatureApNow 100 20 0 (1 / 10) = 132 ∧
+        creatureApNow 100 (-150) 0 (1 / 10) = 0 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-21: a non-positive base takes factor 1 (no

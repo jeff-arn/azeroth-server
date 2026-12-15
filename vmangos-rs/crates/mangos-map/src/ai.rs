@@ -4339,13 +4339,17 @@ impl Map {
         let Some(u) = self.unit_base_mut(guid) else {
             return;
         };
-        let (base_ap, mods) = (u.base_attack_power, u.attack_power_mods);
+        // Current AP is the field-read total
+        // (`GetTotalAttackPowerValue`,
+        // `Unit.cpp:8137-8161`): base + mod halves,
+        // floored at 0, scaled by 1 + the AP
+        // multiplier. EXC-DRV-21.
+        let (base_ap, ap_now) = (u.base_attack_power, u.total_attack_power(0));
         let ranges = if let Some(c) = self.creatures.get(&guid) {
             c.base_weapon_damage
         } else {
             [(1.0, 2.0), (0.5, 1.0), (1.0, 2.0)]
         };
-        let ap_now = base_ap + mods[0] + mods[1];
         let factor = if base_ap > 0.0 {
             0.7 + 0.3 * (ap_now / base_ap)
         } else {

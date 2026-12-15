@@ -2417,3 +2417,85 @@ fn drv20_disarm_removal_restores_damage() {
         "removal must restore damage to {base}, got {restored}"
     );
 }
+
+// EXC-DRV-21 CLOSED by JEF-453: the creature 30pct factor feeds
+// the field-read AP total incl the multiplier
+// (`GetTotalAttackPowerValue`, `Unit.cpp:8137-8161`). The rig
+// cannot plant the mult field (zero writers until EXC-DRV-10),
+// so the planted-field unit leg is primary. The 30pct rule
+// damps the x1.5 AP total to a x1.15 factor (0.7 + 0.3*1.5),
+// not x1.5 damage: pre-fix the mult is ignored and scaled ==
+// base, post-fix scaled lands in the 1%-band around base*1.15.
+#[test]
+fn probe_drv21_creature_ap_uses_mult() {
+    let Fixture {
+        mut map, victim, ..
+    } = setup(46, 1, Vec::new());
+    let mods = map
+        .creatures
+        .get(&victim)
+        .expect("victim creature")
+        .unit
+        .attack_power_mods;
+    assert_eq!(
+        mods.map(f32::to_bits),
+        [0.0f32, 0.0].map(f32::to_bits),
+        "fixture must start with zero AP mods, got {mods:?}"
+    );
+    map.refresh_weapon_damage_fields(victim);
+    let base = mindamage_of(&mut map, victim);
+    assert!(base > 0.0, "fixture must give the victim nonzero damage");
+    map.creatures
+        .get_mut(&victim)
+        .expect("victim creature")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_ATTACK_POWER_MULTIPLIER, 0.5);
+    map.refresh_weapon_damage_fields(victim);
+    let scaled = mindamage_of(&mut map, victim);
+    assert!(
+        (scaled - base * 1.15).abs() < base * 0.01,
+        "x1.5 AP mult must scale damage to ~x1.15 of {base}, got {scaled}"
+    );
+}
+
+// EXC-DRV-21 floor leg (CLOSED by JEF-453): a negative AP sum
+// floors at 0 before the mult (`Unit.cpp:8152-8154`), so the
+// factor bottoms at x0.7. Plants both representations
+// (register halves + int field words); pre-fix the raw
+// negative sum drives the factor below 0.7.
+#[test]
+fn drv21_negative_ap_sum_floors_factor() {
+    let Fixture {
+        mut map, victim, ..
+    } = setup(47, 1, Vec::new());
+    map.refresh_weapon_damage_fields(victim);
+    let base = mindamage_of(&mut map, victim);
+    assert!(base > 0.0, "fixture must give the victim nonzero damage");
+    let base_ap = map
+        .creatures
+        .get(&victim)
+        .expect("victim creature")
+        .unit
+        .base_attack_power;
+    assert!(
+        base_ap > 0.0,
+        "fixture must give the victim positive base AP, got {base_ap}"
+    );
+    let neg = -(base_ap + 50.0);
+    #[allow(clippy::cast_possible_truncation)]
+    let neg_i16 = neg as i16;
+    let creature = map.creatures.get_mut(&victim).expect("victim creature");
+    creature.unit.attack_power_mods = [0.0, neg];
+    let values = creature.unit.world.object.values_mut();
+    values.set_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 0, 0);
+    values.set_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 1, neg_i16);
+    map.refresh_weapon_damage_fields(victim);
+    let floored = mindamage_of(&mut map, victim);
+    assert!(
+        (floored - base * 0.7).abs() < base * 0.01,
+        "floored AP must scale damage to ~x0.7 of {base}, got {floored}"
+    );
+}

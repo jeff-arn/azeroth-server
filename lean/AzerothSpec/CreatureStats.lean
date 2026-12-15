@@ -302,21 +302,27 @@ a return to create stats unwinds the applied delta. -/
 def creatureApDeltaHalves (delta : Rat) : Rat × Rat :=
   if delta > 0 then (delta, 0) else (0, delta)
 
-/-- Current AP for the 30% rule: spawn base plus both
-bucket halves, with NO multiplier (Rust `ap_now`,
-`ai.rs:4280`). EXC-DRV-21 (divergence-list numbering,
-named here): C++ feeds `GetTotalAttackPowerValue`,
-multiplier included (`Unit.cpp:8137-8162` via
-`StatSystem.cpp:917-921`); Rust omits the multiplier.
-The JEF-443 pin text swaps the EXC-DRV-20/21 numbers
-in a correction note; both divergences are named at
-`creatureApFactor` so neither reading is smoothed. -/
-def creatureApNow (baseAp modPos modNeg : Rat) : Rat :=
-  baseAp + modPos + modNeg
+/-- Current AP for the 30% rule: the field-read
+total (Rust `total_attack_power(0)` at the creature arm,
+`ai.rs`; C++ `GetTotalAttackPowerValue`,
+`Unit.cpp:8137-8162` via `StatSystem.cpp:917-921`) —
+spawn base plus both bucket halves, floored at `0`
+before scaling by `1 + mult`. EXC-DRV-21 CLOSED by
+the JEF-453 DRV-21 fix (was: Rust fed the plain bucket
+sum, multiplier omitted). The JEF-443 pin text swaps
+the EXC-DRV-20/21 numbers in a correction note; both
+divergences are named at `creatureApFactor` so neither
+reading is smoothed. -/
+def creatureApNow (baseAp modPos modNeg mult : Rat) :
+    Rat :=
+  let s : Rat := baseAp + modPos + modNeg
+  if s < 0 then 0 else s * (1 + mult)
 
 /-- C++ contrast for EXC-DRV-21: the multiplier-scaled
 total (floored at `0` before scaling, as in
-`PlayerStats.totalAttackPower`). NOT applied anywhere. -/
+`PlayerStats.totalAttackPower`). Kept as the C++
+statement; proved equal to the applied `creatureApNow`
+at `creatureApNow_eq_contrast`. -/
 def excDrv21CppApNow (baseAp modPos modNeg mult : Rat) :
     Rat :=
   let s : Rat := baseAp + modPos + modNeg
@@ -331,7 +337,9 @@ this factor times `disarmMult`; offhand/ranged take
 this factor alone; the C++ modifier groups beyond the
 factor stay unmodeled). EXC-DRV-29 CLOSED by JEF-453
 (pet happiness multiplies the written ranges after
-this factor, at `petHappinessMult`). Decimals exact:
+this factor, at `petHappinessMult`). EXC-DRV-21 CLOSED
+by JEF-453 (the `apNow` input is the multiplier-scaled
+floored total, at `creatureApNow`). Decimals exact:
 `0.7 = 7/10`, `0.3 = 3/10`. -/
 def creatureApFactor (baseAp apNow : Rat) : Rat :=
   if baseAp > 0 then 7 / 10 + 3 / 10 * (apNow / baseAp)

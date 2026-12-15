@@ -309,7 +309,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.creatureApAfterRefresh_eq
 #print axioms AzerothSpec.Derived.creatureApNow_eq
 #print axioms AzerothSpec.Derived.excDrv21CppApNow_unfold
-#print axioms AzerothSpec.Derived.excDrv21_contrast_pins
+#print axioms AzerothSpec.Derived.creatureApNow_eq_contrast
+#print axioms AzerothSpec.Derived.excDrv21_fix_pins
 #print axioms AzerothSpec.Derived.creatureApFactor_of_nonpos
 #print axioms AzerothSpec.Derived.creatureApFactor_of_pos
 #print axioms AzerothSpec.Derived.creatureApFactor_at_base
