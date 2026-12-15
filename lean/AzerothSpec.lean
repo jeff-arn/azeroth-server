@@ -46,6 +46,9 @@ import AzerothSpec.Threat
 import AzerothSpec.ThreatTheorems
 import AzerothSpec.ThreatAxiomAudit
 import AzerothSpec.ThreatGen
+import AzerothSpec.ExecuteGate
+import AzerothSpec.ExecuteGateTheorems
+import AzerothSpec.ExecuteGateAxiomAudit
 import AzerothSpec.Gate
 import AzerothSpec.GateTheorems
 import AzerothSpec.GateAxiomAudit

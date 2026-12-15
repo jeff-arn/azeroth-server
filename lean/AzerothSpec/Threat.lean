@@ -119,6 +119,8 @@ unresolved here and are named at the definitions they
 touch.
 -/
 
+import AzerothSpec.ExecuteGate
+
 namespace AzerothSpec.Threat
 
 /-! ## Vocabulary and substrate -/
@@ -1868,18 +1870,23 @@ def handleThreatSpellsStep (host : ThreatHost)
 
 /-- P-THR-26: flat-threat spell effect. On a creature
 victim, the effect value (computed caller-side, with its
-own modifier application at effects.rs:1504-1511) goes
+own modifier application at effects.rs:1510-1517) goes
 through the SIMPLE add for the caster (Rust
-effects.rs:1502-1514; C++ `EffectThreat`,
-SpellEffects.cpp:3401-3412). EXC-THR-9 is named here:
+effects.rs:1505-1520; C++ `EffectThreat`,
+SpellEffects.cpp:3401-3412). The arm additionally gates
+on a living victim and a living caster unit
+(`AzerothSpec.ExecuteGate.threatGate`, C++
+SpellEffects.cpp:3403). EXC-THR-9 is named here:
 the simple add forwards no spell facts, so the crate
 spellmod, crit, and school paths all see the identity
 shape where C++ adds with the spell entry
 (SpellEffects.cpp:3409). -/
 def effectThreatStep (host : ThreatHost) (table : ManagerTable)
     (victim caster : Nat) (value : Rat) (victimIsCreature : Bool)
+    (victimAlive casterAlive : Bool)
     (creatureRowPresent : Bool) : ManagerTable :=
-  if victimIsCreature then
+  if AzerothSpec.ExecuteGate.threatGate victimIsCreature victimAlive
+      casterAlive then
     liveAddThreat host table victim caster value creatureRowPresent
   else table
 

@@ -74,11 +74,13 @@ empty list. No NaN appears anywhere (U-THR-1 stays out of the goldens).
 -/
 
 import AzerothSpec.Threat
+import AzerothSpec.ExecuteGate
 import AzerothSpec.Gen
 
 namespace AzerothSpec.ThreatGen
 
 open AzerothSpec.Threat
+open AzerothSpec.ExecuteGate
 open AzerothSpec.Gen
 
 /-! ## JSON helpers (beyond `Gen`) -/
@@ -1482,6 +1484,27 @@ def jFlatSpell (s : FlatSpell) : String :=
     , ("ex", toString s.attrEx), ("ex4", toString s.attrEx4)
     , ("bp", toString s.basePoints) ]
 
+/-- A dieless execute-gate spell (JEF-564): like `FlatSpell`
+plus the effect id (`eff`: 2 SCHOOL_DAMAGE, 10 HEAL, 30
+ENERGIZE) and the effect misc value. The harness
+cross-checks the real `effect_value_bp` against `basePoints`
+and fails unknown effects loudly. -/
+structure FlatExecSpell where
+  id : Nat
+  school : Nat
+  attrEx : Nat
+  attrEx4 : Nat
+  basePoints : Int
+  eff : Nat
+  misc : Int
+
+def jFlatExecSpell (s : FlatExecSpell) : String :=
+  jObj
+    [ ("id", toString s.id), ("school", toString s.school)
+    , ("ex", toString s.attrEx), ("ex4", toString s.attrEx4)
+    , ("bp", toString s.basePoints), ("eff", toString s.eff)
+    , ("misc", toString s.misc) ]
+
 /-! ## Live ops -/
 
 inductive LiveOp where
@@ -1520,6 +1543,7 @@ inductive LiveOp where
   | tauntCasters (unit : Nat)
   | cthun (boss : Nat) (targetable : List Nat) (melee : List Nat)
   | flatEffect (caster victim : Nat) (spell : FlatSpell)
+  | execGate (caster victim : Nat) (spell : FlatExecSpell)
 
 def liveOpName : LiveOp → String
   | .hostProbe .. => "host_probe"
@@ -1547,6 +1571,7 @@ def liveOpName : LiveOp → String
   | .tauntCasters .. => "taunt_casters"
   | .cthun .. => "cthun"
   | .flatEffect .. => "flat_effect"
+  | .execGate .. => "exec_gate"
 
 def jLiveOpParams : LiveOp → List (String × String)
   | .hostProbe o a t s m =>
@@ -1614,6 +1639,9 @@ def jLiveOpParams : LiveOp → List (String × String)
   | .flatEffect c v s =>
       [ ("caster", toString c), ("victim", toString v)
       , ("spell", jFlatSpell s) ]
+  | .execGate c v s =>
+      [ ("caster", toString c), ("victim", toString v)
+      , ("spell", jFlatExecSpell s) ]
 
 structure LiveStep where
   fix : LiveFix
@@ -1695,6 +1723,19 @@ add run through the model defs. -/
 def damageGate (f : LiveFix) (attacker victim : Nat) : Bool :=
   fixIsCreature f victim && attacker != victim
     && fixAlive f attacker && fixBasic f victim
+
+/-- Execute-gate verdict for one `execGate` step (JEF-564):
+the `effects.rs` arm gate over fixture liveness facts.
+Effect ids are the `mangos-spells` vocabulary (2
+SCHOOL_DAMAGE, 10 HEAL, 30 ENERGIZE); anything else denies
+(the harness fails unknown effects loudly). -/
+def execGateVerdict (eff : Nat) (victimAlive : Bool) : String :=
+  let allow := match eff with
+    | 2 => schoolDamageGate victimAlive
+    | 10 => healGate victimAlive
+    | 30 => energizeGate victimAlive
+    | _ => false
+  if allow then "allow" else "deny"
 
 def runLiveStep (table : ManagerTable) (step : LiveStep) :
     String × ManagerTable :=
@@ -1823,7 +1864,10 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
       let value : Rat := (s.basePoints : Rat)
       ("{}",
         effectThreatStep host table v c value (fixIsCreature f v)
-          (fixRowPresent f v))
+          (fixAlive f v) (fixAlive f c) (fixRowPresent f v))
+  | .execGate _ v s =>
+      (jObj [("gate", jStr (execGateVerdict s.eff (fixAlive f v)))],
+        table)
 
 /-! ## Live traces -/
 
@@ -1953,6 +1997,20 @@ def ROW_Z : ThreatRowOpt := some { threat := 0, multiplier := 5, apBonus := 0 }
 def SP_FLAT : FlatSpell :=
   { id := 9020, school := 0, attrEx := 0, attrEx4 := 0,
     basePoints := 30 }
+
+/-- Execute-gate dieless spells (JEF-564): value exactly
+100. Fire/holy/arcane schools dodge armor on the deny path;
+the harness installs max health/power headroom so a missing
+gate would write observably. -/
+def SP_EXEC_DMG : FlatExecSpell :=
+  { id := 9021, school := 2, attrEx := 0, attrEx4 := 0,
+    basePoints := 100, eff := 2, misc := 0 }
+def SP_EXEC_HEAL : FlatExecSpell :=
+  { id := 9022, school := 1, attrEx := 0, attrEx4 := 0,
+    basePoints := 100, eff := 10, misc := 0 }
+def SP_EXEC_NRG : FlatExecSpell :=
+  { id := 9023, school := 6, attrEx := 0, attrEx4 := 0,
+    basePoints := 100, eff := 30, misc := 0 }
 
 def hostAddTraces : List LiveTrace :=
   [ { name := "live-host-gates", steps :=
@@ -2414,12 +2472,39 @@ def cthunFlatTraces : List LiveTrace :=
   , { name := "live-flat-player", steps :=
         [ -- Non-creature victim: no-op.
           LS stdFix (LiveOp.flatEffect 0 1 SP_FLAT) ] }
+  , { name := "live-flat-deadvictim", steps :=
+        [ -- Dead creature victim: the arm gates, no threat.
+          LS (withDead stdFix 10)
+            (LiveOp.flatEffect 0 10 SP_FLAT) ] }
+  , { name := "live-flat-deadcaster", steps :=
+        [ -- Dead caster: the arm gates, no threat (the
+          -- downstream add gate would reject the write
+          -- anyway; this pins the arm itself).
+          LS (withDead stdFix 0)
+            (LiveOp.flatEffect 0 10 SP_FLAT) ] }
+  ]
+
+/-- Execute-gate deny traces (JEF-564): dead-victim steps
+for the school-damage, heal, and energize arms. The fold
+emits the gate verdict; the harness drives `apply_effects`
+and diffs full unit identity (health, powers, flags) plus
+the threat roster. -/
+def execGateTraces : List LiveTrace :=
+  [ { name := "live-exec-deaddmg", steps :=
+        [ LS (withDead stdFix 10)
+            (LiveOp.execGate 0 10 SP_EXEC_DMG) ] }
+  , { name := "live-exec-deadheal", steps :=
+        [ LS (withDead stdFix 10)
+            (LiveOp.execGate 0 10 SP_EXEC_HEAL) ] }
+  , { name := "live-exec-deadnrg", steps :=
+        [ LS (withDead stdFix 10)
+            (LiveOp.execGate 0 10 SP_EXEC_NRG) ] }
   ]
 
 def liveTraces : List LiveTrace :=
   hostAddTraces ++ healAssistTraces ++ damageBonusTraces
     ++ modCritTraces ++ fanoutAuraTraces ++ lifecycleTraces
-    ++ liveSelectTraces ++ cthunFlatTraces
+    ++ liveSelectTraces ++ cthunFlatTraces ++ execGateTraces
 
 /-! ## Live line assembly -/
 

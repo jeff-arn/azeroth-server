@@ -1499,9 +1499,14 @@ impl Map {
                     }
                 }
                 // Threat: flat threat from the effect value
-                // on the victim's threat list.
+                // on the victim's threat list. Dead victims
+                // take nothing and dead casters threaten
+                // nothing (`SpellEffects.cpp:3403`).
                 effect::THREAT => {
-                    if victim.is_creature() {
+                    if victim.is_creature()
+                        && self.unit_is_alive(victim)
+                        && self.unit_is_alive(caster)
+                    {
                         let value = self.effect_value_bp(
                             spell,
                             i,
@@ -1522,25 +1527,31 @@ impl Map {
                         Some(caster),
                         applied_mods.as_deref_mut(),
                     );
-                    // Chain-jump falloff: the effect's
-                    // damage scales by the jump-index
-                    // power before bonuses
-                    // (`Spell.cpp:2019`).
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                    let base = mangos_spells::ditheru(
-                        (value + script_damage) * damage_multiplier,
-                        self.spell_rng(),
-                    ) as i32;
-                    self.school_damage(
-                        caster,
-                        spell,
-                        victim,
-                        base,
-                        i as u32,
-                        None,
-                        applied_mods.as_deref_mut(),
-                        proc_ctx,
-                    );
+                    // Dead victims take nothing
+                    // (`SpellEffects.cpp:297`): the value
+                    // above still computes (`Spell.cpp:5419`),
+                    // the damage pipeline below does not run.
+                    if self.unit_is_alive(victim) {
+                        // Chain-jump falloff: the effect's
+                        // damage scales by the jump-index
+                        // power before bonuses
+                        // (`Spell.cpp:2019`).
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                        let base = mangos_spells::ditheru(
+                            (value + script_damage) * damage_multiplier,
+                            self.spell_rng(),
+                        ) as i32;
+                        self.school_damage(
+                            caster,
+                            spell,
+                            victim,
+                            base,
+                            i as u32,
+                            None,
+                            applied_mods.as_deref_mut(),
+                            proc_ctx,
+                        );
+                    }
                 }
                 // Weapon damage: bonus = sum of
                 // weapon / noschool / normalized effect
@@ -1632,83 +1643,95 @@ impl Map {
                         applied_mods.as_deref_mut(),
                     ) + script_damage)
                         * damage_multiplier;
-                    // Heal: done bonus (coefficient on the
-                    // advertised benefit, spellmod tail)
-                    // then taken bonus.
-                    let value = self.spell_healing_bonus_done(
-                        caster,
-                        spell,
-                        i,
-                        value,
-                        false,
-                        1,
-                        applied_mods.as_deref_mut(),
-                    );
-                    let value = self.spell_healing_bonus_taken(
-                        victim,
-                        spell,
-                        i,
-                        value,
-                        false,
-                        1,
-                        applied_mods.as_deref_mut(),
-                    );
-                    if value > 0.0 {
-                        // Heal crit: direct heals crit x1.5
-                        // after the done/taken bonuses; the
-                        // crit chance carries the crit-chance
-                        // mod inside `spell_crit_percent`.
-                        let mut value = value;
-                        let mut crit = false;
-                        // Cant-crit / ignore-caster-modifiers flags.
-                        if spell.attributes_ex2 & 0x2000_0000 == 0
-                            && spell.attributes_ex3 & 0x2000_0000 == 0
-                        {
-                            let chance =
-                                self.spell_crit_percent(caster, spell, applied_mods.as_deref_mut());
-                            if self.spell_rng().frand01() * 100.0 < chance {
-                                crit = true;
-                                value += value / 2.0;
+                    // Dead victims take no heal
+                    // (`SpellEffects.cpp:1748`): the gate
+                    // sits above the bonus pipeline, like
+                    // the oracle's (the value above still
+                    // computes, `Spell.cpp:5419`).
+                    if self.unit_is_alive(victim) {
+                        // Heal: done bonus (coefficient on the
+                        // advertised benefit, spellmod tail)
+                        // then taken bonus.
+                        let value = self.spell_healing_bonus_done(
+                            caster,
+                            spell,
+                            i,
+                            value,
+                            false,
+                            1,
+                            applied_mods.as_deref_mut(),
+                        );
+                        let value = self.spell_healing_bonus_taken(
+                            victim,
+                            spell,
+                            i,
+                            value,
+                            false,
+                            1,
+                            applied_mods.as_deref_mut(),
+                        );
+                        if value > 0.0 {
+                            // Heal crit: direct heals crit x1.5
+                            // after the done/taken bonuses; the
+                            // crit chance carries the crit-chance
+                            // mod inside `spell_crit_percent`.
+                            let mut value = value;
+                            let mut crit = false;
+                            // Cant-crit / ignore-caster-modifiers flags.
+                            if spell.attributes_ex2 & 0x2000_0000 == 0
+                                && spell.attributes_ex3 & 0x2000_0000 == 0
+                            {
+                                let chance = self.spell_crit_percent(
+                                    caster,
+                                    spell,
+                                    applied_mods.as_deref_mut(),
+                                );
+                                if self.spell_rng().frand01() * 100.0 < chance {
+                                    crit = true;
+                                    value += value / 2.0;
+                                }
                             }
-                        }
-                        let amount = mangos_spells::ditheru(value, self.spell_rng());
-                        // Heal threat (`Spell.cpp:1515`): the
-                        // actual gain (overheal excluded, as
-                        // `DealHeal` returns) times the class
-                        // modifier and spell-threat
-                        // multiplier, assisted over the
-                        // victim's haters.
-                        #[allow(clippy::cast_precision_loss)]
-                        let gain = if amount > 0 {
-                            let current = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
-                            let max = self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
-                            amount.min(max.saturating_sub(current)) as f32
-                        } else {
-                            0.0
-                        };
-                        self.heal_unit(victim, amount);
-                        self.heal_threat_assist(caster, victim, gain, spell);
-                        // Deal-heal sends the heal log when the
-                        // caster or the victim is a player; the
-                        // log carries the applied amount even
-                        // when the health gain clamps at max.
-                        if amount > 0 && (caster.is_player() || victim.is_player()) {
-                            self.send_heal_log(caster, victim, spell, amount, crit);
-                        }
-                        if let Some(ctx) = proc_ctx {
-                            self.raise_damage_procs(
-                                caster,
-                                victim,
-                                Some(spell.id),
-                                ctx,
-                                if crit {
-                                    proc_ex::CRITICAL_HIT
-                                } else {
-                                    proc_ex::NORMAL_HIT
-                                },
-                                amount,
-                                amount,
-                            );
+                            let amount = mangos_spells::ditheru(value, self.spell_rng());
+                            // Heal threat (`Spell.cpp:1515`): the
+                            // actual gain (overheal excluded, as
+                            // `DealHeal` returns) times the class
+                            // modifier and spell-threat
+                            // multiplier, assisted over the
+                            // victim's haters.
+                            #[allow(clippy::cast_precision_loss)]
+                            let gain = if amount > 0 {
+                                let current =
+                                    self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+                                let max =
+                                    self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
+                                amount.min(max.saturating_sub(current)) as f32
+                            } else {
+                                0.0
+                            };
+                            self.heal_unit(victim, amount);
+                            self.heal_threat_assist(caster, victim, gain, spell);
+                            // Deal-heal sends the heal log when the
+                            // caster or the victim is a player; the
+                            // log carries the applied amount even
+                            // when the health gain clamps at max.
+                            if amount > 0 && (caster.is_player() || victim.is_player()) {
+                                self.send_heal_log(caster, victim, spell, amount, crit);
+                            }
+                            if let Some(ctx) = proc_ctx {
+                                self.raise_damage_procs(
+                                    caster,
+                                    victim,
+                                    Some(spell.id),
+                                    ctx,
+                                    if crit {
+                                        proc_ex::CRITICAL_HIT
+                                    } else {
+                                        proc_ex::NORMAL_HIT
+                                    },
+                                    amount,
+                                    amount,
+                                );
+                            }
                         }
                     }
                 }
@@ -1740,7 +1763,8 @@ impl Map {
                 }
                 // Energize: direct power gain (the energize
                 // log rides the same deferral as heal's log
-                // here).
+                // here). Dead victims take nothing
+                // (`SpellEffects.cpp:1958`).
                 effect::ENERGIZE => {
                     let value = self.effect_value_bp(
                         spell,
@@ -1750,7 +1774,8 @@ impl Map {
                         Some(caster),
                         applied_mods.as_deref_mut(),
                     );
-                    if value > 0.0
+                    if self.unit_is_alive(victim)
+                        && value > 0.0
                         && let Ok(power_type) = u32::try_from(eff.misc_value)
                         && power_type < 5
                     {

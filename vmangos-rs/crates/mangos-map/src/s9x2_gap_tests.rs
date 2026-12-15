@@ -84,6 +84,10 @@ const HEAL_SPELL: u32 = 91_109;
 const THREAT_NEG_SPELL: u32 = 91_110;
 /// Bonus-threat positive spell (heal effect).
 const THREAT_POS_SPELL: u32 = 91_111;
+/// Mana energize stand-in (dead-gate probe).
+const ENERGIZE_SPELL: u32 = 91_112;
+/// Flat-threat stand-in (dead-gate probe).
+const THREAT_SPELL: u32 = 91_113;
 /// Mod-source family stand-in.
 const MOD_SRC: u32 = 91_120;
 /// Thrown weapon item.
@@ -724,6 +728,53 @@ fn s9x2_stores() -> WorldStores {
         },
     );
     stores.spells.spells.insert(
+        ENERGIZE_SPELL,
+        SpellEntry {
+            id: ENERGIZE_SPELL,
+            dmg_class: dmg_class::MAGIC,
+            school: school::ARCANE,
+            spell_family_name: FAMILY,
+            spell_family_flags: MASK,
+            effects: [
+                SpellEffectData {
+                    effect: effect::ENERGIZE,
+                    implicit_target_a: 6,
+                    base_points: 100,
+                    die_sides: 1,
+                    base_dice: 0,
+                    misc_value: 0,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    stores.spells.spells.insert(
+        THREAT_SPELL,
+        SpellEntry {
+            id: THREAT_SPELL,
+            dmg_class: dmg_class::MAGIC,
+            school: school::NORMAL,
+            spell_family_name: FAMILY,
+            spell_family_flags: MASK,
+            effects: [
+                SpellEffectData {
+                    effect: effect::THREAT,
+                    implicit_target_a: 6,
+                    base_points: 100,
+                    die_sides: 1,
+                    base_dice: 0,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        },
+    );
+    stores.spells.spells.insert(
         RANGED_SHOT,
         SpellEntry {
             id: RANGED_SHOT,
@@ -1250,6 +1301,210 @@ fn health_leech_heals_caster_and_hurts_victim() {
     apply_one(&mut map, caster, LEECH_SPELL, victim);
     assert_eq!(before - health(&map, victim), 100, "leech deals base");
     assert_eq!(health(&map, caster), 4100, "leech heals capped base");
+}
+
+// ---------------------------------------------------------------------------
+// Dead-victim execute gates (JEF-564).
+// ---------------------------------------------------------------------------
+
+/// `UNIT_FLAG_IN_COMBAT` (private in `spells.rs`):
+/// the deal-damage side effect the school-damage
+/// leg pins absent on corpses.
+const UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
+
+/// Kill a unit the probe way: death state plus
+/// zero health.
+fn kill(map: &mut Map, guid: ObjectGuid) {
+    use mangos_entities::unit::DeathState;
+
+    if let Some(u) = map.unit_base_mut(guid) {
+        u.death_state = DeathState::JustDied;
+        u.set_health(0);
+    }
+    assert!(!map.unit_is_alive(guid), "fixture must be dead");
+}
+
+fn in_combat(map: &Map, guid: ObjectGuid) -> bool {
+    map.unit_value_u32(guid, offsets::UNIT_FIELD_FLAGS) & UNIT_FLAG_IN_COMBAT != 0
+}
+
+// PARITY-PROBE JEF-564: C++ `EffectSchoolDMG`
+// skips dead victims (`SpellEffects.cpp:297`);
+// Rust deals combat flags + threat to corpses.
+#[test]
+fn probe_564_school_damage_skips_dead_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(50, 1, Vec::new());
+    zero_armor(&mut map, victim);
+    kill(&mut map, victim);
+    apply_one(&mut map, caster, MAGIC_SPELL, victim);
+    assert_eq!(health(&map, victim), 0, "corpse takes no damage");
+    assert!(
+        !in_combat(&map, victim),
+        "corpse takes no combat flag (C++ :297 backstop)"
+    );
+    assert!(
+        !in_combat(&map, caster),
+        "caster takes no combat flag from a corpse hit"
+    );
+    assert_threat(&map, victim, caster, 0.0);
+}
+
+// PARITY-PROBE JEF-564: C++ `EffectHeal` skips
+// dead victims (`SpellEffects.cpp:1748`); Rust
+// writes corpse HP via `heal_unit`.
+#[test]
+fn probe_564_heal_skips_dead_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(51, 1, Vec::new());
+    kill(&mut map, victim);
+    apply_one(&mut map, caster, HEAL_SPELL, victim);
+    assert_eq!(
+        health(&map, victim),
+        0,
+        "corpse takes no heal (C++ :1748 backstop)"
+    );
+}
+
+// PARITY-PROBE JEF-564: C++ `EffectEnergize`
+// returns on dead victims
+// (`SpellEffects.cpp:1958`); Rust writes corpse
+// power.
+#[test]
+fn probe_564_energize_skips_dead_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(52, 1, Vec::new());
+    force_mana(&mut map, victim);
+    if let Some(u) = map.unit_base_mut(victim) {
+        u.world
+            .object
+            .values_mut()
+            .set_u32(offsets::UNIT_FIELD_MAXPOWER1, 5000);
+    }
+    map.unit_set_power(victim, power::MANA, 0);
+    kill(&mut map, victim);
+    apply_one(&mut map, caster, ENERGIZE_SPELL, victim);
+    assert_eq!(
+        mana(&map, victim),
+        0,
+        "corpse takes no power (C++ :1958 backstop)"
+    );
+}
+
+// PARITY-PROBE JEF-564: C++ `EffectThreat`
+// returns on a dead victim
+// (`SpellEffects.cpp:3403`); Rust adds threat to
+// the corpse's table (the downstream add gate
+// only checks the threat source).
+#[test]
+fn probe_564_threat_skips_dead_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(53, 1, Vec::new());
+    kill(&mut map, victim);
+    apply_one(&mut map, caster, THREAT_SPELL, victim);
+    assert_threat(&map, victim, caster, 0.0);
+}
+
+// JEF-564 allow-controls: the four gates must
+// not over-fire — live victims still take the
+// full arm (value + side effects).
+#[test]
+fn allow_564_school_damage_lands_on_live_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(55, 1, Vec::new());
+    zero_armor(&mut map, victim);
+    let before = health(&map, victim);
+    apply_one(&mut map, caster, MAGIC_SPELL, victim);
+    assert!(
+        health(&map, victim) < before,
+        "live victim takes school damage"
+    );
+    assert!(in_combat(&map, victim), "live hit flags combat");
+}
+
+#[test]
+fn allow_564_heal_lands_on_live_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(56, 1, Vec::new());
+    if let Some(u) = map.unit_base_mut(victim) {
+        u.set_health(4000);
+    }
+    apply_one(&mut map, caster, HEAL_SPELL, victim);
+    assert!(health(&map, victim) > 4000, "live victim takes the heal");
+}
+
+#[test]
+fn allow_564_energize_lands_on_live_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(57, 1, Vec::new());
+    force_mana(&mut map, victim);
+    if let Some(u) = map.unit_base_mut(victim) {
+        u.world
+            .object
+            .values_mut()
+            .set_u32(offsets::UNIT_FIELD_MAXPOWER1, 5000);
+    }
+    map.unit_set_power(victim, power::MANA, 0);
+    apply_one(&mut map, caster, ENERGIZE_SPELL, victim);
+    assert_eq!(mana(&map, victim), 100, "live victim takes the power");
+}
+
+#[test]
+fn allow_564_threat_lands_on_live_victim() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(58, 1, Vec::new());
+    apply_one(&mut map, caster, THREAT_SPELL, victim);
+    assert_threat(&map, victim, caster, 100.0);
+}
+
+// PARITY-PROBE JEF-564: C++ `EffectThreat`
+// returns on a dead caster unit
+// (`SpellEffects.cpp:3403`); Rust runs the arm
+// (the downstream add gate rejects the write,
+// but the arm still ensures threat state).
+#[test]
+fn probe_564_threat_skips_dead_caster() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(54, 1, Vec::new());
+    map.ai.remove(&victim);
+    assert!(
+        !map.ai.contains_key(&victim),
+        "victim starts without threat state"
+    );
+    kill(&mut map, caster);
+    apply_one(&mut map, caster, THREAT_SPELL, victim);
+    assert_threat(&map, victim, caster, 0.0);
+    assert!(
+        !map.ai.contains_key(&victim),
+        "dead caster creates no threat state (C++ :3403 caster arm)"
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -256,6 +256,7 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.handleThreatSpellsStep_gate_pins
 #print axioms AzerothSpec.Threat.handleThreatSpellsStep_arm_pins_exc14
 #print axioms AzerothSpec.Threat.effectThreatStep_pins_exc9
+#print axioms AzerothSpec.Threat.effectThreatStep_dead_arms
 #print axioms AzerothSpec.Threat.evade_and_bg_purge_pins
 #print axioms AzerothSpec.Threat.dropManager_lookup_none
 #print axioms AzerothSpec.Threat.dropManager_of_missing

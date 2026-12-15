@@ -67,7 +67,9 @@
 //! invalidity (EXC-THR-12), ignored taunt auras (EXC-THR-3), and the
 //! exact 130/131 far and 111 near crossings; taunt-caster order; the
 //! C'Thun newest-first head (outright win, far skip, dead skip);
-//! flat effect routing and creature-only gating.
+//! flat effect routing and creature-only gating; execute-gate
+//! deny steps (JEF-564: dead-victim/dead-caster flat arms plus
+//! school-damage/heal/energize dead-victim identity).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/threat.jsonl` beside the workspace root, located via
@@ -91,7 +93,7 @@ use mangos_entities::unit::DeathState;
 use mangos_guid::{HighGuid, ObjectGuid};
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
-use mangos_spells::defines::{dmg_class, effect, spellmod};
+use mangos_spells::defines::{dmg_class, effect, power, spellmod};
 use mangos_spells::entry::{SpellEffectData, SpellEntry, SpellThreatEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
@@ -102,10 +104,10 @@ use crate::map::{Map, MapConfig};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 198;
+const EXPECTED_LIVE_STEPS: u32 = 203;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 659;
+const EXPECTED_TOTAL_LINES: u32 = 664;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -611,6 +613,31 @@ fn parse_flat_spell(val: &Json, what: &str) -> Result<FlatSpell, String> {
     })
 }
 
+/// Execute-gate spell: flat value plus the effect id and
+/// misc value (JEF-564 deny traces).
+struct FlatExecSpell {
+    id: u32,
+    school: u32,
+    attr_ex: u32,
+    attr_ex4: u32,
+    base_points: i32,
+    eff: u32,
+    misc: i32,
+}
+
+fn parse_flat_exec_spell(val: &Json, what: &str) -> Result<FlatExecSpell, String> {
+    let obj = as_obj(val, what)?;
+    Ok(FlatExecSpell {
+        id: as_u32(get(obj, "id")?, &format!("{what}.id"))?,
+        school: as_u32(get(obj, "school")?, &format!("{what}.school"))?,
+        attr_ex: as_u32(get(obj, "ex")?, &format!("{what}.ex"))?,
+        attr_ex4: as_u32(get(obj, "ex4")?, &format!("{what}.ex4"))?,
+        base_points: as_i32(get(obj, "bp")?, &format!("{what}.bp"))?,
+        eff: as_u32(get(obj, "eff")?, &format!("{what}.eff"))?,
+        misc: as_i32(get(obj, "misc")?, &format!("{what}.misc"))?,
+    })
+}
+
 /// Expected row.
 struct ExpRef {
     target: u32,
@@ -1007,6 +1034,85 @@ fn flat_fixture_spell(sp: &FlatSpell) -> SpellEntry {
     entry
 }
 
+/// Build an installed execute-gate spell: dieless unit
+/// effect, unknown effect ids fail loudly.
+fn exec_fixture_spell(sp: &FlatExecSpell) -> Result<SpellEntry, String> {
+    let effect = match sp.eff {
+        effect::SCHOOL_DAMAGE | effect::HEAL | effect::ENERGIZE => sp.eff,
+        other => {
+            return Err(format!("exec-gate spell {}: unknown effect {other}", sp.id));
+        }
+    };
+    let mut entry = SpellEntry {
+        id: sp.id,
+        school: sp.school,
+        attributes_ex: sp.attr_ex,
+        attributes_ex4: sp.attr_ex4,
+        dmg_class: dmg_class::MAGIC,
+        ..Default::default()
+    };
+    entry.effects[0] = SpellEffectData {
+        effect,
+        implicit_target_a: 6,
+        base_points: sp.base_points,
+        die_sides: 1,
+        base_dice: 0,
+        misc_value: sp.misc,
+        ..Default::default()
+    };
+    Ok(entry)
+}
+
+/// Full unit identity snapshot for exec-gate deny steps:
+/// a gated arm writes nothing anywhere.
+struct UnitSnap {
+    health: u32,
+    powers: [u32; 5],
+    flags: u32,
+}
+
+fn unit_snapshot(map: &Map, guid: ObjectGuid) -> UnitSnap {
+    UnitSnap {
+        health: map.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH),
+        powers: [
+            map.unit_power(guid, 0),
+            map.unit_power(guid, 1),
+            map.unit_power(guid, 2),
+            map.unit_power(guid, 3),
+            map.unit_power(guid, 4),
+        ],
+        flags: map.unit_value_u32(guid, offsets::UNIT_FIELD_FLAGS),
+    }
+}
+
+fn check_snapshot(
+    ctx: &mut Ctx,
+    here: &str,
+    what: &str,
+    map: &Map,
+    guid: ObjectGuid,
+    before: &UnitSnap,
+) {
+    let after = unit_snapshot(map, guid);
+    if after.health != before.health {
+        ctx.fail(format!(
+            "{here}: {what} health {} != {}",
+            after.health, before.health
+        ));
+    }
+    for (i, (a, b)) in after.powers.iter().zip(before.powers.iter()).enumerate() {
+        if a != b {
+            ctx.fail(format!("{here}: {what} power{i} {a} != {b}"));
+        }
+    }
+    if after.flags != before.flags {
+        ctx.fail(format!(
+            "{here}: {what} flags {:#x} != {:#x}",
+            after.flags, before.flags
+        ));
+    }
+}
+
 /// Pre-scan one trace's steps for installable rows: spells (by id),
 /// aura spells (id + built effects), flat spells, and threat rows
 /// (by spell id). Repeats must agree field-for-field.
@@ -1079,6 +1185,12 @@ fn collect_stores(steps: &[Step]) -> Result<TraceStores, String> {
                 let raw = step.input("spell")?;
                 let sp = parse_flat_spell(raw, "spell").map_err(|err| format!("{here}: {err}"))?;
                 insert_spell(flat_fixture_spell(&sp))?;
+            }
+            "exec_gate" => {
+                let raw = step.input("spell")?;
+                let sp =
+                    parse_flat_exec_spell(raw, "spell").map_err(|err| format!("{here}: {err}"))?;
+                insert_spell(exec_fixture_spell(&sp).map_err(|err| format!("{here}: {err}"))?)?;
             }
             _ => {}
         }
@@ -2214,6 +2326,85 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 1.0,
             );
         }
+        "exec_gate" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let raw = step.input("spell")?;
+            let golden =
+                parse_flat_exec_spell(raw, "spell").map_err(|err| format!("{here}: {err}"))?;
+            let spell = installed_spell(state, golden.id, &here)?;
+            // The dieless value is exactly the base points; the real
+            // computation must agree bit-for-bit.
+            let caster_level = state.map.unit_level(caster);
+            #[allow(clippy::cast_precision_loss)]
+            let want = golden.base_points as f32;
+            let value =
+                state
+                    .map
+                    .effect_value_bp(&spell, 0, caster_level, None, Some(caster), None);
+            check_bits(ctx, &here, "exec value", value, want);
+            // Non-vacuity scaffold (setup-headroom precedent): max
+            // health/power headroom so a missing gate would write
+            // observably. Read back — silent zeros would pass dead.
+            if !state
+                .map
+                .object_set_field(victim, u32::from(offsets::UNIT_FIELD_MAXHEALTH), 1000)
+            {
+                return Err(format!("{here}: victim maxhealth write refused"));
+            }
+            if !state
+                .map
+                .object_set_field(victim, u32::from(offsets::UNIT_FIELD_MAXPOWER1), 5000)
+            {
+                return Err(format!("{here}: victim maxpower write refused"));
+            }
+            state.map.unit_set_power(victim, power::MANA, 0);
+            if state
+                .map
+                .unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH)
+                == 0
+                || state.map.unit_max_power(victim, power::MANA) == 0
+            {
+                return Err(format!("{here}: scaffold headroom missing"));
+            }
+            let snap_victim = unit_snapshot(&state.map, victim);
+            let snap_caster = unit_snapshot(&state.map, caster);
+            state.map.apply_effects(
+                caster,
+                caster,
+                caster_level,
+                &spell,
+                victim,
+                None,
+                Some(victim),
+                None,
+                None,
+                [None, None, None],
+                None,
+                false,
+                0,
+                0,
+                None,
+                1.0,
+            );
+            // Deny-only authorship: allow steps need pipeline
+            // goldens this seam does not model.
+            if verdict_str(step, "gate")? != "deny" {
+                return Err(format!(
+                    "{here}: exec-gate allow step has no pipeline golden"
+                ));
+            }
+            // Full unit identity: a gated arm writes nothing.
+            check_snapshot(ctx, &here, "victim", &state.map, victim, &snap_victim);
+            check_snapshot(ctx, &here, "caster", &state.map, caster, &snap_caster);
+            // The arm neither resurrects nor kills.
+            if state.map.unit_is_alive(victim) {
+                ctx.fail(format!("{here}: victim unexpectedly alive"));
+            }
+            if !state.map.unit_is_alive(caster) {
+                ctx.fail(format!("{here}: caster unexpectedly dead"));
+            }
+        }
         other => return Err(format!("{here}: unknown op '{other}'")),
     }
     Ok(())
@@ -2451,6 +2642,11 @@ const TRACE_PINS: &[&str] = &[
     "live-cthun-skip-dead",
     "live-flat-creature",
     "live-flat-player",
+    "live-flat-deadvictim",
+    "live-flat-deadcaster",
+    "live-exec-deaddmg",
+    "live-exec-deadheal",
+    "live-exec-deadnrg",
 ];
 
 /// Value pins: (trace, op) occurrence plus the named behavior they
@@ -2531,6 +2727,11 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
     ("cthun-skip-dead", "live-cthun-skip-dead", "cthun"),
     ("flat-creature", "live-flat-creature", "flat_effect"),
     ("flat-player-noop", "live-flat-player", "flat_effect"),
+    ("flat-dead-victim", "live-flat-deadvictim", "flat_effect"),
+    ("flat-dead-caster", "live-flat-deadcaster", "flat_effect"),
+    ("exec-dead-dmg", "live-exec-deaddmg", "exec_gate"),
+    ("exec-dead-heal", "live-exec-deadheal", "exec_gate"),
+    ("exec-dead-nrg", "live-exec-deadnrg", "exec_gate"),
 ];
 
 fn record_pins(ctx: &mut Ctx, step: &Step) {

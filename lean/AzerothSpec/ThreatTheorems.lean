@@ -3144,16 +3144,34 @@ theorem handleThreatSpellsStep_arm_pins_exc14 :
     emptyContainer]
 
 /-- The flat threat effect goes through the simple add
-on creature victims only. EXC-THR-9 is named here: no
-spell facts are forwarded on this path. -/
+on living creature victims from living casters only.
+EXC-THR-9 is named here: no spell facts are forwarded on
+this path. -/
 theorem effectThreatStep_pins_exc9 {host : ThreatHost}
     (table : ManagerTable) (victim caster : Nat) (value : Rat)
     (present : Bool) :
-    effectThreatStep host table victim caster value false present
+    effectThreatStep host table victim caster value false true true
+          present
         = table ∧
-    effectThreatStep host table victim caster value true present =
+    effectThreatStep host table victim caster value true true true
+          present =
       liveAddThreat host table victim caster value present := by
-  exact ⟨by simp [effectThreatStep], by simp [effectThreatStep]⟩
+  exact ⟨by simp [effectThreatStep, AzerothSpec.ExecuteGate.threatGate],
+    by simp [effectThreatStep, AzerothSpec.ExecuteGate.threatGate]⟩
+
+/-- The flat threat effect skips dead victims and dead
+casters (JEF-564 gates, C++ `SpellEffects.cpp:3403`). -/
+theorem effectThreatStep_dead_arms {host : ThreatHost}
+    (table : ManagerTable) (victim caster : Nat) (value : Rat)
+    (present : Bool) :
+    effectThreatStep host table victim caster value true false true
+          present
+        = table ∧
+    effectThreatStep host table victim caster value true true false
+          present
+        = table := by
+  exact ⟨by simp [effectThreatStep, AzerothSpec.ExecuteGate.threatGate],
+    by simp [effectThreatStep, AzerothSpec.ExecuteGate.threatGate]⟩
 
 /-- Evade wipe is a fresh table (dirty reset included,
 unlike `clearReferences`), and the battleground purge
