@@ -2956,14 +2956,14 @@ theorem ppmProcChance_pins :
             ppmProcChance 2400 2 = 8 := by
   coe_eval
 
-/-! ## The decoded speed source (EXC-COE-4/5 fixed; EXC-COE-6 open) -/
+/-! ## The decoded speed source (EXC-COE-4/5/6 fixed) -/
 
 /-- A zero field reads as 0, both hands: the old 0-to-2000
 default is dropped (no production writer emits exact
 `0.0`), so a zero word yields chance 0 like C++. -/
 theorem unitBaseAttackTimeMs_zero :
-    unitBaseAttackTimeMs 0 500 attBase 1065353216 = 0 ∧
-      unitBaseAttackTimeMs 500 0 attOff 1065353216 = 0 := by
+    unitBaseAttackTimeMs 0 500 0 attBase 1065353216 = 0 ∧
+      unitBaseAttackTimeMs 500 0 0 attOff 1065353216 = 0 := by
   coe_eval
 
 /-- Decode pins: a 2000 ms weapon's word reads as 2000
@@ -2972,9 +2972,9 @@ field truncates toward zero to 1999 (the C++ `(uint32)`
 cast). The pct is the 1.0 word throughout (unhasted
 passthrough). -/
 theorem unitBaseAttackTimeMs_decode_pins :
-    unitBaseAttackTimeMs 1157234688 0 attBase 1065353216 = 2000 ∧
-      unitBaseAttackTimeMs 0 1163575296 attOff 1065353216 = 3500 ∧
-        unitBaseAttackTimeMs 1157230592 0 attBase 1065353216 = 1999 := by
+    unitBaseAttackTimeMs 1157234688 0 0 attBase 1065353216 = 2000 ∧
+      unitBaseAttackTimeMs 0 1163575296 0 attOff 1065353216 = 3500 ∧
+        unitBaseAttackTimeMs 1157230592 0 0 attBase 1065353216 = 1999 := by
   coe_eval
 
 /-- Saturation pins (the Rust `as u32` policy off the
@@ -2983,32 +2983,32 @@ word read 0; a huge word (1e10) and `+inf` saturate to
 `u32::MAX`, pinned at both sides of the 2^32 boundary
 (4294967040 exact, 2^32 saturated). -/
 theorem unitBaseAttackTimeMs_saturation_pins :
-    unitBaseAttackTimeMs 3212836864 0 attBase 1065353216 = 0 ∧
-      unitBaseAttackTimeMs 2143289344 0 attBase 1065353216 = 0 ∧
-        unitBaseAttackTimeMs 4286578688 0 attBase 1065353216 = 0 ∧
-          unitBaseAttackTimeMs 2147483648 0 attBase 1065353216 = 0 ∧
-            unitBaseAttackTimeMs 1343554297 0 attBase 1065353216 =
+    unitBaseAttackTimeMs 3212836864 0 0 attBase 1065353216 = 0 ∧
+      unitBaseAttackTimeMs 2143289344 0 0 attBase 1065353216 = 0 ∧
+        unitBaseAttackTimeMs 4286578688 0 0 attBase 1065353216 = 0 ∧
+          unitBaseAttackTimeMs 2147483648 0 0 attBase 1065353216 = 0 ∧
+            unitBaseAttackTimeMs 1343554297 0 0 attBase 1065353216 =
               4294967295 ∧
-              unitBaseAttackTimeMs 2139095040 0 attBase 1065353216 =
+              unitBaseAttackTimeMs 2139095040 0 0 attBase 1065353216 =
                 4294967295 ∧
-                unitBaseAttackTimeMs 1333788671 0 attBase 1065353216 =
+                unitBaseAttackTimeMs 1333788671 0 0 attBase 1065353216 =
                   4294967040 ∧
-                  unitBaseAttackTimeMs 1333788672 0 attBase 1065353216 =
+                  unitBaseAttackTimeMs 1333788672 0 0 attBase 1065353216 =
                     4294967295 := by
   coe_eval
 
-/-- EXC-COE-6 (ranged reads the main-hand field; named,
-not closed): the ranged attack type takes the main-hand
-word, and so does every nonzero attack type but
-off-hand — pinned against the off-hand read, over
-realistic `f32` words. -/
-theorem excCoe6_ranged_reads_mainhand :
-    unitBaseAttackTimeMs 1157234688 1163575296 attRanged 1065353216 =
-        2000 ∧
-      unitBaseAttackTimeMs 1157234688 1163575296 attOff 1065353216 =
-          3500 ∧
-        unitBaseAttackTimeMs 1157234688 1163575296 99 1065353216 =
-            2000 := by
+/-- EXC-COE-6 (CLOSED): the ranged attack type reads
+its own field — pinned at 9999 over realistic `f32`
+words — while off-hand keeps its own word and every
+other attack type, junk included, keeps main-hand
+(the junk-99 pin keeps its meaning). -/
+theorem excCoe6_fixed_ranged_reads_ranged :
+    unitBaseAttackTimeMs 1157234688 1163575296 1176255488 attRanged
+        1065353216 = 9999 ∧
+      unitBaseAttackTimeMs 1157234688 1163575296 1176255488 attOff
+          1065353216 = 3500 ∧
+        unitBaseAttackTimeMs 1157234688 1163575296 1176255488 99
+            1065353216 = 2000 := by
   coe_eval
 
 /-- EXC-COE-4 (CLOSED): a 2000 ms weapon's stored word
@@ -3016,7 +3016,7 @@ theorem excCoe6_ranged_reads_mainhand :
 1 PPM — a high roll (99) now fails instead of
 auto-passing. -/
 theorem excCoe4_fixed_no_auto_pass :
-    unitBaseAttackTimeMs 1157234688 0 attBase 1065353216 = 2000 ∧
+    unitBaseAttackTimeMs 1157234688 0 0 attBase 1065353216 = 2000 ∧
       ppmProcChance 2000 1 = 10 / 3 ∧
         rollChanceF (ppmProcChance 2000 1) 99 = false := by
   coe_eval
@@ -3030,11 +3030,11 @@ these pins hold bit-for-bit on both sides; the
 rounding knife-edge 2400.0/1.2 is a Rust-side pin
 only. -/
 theorem excCoe5_fixed_dehastes :
-    unitBaseAttackTimeMs 1161527296 0 attBase 1069547520 = 2000 ∧
-      unitBaseAttackTimeMs 1157234688 0 attBase 1065353216 = 2000 ∧
-        unitBaseAttackTimeMs 1157234688 1153138688 attOff 1069547520 =
+    unitBaseAttackTimeMs 1161527296 0 0 attBase 1069547520 = 2000 ∧
+      unitBaseAttackTimeMs 1157234688 0 0 attBase 1065353216 = 2000 ∧
+        unitBaseAttackTimeMs 1157234688 1153138688 0 attOff 1069547520 =
             1000 ∧
-          unitBaseAttackTimeMs 1157234688 0 attBase 0 =
+          unitBaseAttackTimeMs 1157234688 0 0 attBase 0 =
             4294967295 := by
   coe_eval
 

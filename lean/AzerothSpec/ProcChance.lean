@@ -111,7 +111,7 @@ def ppmProcChance (speedMs : Nat) (ppm : Rat) : Rat :=
   if ppm ≤ 0 then 0 else (speedMs : Rat) * ppm / 600
 
 /-- The PPM speed source as Rust reads it (Rust
-`unit_base_attack_time`, `procs.rs:1251-1294`): the
+`unit_base_attack_time`, `procs.rs:1251-1299`): the
 selected attack-time field word decoded as `f32`
 (`f32ToRat`), divided back by the stored attack-speed
 pct word for the attack-type slot (C++
@@ -136,22 +136,25 @@ carry exactly-representable pcts with exact quotients
 only; the 2400/1.2 fidelity pin lives in Rust
 (`probe_434_division_saturation_domain`), where a
 future cleanup toward 2000 fails loudly.
-One named divergence remains:
-- EXC-COE-6: a RANGED attack type reads the main-hand
-  field; C++ indexes `RANGEDATTACKTIME` (`Unit.h:421`).
-  The 435 seam: this def takes the already-selected
-  pct word, so the fix adds a ranged-field word input
-  beside the two stored field words below.
 EXC-COE-4 (the raw-bits misread) is CLOSED by the
 decoder: a 2000 ms weapon's word 1157234688 reads as
 2000 ms. EXC-COE-5 (no de-haste) is CLOSED by the
 division: a hasted 3000.0 ms word at 1.5x reads as
-2000 ms. Inputs are the two stored field words plus
-the selected pct word, exactly as read. -/
+2000 ms. EXC-COE-6 (ranged read main-hand) is CLOSED
+by the selection: a RANGED attack type reads the
+ranged-field word (`RANGEDATTACKTIME`, the C++
+`BASEATTACKTIME + 2` word per the update-field
+layout). Unknown attack types keep main-hand — the
+junk else-arm policy, which never occurs in
+production (pinned at 99 in
+`excCoe6_fixed_ranged_reads_ranged`). Inputs are
+the three stored field words plus the selected pct
+word, exactly as read. -/
 def unitBaseAttackTimeMs (baseFieldBits offFieldBits
-    attackType pctBits : Nat) : Nat :=
+    rangedFieldBits attackType pctBits : Nat) : Nat :=
   let w :=
     if attackType == attOff then offFieldBits
+    else if attackType == attRanged then rangedFieldBits
     else baseFieldBits
   let e := w / 2 ^ 23 % 256
   let s := w / 2 ^ 31 % 2

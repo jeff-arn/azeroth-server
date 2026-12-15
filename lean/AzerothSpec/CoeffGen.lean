@@ -2661,7 +2661,7 @@ def procChanceOf (auraProc : Nat) (spe : Option SpeFx)
 and attack-speed pct. -/
 def procSpeedOf (owner : UnitFx) (att : Nat) : Rat :=
   (unitBaseAttackTimeMs owner.baseTime.bits owner.offTime.bits
-    att owner.pct.bits : Rat)
+    owner.rangedTime.bits att owner.pct.bits : Rat)
 
 /-- Ladder-case constructor: chance from inputs, verdict from
 the fire side (`ok` / `rollFailed`). -/
@@ -2670,7 +2670,7 @@ def ladderCase (auraProc : Nat) (spe : Option SpeFx)
     (owner other : UnitFx) (sources : List SourceFx)
     (fireSide : Bool) : ProcCase :=
   let speed := unitBaseAttackTimeMs owner.baseTime.bits
-    owner.offTime.bits att owner.pct.bits
+    owner.offTime.bits owner.rangedTime.bits att owner.pct.bits
   let chance := procChanceOf auraProc spe victimSide speed
   let aflags := match spe with | some s => s.flags | none => raised
   ⟨"proc_ladder", 10001, auraProc, aflags,
@@ -2685,8 +2685,9 @@ def ladderPayload (c : ProcCase) :
 
 /-- `proc_ladder`: DBC flats (0/50/100), custom selection and
 fallback, negative customs, the PPM overwrite (dealer,
-victim exclusion, main/off/ranged selection incl. the
-EXC-COE-6 ranged pin, the zero-word zero-chance pins on
+victim exclusion, main/off/ranged selection (EXC-COE-6
+closed: ranged reads its own field), the zero-word
+zero-chance pins on
 both hands, the fixed realistic-word pin), ppm-0/negative
 arms, pre-roll failure observability, and the PPM formula
 over decoded speeds. Attack-time words are realistic
@@ -2928,7 +2929,7 @@ def wrathCase (auraProc : Nat) (spe : Option SpeFx)
     (victimSide : Bool) (raised : Nat) (kind : String)
     (owner other : UnitFx) (fireSide : Bool) : ProcCase :=
   let speed := unitBaseAttackTimeMs owner.baseTime.bits
-    owner.offTime.bits 0 owner.pct.bits
+    owner.offTime.bits owner.rangedTime.bits 0 owner.pct.bits
   -- On gate pass the pre-section rolls the DBC chance (spe
   -- ignored); on fallthrough the ladder chance rules.
   let ladder := procChanceOf auraProc spe victimSide speed
@@ -3059,7 +3060,7 @@ def pmodCase (auraProc : Nat) (owner other : UnitFx)
     (sources : List SourceFx) (fireSide : Bool)
     (auraEx3 : Nat) : ProcCase :=
   let speed := unitBaseAttackTimeMs owner.baseTime.bits
-    owner.offTime.bits 0 owner.pct.bits
+    owner.offTime.bits owner.rangedTime.bits 0 owner.pct.bits
   let base :=
     procChanceOf auraProc
       (some (mkSpeFx pfDealMeleeSwing c0_0 c0_0)) false speed
@@ -3081,7 +3082,8 @@ def pmodPayload (c : ProcCase) :
   let speed := procSpeedOf c.owner c.attType
   let raw :=
     unitBaseAttackTimeMs c.owner.baseTime.bits
-      c.owner.offTime.bits c.attType c.owner.pct.bits
+      c.owner.offTime.bits c.owner.rangedTime.bits c.attType
+      c.owner.pct.bits
   let base := procChanceOf c.auraProc c.spe false raw
   let sums :=
     scanModSums c.sources c.owner.holders 0 0x1

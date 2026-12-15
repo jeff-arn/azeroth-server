@@ -1263,15 +1263,20 @@ impl Map {
     /// `u32::MAX` via `+inf` — pinned, never clamped).
     /// The division is `f32` like C++, rounding included:
     /// `2400.0 / 1.2` reads 1999 on both sides (pinned
-    /// below). `RANGED` still reads the main-hand field
-    /// (stays JEF-435); its divisor is already the ranged
-    /// slot, mirroring `/ m_modAttackSpeedPct[att]`. A
-    /// zero field reads 0 (no `2000` default: no
-    /// production writer emits `0.0`).
+    /// below). `RANGED` reads its own field
+    /// (`UNIT_FIELD_RANGEDATTACKTIME`, the C++
+    /// `BASEATTACKTIME + 2` word); any other attack type
+    /// keeps main-hand — including unknown ones, which
+    /// never occur in production (the junk else-arm
+    /// policy, mirrored by the Lean pin at 99). A zero
+    /// field reads 0 (no `2000` default: no production
+    /// writer emits `0.0`).
     fn unit_base_attack_time(&self, guid: ObjectGuid, attack_type: u32) -> u32 {
         use mangos_protocol::update_field_table::offsets;
         let index = if attack_type == att_type::OFF {
             offsets::UNIT_FIELD_BASEATTACKTIME + 1
+        } else if attack_type == att_type::RANGED {
+            offsets::UNIT_FIELD_RANGEDATTACKTIME
         } else {
             offsets::UNIT_FIELD_BASEATTACKTIME
         };
@@ -3288,7 +3293,6 @@ mod probe_jef433 {
     // (C++ Unit.h:421 reads BASEATTACKTIME+att; att=2 lands on RANGED).
     // Pre-fix RED: returns the mainhand 2000.
     #[test]
-    #[ignore = "JEF-435 red leg: RANGED reads mainhand yet"]
     fn probe_435_ranged_reads_ranged_field() {
         let (mut map, guid) = probe_map_with_player();
         let unit = map.unit_base_mut(guid).expect("probe unit");
