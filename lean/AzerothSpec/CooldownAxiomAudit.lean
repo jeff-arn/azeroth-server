@@ -173,3 +173,14 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.seedCooldowns_spell_pin
 #print axioms AzerothSpec.Cooldown.seedCooldowns_category_pin
 #print axioms AzerothSpec.Cooldown.seedCooldowns_drops_existing_pin
+
+/-! ## Equip on-use lockout -/
+#print axioms AzerothSpec.Cooldown.flagNoEquipCooldown_eq
+#print axioms AzerothSpec.Cooldown.triggerOnUse_eq
+#print axioms AzerothSpec.Cooldown.equipLockoutMs_eq
+#print axioms AzerothSpec.Cooldown.applyEquipCooldown_of_flagged
+#print axioms AzerothSpec.Cooldown.applyEquipCooldown_nil
+#print axioms AzerothSpec.Cooldown.applyEquipCooldown_cons_skip_empty
+#print axioms AzerothSpec.Cooldown.applyEquipCooldown_cons_skip_trigger
+#print axioms AzerothSpec.Cooldown.applyEquipCooldown_cons_skip_unknown
+#print axioms AzerothSpec.Cooldown.applyEquipCooldown_single_pin

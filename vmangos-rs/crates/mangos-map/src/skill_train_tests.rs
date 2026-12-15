@@ -12,8 +12,9 @@ use mangos_db::character_load::{
 };
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
+use mangos_spells::defines::cast_result;
 use mangos_spells::entry::{SkillLineAbilityEntry, SpellEntry};
-use mangos_world_data::item_prototype::ItemPrototype;
+use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell};
 use mangos_world_data::player_info::{
     PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
 };
@@ -22,8 +23,11 @@ use mangos_world_data::skill_info::{
 };
 
 use crate::WorldRng;
-use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND};
+use crate::inventory::{
+    BAG_MAIN, EQUIPMENT_SLOT_END, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND,
+};
 use crate::map::{Map, MapConfig};
+use crate::spells::{CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
 /// Sword-teach spell: no effects of its own, trains Swords (43)
@@ -402,4 +406,308 @@ fn learn_grants_and_remove_revokes_weapon_skill() {
             .any(|row| row.skill == SWORDS)
     );
     assert_eq!(map.can_use_item(&entry.player, &sword_proto()), 8);
+}
+
+// PARITY-PROBE JEF-475 (coordinator pre-fix red leg; fixer adopts):
+// equipping a trinket with an on-use spell must seed a 30s cooldown
+// (C++ `Player.cpp:19024-19050` ApplyEquipCooldown) and the spell cast
+// must then block with FAILED_NOT_READY. The probe cast uses
+// skip_known to stand in for the item-use path's known-skip.
+// Pre-fix RED: no cooldown entry, cast unimpeded.
+const ON_USE_TRINKET: u32 = 8001;
+const ON_USE_SPELL: u32 = 8002;
+
+fn on_use_trinket_proto_with(flags: u32, trigger: u32) -> ItemPrototype {
+    let mut spells = [ItemSpell::default(); 5];
+    spells[0] = ItemSpell {
+        spell_id: ON_USE_SPELL,
+        trigger, // 0 = ITEM_SPELLTRIGGER_ON_USE
+        ..Default::default()
+    };
+    ItemPrototype {
+        item_id: ON_USE_TRINKET,
+        class: 4,
+        subclass: 0,
+        inventory_type: 12, // trinket
+        allowable_class: 128,
+        allowable_race: 1,
+        flags,
+        stackable: 1,
+        spells,
+        ..Default::default()
+    }
+}
+
+fn on_use_stores() -> WorldStores {
+    on_use_stores_with(0, 0)
+}
+
+fn on_use_stores_with(flags: u32, trigger: u32) -> WorldStores {
+    let mut stores = WorldStores::empty();
+    stores.spells.spells.insert(
+        ON_USE_SPELL,
+        SpellEntry {
+            id: ON_USE_SPELL,
+            ..Default::default()
+        },
+    );
+    stores
+        .item_prototypes
+        .insert_for_tests(on_use_trinket_proto_with(flags, trigger));
+    stores
+}
+
+#[test]
+fn probe_475_equip_seeds_on_use_lockout() {
+    let infos = mage_infos();
+    let stores = Arc::new(on_use_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(7),
+    );
+    let player = materialize(21, &infos, &stores, Vec::new());
+    let guid = player.unit.guid();
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    map.add_player(player, &respawns, 1_800_000_000, 0);
+    let item_guid = map.stores.generate_item_guid();
+    let trinket = InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count: 1,
+            duration: 0,
+            charges: String::new(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 0,
+            text: 0,
+            item_guid,
+            item_id: ON_USE_TRINKET,
+            generated_loot: 0,
+        },
+        bag: 0,
+        slot: INVENTORY_SLOT_ITEM_START,
+    };
+    map.players
+        .get_mut(&guid)
+        .expect("player")
+        .player
+        .deferred
+        .inventory
+        .push(trinket);
+    map.auto_equip_item(guid, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    // The equip itself must land, or the lockout assertions are vacuous.
+    let equipped = map
+        .players
+        .get(&guid)
+        .expect("player")
+        .player
+        .deferred
+        .inventory
+        .iter()
+        .any(|r| r.item.item_guid == item_guid && r.bag == 0 && r.slot < EQUIPMENT_SLOT_END);
+    assert!(equipped, "trinket must equip before lockout is asserted");
+    // (i) the store must hold a 30s entry for the on-use spell.
+    let entry = map.cooldowns.get(&(guid, ON_USE_SPELL));
+    assert!(
+        entry.is_some(),
+        "equip must seed a cooldown entry for the on-use spell"
+    );
+    assert_eq!(
+        entry.expect("entry").expiry_ms,
+        map.now_ms + 30_000,
+        "on-use lockout must expire 30s after equip"
+    );
+    // (ii) the spell cast must block with FAILED_NOT_READY.
+    let outcome = map.cast_spell(
+        guid,
+        ON_USE_SPELL,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        matches!(outcome, CastOutcome::Failed(cast_result::FAILED_NOT_READY)),
+        "on-use cast during lockout must fail NOT_READY, got {outcome:?}"
+    );
+}
+
+fn trinket_row(item_guid: u32, bag: u32, slot: u8) -> InventoryRow {
+    InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count: 1,
+            duration: 0,
+            charges: String::new(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 0,
+            text: 0,
+            item_guid,
+            item_id: ON_USE_TRINKET,
+            generated_loot: 0,
+        },
+        bag,
+        slot,
+    }
+}
+
+/// Fresh map with a mage holding the `(flags, trigger)` trinket
+/// variant in the first bag slot, auto-equipped. Returns the map,
+/// the player guid, and the item guid.
+fn equipped_trinket_map(flags: u32, trigger: u32, seed_guid: u32) -> (Map, ObjectGuid, u32) {
+    let infos = mage_infos();
+    let stores = Arc::new(on_use_stores_with(flags, trigger));
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(7),
+    );
+    let player = materialize(seed_guid, &infos, &stores, Vec::new());
+    let guid = player.unit.guid();
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    map.add_player(player, &respawns, 1_800_000_000, 0);
+    let item_guid = map.stores.generate_item_guid();
+    map.players
+        .get_mut(&guid)
+        .expect("player")
+        .player
+        .deferred
+        .inventory
+        .push(trinket_row(item_guid, 0, INVENTORY_SLOT_ITEM_START));
+    map.auto_equip_item(guid, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    (map, guid, item_guid)
+}
+
+fn assert_equipped(map: &Map, guid: ObjectGuid, item_guid: u32) {
+    let equipped = map
+        .players
+        .get(&guid)
+        .expect("player")
+        .player
+        .deferred
+        .inventory
+        .iter()
+        .any(|r| r.item.item_guid == item_guid && r.bag == 0 && r.slot < EQUIPMENT_SLOT_END);
+    assert!(equipped, "trinket must equip before lockout is asserted");
+}
+
+fn assert_no_lockout(map: &Map, guid: ObjectGuid) {
+    assert!(
+        !map.cooldowns.contains_key(&(guid, ON_USE_SPELL)),
+        "exempt equip must seed no cooldown entry for the on-use spell"
+    );
+}
+
+/// The login-equip path seeds nothing (C++ `QuickEquipItem` has no
+/// cooldown call): a trinket already equipped in the loaded
+/// inventory enters the world with no lockout, and its on-use cast
+/// is not `FAILED_NOT_READY`.
+#[test]
+fn login_equipped_trinket_seeds_no_lockout() {
+    let infos = mage_infos();
+    let stores = Arc::new(on_use_stores());
+    let item_guid = stores.generate_item_guid();
+    // 1.12 equipment slot 12: first trinket, as loaded from the DB.
+    let row = trinket_row(item_guid, 0, 12);
+    let mut load = mage_load(22, Vec::new());
+    load.inventory = vec![row];
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(7),
+    );
+    let inputs = MaterializeInputs {
+        infos: &infos,
+        race: None,
+        power_type: 0,
+        display_scale: 1.0,
+        model: None,
+        saved_map_known: true,
+        saved_map_is_instance: false,
+        max_money: MAX_MONEY_AMOUNT,
+        now_unix: 1_800_000_000,
+        rest_rates: RestRates::default(),
+        skills: Some(&stores.skills),
+        item_prototypes: None,
+        quest_templates: None,
+        taxi: None,
+    };
+    let player = Player::materialize(load, &inputs).expect("materialize");
+    let guid = player.unit.guid();
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    map.add_player(player, &respawns, 1_800_000_000, 0);
+    assert_equipped(&map, guid, item_guid);
+    assert_no_lockout(&map, guid);
+    let outcome = map.cast_spell(
+        guid,
+        ON_USE_SPELL,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !matches!(outcome, CastOutcome::Failed(cast_result::FAILED_NOT_READY)),
+        "login-equipped on-use cast must not fail NOT_READY, got {outcome:?}"
+    );
+}
+
+/// A `0x80`-flagged (`ITEM_FLAG_NO_EQUIP_COOLDOWN`) item seeds
+/// nothing on equip, and its on-use cast is not `FAILED_NOT_READY`.
+#[test]
+fn flagged_no_equip_cooldown_seeds_nothing() {
+    let (mut map, guid, item_guid) = equipped_trinket_map(0x80, 0, 23);
+    assert_equipped(&map, guid, item_guid);
+    assert_no_lockout(&map, guid);
+    let outcome = map.cast_spell(
+        guid,
+        ON_USE_SPELL,
+        CastTarget::SelfCast,
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        !matches!(outcome, CastOutcome::Failed(cast_result::FAILED_NOT_READY)),
+        "flagged on-use cast must not fail NOT_READY, got {outcome:?}"
+    );
+}
+
+/// Non-`ON_USE` triggers (1 = on-equip, 2 = chance-on-hit) seed
+/// nothing on equip.
+#[test]
+fn non_on_use_trigger_seeds_nothing() {
+    for (i, trigger) in [1u32, 2u32].iter().enumerate() {
+        let (mut map, guid, item_guid) = equipped_trinket_map(0, *trigger, 24 + i as u32);
+        assert_equipped(&map, guid, item_guid);
+        assert_no_lockout(&map, guid);
+        let outcome = map.cast_spell(
+            guid,
+            ON_USE_SPELL,
+            CastTarget::SelfCast,
+            CastOptions {
+                skip_known: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !matches!(outcome, CastOutcome::Failed(cast_result::FAILED_NOT_READY)),
+            "trigger-{trigger} on-use cast must not fail NOT_READY, got {outcome:?}"
+        );
+    }
 }

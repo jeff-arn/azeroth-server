@@ -112,6 +112,9 @@ const ITEM_FLAG_INDESTRUCTIBLE: u32 = 0x0000_0020;
 const ITEM_FLAG_UNIQUE_EQUIPPED: u32 = 0x0008_0000;
 /// `ITEM_FLAG_WRAPPER` (`ItemPrototype.h:73`, F4).
 const ITEM_FLAG_WRAPPER: u32 = 0x0000_0200;
+/// `ITEM_FLAG_NO_EQUIP_COOLDOWN` (`ItemPrototype.h:71`): a flagged
+/// item seeds no equip on-use lockout.
+const ITEM_FLAG_NO_EQUIP_COOLDOWN: u32 = 0x0000_0080;
 const ITEM_DYNFLAG_BINDED: u32 = 0x0000_0001;
 /// `ITEM_DYNFLAG_WRAPPED` (`ItemDefines.h:203`, F4).
 const ITEM_DYNFLAG_WRAPPED: u32 = 0x0000_0008;
@@ -1284,6 +1287,35 @@ impl Map {
         }
     }
 
+    /// Equip on-use lockout (`Player::ApplyEquipCooldown`,
+    /// `Player.cpp:19024-19050`): every `ITEM_SPELLTRIGGER_ON_USE`
+    /// (0) spell on the equipped proto seeds a 30 s forced
+    /// cooldown, so equip-swap on-use rotations block at the
+    /// `FAILED_NOT_READY` gate. A `0x80`-flagged item seeds
+    /// nothing; empty, non-on-use, and unknown-spell rows are
+    /// skipped per spell. Called after every `equip_apply` (both
+    /// swap directions, the merge arm, auto-equip), matching the
+    /// C++ `EquipItem` call sites (`Player.cpp:10319`, `:10342`).
+    /// Login loads seed nothing: they never pass through here
+    /// (C++ `QuickEquipItem` has no cooldown call). The
+    /// `SMSG_ITEM_COOLDOWN` send (`Player.cpp:19045-19048`) stays
+    /// out of scope (JEF-472).
+    pub(crate) fn apply_equip_cooldown(&mut self, guid: ObjectGuid, proto: &ItemPrototype) {
+        if proto.flags & ITEM_FLAG_NO_EQUIP_COOLDOWN != 0 {
+            return;
+        }
+        for row in proto
+            .spells
+            .iter()
+            .filter(|r| r.spell_id != 0 && r.trigger == 0)
+        {
+            let Some(spell) = self.stores.spells.get(row.spell_id).cloned() else {
+                continue;
+            };
+            self.add_cooldowns(guid, &spell, &mut Vec::new(), Some(30_000));
+        }
+    }
+
     pub(crate) fn snapshot(&self, guid: ObjectGuid) -> Vec<InventoryRow> {
         self.players
             .get(&guid)
@@ -2167,6 +2199,7 @@ impl Map {
                             e_dest,
                             &src_proto,
                         );
+                        self.apply_equip_cooldown(guid, &src_proto);
                         self.auto_unequip_offhand(guid);
                         self.sync_inventory(guid, &pre);
                     }
@@ -2273,6 +2306,7 @@ impl Map {
                             e_dest,
                             &src_proto,
                         );
+                        self.apply_equip_cooldown(guid, &src_proto);
                         self.auto_unequip_offhand(guid);
                     } else {
                         self.store_apply(guid, &dest, &owned);
@@ -2427,6 +2461,7 @@ impl Map {
                         let g = owned.item.item_guid;
                         entry.player.deferred.inventory.push(owned);
                         Self::equip_apply(&mut entry.player.deferred.inventory, g, *e, proto);
+                        this.apply_equip_cooldown(guid, proto);
                     }
                 }
             };
@@ -2489,6 +2524,7 @@ impl Map {
                 dest,
                 &src_proto,
             );
+            self.apply_equip_cooldown(guid, &src_proto);
             self.auto_unequip_offhand(guid);
             self.sync_inventory(guid, &pre);
             if dst_pos.is_bag_slot() {
@@ -2608,6 +2644,7 @@ impl Map {
                 dest,
                 &src_proto,
             );
+            self.apply_equip_cooldown(guid, &src_proto);
         }
         match fallback {
             Fallback::Store(dest) => self.store_apply(guid, &dest, &dst_owned),
@@ -2620,6 +2657,7 @@ impl Map {
                     e,
                     &dst_proto,
                 );
+                self.apply_equip_cooldown(guid, &dst_proto);
             }
         }
         self.auto_unequip_offhand(guid);

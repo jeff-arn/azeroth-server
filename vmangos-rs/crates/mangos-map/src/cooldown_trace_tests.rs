@@ -37,6 +37,10 @@
 //! * `fade` steps push a fabricated holder for the held spell and
 //!   call the real [`Map::remove_aura_at`], whose removal funnel
 //!   invokes the real `start_event_cooldown` conversion.
+//! * `equip` steps stage one count of the golden entry at a free
+//!   bag slot and call the real [`Map::auto_equip_item`] (JEF-475);
+//!   a failed equip fails loudly so the lockout assertions are
+//!   never vacuous.
 //! * After EVERY step the test diffs the full Rust state against the
 //!   golden post-state: both casters' `gcd_until_ms` and the whole
 //!   `cooldowns` map as a set (any leaked entry or extra write —
@@ -61,6 +65,10 @@
 //! Required slice behaviors get the same treatment: triggered GCD
 //! skip, guard no-refresh, overwrite, and the expiry-1/expiry
 //! boundaries for spell entries, category entries, and `gcd_until`.
+//! The equip-lockout traces (JEF-475) add `equip-lockout-seeded`
+//! (a seeding equip grows the store), `equip-exempt` (a
+//! flagged/skipped equip leaves it untouched), and
+//! `equip-guard-kept` (the re-equip keeps the original expiry).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/cd.jsonl` beside the workspace root, located via
@@ -76,7 +84,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
-use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
@@ -87,12 +95,15 @@ use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell, MAX_ITEM_PROTO
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
 
 use crate::WorldRng;
+use crate::inventory::{
+    BAG_MAIN, EQUIPMENT_SLOT_END, INVENTORY_SLOT_ITEM_END, INVENTORY_SLOT_ITEM_START, InvPos,
+};
 use crate::map::{Map, MapConfig};
 use crate::spells::{CastItemCtx, CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
 /// Expected golden-step count. Bump together with the generator.
-const EXPECTED_STEPS: u32 = 82;
+const EXPECTED_STEPS: u32 = 98;
 
 /// Category-key high-bit tag (`cooldown.rs`, `categoryKeyTag`).
 const CATEGORY_TAG: u32 = 0x8000_0000;
@@ -384,6 +395,19 @@ const I2: u32 = 9602;
 /// Sentinel-row item (spell values kept, item id recorded).
 const I3: u32 = 9603;
 
+/// Equip-lockout trinket: one on-use row (S10).
+const EQ_LOCKOUT: u32 = 9611;
+/// Flagged equip trinket: `0x80`, one on-use row (S10).
+const EQ_FLAG: u32 = 9612;
+/// Skip-pinning trinket: empty + trigger-1 + trigger-2 + unknown rows.
+const EQ_ROWS: u32 = 9613;
+/// Multi-row equip trinket: on-use S10 + on-use S2.
+const EQ_MULTI: u32 = 9614;
+/// Guard-pair trinket A: on-use S10.
+const EQ_GUARD_A: u32 = 9615;
+/// Guard-pair trinket B: on-use S10.
+const EQ_GUARD_B: u32 = 9616;
+
 /// Rogue-family mod source (matches S8/S9/S10/S11).
 const MODSRC_CD: u32 = 9701;
 /// Second rogue-family mod source (GCD mods live here).
@@ -441,6 +465,33 @@ fn item_with_row(entry: u32, row: ItemSpell) -> ItemPrototype {
     ItemPrototype {
         item_id: entry,
         spells: rows,
+        ..Default::default()
+    }
+}
+
+/// Equippable trinket stand-in for the equip-lockout traces: the
+/// fixture warrior (race 1, class 1) auto-equips it, and its first
+/// rows are exactly `rows` (spell id plus trigger; the rest stay
+/// default). Shared with the Lean equip table by entry.
+fn equip_proto(entry: u32, flags: u32, rows: &[(u32, u32)]) -> ItemPrototype {
+    let mut spells = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    for (slot, &(spell_id, trigger)) in rows.iter().enumerate() {
+        spells[slot] = ItemSpell {
+            spell_id,
+            trigger,
+            ..Default::default()
+        };
+    }
+    ItemPrototype {
+        item_id: entry,
+        class: 4,
+        subclass: 0,
+        inventory_type: 12, // trinket
+        allowable_class: 1,
+        allowable_race: 1,
+        flags,
+        stackable: 1,
+        spells,
         ..Default::default()
     }
 }
@@ -536,6 +587,16 @@ fn trace_stores() -> WorldStores {
                 ..Default::default()
             },
         ),
+    ] {
+        stores.item_prototypes.insert_for_tests(proto);
+    }
+    for proto in [
+        equip_proto(EQ_LOCKOUT, 0, &[(S10, 0)]),
+        equip_proto(EQ_FLAG, 0x80, &[(S10, 0)]),
+        equip_proto(EQ_ROWS, 0, &[(0, 0), (S10, 1), (S2, 2), (9999, 0)]),
+        equip_proto(EQ_MULTI, 0, &[(S10, 0), (S2, 0)]),
+        equip_proto(EQ_GUARD_A, 0, &[(S10, 0)]),
+        equip_proto(EQ_GUARD_B, 0, &[(S10, 0)]),
     ] {
         stores.item_prototypes.insert_for_tests(proto);
     }
@@ -808,6 +869,11 @@ struct ItemRow {
     catcd: i32,
 }
 
+struct EquipRow {
+    spell: u32,
+    trig: u32,
+}
+
 struct StoreEntry {
     caster: usize,
     key: u32,
@@ -831,6 +897,9 @@ struct Step {
     triggered: bool,
     item_entry: u32,
     rows: Vec<ItemRow>,
+    equip_entry: u32,
+    equip_flags: u32,
+    equip_rows: Vec<EquipRow>,
     forced: u32,
     gcd_flat: i32,
     gcd_pct: i32,
@@ -875,6 +944,7 @@ fn parse_step(id: u32, val: &Json) -> Result<Step, String> {
             catcd: as_i32(get(row, "catcd")?, "rows.catcd").map_err(tag)?,
         });
     }
+    let (equip_entry, equip_flags, equip_rows) = parse_equip(inputs, id).map_err(tag)?;
     let gcd_obj = get(lean, "gcd").and_then(|v| as_obj(v, "gcd"))?;
     let mut gcd = Vec::new();
     for (key, val) in gcd_obj {
@@ -927,6 +997,9 @@ fn parse_step(id: u32, val: &Json) -> Result<Step, String> {
         triggered: as_bool(get(inputs, "triggered").map_err(tag)?, "triggered").map_err(tag)?,
         item_entry: as_u32(get(item, "entry").map_err(tag)?, "item.entry").map_err(tag)?,
         rows: parsed_rows,
+        equip_entry,
+        equip_flags,
+        equip_rows,
         forced: as_u32(get(inputs, "forced").map_err(tag)?, "forced").map_err(tag)?,
         gcd_flat: as_i32(get(gcd_mods, "flat").map_err(tag)?, "gcd.flat").map_err(tag)?,
         gcd_pct: as_i32(get(gcd_mods, "pct").map_err(tag)?, "gcd.pct").map_err(tag)?,
@@ -938,6 +1011,37 @@ fn parse_step(id: u32, val: &Json) -> Result<Step, String> {
         gcd,
         store,
     })
+}
+
+/// Parse the `equip` object (entry, flags, spell/trigger rows).
+/// The key rides only on equip steps; every other action omits it.
+fn parse_equip(
+    inputs: &BTreeMap<String, Json>,
+    id: u32,
+) -> Result<(u32, u32, Vec<EquipRow>), String> {
+    let tag = |err: String| step_tag(id, &err);
+    match get(inputs, "equip") {
+        Ok(val) => {
+            let equip = as_obj(val, "equip").map_err(tag)?;
+            let erows = get(equip, "rows")
+                .and_then(|v| as_arr(v, "equip.rows"))
+                .map_err(tag)?;
+            let mut parsed = Vec::new();
+            for (n, row) in erows.iter().enumerate() {
+                let row = as_obj(row, &format!("equip.rows[{n}]")).map_err(tag)?;
+                parsed.push(EquipRow {
+                    spell: as_u32(get(row, "spell").map_err(tag)?, "equip.spell").map_err(tag)?,
+                    trig: as_u32(get(row, "trig").map_err(tag)?, "equip.trig").map_err(tag)?,
+                });
+            }
+            Ok((
+                as_u32(get(equip, "entry").map_err(tag)?, "equip.entry").map_err(tag)?,
+                as_u32(get(equip, "flags").map_err(tag)?, "equip.flags").map_err(tag)?,
+                parsed,
+            ))
+        }
+        Err(_) => Ok((0, 0, Vec::new())),
+    }
 }
 
 // Replay context: failures accumulate so one run reports every
@@ -1075,6 +1179,60 @@ fn check_fixture(ctx: &mut Ctx, fix: &Fixture, step: &Step) {
             }
         }
     }
+    // Equip drift: the `equip` object rides only on equip steps;
+    // its flags plus leading rows must equal the fixture proto's,
+    // and the proto's remaining rows must be default (the golden
+    // rows are the proto's first N rows by construction).
+    if step.action == "equip" {
+        if step.equip_entry == 0 {
+            ctx.fail(format!("{here}: equip step with entry 0"));
+        } else {
+            match fix.stores.item_prototypes.get(step.equip_entry) {
+                None => ctx.fail(format!(
+                    "{}: equip item {} missing from fixture",
+                    here, step.equip_entry
+                )),
+                Some(proto) => {
+                    if proto.flags != step.equip_flags {
+                        ctx.fail(format!(
+                            "{here}: equip {} flags drift: fixture {}, golden {}",
+                            step.equip_entry, proto.flags, step.equip_flags
+                        ));
+                    }
+                    let fixture: Vec<(u32, u32)> = proto
+                        .spells
+                        .iter()
+                        .take(step.equip_rows.len())
+                        .map(|row| (row.spell_id, row.trigger))
+                        .collect();
+                    let golden: Vec<(u32, u32)> = step
+                        .equip_rows
+                        .iter()
+                        .map(|row| (row.spell, row.trig))
+                        .collect();
+                    if fixture != golden {
+                        ctx.fail(format!(
+                            "{here}: equip {} rows drift: fixture {fixture:?}, golden {golden:?}",
+                            step.equip_entry
+                        ));
+                    }
+                    let tail_clean = proto
+                        .spells
+                        .iter()
+                        .skip(step.equip_rows.len())
+                        .all(|row| row.spell_id == 0 && row.trigger == 0);
+                    if !tail_clean {
+                        ctx.fail(format!(
+                            "{here}: equip {} has meaningful rows past the golden prefix",
+                            step.equip_entry
+                        ));
+                    }
+                }
+            }
+        }
+    } else if step.equip_entry != 0 || !step.equip_rows.is_empty() {
+        ctx.fail(format!("{here}: non-equip step carries equip inputs"));
+    }
     // Mod drift: the installed holders must equal the trace plan, and
     // the golden sums must equal the sums over the counting specs.
     let (plan_caster, specs) = holder_plan(&step.trace);
@@ -1138,6 +1296,49 @@ fn check_fixture(ctx: &mut Ctx, fix: &Fixture, step: &Step) {
             step.gcd_flat, step.gcd_pct, step.cd_flat, step.cd_pct
         ));
     }
+}
+
+/// Stage one count of `entry` at a free main-bag slot for an
+/// equip replay step. Returns the source position for
+/// `auto_equip_item`, or `None` when the bag is full.
+fn stage_equip_row(fix: &mut Fixture, guid: ObjectGuid, entry: u32) -> Option<InvPos> {
+    let slot = (INVENTORY_SLOT_ITEM_START..INVENTORY_SLOT_ITEM_END).find(|slot| {
+        !fix.map.players.get(&guid).is_some_and(|e| {
+            e.player
+                .deferred
+                .inventory
+                .iter()
+                .any(|r| r.bag == 0 && r.slot == *slot)
+        })
+    })?;
+    let item_guid = fix.map.stores.generate_item_guid();
+    let row = InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count: 1,
+            duration: 0,
+            charges: String::new(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 0,
+            text: 0,
+            item_guid,
+            item_id: entry,
+            generated_loot: 0,
+        },
+        bag: 0,
+        slot,
+    };
+    fix.map
+        .players
+        .get_mut(&guid)?
+        .player
+        .deferred
+        .inventory
+        .push(row);
+    Some(InvPos::new(BAG_MAIN, slot))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1319,6 +1520,26 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
             }
             fix.map.remove_aura_at(guid, idx);
         }
+        "equip" => {
+            if step.gate != "na" {
+                ctx.fail(format!("{here}: equip gate '{}'", step.gate));
+            }
+            let Some(src) = stage_equip_row(fix, guid, step.equip_entry) else {
+                return ctx.fail(format!("{here}: no free bag slot for equip replay"));
+            };
+            fix.map.auto_equip_item(guid, src);
+            let equipped = fix.map.players.get(&guid).is_some_and(|e| {
+                e.player.deferred.inventory.iter().any(|r| {
+                    r.bag == 0 && r.slot < EQUIPMENT_SLOT_END && r.item.item_id == step.equip_entry
+                })
+            });
+            if !equipped {
+                ctx.fail(format!(
+                    "{here}: equip replay failed to equip {}",
+                    step.equip_entry
+                ));
+            }
+        }
         other => return ctx.fail(format!("{here}: unknown action '{other}'")),
     }
     // Post-state diff: full gcd + store agreement at every step.
@@ -1492,6 +1713,24 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         }
         ctx.hit("gcd-interrupt-reset", step);
     }
+    // Equip lockout (JEF-475): a seeding equip grows the store.
+    if step.action == "equip" && post.2.len() > pre.2.len() {
+        ctx.hit("equip-lockout-seeded", step);
+    }
+    // Equip exemption: a flagged/skipped equip leaves the store
+    // untouched (the guard re-fire on equip-guard:1 hits here too).
+    if step.action == "equip" && post.2 == pre.2 {
+        ctx.hit("equip-exempt", step);
+    }
+    // Equip guard: re-equipping the same on-use spell while its
+    // lockout runs keeps the original expiry (30000, not 31000).
+    if step.trace == "equip-guard" && step.idx == 1 {
+        let kept = post.2.iter().any(|e| e.1 == S10 && e.2 == 30000);
+        if post.2 != pre.2 || !kept {
+            ctx.fail(format!("{here}: equip-guard-kept: {:?}", post.2));
+        }
+        ctx.hit("equip-guard-kept", step);
+    }
 }
 
 fn print_report(ctx: &Ctx, count: u32) {
@@ -1517,6 +1756,9 @@ fn print_report(ctx: &Ctx, count: u32) {
         "exc-gate-11",
         "triggered-gcd-skip",
         "guard-no-refresh",
+        "equip-lockout-seeded",
+        "equip-exempt",
+        "equip-guard-kept",
     ] {
         let hits = ctx.pins.get(pin).map_or(0, Vec::len);
         println!("  pin {pin}: {hits}");
@@ -1654,6 +1896,9 @@ fn lean_cooldown_traces_match_rust() {
         "exc-gate-11",
         "triggered-gcd-skip",
         "guard-no-refresh",
+        "equip-lockout-seeded",
+        "equip-exempt",
+        "equip-guard-kept",
     ] {
         if ctx.pins.get(pin).is_none_or(Vec::is_empty) {
             ctx.fail(format!("pin {pin} never hit"));

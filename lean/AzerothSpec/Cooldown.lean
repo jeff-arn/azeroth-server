@@ -707,4 +707,51 @@ def onCastExecuted (gcdUntil now : Nat) (s : Store) (caster : Nat)
     | none => addCooldowns s now caster isPlayer spell cooldownMods none
   (gcdUntil', s')
 
+/-! ## Equip on-use lockout (JEF-475) -/
+
+/-- `ITEM_FLAG_NO_EQUIP_COOLDOWN` (`ItemPrototype.h:71`): a flagged
+item seeds no equip lockout. -/
+def flagNoEquipCooldown : Nat := 0x80
+
+/-- `ITEM_SPELLTRIGGER_ON_USE` (`ItemPrototype.h:42`): the only
+trigger the equip path seeds. -/
+def triggerOnUse : Nat := 0
+
+/-- Equip lockout duration: the 30 s forced add
+(`Player.cpp:19043`). -/
+def equipLockoutMs : Nat := 30000
+
+/-- One item-spell row as the equip path reads it: spell id plus
+trigger (Rust `ItemSpell.spell_id`/`trigger`,
+`mangos-world-data/src/item_prototype.rs:118-119`). -/
+structure EquipSpellRow where
+  spellId : Nat
+  trigger : Nat
+deriving DecidableEq
+
+/-- Equip on-use lockout (Rust `Map::apply_equip_cooldown`,
+`inventory.rs`; C++ `Player::ApplyEquipCooldown`,
+`Player.cpp:19024-19050`). A `0x80`-flagged item leaves the store
+untouched; otherwise every row with a nonzero spell id and trigger
+`ON_USE` whose spell resolves (`spellOf` is the DBC lookup: `none`
+skips, as the missing-`SpellEntry` continue) seeds a forced 30 s
+plain add — passive bypass, untouched guard, and the COOLDOWN mod
+all inherited from `addCooldowns`. Hook placement (one call after
+each `equip_apply`) is caller-side, as is the `SMSG_ITEM_COOLDOWN`
+send (`Player.cpp:19045-19048`, U1 packet emission, outside the
+seam). -/
+def applyEquipCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
+    (flags : Nat) (rows : List EquipSpellRow)
+    (spellOf : Nat → Option SpellCooldownInfo)
+    (cooldownMods : SpellModSums) : Store :=
+  if flags &&& flagNoEquipCooldown ≠ 0 then s
+  else rows.foldl (fun acc row =>
+    if row.spellId ≠ 0 && row.trigger = triggerOnUse then
+      match spellOf row.spellId with
+      | some spell =>
+          addCooldowns acc now caster isPlayer spell cooldownMods
+            (some equipLockoutMs)
+      | none => acc
+    else acc) s
+
 end AzerothSpec.Cooldown

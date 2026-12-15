@@ -21,7 +21,8 @@ this shape; keep the two in sync):
   `proc` = forced `add_cooldowns` directly, `fade` = aura-fade
   conversion via the real removal funnel, `start` = gate + GCD arm
   only, `finish` = cooldown adds at finish time with the GCD
-  untouched, `interrupt` = GCD reset with the store untouched),
+  untouched, `interrupt` = GCD reset with the store untouched,
+  `equip` = the equip on-use lockout fold, JEF-475),
   `spell` (spell-table id),
   `fields` (the 8 `SpellCooldownInfo` inputs: `id`, `cat`, `attr`,
   `ex3`, `rec`, `catrec`, `startcat`, `startrec`), `triggered`,
@@ -29,13 +30,16 @@ this shape; keep the two in sync):
   and `rows = []` when no cast item), `forced` (proc recovery; `0`
   unless `action = proc`), and the mod sums the Lean step folded
   with (`gcd_mods`/`cd_mods`, each `{"flat":F,"pct":P}`).
+  Equip steps (`action = equip`) additionally carry `equip`
+  (`{"entry":E,"flags":F,"rows":[{"spell":S,"trig":T},...]}`; every
+  other action omits the key).
 * Item rows are JSON arrays of
   `{"spell":S,"cd":C,"cat":K,"catcd":CC}`; `cd`/`catcd` are signed
   (`-1` = no-override sentinel), as are mod `flat`/`pct`. This
   extends the XP golden alphabet (which has no arrays or negatives).
 * `"lean"` carries the verdict and the FULL post-step state: `gate`
-  (`allow`, `deny:60`, or `na` for proc/fade steps, which run no
-  gate — the deny code is rendered from the model's own output, so a
+  (`allow`, `deny:60`, or `na` for proc/fade/equip steps, which run
+  no gate — the deny code is rendered from the model's own output, so a
   `23` here would fail the Rust exact-match loudly instead of
   drifting), `gcd` (per-trace-caster `gcd_until` object keyed by
   caster index string), and `store` (the whole `Store` as an array
@@ -44,7 +48,7 @@ this shape; keep the two in sync):
 * Every other value is a non-negative integer, bool, or string over
   the same safe alphabet as `AzerothSpec.Gen` (no escaping needed).
 
-Branch intent: the 22 traces below step every modeled behavior with
+Branch intent: the 27 traces below step every modeled behavior with
 its boundaries (expiry-1 DENIED / expiry ALLOWED for spell entries,
 category entries, and `gcd_until`), permanent holds past their
 would-be expiry, aura-fade conversion, triggered-cast GCD skip with
@@ -52,8 +56,11 @@ guard no-refresh, overwrite after expiry, forced proc adds (passive
 bypass, permanent overwrite), the item duration pick (override /
 fall-through / sentinel arms), single- vs double-mod selection, the
 players-only mod gate, decoy-holder ignoring, two-caster
-isolation, and (W2b) the start/finish split: GCD armed at start,
-cooldowns stamped at finish, reset on interrupt. Each named EXC-*
+isolation, (W2b) the start/finish split: GCD armed at start,
+cooldowns stamped at finish, reset on interrupt, and (JEF-475) the
+equip on-use lockout: 30 s expiry boundary, the `0x80` flag skip,
+the empty/non-on-use/unknown skips, multi-row seeding, and the
+untouched guard on re-equip. Each named EXC-*
 divergence (see `docs/spec-mapping.md`) has at least one pinning
 step asserting the modeled Rust side; the Rust test records a hit
 per EXC and fails on an empty list. Time stays far below `u32Span`
@@ -124,6 +131,38 @@ def itemRows : Nat → List ItemSpellRow
   | 9603 => [⟨9512, -1, 0, -1⟩]
   | _ => []
 
+/-! ## Equip table (shared with the Rust fixture by entry, JEF-475) -/
+
+/-- Known spell ids: the DBC lookup `spellOfId` resolves exactly
+these (an equip row naming any other id skips, as the
+missing-`SpellEntry` continue). -/
+def knownSpellIds : List Nat :=
+  [9501, 9502, 9503, 9504, 9505, 9506, 9507, 9508, 9509, 9510, 9511,
+    9512, 9513]
+
+def spellOfId (id : Nat) : Option SpellCooldownInfo :=
+  if knownSpellIds.contains id then some (spellById id) else none
+
+/-- Equip-item flags by entry: 9612 carries
+`ITEM_FLAG_NO_EQUIP_COOLDOWN` (`0x80`), the rest are unflagged. -/
+def equipFlags : Nat → Nat
+  | 9612 => 0x80
+  | _ => 0
+
+/-- Equip-item spell rows by entry (spell id plus trigger): 9611
+the basic on-use lockout, 9612 its flagged twin, 9613 every skip
+in one item (empty row, on-equip trigger, chance-on-hit trigger,
+unknown spell), 9614 two on-use rows, 9615/9616 the guard pair
+(same on-use spell on two items). -/
+def equipRows : Nat → List EquipSpellRow
+  | 9611 => [⟨9510, 0⟩]
+  | 9612 => [⟨9510, 0⟩]
+  | 9613 => [⟨0, 0⟩, ⟨9510, 1⟩, ⟨9502, 2⟩, ⟨9999, 0⟩]
+  | 9614 => [⟨9510, 0⟩, ⟨9502, 0⟩]
+  | 9615 => [⟨9510, 0⟩]
+  | 9616 => [⟨9510, 0⟩]
+  | _ => []
+
 /-! ## Trace scripts -/
 
 /-- Step actions: `cast` runs gate then (on allow) execute; `proc`
@@ -134,7 +173,8 @@ GCD untouched; `interrupt` runs the GCD reset with the store
 untouched. Start/finish/interrupt steps pair by script order —
 the fold keeps no pending-cast state (cast timers are W3 scope);
 the Rust replay holds the real slot, so a mispaired script fails
-the post-state diff. -/
+the post-state diff. `equip` runs the equip on-use lockout fold
+with no gate (JEF-475). -/
 inductive StepAction where
   | cast
   | proc
@@ -142,6 +182,7 @@ inductive StepAction where
   | start
   | finish
   | interrupt
+  | equip
 deriving DecidableEq
 
 def actionName : StepAction → String
@@ -151,6 +192,7 @@ def actionName : StepAction → String
   | .start => "start"
   | .finish => "finish"
   | .interrupt => "interrupt"
+  | .equip => "equip"
 
 structure StepDef where
   now : Nat
@@ -161,6 +203,7 @@ structure StepDef where
   triggered : Bool
   item : Option Nat
   forced : Nat
+  equip : Option Nat
 
 structure TraceDef where
   name : String
@@ -173,11 +216,17 @@ def noMods : SpellModSums := ⟨0, 0⟩
 
 /-- Shorthand: a plain cast step for the player caster. -/
 def pc (now spellId : Nat) : StepDef :=
-  ⟨now, 0, true, .cast, spellId, false, none, 0⟩
+  ⟨now, 0, true, .cast, spellId, false, none, 0, none⟩
 
 /-- Shorthand: a plain cast step with explicit trigger/item. -/
 def pci (now spellId : Nat) (triggered : Bool) (item : Option Nat) : StepDef :=
-  ⟨now, 0, true, .cast, spellId, triggered, item, 0⟩
+  ⟨now, 0, true, .cast, spellId, triggered, item, 0, none⟩
+
+/-- Shorthand: an equip step for the player caster. `spell` is the
+step's fixture-cross-check spell id (a real spell: the DRT looks
+it up); the seeded spells come from the item's rows. -/
+def pe (now entry spell : Nat) : StepDef :=
+  ⟨now, 0, true, .equip, spell, false, none, 0, some entry⟩
 
 def traces : List TraceDef :=
   [ { name := "gcd-boundary", casters := [(0, true)],
@@ -204,19 +253,19 @@ def traces : List TraceDef :=
       gcdMods := noMods, cdMods := noMods,
       steps :=
         [ pc 0 9505, pc 5999 9505, pc 6000 9505, pc 999999 9505
-        , ⟨1000000, 0, true, .fade, 9505, false, none, 0⟩
+        , ⟨1000000, 0, true, .fade, 9505, false, none, 0, none⟩
         , pc 1005999 9505, pc 1006000 9505 ] }
   , { name := "cathold-fade", casters := [(0, true)],
       gcdMods := noMods, cdMods := noMods,
       steps :=
         [ pc 0 9506, pc 50000 9506
-        , ⟨50000, 0, true, .fade, 9506, false, none, 0⟩
+        , ⟨50000, 0, true, .fade, 9506, false, none, 0, none⟩
         , pc 59999 9506, pc 60000 9506 ] }
   , { name := "passive-forced", casters := [(0, true)],
       gcdMods := noMods, cdMods := noMods,
       steps :=
         [ pc 0 9507, pc 1000 9507, pc 1500 9507
-        , ⟨1500, 0, true, .proc, 9507, false, none, 4000⟩
+        , ⟨1500, 0, true, .proc, 9507, false, none, 4000, none⟩
         , pc 5499 9507, pc 5500 9507 ] }
   , { name := "double-mod", casters := [(0, true)],
       gcdMods := noMods, cdMods := ⟨100, 0⟩,
@@ -238,9 +287,9 @@ def traces : List TraceDef :=
   , { name := "creature", casters := [(1, false)],
       gcdMods := ⟨-600, 0⟩, cdMods := ⟨100, 0⟩,
       steps :=
-        [ ⟨0, 1, false, .cast, 9508, false, none, 0⟩
-        , ⟨7000, 1, false, .cast, 9508, false, none, 0⟩
-        , ⟨8000, 1, false, .cast, 9508, false, none, 0⟩ ] }
+        [ ⟨0, 1, false, .cast, 9508, false, none, 0, none⟩
+        , ⟨7000, 1, false, .cast, 9508, false, none, 0, none⟩
+        , ⟨8000, 1, false, .cast, 9508, false, none, 0, none⟩ ] }
   , { name := "decoy", casters := [(0, true)],
       gcdMods := noMods, cdMods := ⟨100, 0⟩,
       steps := [pc 0 9508] }
@@ -251,17 +300,17 @@ def traces : List TraceDef :=
       gcdMods := noMods, cdMods := noMods,
       steps :=
         [ pc 0 9505
-        , ⟨1000, 0, true, .proc, 9505, false, none, 4000⟩
+        , ⟨1000, 0, true, .proc, 9505, false, none, 4000, none⟩
         , pc 4999 9505, pc 5000 9505 ] }
   , { name := "twocaster", casters := [(0, true), (1, false)],
       gcdMods := noMods, cdMods := noMods,
       steps :=
-        [ ⟨0, 0, true, .cast, 9502, false, none, 0⟩
-        , ⟨0, 1, false, .cast, 9502, false, none, 0⟩
-        , ⟨7999, 0, true, .cast, 9502, false, none, 0⟩
-        , ⟨7999, 1, false, .cast, 9502, false, none, 0⟩
-        , ⟨8000, 0, true, .cast, 9502, false, none, 0⟩
-        , ⟨8000, 1, false, .cast, 9502, false, none, 0⟩ ] }
+        [ ⟨0, 0, true, .cast, 9502, false, none, 0, none⟩
+        , ⟨0, 1, false, .cast, 9502, false, none, 0, none⟩
+        , ⟨7999, 0, true, .cast, 9502, false, none, 0, none⟩
+        , ⟨7999, 1, false, .cast, 9502, false, none, 0, none⟩
+        , ⟨8000, 0, true, .cast, 9502, false, none, 0, none⟩
+        , ⟨8000, 1, false, .cast, 9502, false, none, 0, none⟩ ] }
   , { name := "cdfloor", casters := [(0, true)],
       gcdMods := noMods, cdMods := ⟨-8000, 0⟩,
       steps := [pc 0 9508, pc 1500 9508] }
@@ -273,16 +322,35 @@ def traces : List TraceDef :=
       -- second start mid-cast would hit the unmodeled slot gate,
       -- W3 scope, so the trace never scripts one).
       steps :=
-        [ ⟨0, 0, true, .start, 9513, false, none, 0⟩
-        , ⟨500, 0, true, .finish, 9513, false, none, 0⟩
-        , ⟨1000, 0, true, .start, 9501, false, none, 0⟩
-        , ⟨1500, 0, true, .start, 9501, false, none, 0⟩ ] }
+        [ ⟨0, 0, true, .start, 9513, false, none, 0, none⟩
+        , ⟨500, 0, true, .finish, 9513, false, none, 0, none⟩
+        , ⟨1000, 0, true, .start, 9501, false, none, 0, none⟩
+        , ⟨1500, 0, true, .start, 9501, false, none, 0, none⟩ ] }
   , { name := "gcd-interrupt", casters := [(0, true)],
       gcdMods := noMods, cdMods := noMods,
       steps :=
-        [ ⟨0, 0, true, .start, 9513, false, none, 0⟩
-        , ⟨1000, 0, true, .interrupt, 9513, false, none, 0⟩
-        , ⟨1000, 0, true, .start, 9501, false, none, 0⟩ ] }
+        [ ⟨0, 0, true, .start, 9513, false, none, 0, none⟩
+        , ⟨1000, 0, true, .interrupt, 9513, false, none, 0, none⟩
+        , ⟨1000, 0, true, .start, 9501, false, none, 0, none⟩ ] }
+  , { name := "equip-lockout", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      steps := [pe 0 9611 9510, pc 29999 9510, pc 30000 9510] }
+  , { name := "equip-exempt-flag", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      steps := [pe 0 9612 9510, pc 0 9510] }
+  , { name := "equip-exempt-rows", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      steps := [pe 0 9613 9510, pc 0 9510, pc 0 9502] }
+  , { name := "equip-multi", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      steps :=
+        [ pe 0 9614 9510, pc 29999 9502, pc 30000 9502
+        , pc 30000 9510 ] }
+  , { name := "equip-guard", casters := [(0, true)],
+      gcdMods := noMods, cdMods := noMods,
+      steps :=
+        [ pe 0 9615 9510, pe 1000 9616 9510
+        , pc 29999 9510, pc 30000 9510 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/
@@ -311,6 +379,16 @@ def jItem (item : Option Nat) : String :=
   match item with
   | some e => jObj [("entry", toString e), ("rows", jArr ((itemRows e).map jRow))]
   | none => jObj [("entry", "0"), ("rows", "[]")]
+
+def jEquipRow (r : EquipSpellRow) : String :=
+  jObj [("spell", toString r.spellId), ("trig", toString r.trigger)]
+
+def jEquip (equip : Option Nat) : String :=
+  match equip with
+  | some e => jObj [("entry", toString e),
+      ("flags", toString (equipFlags e)),
+      ("rows", jArr ((equipRows e).map jEquipRow))]
+  | none => jObj [("entry", "0"), ("flags", "0"), ("rows", "[]")]
 
 def jSums (m : SpellModSums) : String :=
   jObj [("flat", toString m.totalFlat), ("pct", toString m.totalPct)]
@@ -373,12 +451,20 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
       let store' := startEventCooldown st.store s.now s.caster s.isPlayer
         info t.cdMods heldRows
       ("na", { st with store := store' })
+  | .equip =>
+      let entry := match s.equip with | some e => e | none => 0
+      let store' := applyEquipCooldown st.store s.now s.caster s.isPlayer
+        (equipFlags entry) (equipRows entry) spellOfId t.cdMods
+      ("na", { st with store := store' })
 
 def stepLine (t : TraceDef) (idx : Nat) (st : TraceState) (s : StepDef) :
     (String × String × String) × TraceState :=
   let info := spellById s.spellId
   let (verdict, st') := runStep t st s
-  let inj := jObj
+  -- Equip steps carry their inputs in a dedicated `equip` object;
+  -- every other action omits the key, so the pre-JEF-475 lines
+  -- render byte-identically.
+  let base :=
     [ ("trace", jStr t.name), ("step", toString idx)
     , ("now", toString s.now), ("caster", toString s.caster)
     , ("isplayer", jBool s.isPlayer), ("action", jStr (actionName s.action))
@@ -386,6 +472,9 @@ def stepLine (t : TraceDef) (idx : Nat) (st : TraceState) (s : StepDef) :
     , ("triggered", jBool s.triggered), ("item", jItem s.item)
     , ("forced", toString s.forced)
     , ("gcd_mods", jSums t.gcdMods), ("cd_mods", jSums t.cdMods) ]
+  let inj := jObj (match s.action with
+    | .equip => base ++ [("equip", jEquip s.equip)]
+    | _ => base)
   let gcdj := jObj (t.casters.map fun (c, _) =>
     (toString c, toString (getGcd st'.gcd c)))
   let outj := jObj

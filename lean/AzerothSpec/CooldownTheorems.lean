@@ -1356,4 +1356,86 @@ theorem seedCooldowns_drops_existing_pin (now : Nat) :
       now 7 []) 7 55 = none := by
   simp [seedCooldowns, dropCaster, lookup, insert, remove, emptyStore]
 
+/-! ## Equip on-use lockout: `applyEquipCooldown` (JEF-475) -/
+
+/-- The no-equip-cooldown flag bit stays exactly `0x80`. -/
+theorem flagNoEquipCooldown_eq : flagNoEquipCooldown = 0x80 := rfl
+
+/-- The on-use trigger stays exactly `0`. -/
+theorem triggerOnUse_eq : triggerOnUse = 0 := rfl
+
+/-- The equip lockout stays exactly 30 s. -/
+theorem equipLockoutMs_eq : equipLockoutMs = 30000 := rfl
+
+/-- A flagged item leaves the store untouched, whatever its rows. -/
+theorem applyEquipCooldown_of_flagged (s : Store) (now c : Nat)
+    (ip : Bool) (flags : Nat) (rows : List EquipSpellRow)
+    (spellOf : Nat → Option SpellCooldownInfo) (cm : SpellModSums)
+    (h : flags &&& flagNoEquipCooldown ≠ 0) :
+    applyEquipCooldown s now c ip flags rows spellOf cm = s := by
+  simp [applyEquipCooldown, h]
+
+/-- No rows, no lockout. -/
+theorem applyEquipCooldown_nil (s : Store) (now c : Nat) (ip : Bool)
+    (flags : Nat) (spellOf : Nat → Option SpellCooldownInfo)
+    (cm : SpellModSums) :
+    applyEquipCooldown s now c ip flags [] spellOf cm = s := by
+  unfold applyEquipCooldown
+  split
+  · rfl
+  · simp
+
+/-- A row with an empty spell id seeds nothing: consing it is the
+same as leaving it off. -/
+theorem applyEquipCooldown_cons_skip_empty (s : Store) (now c : Nat)
+    (ip : Bool) (flags : Nat) (row : EquipSpellRow)
+    (rows : List EquipSpellRow)
+    (spellOf : Nat → Option SpellCooldownInfo) (cm : SpellModSums)
+    (hflag : flags &&& flagNoEquipCooldown = 0)
+    (hempty : row.spellId = 0) :
+    applyEquipCooldown s now c ip flags (row :: rows) spellOf cm =
+      applyEquipCooldown s now c ip flags rows spellOf cm := by
+  unfold applyEquipCooldown
+  simp [hflag, hempty]
+
+/-- A non-`ON_USE` row seeds nothing: consing it is the same as
+leaving it off. -/
+theorem applyEquipCooldown_cons_skip_trigger (s : Store) (now c : Nat)
+    (ip : Bool) (flags : Nat) (row : EquipSpellRow)
+    (rows : List EquipSpellRow)
+    (spellOf : Nat → Option SpellCooldownInfo) (cm : SpellModSums)
+    (hflag : flags &&& flagNoEquipCooldown = 0)
+    (htrig : row.trigger ≠ triggerOnUse) :
+    applyEquipCooldown s now c ip flags (row :: rows) spellOf cm =
+      applyEquipCooldown s now c ip flags rows spellOf cm := by
+  unfold applyEquipCooldown
+  simp [hflag, htrig]
+
+/-- A row whose spell does not resolve seeds nothing: consing it is
+the same as leaving it off. -/
+theorem applyEquipCooldown_cons_skip_unknown (s : Store) (now c : Nat)
+    (ip : Bool) (flags : Nat) (row : EquipSpellRow)
+    (rows : List EquipSpellRow)
+    (spellOf : Nat → Option SpellCooldownInfo) (cm : SpellModSums)
+    (hflag : flags &&& flagNoEquipCooldown = 0)
+    (hmiss : spellOf row.spellId = none) :
+    applyEquipCooldown s now c ip flags (row :: rows) spellOf cm =
+      applyEquipCooldown s now c ip flags rows spellOf cm := by
+  unfold applyEquipCooldown
+  simp [hflag, hmiss]
+
+/-- A single on-use row for a known spell seeds exactly the 30 s
+forced entry (here `5000 + 30000 = 35000`). -/
+theorem applyEquipCooldown_single_pin :
+    lookup (applyEquipCooldown emptyStore 5000 42 true 0
+      [{ spellId := 102, trigger := 0 }]
+      (fun id => if id == 102 then some noCatSpell else none) ⟨0, 0⟩)
+      42 102 = some ⟨35000, 0, false, 0, 102⟩ := by
+  norm_num [applyEquipCooldown, noCatSpell, addCooldowns, isPassive,
+    cooldownOnEvent, unexpiredGuardBlocks, lookup, emptyStore,
+    moddedDuration, spellModApply, truncToNat, ratFloor,
+    ignoresCasterMods, insert, remove, categoryKey, categoryKeyTag,
+    attrPassive, attrCooldownOnEvent, attrEx3IgnoreCasterModifiers,
+    flagNoEquipCooldown, triggerOnUse, equipLockoutMs]
+
 end AzerothSpec.Cooldown
