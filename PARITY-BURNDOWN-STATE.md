@@ -55,8 +55,9 @@ Enumeration (3-way cross-check, all agree):
 - EXC scan of docs/spec-mapping.md: every filed issue maps to its EXC/U-item;
   many named EXCs stay intentionally unfiled (kept exceptions, not bugs).
 
-Queue total: 159 rows (99 Phase-0/G1 + JEF-501 eat-emote + 59 sweep
-filings JEF-502..560). Open: 155 (4 done: 433/448/449/463). Zero comments
+Queue total: 161 rows (99 Phase-0/G1 + JEF-501 eat-emote + 59 sweep
+filings JEF-502..560 + 2 Batch-2 triage splits JEF-561/562). Open: 153
+(8 done: 433/448/449/463/475/434/435/490). Zero comments
 on all 28 activity-checked issues at Phase 0 (24 with updatedAt >
 createdAt + Batch 1); the others have no activity since filing.
 Sweep delta (2026-12-15, parent-ordered EXC-without-issue sweep t1b3):
@@ -224,8 +225,9 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 ## Loop checklist (update before every wait)
 
-- Outstanding children: t1b3/exc-sweep (evidence-slice, READY; held
-  for Batch-2 proposal follow-ups, kill at Batch-2 spawn boundary).
+- Outstanding children: t1b4/triage-475, t1b5/triage-434-435,
+  t1b6/triage-490 (evidence-slice, cap 3/3; t1b3 killed per condition e).
+  Batch 2 APPROVED in order 475->434->435->490 with conditions a-f.
   Batch 1
   COMPLETE 4/4 + pushed (remote = 6c6d7033, parent-verified); all
   Batch-1 terminals killed. Queue: 100 rows (99 + JEF-501 eat-emote,
@@ -303,8 +305,8 @@ Verdicts: `-` = not started.
 | JEF-430 | - | - | - | - | - | - | Backlog |
 | JEF-431 | - | - | - | - | - | - | Backlog |
 | JEF-432 | - | - | - | - | - | - | Backlog |
-| JEF-434 | - | - | - | - | - | - | Backlog |
-| JEF-435 | - | - | - | - | - | - | Backlog |
+| JEF-434 | triage-434-435 / t1b5 | 1 READY | STILL-REPRODUCES proven (no /pct at :1265-1278, doc defers; writer keeps fields hasted :503-523; in-tree pattern :2782-2799; 433 unmasked) | RED confirmed then GREEN (3000/1.5 headline; 1999 fidelity pin executable) | fix-434 / t1bg (design-impl) | b4e3fbd1 | Done |
+| JEF-435 | triage-434-435 / t1b5 | 1 READY | STILL-REPRODUCES proven (RANGED->mainhand :1267-1271; end-to-end flow read; C++ :421 +2 offset; U-COE-3 sub-claim retired by triage) | RED confirmed then GREEN (2800; DRT 348/349 must-trip + flip) | fix-435 / t1bm (design-impl) | 09c2f75c | Done |
 | JEF-436 | - | - | - | - | - | - | Backlog |
 | JEF-437 | - | - | - | - | - | - | Backlog |
 | JEF-438 | - | - | - | - | - | - | Backlog |
@@ -314,7 +316,7 @@ Verdicts: `-` = not started.
 | JEF-487 | - | - | - | - | - | - | Backlog |
 | JEF-488 | - | - | - | - | - | - | Backlog |
 | JEF-489 | - | - | - | - | - | - | Backlog |
-| JEF-490 | - | - | - | - | - | - | Backlog |
+| JEF-490 | triage-490 / t1b6 | 1 READY | STILL-REPRODUCES proven C1-C5,C7 (witness 35013 holy-100; C++ HOLY arm :744-753; Rust passthrough :918/:945-952; amplified-holy chain; blast-radius mechanism); C6 fix-shape Lean list CORRECTED (CreatureStats/DerivedTheorems, not Mitigation; no goldens move). Cond-d: create vs read loci distinct (proven); no-448-golden-moves proven (DRTs template-free, coord-verified) | RED confirmed then GREEN (field 0, chance 0; zero golden moves) | fix-490 / t1bp (design-impl) | fd2410a8 | Done |
 | JEF-341 | - | - | - | - | - | - | Backlog |
 | JEF-342 | - | - | - | - | - | - | Backlog |
 | JEF-343 | - | - | - | - | - | - | Backlog |
@@ -372,7 +374,7 @@ Verdicts: `-` = not started.
 | JEF-472 | - | - | - | - | - | - | Backlog |
 | JEF-473 | - | - | - | - | - | - | Backlog |
 | JEF-474 | - | - | - | - | - | - | Backlog |
-| JEF-475 | - | - | - | - | - | - | Backlog |
+| JEF-475 | triage-475 / t1b4 | 1 READY | STILL-REPRODUCES claims 1/3/4 (equip_apply move+bind only :1272-1284, zero cooldown refs; no NO_EQUIP_COOLDOWN; 176 never emitted; cast gate unseeded); claim 2 SPLIT — C++ RESETS swapped weapon hand in combat (Player.cpp:7086-7091, 1.7.0 rule, coord-verified), Rust never resets => NEW defect to file; weaponChangeTimer throttle absent in Rust (zero refs, coord-verified) => NEW defect to file. Cond-c: blast radius bounded (Map.cooldowns + add_cooldowns forced exact match; C++ coverage = all slots/classes, ON_USE-only, 0x80 exempt, login exempt). Fix scope: 475 = 30s lockout store+gate ONLY; 176 send stays JEF-472 (residual) | RED confirmed: probe_475 equip lands, no cooldown entry; GREEN after | fix-475 / t1bb (design-impl) | 82325643 | Done |
 | JEF-476 | - | - | - | - | - | - | Backlog |
 | JEF-477 | - | - | - | - | - | - | Backlog |
 | JEF-478 | - | - | - | - | - | - | Backlog |
@@ -453,6 +455,8 @@ Verdicts: `-` = not started.
 | JEF-558 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, CD-5/8/10 3 arms; triage pending) | - | - | - | Backlog |
 | JEF-559 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, GATE-7 DONT_REPORT; triage pending) | - | - | - | Backlog |
 | JEF-560 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, GATE-11 gatescope; triage pending) | - | - | - | Backlog |
+| JEF-561 | triage-475 / t1b4 (split) | 1 proven | NEW (weapon-swap swing reset; C++ :7086-7091 RESET_ATTACK_TIME; Rust never resets; deduped vs 492-496/543) | - (split of 475 triage) | - | - | Backlog |
+| JEF-562 | triage-475 / t1b4 (split) | 1 proven | NEW (weaponChangeTimer throttle; C++ :9658/:10286-10308/:1203-1209; Rust zero refs; 308 send stays 472) | - (split of 475 triage) | - | - | Backlog |
 
 ## By-design kept exceptions (no issue, one line each)
 
