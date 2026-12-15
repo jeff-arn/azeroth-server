@@ -3266,19 +3266,37 @@ theorem creatureMaxMana_pins :
         creatureMaxMana 500 0 1 40 40 = 500 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
-/-- EXC-DRV-7 (modeled Rust side pinned, not closed):
-the refreshed creature armor is the naked projection
-of the spawn create armor — there is no agility input
-that could move it, where C++ adds 1x agility per
-refresh. -/
-theorem creatureArmorField_eq (create : Rat) :
-    creatureArmorField create = truncRatToInt create := rfl
+/-- EXC-DRV-7 CLOSED by JEF-453: the refreshed
+creature/pet armor is create armor plus the full
+agility field at the pet-gate multiplier — 1x, 2x
+for hunter pets. -/
+theorem creatureArmorField_eq (create agility : Rat)
+    (isHunterPet : Bool) :
+    creatureArmorField create agility isHunterPet
+      = truncRatToInt
+        (create + agility * if isHunterPet then 2 else 1) := rfl
 
 /-- The spawn-to-refresh armor chain: CLS armor times
-multiplier at spawn, truncated only at the projection
-(150 from 100 * 3/2), unchanged by refresh. -/
+multiplier at spawn (150 from 100 * 3/2), plus the
+create-agility term at the 1x arm — the spawn
+projection and the refresh agree, so a refresh at
+unchanged agility is a no-op on armor. -/
 theorem creatureArmorField_spawn_pin :
-    creatureArmorField (createArmor 100 (3 / 2)) = 150 := by
+    creatureArmorField (createArmor 100 (3 / 2)) 20 false = 170 := by
+  drv_eval
+
+/-- EXC-DRV-7 fix pin (CLOSED by JEF-453): +50 agility
+on a creature moves armor +50 (the adopted-probe
+values: 20 create + 70 field at the 1x arm). -/
+theorem excDrv7_creature_follows_agility :
+    creatureArmorField 20 70 false = 90 := by
+  drv_eval
+
+/-- EXC-DRV-7 hunter pin (CLOSED by JEF-453): +50
+agility on a hunter pet moves armor +100 (20 create +
+70 field at the 2x arm). -/
+theorem excDrv7_hunter_pet_doubles :
+    creatureArmorField 20 70 true = 160 := by
   drv_eval
 
 /-- EXC-DRV-9 (modeled Rust side pinned, not closed):

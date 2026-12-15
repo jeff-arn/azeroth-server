@@ -495,7 +495,20 @@ impl Creature {
                 self.create_resistances[school] as i32
             };
             if school == 0 {
-                self.unit.set_armor(value);
+                // Pet-init armor carries the create-agility
+                // term (EXC-DRV-7): the oracle pet init runs
+                // the full update, ending in
+                // `Pet::UpdateArmor` with full agility at
+                // the hunter 2x (`StatSystem.cpp:1003-1011`).
+                // The pet mark above selects the multiplier,
+                // so this agrees with the refresh write at
+                // unchanged agility.
+                #[allow(clippy::cast_possible_truncation)]
+                // Precision loss is inherent to the truncation
+                let armor = (self.create_resistances[0]
+                    + self.unit.create_stats[STAT_AGILITY] * self.armor_agility_mult())
+                    as i32;
+                self.unit.set_armor(armor);
             } else {
                 self.unit.set_resistance(school, value);
             }
@@ -988,6 +1001,23 @@ impl Creature {
         }
     }
 
+    /// Armor agility multiplier (EXC-DRV-7): hunter pets
+    /// take 2x agility, everything else 1x (C++
+    /// `Pet::UpdateArmor`, `StatSystem.cpp:1005`, vs
+    /// `Creature::UpdateArmor`, `:757`). Read from the pet
+    /// gate (`pet_kind`, set by
+    /// `init_pet_stats_for_level`): the spawn tail runs
+    /// before the mark, so it always sees the 1x arm —
+    /// correct, since only non-pets keep that write (pets
+    /// overwrite it below with the marked kind).
+    fn armor_agility_mult(&self) -> f32 {
+        if matches!(self.pet_kind, Some(PetKind::Hunter)) {
+            2.0
+        } else {
+            1.0
+        }
+    }
+
     /// Refreshes derived stats on aura stat changes: stat fields plus
     /// max health / max mana. Spawn maxima carry the spawn-time base
     /// value; aura total groups apply on top.
@@ -1005,6 +1035,23 @@ impl Creature {
         } else {
             self.update_creature_attack_power_mods();
         }
+        // Creature/pet armor agility dynamic (EXC-DRV-7):
+        // the oracle temp-adds the full agility term into
+        // the armor total on every refresh — 1x for
+        // creatures (`Creature::UpdateArmor`,
+        // `StatSystem.cpp:755-764`), 2x for hunter pets
+        // (`Pet::UpdateArmor`, `:1003-1011`). The port has
+        // no armor modifier group, so the refresh writes
+        // create armor plus the live agility field times
+        // the pet-gate multiplier straight into the field
+        // word — the same shape as the spawn/pet-init
+        // projections, which carry the create-agility
+        // term, so a refresh at unchanged agility is a
+        // no-op on armor.
+        #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
+        let armor = (self.create_resistances[0]
+            + self.unit.stat(STAT_AGILITY) * self.armor_agility_mult()) as i32;
+        self.unit.set_armor(armor);
         // Spell-crit store (`Creature::UpdateAllStats`,
         // `StatSystem.cpp:730`): flat 5.0 plus the aura-52 sum.
         self.unit.update_all_spell_crit_chances();
@@ -1072,7 +1119,21 @@ impl Creature {
                 self.create_resistances[school] as i32
             };
             if school == 0 {
-                self.unit.set_armor(value);
+                // Spawn armor carries the create-agility
+                // term (EXC-DRV-7): the oracle spawn runs
+                // `UpdateAllStats` (`Creature.cpp:556`),
+                // whose resistance pass ends in
+                // `UpdateArmor` with full agility
+                // (`StatSystem.cpp:755-764`). The pet gate
+                // is unmarked this early, so this always
+                // takes the 1x arm — correct, since only
+                // non-pets keep this write.
+                #[allow(clippy::cast_possible_truncation)]
+                // Precision loss is inherent to the truncation
+                let armor = (self.create_resistances[0]
+                    + self.unit.create_stats[STAT_AGILITY] * self.armor_agility_mult())
+                    as i32;
+                self.unit.set_armor(armor);
             } else {
                 self.unit.set_resistance(school, value);
             }

@@ -306,6 +306,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.creatureMaxMana_pins
 #print axioms AzerothSpec.Derived.creatureArmorField_eq
 #print axioms AzerothSpec.Derived.creatureArmorField_spawn_pin
+#print axioms AzerothSpec.Derived.excDrv7_creature_follows_agility
+#print axioms AzerothSpec.Derived.excDrv7_hunter_pet_doubles
 #print axioms AzerothSpec.Derived.creatureApAfterRefresh_eq
 #print axioms AzerothSpec.Derived.creatureApNow_eq
 #print axioms AzerothSpec.Derived.excDrv21CppApNow_unfold

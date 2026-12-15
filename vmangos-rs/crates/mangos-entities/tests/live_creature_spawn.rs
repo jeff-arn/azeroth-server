@@ -2,7 +2,7 @@
 //! `#[ignore]`d; gated on `TEST_MYSQL_URL_WORLD`. Expected
 //! values are independent SQL oracles (2026-10-19):
 //! fixed level 43, CLS health 1716 × `health_multiplier` 1.2
-//! → 2059, armor 2343, display 4481 (probability 1/1),
+//! → 2059, armor 2414 (2343 + 71 AGI, EXC-DRV-7), display 4481 (probability 1/1),
 //! gender byte 1 from the display addon.
 
 use mangos_db::DbActor;
@@ -100,7 +100,9 @@ fn bench_spawn_guid1_materializes() {
         .map(f32::to_bits),
         [91.0f32, 71.0, 174.0, 39.0, 58.0].map(f32::to_bits)
     );
-    assert_eq!(v.get_i32(offsets::UNIT_FIELD_RESISTANCES), 2343);
+    // Spawn armor carries the create-agility term (EXC-DRV-7):
+    // 2343 create + 71 AGI.
+    assert_eq!(v.get_i32(offsets::UNIT_FIELD_RESISTANCES), 2414);
     // Attack times + cast speed.
     assert_eq!(
         v.get_f32(offsets::UNIT_FIELD_BASEATTACKTIME).to_bits(),

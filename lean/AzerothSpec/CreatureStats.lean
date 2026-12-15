@@ -11,11 +11,12 @@ aura refresh over spawn bases, and the 30% weapon
 scaling rule, plus the pet arms that share those sites.
 Pins: P-DRV-19..21 and the creature half of P-DRV-16.
 Per-kind differences from `PlayerStats` are the reason
-for the split: armor has no agility term in Rust (C++
-adds 1x, EXC-DRV-7), attack power is the CLS row value
-rather than a stat formula, maxima grow from spawn
-bases with create deltas, and weapon damage scales by
-the 30% factor instead of `AP/14 * speed`.
+for the split: armor takes the full agility field at
+1x, 2x for hunter pets (EXC-DRV-7 CLOSED by JEF-453),
+attack power is the CLS row value rather than a stat
+formula, maxima grow from spawn bases with create
+deltas, and weapon damage scales by the 30% factor
+instead of `AP/14 * speed`.
 
 Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27).
 VMaNGOS C++ is Tier 1 truth; definitions model the RUST
@@ -245,16 +246,22 @@ def creatureMaxMana (spawnMax totalValue totalPct
       + (intellectField - createIntellect) * 15) * totalPct
   if value < 0 then 0 else truncRatToNat value
 
-/-- Creature armor after refresh: the spawn create
-value, untouched (Rust `refresh_derived_stats` never
-writes armor, `creature.rs:885-909`). EXC-DRV-7 (named
-here): C++ adds a dynamic agility term on every refresh
-— 1x agility for creatures (`StatSystem.cpp:755-764`),
-1x/2x for pets (`:1003-1011`) — where Rust keeps the
-create armor verbatim; there is no agility input that
-could move this result. -/
-def creatureArmorField (createArmorValue : Rat) : Int :=
-  nakedField createArmorValue
+/-- Creature/pet armor field: create armor plus
+the full agility field at the pet-gate multiplier —
+1x, 2x for hunter pets (Rust
+`refresh_derived_stats` plus the spawn/pet-init
+projections, which carry the create-agility term,
+`creature.rs`; C++ `Creature::UpdateArmor`,
+`StatSystem.cpp:755-764`, and `Pet::UpdateArmor`,
+`:1003-1011` — EXACT). The agility input is the
+stat-word value, integer-valued (`GetStat`
+`float(u32)`); the model takes it as `Rat`, on which
+the field write's truncation is exact. EXC-DRV-7
+CLOSED by JEF-453. P-DRV-20. -/
+def creatureArmorField (createArmorValue agility : Rat)
+    (isHunterPet : Bool) : Int :=
+  truncRatToInt
+    (createArmorValue + agility * if isHunterPet then 2 else 1)
 
 /-- Creature AP base after a stat refresh: the spawn
 CLS value, untouched (Rust `refresh_derived_stats`

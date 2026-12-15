@@ -636,6 +636,78 @@ fn spawn_453(info: CreatureInfo) -> Creature {
     .expect("spawn 453 probe creature")
 }
 
+// EXC-DRV-7: creature armor must follow agility
+// (`Creature::UpdateArmor`, `StatSystem.cpp:755-764`).
+// Adopted (was RED: `creature armor must gain +50 from
+// +50 AGI, got 20 vs base 20`). The base is read live:
+// under the fix the spawn projection already carries
+// the create-agi term (40 = 20 + 20), and +50 AGI moves
+// it to 90.
+#[test]
+fn probe_drv7_creature_armor_follows_agility() {
+    let mut creature = spawn_453(creature_info_with_auras(vec![]));
+    let base = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    creature.unit.stat_mods[STAT_AGILITY].total_value = 50.0;
+    creature.refresh_derived_stats();
+    assert!(
+        (creature.unit.stat(STAT_AGILITY) - (creature.unit.create_stats[STAT_AGILITY] + 50.0))
+            .abs()
+            < f32::EPSILON,
+        "fixture must move the AGI stat field"
+    );
+    let armor = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    assert_eq!(
+        armor,
+        base + 50,
+        "creature armor must gain +50 from +50 AGI, got {armor} vs base {base}"
+    );
+}
+
+// EXC-DRV-7 hunter leg: hunter pets take 2x agility
+// (`Pet::UpdateArmor`, `StatSystem.cpp:1003-1011`);
+// every other pet takes 1x. Plants a hunter pet (base
+// already carries the doubled create-agi term, 60 =
+// 20 + 2*20), then +50 AGI must move armor +100.
+#[test]
+fn probe_drv7_hunter_pet_armor_doubles_agility() {
+    let mut creature = spawn_453(creature_info_with_auras(vec![]));
+    let cls = cls_store();
+    let rates = CreatureRates::default();
+    creature.init_pet_stats_for_level(60, PetKind::Hunter, None, true, &cls, &rates);
+    assert_eq!(
+        creature.pet_kind,
+        Some(PetKind::Hunter),
+        "fixture must mark the hunter kind"
+    );
+    let base = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    creature.unit.stat_mods[STAT_AGILITY].total_value = 50.0;
+    creature.refresh_derived_stats();
+    assert!(
+        (creature.unit.stat(STAT_AGILITY) - (creature.unit.create_stats[STAT_AGILITY] + 50.0))
+            .abs()
+            < f32::EPSILON,
+        "fixture must move the AGI stat field"
+    );
+    let armor = creature
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    assert_eq!(
+        armor,
+        base + 100,
+        "hunter pet armor must gain +100 from +50 AGI, got {armor} vs base {base}"
+    );
+}
+
 // EXC-DRV-9: creature AP mods must follow strength deltas
 // (`Creature::UpdateAttackPowerAndDamage`, `StatSystem.cpp:830-849`).
 // Adopted (was RED: `creature AP mods must move on +40 STR,
