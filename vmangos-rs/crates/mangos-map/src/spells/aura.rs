@@ -4361,3 +4361,219 @@ mod seal_exclusivity_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod spell_crit_dispatch_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::aura::{AuraEffectState, AuraHolder};
+    use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+    use mangos_guid::ObjectGuid;
+    use mangos_spells::defines::aura as aura_type;
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig};
+    use crate::stores::WorldStores;
+
+    const CRIT52_SPELL: u32 = 99052;
+
+    fn test_infos() -> PlayerInfos {
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn test_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Crit{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                instance: 0,
+                zone: 0,
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 100,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 1,
+                create_time: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn setup() -> (Map, ObjectGuid) {
+        let infos = test_infos();
+        let stores = Arc::new(WorldStores::empty());
+        let mut map = Map::new(0, 0, MapConfig::default(), stores, WorldRng::from_seed(21));
+        let inputs = MaterializeInputs {
+            infos: &infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: mangos_entities::player::MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        let player = Player::materialize(test_load(7), &inputs).expect("materialize");
+        let guid = player.unit.guid();
+        let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+        map.add_player(player, &respawns, 1_800_000_000, 0);
+        let _ = map.drain_events();
+        (map, guid)
+    }
+
+    fn store(map: &Map, guid: ObjectGuid) -> [f32; 7] {
+        map.unit_base(guid).expect("unit").spell_crit_chance
+    }
+
+    fn crit52_holder(caster: ObjectGuid, amount: i32) -> AuraHolder {
+        let mut holder = AuraHolder::new(CRIT52_SPELL, caster, 60, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::MOD_CRIT_PERCENT,
+            amount,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 0,
+            mod_charges: 0,
+        });
+        holder
+    }
+
+    /// Aura-52 apply/remove through the real dispatch must move the
+    /// maintained spell-crit store (the `has_pct` gate runs the
+    /// refresh, which recomputes the store from the live holders).
+    #[test]
+    fn aura52_apply_remove_moves_store() {
+        let (mut map, guid) = setup();
+        let before = store(&map, guid)[1];
+        map.add_aura_holder(guid, crit52_holder(guid, 9));
+        let applied = store(&map, guid);
+        assert!(
+            (applied[1] - (before + 9.0)).abs() < 1e-5,
+            "52 apply must add 9, got {}",
+            applied[1]
+        );
+        assert!(applied[0].abs() < 1e-6, "normal school stays forced 0");
+        let idx = map
+            .unit_base(guid)
+            .expect("unit")
+            .auras
+            .iter()
+            .position(|h| h.spell_id == CRIT52_SPELL)
+            .expect("landed holder");
+        map.remove_aura_at(guid, idx);
+        let removed = store(&map, guid)[1];
+        assert!(
+            (removed - before).abs() < 1e-5,
+            "52 remove must restore {before}, got {removed}"
+        );
+    }
+}

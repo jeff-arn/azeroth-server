@@ -385,16 +385,19 @@ fn health_of(map: &Map, guid: ObjectGuid) -> u32 {
     map.unit_value_u32(guid, offsets::UNIT_FIELD_HEALTH)
 }
 
-/// `unit_stat` reads float bits; materialized test players
-/// carry integer zeros, so plant a real intellect: without a
-/// positive base, pct mods skip (`base == 0.0` guard) and the
-/// roll can never crit.
-fn set_intellect(map: &mut Map, guid: ObjectGuid, value: f32) {
+/// Plant a production-shape int-word intellect and refresh the
+/// maintained spell-crit store (the production refresh
+/// equivalent): without a positive base, pct mods skip
+/// (`base == 0.0` guard) and the roll can never crit.
+fn set_intellect(map: &mut Map, guid: ObjectGuid, value: u32) {
     let base = map.unit_base_mut(guid).expect("caster base");
     base.world
         .object
         .values_mut()
-        .set_u32(offsets::UNIT_FIELD_STAT0 + 3, value.to_bits());
+        .set_u32(offsets::UNIT_FIELD_STAT0 + 3, value);
+    map.unit_base_mut(guid)
+        .expect("caster base")
+        .update_all_spell_crit_chances();
 }
 
 #[test]
@@ -487,7 +490,7 @@ fn all_effects_charge_consumes_once() {
 #[test]
 fn heal_crit_scales_with_overwhelming_chance() {
     let (mut map, _, caster) = test_map(16);
-    set_intellect(&mut map, caster, 300.0);
+    set_intellect(&mut map, caster, 300);
     // Overwhelming crit chance: every roll crits regardless
     // of the seeded RNG stream.
     push_crit_mod(&mut map, caster, 10_000);
@@ -507,7 +510,7 @@ fn heal_crit_scales_with_overwhelming_chance() {
 #[test]
 fn crit_chance_carries_matching_pct_mod() {
     let (mut map, stores, caster) = test_map(18);
-    set_intellect(&mut map, caster, 300.0);
+    set_intellect(&mut map, caster, 300);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
     let mut no_mods = Vec::new();
     let base = map.spell_crit_percent(caster, &spell, Some(&mut no_mods));

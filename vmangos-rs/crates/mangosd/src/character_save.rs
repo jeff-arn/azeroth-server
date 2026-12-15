@@ -14,6 +14,7 @@ use mangos_db::character_save::{
 use mangos_entities::aura::{CooldownSnapshot, SavableAura};
 use mangos_entities::player::Player;
 use mangos_protocol::update_field_table::offsets;
+use mangos_spells::defines::school;
 
 /// Actor-supplied per-save facts.
 #[derive(Clone, Copy, Debug)]
@@ -244,6 +245,9 @@ fn stats_row(player: &Player) -> CharacterStatsRow {
     let unit = &player.unit;
     let v = unit.world.object.values();
     let get_f = |index: u16| f32::from_bits(v.get_u32(index));
+    // Stat words are ints on the wire (`GetStat`, `Unit.h:390`).
+    #[allow(clippy::cast_precision_loss)]
+    let get_stat = |index: u16| v.get_u32(index) as f32;
     CharacterStatsRow {
         max_health: unit.max_health(),
         max_power: [
@@ -253,11 +257,11 @@ fn stats_row(player: &Player) -> CharacterStatsRow {
             unit.max_power(3),
             unit.max_power(4),
         ],
-        strength: get_f(offsets::UNIT_FIELD_STAT0),
-        agility: get_f(offsets::UNIT_FIELD_STAT0 + 1),
-        stamina: get_f(offsets::UNIT_FIELD_STAT0 + 2),
-        intellect: get_f(offsets::UNIT_FIELD_STAT0 + 3),
-        spirit: get_f(offsets::UNIT_FIELD_STAT0 + 4),
+        strength: get_stat(offsets::UNIT_FIELD_STAT0),
+        agility: get_stat(offsets::UNIT_FIELD_STAT0 + 1),
+        stamina: get_stat(offsets::UNIT_FIELD_STAT0 + 2),
+        intellect: get_stat(offsets::UNIT_FIELD_STAT0 + 3),
+        spirit: get_stat(offsets::UNIT_FIELD_STAT0 + 4),
         resistance: core::array::from_fn(|i| {
             #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
             {
@@ -269,9 +273,10 @@ fn stats_row(player: &Player) -> CharacterStatsRow {
         parry_chance: get_f(offsets::PLAYER_PARRY_PERCENTAGE),
         crit_chance: get_f(offsets::PLAYER_CRIT_PERCENTAGE),
         ranged_crit_chance: get_f(offsets::PLAYER_RANGED_CRIT_PERCENTAGE),
-        // Holy spell crit derives from intellect + auras;
-        // the computed crit fields are not modeled yet.
-        spell_crit_chance: 0.0,
+        // Holy slot of the maintained spell-crit store
+        // (`GetSpellCritPercent(SPELL_SCHOOL_HOLY)`,
+        // `Player.cpp:16873`).
+        spell_crit_chance: unit.spell_crit_chance[school::HOLY as usize],
         attack_power: v.get_u32(offsets::UNIT_FIELD_ATTACK_POWER),
         ranged_attack_power: v.get_u32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER),
         // `PLAYER_FIELD_MOD_DAMAGE_DONE_POS + 1` (fire).
@@ -625,7 +630,12 @@ pub fn rebaseline_actions(player: &mut Player) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mangos_db::character_load::{InventoryRow, ItemInstanceRow};
+    use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
+    use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, RestRates};
+    use mangos_protocol::update_field_table::offsets;
+    use mangos_world_data::player_info::{
+        PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+    };
 
     fn row(item_guid: u32, slot: u8, durability: u16) -> InventoryRow {
         InventoryRow {
@@ -726,5 +736,185 @@ mod tests {
         assert_eq!(item.row.item.flags, 0);
         assert_eq!(item.row.item.gift_creator_guid, 0);
         assert!(!item.wrapped);
+    }
+
+    fn mage_infos() -> PlayerInfos {
+        use std::collections::HashMap;
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 8),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 12,
+                    position_x: -8949.95,
+                    position_y: -132.493,
+                    position_z: 83.5312,
+                    orientation: 1.5,
+                    display_id_m: 49,
+                    display_id_f: 50,
+                },
+            )]),
+            HashMap::from([(
+                8,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 20,
+                        basemana: 100,
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 8), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn mage_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Jaina{guid}"),
+                race: 1,
+                class: 8,
+                gender: 1,
+                level: 1,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8949.95,
+                position_y: -132.493,
+                position_z: 83.5312,
+                map: 0,
+                orientation: 1.5,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                instance: 0,
+                zone: 0,
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 100,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 1,
+                create_time: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    /// DRV-14 red leg (observable surface: save bytes). A materialized
+    /// human mage carries nonzero Holy spell crit, so the stats row
+    /// must persist it — today `stats_row` hardcodes 0.0. The expected
+    /// value is the oracle-true mage `CRIT_DATA[8]` value (INT word
+    /// read as `float(u32)` per `GetStat`, `Unit.h:390`; no auras, no
+    /// spellmods); the row f32 IS the serialized payload
+    /// (`Value::Float(finite(v))` with finite `v` is identity), so
+    /// `to_bits` equality is save-bytes equality. Held RED run (pre-
+    /// store): 0.0 vs 3.70f32 bits under the old `from_bits` read.
+    #[test]
+    fn spell_crit_save_round_trip() {
+        let infos = mage_infos();
+        let inputs = MaterializeInputs {
+            infos: &infos,
+            race: None,
+            power_type: 0,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        let player = Player::materialize(mage_load(7), &inputs).expect("materialize");
+        let ctx = SaveContext {
+            map_id: 0,
+            instance_id: 0,
+            zone: 12,
+            online: false,
+            logout_time: 1_800_000_000,
+            save_stats: true,
+            can_speak: true,
+        };
+        let empty: std::collections::HashMap<u32, (LootSave, bool)> =
+            std::collections::HashMap::new();
+        let (_, stats, _) = build_save_bundle(&player, Vec::new(), Vec::new(), &ctx, &empty);
+        let stats = stats.expect("stats row with save_stats");
+        // Mage CRIT_DATA[8] = base 3.70, rate0 14.77, rate1 0.65 at
+        // level 1; INT word read back oracle-true (`GetStat`:
+        // u32 -> float).
+        let int_word = player
+            .unit
+            .world
+            .object
+            .values()
+            .get_u32(offsets::UNIT_FIELD_STAT0 + 3);
+        #[allow(clippy::cast_precision_loss)]
+        let intellect = int_word as f32;
+        let expected = (3.70f32 + intellect / (14.77 + 0.65 * 1.0)).max(0.0);
+        assert_eq!(
+            stats.spell_crit_chance.to_bits(),
+            expected.to_bits(),
+            "save must persist Holy spell crit, not the 0.0 hardcode",
+        );
     }
 }

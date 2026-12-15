@@ -1992,6 +1992,11 @@ impl Player {
         // Percentage cascade (the level arm runs through here:
         // the agility interpolation reads the new level).
         self.update_combat_percentages(self.produced_pct_totals());
+        // Spell-crit store (`UpdateAllStats` /
+        // `UpdateAllSpellCritChances`, `StatSystem.cpp:105`): the
+        // intellect arm reads the new stats/level here, covering
+        // materialize and level-up.
+        self.unit.update_all_spell_crit_chances();
         self.update_max_health(bonuses.health_base);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {
@@ -2039,6 +2044,11 @@ impl Player {
         // Produced totals ride along: the refresh never
         // zeroes live aura percentages.
         self.update_combat_percentages(self.produced_pct_totals());
+        // Spell-crit store (the intellect arm, `UpdateStats`
+        // `STAT_INTELLECT`, `StatSystem.cpp:57-61`, plus the
+        // aura-52 leg, which reaches this refresh through the
+        // map `has_pct` gate): stat/equip/aura changes land here.
+        self.unit.update_all_spell_crit_chances();
         self.update_max_health(bonuses.health_base);
         for power in 0..MAX_POWERS {
             let base = if power == POWER_MANA {

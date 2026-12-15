@@ -676,6 +676,9 @@ impl Creature {
         };
         creature.select_level(level, 100.0, 100.0, cls, rates);
         creature.apply_entry_tail();
+        // Spawn-time store (no refresh runs on this path):
+        // flat 5.0, no auras yet.
+        creature.unit.update_all_spell_crit_chances();
         creature.corpse_delay = rates.decay_by_rank(creature.info.rank);
         creature.load_addon(addon);
         creature.default_running = creature.info.flags_extra & FLAG_EXTRA_ALWAYS_RUN != 0;
@@ -888,6 +891,9 @@ impl Creature {
             let total = self.unit.total_stat_value(i, 0.0) as i32;
             self.unit.set_stat(i, total);
         }
+        // Spell-crit store (`Creature::UpdateAllStats`,
+        // `StatSystem.cpp:730`): flat 5.0 plus the aura-52 sum.
+        self.unit.update_all_spell_crit_chances();
         let (health_total, health_pct) = self.unit.health_modifier_groups();
         #[allow(clippy::cast_precision_loss)]
         let health = (self.spawn_max_health as f32

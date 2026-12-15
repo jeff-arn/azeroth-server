@@ -395,3 +395,9 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.resistForCap_eq
 #print axioms AzerothSpec.Derived.rustResistChance_at_resistForCap
 #print axioms AzerothSpec.Derived.rustResistChance_cap_pins
+#print axioms AzerothSpec.Derived.spellCritStoreEntry_normal_zero
+#print axioms AzerothSpec.Derived.spellCritStoreEntry_magic_eq
+#print axioms AzerothSpec.Derived.spellCritSaveRead_is_holy
+#print axioms AzerothSpec.Derived.updateSpellCritStore_matches_live
+#print axioms AzerothSpec.Derived.spellCritRoll_matches_rustSpellCritPercent
+#print axioms AzerothSpec.Derived.spellCritStore_mage_pin

@@ -2,7 +2,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use mangos_entities::unit::UnitBase;
+use mangos_entities::unit::{MAX_SPELL_SCHOOL, UnitBase};
 
 impl Map {
     /// Creature-type mask: players read as humanoid
@@ -2538,55 +2538,46 @@ impl Map {
         100.0 - miss.clamp(0.0, 60.0)
     }
 
-    /// Spell crit from intellect (creatures flat 5%)
-    /// with the crit-chance mod applied.
-    #[allow(clippy::cast_precision_loss)]
+    /// Spell crit from the maintained per-school store
+    /// (`GetSpellCritPercent`, `Unit.h:439`) with the crit-chance
+    /// spellmod applied over it (`ApplySpellMod`,
+    /// `SPELLMOD_CRITICAL_CHANCE`, `Unit.cpp:5479-5480` — the C++
+    /// order: the mod scales the aura-inclusive value). The store
+    /// carries intellect crit plus the aura-52 sum (EXC-CBT-5
+    /// inputs); the normal-school slot reads 0. Missing casters
+    /// keep the old live arms (players 0.0, others flat 5.0).
     pub(crate) fn spell_crit_percent(
         &mut self,
         caster: ObjectGuid,
         spell: &SpellEntry,
         applied_mods: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
-        // crit data {base, rate0, rate1} per class.
-        const CRIT_DATA: [[f32; 3]; 12] = [
-            [0.0, 0.0, 10.0],
-            [0.0, 0.0, 10.0],
-            [3.70, 14.77, 0.65],
-            [0.0, 0.0, 10.0],
-            [0.0, 0.0, 10.0],
-            [2.97, 10.03, 0.82],
-            [0.0, 0.0, 10.0],
-            [3.54, 11.51, 0.80],
-            [3.70, 14.77, 0.65],
-            [3.18, 11.30, 0.82],
-            [0.0, 0.0, 10.0],
-            [3.33, 12.41, 0.79],
-        ];
-        let base = if caster.is_player() {
-            let class = self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8 & 0xFF;
-            let idx = (class as usize).min(11);
-            let intellect = self.unit_stat(caster, 3);
-            let level = self.unit_level(caster) as f32;
-            let ratio = CRIT_DATA[idx][1] + CRIT_DATA[idx][2] * level;
-            (CRIT_DATA[idx][0] + intellect / ratio).max(0.0)
-        } else {
-            5.0
-        };
-        let modded = self.apply_spell_mod(
+        let school = usize::try_from(spell.school)
+            .unwrap_or(0)
+            .min(MAX_SPELL_SCHOOL - 1);
+        let stored = self
+            .unit_base(caster)
+            .map_or(if caster.is_player() { 0.0 } else { 5.0 }, |unit| {
+                unit.spell_crit_chance[school]
+            });
+        self.apply_spell_mod(
             caster,
             spell,
             spellmod::CRITICAL_CHANCE,
-            base,
+            stored,
             true,
             applied_mods,
-        );
-        // `MOD_CRIT_PERCENT` aura term.
-        modded + self.total_aura_modifier(caster, aura_type::MOD_CRIT_PERCENT, None) as f32
+        )
     }
 
+    /// Stat word read oracle-true (`GetStat`, `Unit.h:390`: u32 ->
+    /// float — stats are int words, `UpdateFields_1_12_1.h:95-99`).
     fn unit_stat(&self, guid: ObjectGuid, stat: u16) -> f32 {
         let index = offsets::UNIT_FIELD_STAT0 + stat;
-        f32::from_bits(self.unit_value_u32(guid, index))
+        #[allow(clippy::cast_precision_loss)]
+        {
+            self.unit_value_u32(guid, index) as f32
+        }
     }
 }
 
@@ -2603,6 +2594,7 @@ mod damage_log_tests {
     use mangos_guid::ObjectGuid;
     use mangos_protocol::update_field_table::offsets;
     use mangos_spells::defines::{aura as aura_type, school};
+    use mangos_spells::entry::SpellEntry;
     use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
     use mangos_world_data::spawn_support::{
         ClassLevelStats, DisplayInfoAddons, EquipmentTemplates, RespawnTimes,
@@ -2919,6 +2911,38 @@ mod damage_log_tests {
         assert!(
             (mirror - (-50.0 / 100.0)).abs() < 1e-6,
             "mirror divisor must be caster level (-1/2), got {mirror}"
+        );
+    }
+
+    // DRV-14 red leg 2 (roll surface, melee-fixture shape): INT planted
+    // as a raw int word — production storage, cf. the melee DRT
+    // planting at `combat_oracle_tests.rs:1897` — must drive spell
+    // crit oracle-true (`GetStat` u32->float, `Unit.h:390`). Pre-fix
+    // the `from_bits` read sees ~0, so a warrior (base 0, rate
+    // 10/level) reads ~0 total; post-fix the maintained store reads
+    // the word true (300/600 = 0.5). The fire school keeps the
+    // post-fix store read off the normal-school zero arm.
+    #[test]
+    fn spell_crit_reads_raw_int_word() {
+        let (mut map, caster, _) = probe_map();
+        map.unit_base_mut(caster)
+            .expect("caster base")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, 300);
+        // Production refresh equivalent: direct plants bypass the
+        // dispatch, so the store recomputes explicitly.
+        map.unit_base_mut(caster)
+            .expect("caster base")
+            .update_all_spell_crit_chances();
+        let spell = SpellEntry {
+            school: school::FIRE,
+            ..Default::default()
+        };
+        let got = map.spell_crit_percent(caster, &spell, None);
+        let want = 300.0f32 / (10.0 * 60.0);
+        assert!(
+            (got - want).abs() < 0.01,
+            "raw-int INT 300 must read 0.5, got {got}"
         );
     }
 

@@ -368,6 +368,19 @@ pub struct UnitBase {
     pub pct_aura_block: f32,
     pub pct_aura_crit_melee: f32,
     pub pct_aura_crit_ranged: f32,
+    /// Maintained per-school spell-crit percentages
+    /// (`m_modSpellCritChance`, `Unit.h:375`): normal forced 0,
+    /// magic schools the intellect crit plus the aura-52 sum
+    /// (EXC-CBT-5: Rust reads `MOD_CRIT_PERCENT` where C++
+    /// `UpdateSpellCritChance` reads `MOD_SPELL_CRIT_CHANCE` 57
+    /// plus the school-masked 71 — the store keeps the Rust inputs,
+    /// only the architecture is new). Maintained by
+    /// [`UnitBase::update_all_spell_crit_chances`] on the stat /
+    /// level / equip refresh paths and (via the `has_pct` gate)
+    /// aura-52 add/remove; read by the damage/heal crit rolls and
+    /// the save. Creatures carry the flat 5.0 base like the oracle
+    /// (`Creature::UpdateAllStats`, `StatSystem.cpp:730`).
+    pub spell_crit_chance: [f32; MAX_SPELL_SCHOOL],
     /// Aura-fed stat-modifier rows (item stats compose separately as
     /// their own base-value aggregate on players).
     pub stat_mods: [StatModGroup; MAX_STATS],
@@ -467,6 +480,7 @@ impl UnitBase {
             pct_aura_block: 0.0,
             pct_aura_crit_melee: 0.0,
             pct_aura_crit_ranged: 0.0,
+            spell_crit_chance: [0.0; MAX_SPELL_SCHOOL],
             stat_mods: [StatModGroup::default(); MAX_STATS],
             gcd_until_ms: 0,
             attack_timers: [0, 0],
@@ -826,6 +840,70 @@ impl UnitBase {
     pub fn set_stat(&mut self, stat: usize, value: i32) {
         self.values()
             .set_stat_i32(offsets::UNIT_FIELD_STAT0 + stat as u16, value);
+    }
+
+    /// Crit data {base, rate0, rate1} per class
+    /// (`GetSpellCritFromIntellect`, `Unit.cpp:2831-2848`).
+    const CRIT_DATA: [[f32; 3]; 12] = [
+        [0.0, 0.0, 10.0],
+        [0.0, 0.0, 10.0],
+        [3.70, 14.77, 0.65],
+        [0.0, 0.0, 10.0],
+        [0.0, 0.0, 10.0],
+        [2.97, 10.03, 0.82],
+        [0.0, 0.0, 10.0],
+        [3.54, 11.51, 0.80],
+        [3.70, 14.77, 0.65],
+        [3.18, 11.30, 0.82],
+        [0.0, 0.0, 10.0],
+        [3.33, 12.41, 0.79],
+    ];
+
+    /// Intellect crit for players, flat 5.0 for anything else
+    /// (`GetSpellCritFromIntellect`, `Unit.cpp:2822-2864`).
+    /// Intellect reads the stat word oracle-true (`GetStat`,
+    /// `Unit.h:390`: u32 -> float).
+    fn spell_crit_from_intellect(&self) -> f32 {
+        if !self.guid().is_player() {
+            return 5.0;
+        }
+        let idx = usize::from(self.class()).min(11);
+        let intellect = self.stat(STAT_INTELLECT);
+        #[allow(clippy::cast_precision_loss)]
+        let level = self.level() as f32;
+        let ratio = Self::CRIT_DATA[idx][1] + Self::CRIT_DATA[idx][2] * level;
+        (Self::CRIT_DATA[idx][0] + intellect / ratio).max(0.0)
+    }
+
+    /// Unfiltered `MOD_CRIT_PERCENT` (52) holder-amount sum — the same
+    /// holders the map-side `total_aura_modifier` sums (EXC-CBT-5
+    /// input, kept by the store slice).
+    fn aura_crit_percent_sum(&self) -> f32 {
+        #[allow(clippy::cast_precision_loss)]
+        {
+            self.auras
+                .iter()
+                .flat_map(|h| h.effects.iter().flatten())
+                .filter(|e| e.aura_type == mangos_spells::defines::aura::MOD_CRIT_PERCENT)
+                .map(|e| e.amount)
+                .sum::<i32>() as f32
+        }
+    }
+
+    /// Recompute the maintained per-school spell-crit store
+    /// (`UpdateAllSpellCritChances`, `Unit.cpp:2887-2891`): normal
+    /// forced 0, every magic school the intellect crit plus the
+    /// aura-52 sum. Called from the player/creature refresh paths
+    /// (stat/level/equip) and — via the map `has_pct` gate — aura-52
+    /// add/remove. No final floor (the oracle stores the raw sum);
+    /// spellmods stay live at the roll (`IsSpellCrit`,
+    /// `Unit.cpp:5479-5480`).
+    pub fn update_all_spell_crit_chances(&mut self) {
+        let crit = self.spell_crit_from_intellect() + self.aura_crit_percent_sum();
+        self.spell_crit_chance[0] = 0.0;
+        for slot in self.spell_crit_chance.iter_mut().skip(1) {
+            *slot = crit;
+        }
     }
 
     /// Updates one stat group's modifier register; the caller runs
@@ -1297,5 +1375,110 @@ mod tests {
         unit.set_last_mana_use(7);
         unit.update_last_mana_use(6000);
         assert_eq!(unit.last_mana_use_timer_ms, 0);
+    }
+
+    fn player_unit(class: u8, level: u32, intellect: i32) -> UnitBase {
+        use mangos_guid::{HighGuid, ObjectGuid};
+        let mut unit = unit_with(class, 0);
+        unit.values().set_guid(
+            offsets::OBJECT_FIELD_GUID,
+            ObjectGuid::new(HighGuid::PLAYER, 7),
+        );
+        unit.values().set_u32(offsets::UNIT_FIELD_LEVEL, level);
+        unit.set_stat(super::STAT_INTELLECT, intellect);
+        unit
+    }
+
+    fn crit52_holder(amount: i32) -> crate::aura::AuraHolder {
+        use crate::aura::{AuraEffectState, AuraHolder};
+        use mangos_guid::ObjectGuid;
+        let mut holder = AuraHolder::new(99001, ObjectGuid::EMPTY, 60, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+            amount,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 0,
+            mod_charges: 0,
+        });
+        holder
+    }
+
+    #[test]
+    fn spell_crit_store_player_intellect() {
+        // Mage L1, INT 20: base 3.70 + 20/15.42 on every magic
+        // school, normal forced 0.
+        let mut unit = player_unit(8, 1, 20);
+        unit.update_all_spell_crit_chances();
+        let want = 3.70f32 + 20.0 / (14.77 + 0.65);
+        assert!(
+            unit.spell_crit_chance[0].abs() < 1e-6,
+            "normal school must read 0"
+        );
+        for (i, slot) in unit.spell_crit_chance.iter().enumerate().skip(1) {
+            assert!(
+                (slot - want).abs() < 1e-5,
+                "school {i} must read {want}, got {slot}"
+            );
+        }
+    }
+
+    #[test]
+    fn spell_crit_store_creature_flat() {
+        // Non-player guid: flat 5.0 regardless of class/level/INT.
+        let mut unit = unit_with(8, 0);
+        unit.values().set_u32(offsets::UNIT_FIELD_LEVEL, 60);
+        unit.set_stat(super::STAT_INTELLECT, 300);
+        unit.update_all_spell_crit_chances();
+        assert!(
+            unit.spell_crit_chance[0].abs() < 1e-6,
+            "normal school must read 0"
+        );
+        for (i, slot) in unit.spell_crit_chance.iter().enumerate().skip(1) {
+            assert!((slot - 5.0).abs() < 1e-6, "school {i} must read flat 5.0");
+        }
+    }
+
+    #[test]
+    fn spell_crit_store_aura52_adds() {
+        let mut unit = player_unit(8, 1, 20);
+        unit.update_all_spell_crit_chances();
+        let base = unit.spell_crit_chance[1];
+        unit.auras.push(crit52_holder(7));
+        unit.update_all_spell_crit_chances();
+        assert!(
+            (unit.spell_crit_chance[1] - (base + 7.0)).abs() < 1e-5,
+            "aura 52 must add its amount, got {}",
+            unit.spell_crit_chance[1]
+        );
+        // A non-52 holder leaves the store alone.
+        let mut other = crit52_holder(100);
+        other.effects[0].as_mut().expect("effect").aura_type =
+            mangos_spells::defines::aura::MOD_DAMAGE_DONE;
+        unit.auras.push(other);
+        unit.update_all_spell_crit_chances();
+        assert!(
+            (unit.spell_crit_chance[1] - (base + 7.0)).abs() < 1e-5,
+            "non-52 aura must not move the store, got {}",
+            unit.spell_crit_chance[1]
+        );
+    }
+
+    #[test]
+    fn spell_crit_store_int_change_moves() {
+        let mut unit = player_unit(8, 1, 20);
+        unit.update_all_spell_crit_chances();
+        let v1 = unit.spell_crit_chance[1];
+        unit.set_stat(super::STAT_INTELLECT, 100);
+        unit.update_all_spell_crit_chances();
+        let v2 = unit.spell_crit_chance[1];
+        let want = 3.70f32 + 100.0 / (14.77 + 0.65);
+        assert!(
+            (v2 - want).abs() < 1e-5,
+            "INT 100 must read {want}, got {v2}"
+        );
+        assert!(v2 > v1, "INT gain must raise the store");
     }
 }

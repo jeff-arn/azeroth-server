@@ -1,4 +1,5 @@
 import AzerothSpec.DerivedCore
+import AzerothSpec.Combat
 
 /-
 Player derived stats — Lean 4 model (JEF-333, slice 2).
@@ -892,6 +893,7 @@ def levelUpStatGain (hasRow : Bool) (newCreate : Int)
 inductive RefreshPhase where
   | statTotals
   | combatPercentages
+  | spellCritStore
   | maxHealth
   | maxPowers
   | weaponState
@@ -900,23 +902,58 @@ deriving DecidableEq
 
 /-- P-DRV-18 player refresh order: stat totals (with
 armor/resistances inside `apply_stat_bonuses`), the
-combat-percentage cascade, max health, max powers,
-weapon state (Rust `refresh_derived_stats`,
-`player.rs:2033-2052`); the equip hook recomputes
-aggregates first and refreshes weapon damage fields
-after (`inventory.rs:1077-1093`), and the aura triggers
-re-enter the same order
-(`aura.rs:843-851,959-981,2191,2262`). C++ cascades
-from `HandleStatModifier` (`Unit.cpp:7917-7971`) and
-equip/remove (`Player.cpp:6916-6965`) — STRUCTURAL.
+combat-percentage cascade, the spell-crit store
+recompute, max health, max powers, weapon state (Rust
+`refresh_derived_stats`, `player.rs`); the equip hook
+recomputes aggregates first and refreshes weapon
+damage fields after (`inventory.rs`), and the aura
+triggers re-enter the same order (`aura.rs`). C++
+cascades from `HandleStatModifier` (`Unit.cpp:7917-7971`)
+and equip/remove (`Player.cpp:6916-6965`) — STRUCTURAL.
 EXC-DRV-5 CLOSED by the cascade fix (was: no
 percentage phase; now `.combatPercentages` runs inside
-every refresh). EXC-DRV-14 (named here): no spell-crit
-or regen phase exists in this order, where C++ runs
-both inside every cascade. -/
+every refresh). EXC-DRV-14 CLOSED by the store fix
+(was: no spell-crit maintenance; now `.spellCritStore`
+recomputes inside every refresh, and regen stays out
+of this order — a map-tick seam, JEF-334). -/
 def playerRefreshOrder : List RefreshPhase :=
-  [.statTotals, .combatPercentages, .maxHealth, .maxPowers,
-    .weaponState, .weaponDamageFields]
+  [.statTotals, .combatPercentages, .spellCritStore, .maxHealth,
+    .maxPowers, .weaponState, .weaponDamageFields]
+
+/-- Maintained per-school spell-crit store entry (Rust
+`UnitBase::spell_crit_chance`, `unit.rs`; C++
+`m_modSpellCritChance`, `Unit.h:375`): normal forced `0`,
+every magic school the intellect crit plus the aura-52 sum
+(EXC-CBT-5 inputs kept: Rust sums `MOD_CRIT_PERCENT` where
+C++ `UpdateSpellCritChance` sums 57 plus school-masked 71).
+EXC-DRV-14 CLOSED. P-DRV-15. -/
+def spellCritStoreEntry (fromIntellect : Rat) (aura52 : Int)
+    (school : Nat) : Rat :=
+  if school = 0 then 0 else fromIntellect + (aura52 : Rat)
+
+/-- Store update from live words (Rust
+`UnitBase::update_all_spell_crit_chances`, `unit.rs`; C++
+`UpdateAllSpellCritChances`, `Unit.cpp:2887-2891`): the
+intellect word converts u32->float (`GetStat`, `Unit.h:390` —
+the DRV-14 stat-word read correction, modeled by the
+`Nat`-to-`Rat` cast), then feeds `spellCritFromIntellect`;
+no final floor. -/
+def updateSpellCritStore (isPlayer : Bool) (classId : Nat)
+    (intellectWord level : Nat) (aura52 : Int)
+    (school : Nat) : Rat :=
+  spellCritStoreEntry
+    (AzerothSpec.Combat.spellCritFromIntellect isPlayer classId
+      (intellectWord : Rat) level)
+    aura52 school
+
+/-- Save read: the Holy slot of the store (Rust `stats_row`,
+`character_save.rs`; C++
+`GetSpellCritPercent(SPELL_SCHOOL_HOLY)`,
+`Player.cpp:16873`). -/
+def spellCritSaveRead (isPlayer : Bool) (classId : Nat)
+    (intellectWord level : Nat) (aura52 : Int) : Rat :=
+  updateSpellCritStore isPlayer classId intellectWord level
+    aura52 1
 
 end AzerothSpec.PlayerStats
 

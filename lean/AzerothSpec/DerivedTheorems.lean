@@ -2669,27 +2669,28 @@ theorem levelUpGains_pins :
           levelUpStatGain true 35 (65 / 2) = 3 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
-/-- P-DRV-18 refresh order, as data: stat totals,
-max health, max powers, weapon state, weapon damage
-fields — in that order, five phases, no repeats.
-EXC-DRV-5 and EXC-DRV-14 (modeled Rust side
-pinned, not closed):
-there is no percentage, spell-crit, or regen phase in
-this list. -/
+/-- P-DRV-18 refresh order, as data: stat totals, the
+percentage cascade, the spell-crit store recompute, max
+health, max powers, weapon state, weapon damage fields —
+in that order, seven phases, no repeats. EXC-DRV-5 and
+EXC-DRV-14 CLOSED (cascade + store phases present);
+regen stays out (map-tick seam, JEF-334). -/
 theorem playerRefreshOrder_eq :
     playerRefreshOrder
-      = [.statTotals, .combatPercentages, .maxHealth,
-        .maxPowers, .weaponState, .weaponDamageFields] := rfl
+      = [.statTotals, .combatPercentages, .spellCritStore,
+        .maxHealth, .maxPowers, .weaponState,
+        .weaponDamageFields] := rfl
 
-/-- The refresh has six phases, starts at stat
-totals, runs the percentage cascade second, and
-repeats none. -/
+/-- The refresh has seven phases, starts at stat
+totals, runs the percentage cascade second and the
+spell-crit recompute third, and repeats none. -/
 theorem playerRefreshOrder_shape :
-    playerRefreshOrder.length = 6 ∧
+    playerRefreshOrder.length = 7 ∧
       playerRefreshOrder.head? = some .statTotals ∧
       playerRefreshOrder[1]? = some .combatPercentages ∧
+      playerRefreshOrder[2]? = some .spellCritStore ∧
         playerRefreshOrder.Nodup := by
-  refine ⟨rfl, rfl, rfl, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_⟩
   decide
 
 /-! ## P-DRV-19: creature spawn create values -/
@@ -4408,6 +4409,62 @@ theorem rustResistChance_cap_pins :
           rustResistChance 0 0 60 60 false false 0
             = 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-15: spell-crit store (EXC-DRV-14 closed) -/
+
+/-- Normal school reads 0 from the store. -/
+theorem spellCritStoreEntry_normal_zero (f : Rat) (a : Int) :
+    spellCritStoreEntry f a 0 = 0 := by
+  simp [spellCritStoreEntry]
+
+/-- Every nonzero school reads intellect-plus-aura. -/
+theorem spellCritStoreEntry_magic_eq (f : Rat) (a : Int)
+    (s : Nat) (h : s ≠ 0) :
+    spellCritStoreEntry f a s = f + (a : Rat) := by
+  simp [spellCritStoreEntry, h]
+
+/-- The save reads the Holy slot of the updated store. -/
+theorem spellCritSaveRead_is_holy (p : Bool) (c : Nat)
+    (w l : Nat) (a : Int) :
+    spellCritSaveRead p c w l a
+      = spellCritStoreEntry
+        (AzerothSpec.Combat.spellCritFromIntellect p c (w : Rat)
+          l)
+        a 1 := by
+  simp [spellCritSaveRead, updateSpellCritStore]
+
+/-- Maintained-vs-live equivalence: the updated store on a
+magic school is the live intellect formula plus the aura
+sum, for the same inputs. -/
+theorem updateSpellCritStore_matches_live (p : Bool) (c : Nat)
+    (w l : Nat) (a : Int) (s : Nat) (h : s ≠ 0) :
+    updateSpellCritStore p c w l a s
+      = AzerothSpec.Combat.spellCritFromIntellect p c (w : Rat)
+          l
+        + (a : Rat) := by
+  unfold updateSpellCritStore
+  exact spellCritStoreEntry_magic_eq _ _ _ h
+
+/-- The roll over the store is `rustSpellCritPercent`: the
+spell-mod scales the aura-inclusive value on both sides. -/
+theorem spellCritRoll_matches_rustSpellCritPercent (p i : Bool)
+    (mods : AzerothSpec.Combat.ModSums) (f : Rat) (a : Int)
+    (s : Nat) (h : s ≠ 0) :
+    AzerothSpec.Combat.moddedValue p i mods
+        (spellCritStoreEntry f a s)
+      = AzerothSpec.Combat.rustSpellCritPercent p i mods f
+        a := by
+  rw [spellCritStoreEntry_magic_eq _ _ _ h]
+  simp [AzerothSpec.Combat.rustSpellCritPercent]
+
+/-- Mage L1, INT-word 20, no auras, Holy slot: the exact
+store value (save-bytes wiring pin). -/
+theorem spellCritStore_mage_pin :
+    updateSpellCritStore true 8 20 1 0 1
+      = 37 / 10 + 20 / (1477 / 100 + 13 / 20) := by
+  norm_num [updateSpellCritStore, spellCritStoreEntry,
+    AzerothSpec.Combat.spellCritFromIntellect,
+    AzerothSpec.Combat.critData]
 
 end AzerothSpec.Derived
 

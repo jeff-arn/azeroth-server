@@ -778,6 +778,25 @@ fn install_sources(stores: &mut WorldStores, sources: &[SourceRow]) {
     }
 }
 
+/// Production-shape stat word for a golden intellect: stats are int
+/// words (`GetStat` u32->float, `Unit.h:390`); negatives clamp to 0
+/// at write like production `set_stat` (goldens integral, den 1).
+fn stat_word(intellect: f32) -> u32 {
+    #[allow(clippy::cast_possible_truncation)]
+    {
+        intellect.max(0.0) as u32
+    }
+}
+
+/// Refresh the maintained spell-crit store after direct plants (the
+/// production refresh equivalent: DRT words/holders bypass the aura
+/// dispatch, so the store recomputes explicitly before the roll).
+fn refresh_spell_crit(map: &mut Map, guid: ObjectGuid) {
+    if let Some(unit) = map.unit_base_mut(guid) {
+        unit.update_all_spell_crit_chances();
+    }
+}
+
 /// Install one holder per spec on `guid` (each spec is one effect).
 fn install_holders(map: &mut Map, guid: ObjectGuid, specs: &[HolderSpec]) {
     for (src, aura, amount, misc) in specs {
@@ -2807,7 +2826,7 @@ fn check_spell_crit_pct(
         0.0,
     );
     // Class byte (byte 1 of `UNIT_FIELD_BYTES_0`) and intellect
-    // (`UNIT_FIELD_STAT3`, stored as f32 bits) install the golden inputs.
+    // (`UNIT_FIELD_STAT3`, production int word) install the golden inputs.
     if caster_player {
         let cur = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0);
         fix.map
@@ -2828,7 +2847,7 @@ fn check_spell_crit_pct(
             .player
             .unit
             .values()
-            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, intellect.to_bits());
+            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, stat_word(intellect));
         let got_class = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8 & 0xFF;
         if got_class != class_id {
             ctx.fail(vec_tag(
@@ -2839,6 +2858,7 @@ fn check_spell_crit_pct(
     }
     install_holders(&mut fix.map, caster, &mod_holders);
     install_holders(&mut fix.map, caster, &crit52_holders);
+    refresh_spell_crit(&mut fix.map, caster);
     check_mod_scan(
         ctx,
         id,
@@ -4214,7 +4234,7 @@ fn check_damage_crit(
             .player
             .unit
             .values()
-            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, intellect.to_bits());
+            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, stat_word(intellect));
         let got_class = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8 & 0xFF;
         if got_class != class_id {
             ctx.fail(vec_tag(
@@ -4226,6 +4246,7 @@ fn check_damage_crit(
     install_holders(&mut fix.map, caster, &mod7);
     install_holders(&mut fix.map, caster, &mod15);
     install_holders(&mut fix.map, caster, &crit52);
+    refresh_spell_crit(&mut fix.map, caster);
     check_mod_scan(
         ctx,
         id,
@@ -4638,7 +4659,7 @@ fn check_heal_crit(
             .player
             .unit
             .values()
-            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, intellect.to_bits());
+            .set_u32(offsets::UNIT_FIELD_STAT0 + 3, stat_word(intellect));
         let got_class = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8 & 0xFF;
         if got_class != class_id {
             ctx.fail(vec_tag(
@@ -4649,6 +4670,7 @@ fn check_heal_crit(
     }
     install_holders(&mut fix.map, caster, &mod7);
     install_holders(&mut fix.map, caster, &crit52);
+    refresh_spell_crit(&mut fix.map, caster);
     check_mod_scan(
         ctx,
         id,

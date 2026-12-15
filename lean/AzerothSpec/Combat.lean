@@ -1167,12 +1167,16 @@ def critData (classId : Nat) : CritData :=
   | _ => ⟨0, 0, 10⟩
 
 /-- CBT-11 spell crit from intellect in percent (Rust
-`damage.rs:2544-2553`; C++ `GetSpellCritFromIntellect`,
-`Objects/Unit.cpp:2822-2864`): players scale intellect by the
-class row, floored at `0`; creatures are flat `5`. A zero
-denominator (level `0` on a `rate0 = 0` row) divides by zero in
-both float implementations and yields `0` here by `Rat`
-totality (U7 territory). -/
+`UnitBase::spell_crit_from_intellect`, `unit.rs`; C++
+`GetSpellCritFromIntellect`, `Objects/Unit.cpp:2822-2864`):
+players scale intellect by the class row, floored at `0`;
+creatures are flat `5`. Stat-word read correction (DRV-14):
+`intellect` is the `GetStat` u32->float read of the int stat
+word (`Unit.h:390`); the pre-fix `from_bits` read is gone on
+both the store and the DRT plantings. A zero denominator
+(level `0` on a `rate0 = 0` row) divides by zero in both
+float implementations and yields `0` here by `Rat` totality
+(U7 territory). -/
 def spellCritFromIntellect (isPlayer : Bool) (classId : Nat)
     (intellect : Rat) (level : Nat) : Rat :=
   if isPlayer then
@@ -1181,23 +1185,27 @@ def spellCritFromIntellect (isPlayer : Bool) (classId : Nat)
   else 5
 
 /-- Rust spell crit percent (Rust `spell_crit_percent`,
-`damage.rs:2522-2563`): intellect crit through the
-critical-chance spell-mod (CBT-12), plus the `MOD_CRIT_PERCENT`
-(52) aura sum, with no final floor. EXC-CBT-5, in full: C++
-spell crit is the maintained per-school value
-(`UpdateSpellCritChance`, `Objects/Unit.cpp:2866-2885` —
-intellect plus `MOD_SPELL_CRIT_CHANCE` plus the school-masked
-variant, normal school forced `0`), further adjusted at roll
-time in `IsSpellCrit` below. Rust instead adds the melee crit
-aura `MOD_CRIT_PERCENT` and omits the school terms, the normal
-zero, the victim attacker-spell-crit aura, and the Shatter
-script bonuses — all modeled in `cppIsSpellCrit`, none folded
-into this definition. -/
+`damage.rs`): the critical-chance spell-mod (CBT-12) applied
+over the maintained per-school store value — intellect crit
+plus the `MOD_CRIT_PERCENT` (52) aura sum, with no final
+floor. The mod-over-store order mirrors C++
+(`ApplySpellMod(SPELLMOD_CRITICAL_CHANCE, critChance)`,
+`Objects/Unit.cpp:5479-5480`, over the
+`UpdateSpellCritChance` value); EXC-CBT-5, in full: C++'s
+store reads `MOD_SPELL_CRIT_CHANCE` plus the school-masked
+variant with normal forced `0`, further adjusted at roll time
+in `IsSpellCrit` below. Rust instead sums the melee crit aura
+`MOD_CRIT_PERCENT` and omits the school terms, the victim
+attacker-spell-crit aura, and the Shatter script bonuses —
+all modeled in `cppIsSpellCrit`, none folded into this
+definition. The store itself (`m_modSpellCritChance`) is
+modeled in `AzerothSpec.PlayerStats` (`spellCritStoreEntry`,
+EXC-DRV-14 closed). -/
 def rustSpellCritPercent (casterIsPlayer ignoresCasterMods : Bool)
     (critMods : ModSums) (fromIntellect : Rat)
     (modCritPercent : Int) : Rat :=
-  moddedValue casterIsPlayer ignoresCasterMods critMods fromIntellect
-    + (modCritPercent : Rat)
+  moddedValue casterIsPlayer ignoresCasterMods critMods
+    (fromIntellect + (modCritPercent : Rat))
 
 /-- Rust damage-path spell crit roll (Rust `damage.rs:1163-1185`):
 direct (non-DoT) magic damage crits when the `Rat` roll in
