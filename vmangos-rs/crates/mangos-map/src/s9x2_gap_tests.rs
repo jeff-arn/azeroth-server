@@ -2693,7 +2693,6 @@ fn b5b_attacker_state_counts(body: &[u8]) -> (u32, u8, Vec<u32>) {
 }
 
 #[test]
-#[ignore = "JEF-454 DRV-17 red leg: multi-row weapon lands row 0 only"]
 fn probe_454_multirow_count_school() {
     let mut sword = item_proto(B5B_TWOROW_PROTO, 2, 7, 13, 1);
     sword.damages[0] = mangos_world_data::item_prototype::ItemDamage {

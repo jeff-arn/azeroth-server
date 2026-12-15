@@ -2899,13 +2899,102 @@ impl Map {
         clippy::too_many_lines
     )]
     /// Armor-reduced melee base damage before outcome
-    /// modifiers (main or off-hand fields by swing).
+    /// modifiers: the row sum over [`Self::melee_row_damages`].
     pub(crate) fn melee_base_damage(
         &mut self,
         attacker: ObjectGuid,
         victim: ObjectGuid,
         offhand: bool,
     ) -> u32 {
+        self.melee_row_damages(attacker, victim, offhand)
+            .iter()
+            .map(|row| row.1)
+            .sum()
+    }
+
+    /// Live damage-row count for a swing
+    /// (`m_weaponDamageCount`, `Unit.cpp:1319`): feral
+    /// forms swing one row; everyone else the stored
+    /// count (creatures never equip, so theirs stays
+    /// the 1 default).
+    fn melee_row_count(&self, attacker: ObjectGuid, offhand: bool) -> usize {
+        let att = usize::from(offhand);
+        let count = self
+            .unit_base(attacker)
+            .map_or(1, |u| u.weapon_damage_count[att.min(2)]);
+        if count <= 1 {
+            return 1;
+        }
+        if attacker.is_player() && self.unit_is_feral(attacker) {
+            return 1;
+        }
+        usize::from(count)
+    }
+
+    /// Feral-form check (the `IsNoWeaponShapeShift`
+    /// arm): cat/bear/direbear read the form byte
+    /// (`UNIT_FIELD_BYTES_1` byte 2; values shared with
+    /// the entities weapon-skill arm).
+    fn unit_is_feral(&self, guid: ObjectGuid) -> bool {
+        self.unit_base(guid).is_some_and(|u| {
+            matches!(
+                u.world
+                    .object
+                    .values()
+                    .get_byte(offsets::UNIT_FIELD_BYTES_1, 2),
+                1 | 5 | 8
+            )
+        })
+    }
+
+    /// Row schools for a swing (`Unit.cpp:1325`): players
+    /// read the stored row schools; creatures and feral
+    /// forms swing `NORMAL` (`GetMeleeDamageSchoolMask`,
+    /// `SpellCaster.cpp:848`).
+    fn melee_row_schools(&self, attacker: ObjectGuid, offhand: bool, count: usize) -> Vec<u32> {
+        let att = usize::from(offhand);
+        if attacker.is_player() && !self.unit_is_feral(attacker) {
+            if let Some(u) = self.unit_base(attacker) {
+                return u.weapon_damage_school[att.min(2)]
+                    .iter()
+                    .take(count)
+                    .copied()
+                    .collect();
+            }
+        }
+        vec![0; count]
+    }
+
+    /// Zero-damage rows with live schools + count for
+    /// non-damaging outcomes (`SendAttackStateUpdate`
+    /// still sends every row, `Unit.cpp:4545-4554`).
+    fn zero_swing_rows(&self, attacker: ObjectGuid, offhand: bool) -> Vec<(u32, u32)> {
+        let count = self.melee_row_count(attacker, offhand);
+        self.melee_row_schools(attacker, offhand, count)
+            .into_iter()
+            .map(|school| (school, 0))
+            .collect()
+    }
+
+    /// Per-row (school, damage) for a swing
+    /// (`Unit::CalculateMeleeDamage`, `Unit.cpp:1319-1349`):
+    /// row 0 rolls the update fields (the `CalculateDamage`
+    /// field path, `:2427-2447`); rows 1+ roll the indexed
+    /// calc with its AP term zeroed. Armor reduces every
+    /// row here: the `NORMAL`-only gate (`:1341`) is the
+    /// DRV-23 seam (JEF-455) — the school rides along in
+    /// each row for that slice. Per-row immunity (`:1327`)
+    /// stays unmodeled: Rust has no melee immunity check
+    /// at all, single-row included.
+    pub(crate) fn melee_row_damages(
+        &mut self,
+        attacker: ObjectGuid,
+        victim: ObjectGuid,
+        offhand: bool,
+    ) -> Vec<(u32, u32)> {
+        let count = self.melee_row_count(attacker, offhand);
+        let schools = self.melee_row_schools(attacker, offhand, count);
+        let att = usize::from(offhand);
         // Field range roll, then armor, then dither.
         let (min_field, max_field) = if offhand {
             (
@@ -2915,25 +3004,36 @@ impl Map {
         } else {
             (offsets::UNIT_FIELD_MINDAMAGE, offsets::UNIT_FIELD_MAXDAMAGE)
         };
-        let min_dmg = f32::from_bits(self.unit_value_u32(attacker, min_field));
-        let max_dmg = f32::from_bits(self.unit_value_u32(attacker, max_field));
-        let (lo, hi) = if min_dmg > max_dmg {
-            (max_dmg, min_dmg)
-        } else {
-            (min_dmg, max_dmg)
-        };
-        // Float range roll, armor, then ditheru
-        // (`Unit.cpp:1344`): stochastic rounding after
-        // armor. Dithering before armor plus a
-        // truncating cast collapsed every sub-2.0 roll
-        // to 1 (JEF-268).
-        let rolled = self
-            .rng
-            .frand(lo.max(0.0), if hi == 0.0 { 5.0 } else { hi });
         let victim_armor = self.unit_resistance(victim, 0);
-        let reduced =
-            mangos_spells::armor_reduced_damage(rolled, victim_armor, self.unit_level(attacker));
-        mangos_spells::ditheru(reduced, self.spell_rng())
+        let attacker_level = self.unit_level(attacker);
+        let mut rows = Vec::with_capacity(count);
+        for (i, school) in schools.iter().enumerate() {
+            let (min_dmg, max_dmg) = if i == 0 {
+                (
+                    f32::from_bits(self.unit_value_u32(attacker, min_field)),
+                    f32::from_bits(self.unit_value_u32(attacker, max_field)),
+                )
+            } else {
+                self.unit_base(attacker)
+                    .map_or((0.0, 0.0), |u| u.calculate_min_max_damage_indexed(att, i))
+            };
+            let (lo, hi) = if min_dmg > max_dmg {
+                (max_dmg, min_dmg)
+            } else {
+                (min_dmg, max_dmg)
+            };
+            // Float range roll, armor, then ditheru
+            // (`Unit.cpp:1344`): stochastic rounding after
+            // armor. Dithering before armor plus a
+            // truncating cast collapsed every sub-2.0 roll
+            // to 1 (JEF-268).
+            let rolled = self
+                .rng
+                .frand(lo.max(0.0), if hi == 0.0 { 5.0 } else { hi });
+            let reduced = mangos_spells::armor_reduced_damage(rolled, victim_armor, attacker_level);
+            rows.push((*school, mangos_spells::ditheru(reduced, self.spell_rng())));
+        }
+        rows
     }
 
     #[allow(
@@ -2944,6 +3044,7 @@ impl Map {
     fn melee_swing(&mut self, attacker: ObjectGuid, victim: ObjectGuid, offhand: bool) {
         // Victim creature in evade mode: MELEE_HIT_EVADE.
         if victim.is_creature() && self.ai.get(&victim).is_some_and(|ai| ai.evading) {
+            let rows = self.zero_swing_rows(attacker, offhand);
             self.send_attacker_state(
                 attacker,
                 victim,
@@ -2951,6 +3052,7 @@ impl Map {
                 0,
                 VICTIMSTATE_EVADES,
                 0,
+                &rows,
             );
             return;
         }
@@ -3045,6 +3147,7 @@ impl Map {
         match outcome {
             MeleeOutcome::Miss => {
                 self.raise_melee_procs(attacker, victim, proc_ex::MISS, 0, offhand);
+                let rows = self.zero_swing_rows(attacker, offhand);
                 self.send_attacker_state(
                     attacker,
                     victim,
@@ -3052,6 +3155,7 @@ impl Map {
                     0,
                     VICTIMSTATE_UNAFFECTED,
                     0,
+                    &rows,
                 );
                 return;
             }
@@ -3062,6 +3166,7 @@ impl Map {
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
                 self.raise_melee_procs(attacker, victim, proc_ex::DODGE, 0, offhand);
+                let rows = self.zero_swing_rows(attacker, offhand);
                 self.send_attacker_state(
                     attacker,
                     victim,
@@ -3069,6 +3174,7 @@ impl Map {
                     0,
                     VICTIMSTATE_DODGE,
                     0,
+                    &rows,
                 );
                 return;
             }
@@ -3079,6 +3185,7 @@ impl Map {
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
                 self.raise_melee_procs(attacker, victim, proc_ex::PARRY, 0, offhand);
+                let rows = self.zero_swing_rows(attacker, offhand);
                 self.send_attacker_state(
                     attacker,
                     victim,
@@ -3086,13 +3193,15 @@ impl Map {
                     0,
                     VICTIMSTATE_PARRY,
                     0,
+                    &rows,
                 );
                 return;
             }
             _ => {}
         }
 
-        let mut total = self.melee_base_damage(attacker, victim, offhand);
+        let mut rows = self.melee_row_damages(attacker, victim, offhand);
+        let mut total: u32 = rows.iter().map(|row| row.1).sum();
 
         let mut hit_info = if offhand {
             HITINFO_LEFTSWING | HITINFO_AFFECTS_VICTIM
@@ -3104,7 +3213,12 @@ impl Map {
         match outcome {
             MeleeOutcome::Crit => {
                 hit_info |= HITINFO_CRITICALHIT;
-                total = (total as f32 * 2.0) as u32;
+                // Per-row double, total re-summed
+                // (`Unit.cpp:1421-1424`).
+                for row in &mut rows {
+                    row.1 = (row.1 as f32 * 2.0) as u32;
+                }
+                total = rows.iter().map(|row| row.1).sum();
             }
             MeleeOutcome::Glancing => {
                 hit_info |= HITINFO_GLANCING;
@@ -3121,19 +3235,28 @@ impl Map {
                 low = low.clamp(0.01, low_cap);
                 high = high.clamp(0.2, high_cap);
                 let reduce = self.rng.frand(low, high.max(low));
-                total = (reduce * total as f32) as u32;
+                for row in &mut rows {
+                    row.1 = (reduce * row.1 as f32) as u32;
+                }
+                total = rows.iter().map(|row| row.1).sum();
             }
             MeleeOutcome::Crushing => {
                 hit_info |= HITINFO_CRUSHING;
-                total += total / 2;
+                // Per-row 150% (`Unit.cpp:1524-1527`).
+                for row in &mut rows {
+                    row.1 += row.1 / 2;
+                }
+                total = rows.iter().map(|row| row.1).sum();
             }
             MeleeOutcome::Block => {
                 blocked_amount = self.unit_block_value(victim);
-                if blocked_amount >= total {
-                    blocked_amount = total;
+                // Block eats row 0 only (`Unit.cpp:1456-1466`).
+                if blocked_amount >= rows[0].1 {
+                    blocked_amount = rows[0].1;
                     victim_state = VICTIMSTATE_BLOCKS;
                 }
                 total -= blocked_amount;
+                rows[0].1 -= blocked_amount;
             }
             _ => {}
         }
@@ -3155,13 +3278,19 @@ impl Map {
                     mangos_spells::defines::aura::MOD_DAMAGE_PERCENT_DONE,
                     Some(1),
                 );
-                total = (total as f32 * done_pct) as u32;
+                for row in &mut rows {
+                    row.1 = (row.1 as f32 * done_pct) as u32;
+                }
+                total = rows.iter().map(|row| row.1).sum();
             }
         }
         if total > 0 {
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             {
-                total = self.white_swing_damage_taken(victim, total as f32) as u32;
+                for row in &mut rows {
+                    row.1 = self.white_swing_damage_taken(victim, row.1 as f32) as u32;
+                }
+                total = rows.iter().map(|row| row.1).sum();
             }
         }
         if total > 0 {
@@ -3209,6 +3338,7 @@ impl Map {
             total,
             victim_state,
             blocked_amount,
+            &rows,
         );
     }
 
@@ -3378,6 +3508,7 @@ impl Map {
 
     /// Attacker-state update (one normal-school
     /// sub-damage, no absorb/resist).
+    #[allow(clippy::too_many_arguments)] // flat wire packet, one arg per field
     fn send_attacker_state(
         &mut self,
         attacker: ObjectGuid,
@@ -3386,19 +3517,25 @@ impl Map {
         damage: u32,
         victim_state: u32,
         blocked_amount: u32,
+        rows: &[(u32, u32)],
     ) {
         let mut payload = PacketWriter::new();
         payload.write_u32_le(hit_info);
         payload.write_bytes(&Self::packed_guid_bytes(attacker));
         payload.write_bytes(&Self::packed_guid_bytes(victim));
         payload.write_u32_le(damage);
-        payload.write_u8(1); // sub-damage count
-        payload.write_u32_le(0); // school index (NORMAL)
-        #[allow(clippy::cast_precision_loss)]
-        payload.write_f32_le(damage as f32);
-        payload.write_u32_le(damage);
-        payload.write_u32_le(0); // absorb
-        payload.write_u32_le(0); // resist (signed on the wire)
+        // Sub-damage count + per-row blocks
+        // (`SendAttackStateUpdate`, `Unit.cpp:4542-4554`).
+        #[allow(clippy::cast_possible_truncation)]
+        payload.write_u8(rows.len() as u8);
+        for (school, row_damage) in rows {
+            payload.write_u32_le(*school);
+            #[allow(clippy::cast_precision_loss)]
+            payload.write_f32_le(*row_damage as f32);
+            payload.write_u32_le(*row_damage);
+            payload.write_u32_le(0); // absorb
+            payload.write_u32_le(0); // resist (signed on the wire)
+        }
         payload.write_u32_le(victim_state);
         payload.write_u32_le(0);
         payload.write_u32_le(0); // spell id

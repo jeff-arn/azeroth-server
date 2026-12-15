@@ -7,6 +7,7 @@
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::{MovementInfo, Position};
 use mangos_protocol::update_field_table::offsets;
+use mangos_world_data::item_prototype::MAX_ITEM_PROTO_DAMAGES;
 
 use crate::object::ObjectBase;
 
@@ -417,13 +418,23 @@ pub struct UnitBase {
     pub base_attack_power: f32,
     /// Unit state bits.
     pub unit_state: u32,
-    /// Base weapon damage ranges per attack type
-    /// ([mainhand, offhand, ranged]; rows 1+ join multi-damage swing
-    /// summation, the update fields only carry row 0). Fists until
-    /// item mods apply.
+    /// Base weapon damage ranges per attack type and
+    /// damage row ([mainhand, offhand, ranged] ×
+    /// `MAX_ITEM_PROTO_DAMAGES`; rows 1+ join multi-damage
+    /// swing summation, the update fields only carry row
+    /// 0). Fists on row 0 until item mods apply.
     /// Creatures keep their template ranges on the
     /// `Creature` aggregate; this field serves players.
-    pub base_weapon_damage: [(f32, f32); 3],
+    pub base_weapon_damage: [[(f32, f32); MAX_ITEM_PROTO_DAMAGES]; 3],
+    /// Damage school per attack type and row
+    /// (`WeaponDamageInfo.school`, `Player.cpp:7059`).
+    /// The melee count loop reads these; the armor-site
+    /// school gate lands in JEF-455 DRV-23.
+    pub weapon_damage_school: [[u32; MAX_ITEM_PROTO_DAMAGES]; 3],
+    /// Live damage-row count per attack type
+    /// (`m_weaponDamageCount`, `Player.cpp:7044-7070`;
+    /// floor 1). The melee count loop bound.
+    pub weapon_damage_count: [u8; 3],
     /// Runtime-only visibility, default on, never persisted.
     pub visibility: UnitVisibility,
     /// Summoned totem guids by slot (runtime-only;
@@ -503,7 +514,9 @@ impl UnitBase {
             last_mana_use_spell: 0,
             base_attack_power: 0.0,
             unit_state: 0,
-            base_weapon_damage: [(1.0, 2.0); 3],
+            base_weapon_damage: [[(1.0, 2.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]; 3],
+            weapon_damage_school: [[0; MAX_ITEM_PROTO_DAMAGES]; 3],
+            weapon_damage_count: [1; 3],
             visibility: UnitVisibility::On,
             totem_slots: [mangos_guid::ObjectGuid::EMPTY; 4],
             reactive_defense: None,
@@ -1209,6 +1222,20 @@ impl UnitBase {
     /// bonuses are not applied). `att` as in [`Self::total_attack_power`].
     #[must_use]
     pub fn calculate_min_max_damage(&self, att: usize) -> (f32, f32) {
+        self.calculate_min_max_damage_indexed(att, 0)
+    }
+
+    /// Row-indexed [`Self::calculate_min_max_damage`]
+    /// (`Player::CalculateMinMaxDamage`, `StatSystem.cpp:353-446`):
+    /// row `index` reads its own weapon range (`:379-380`).
+    /// Past row 0 the AP-fed `base_value` zeroes (`:437-442`;
+    /// 454-clean). The `TOTAL_VALUE` + physical zeroing on that
+    /// same arm is the DRV-18 seam (JEF-455): Rust carries no
+    /// such terms yet, so there is nothing to zero here — the
+    /// zeroing lands with the terms. Named-unimplemented, not
+    /// forgotten.
+    #[must_use]
+    pub fn calculate_min_max_damage_indexed(&self, att: usize, index: usize) -> (f32, f32) {
         let v = self.world.object.values();
         let attack_time_ms = match att {
             1 => v.get_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1),
@@ -1217,8 +1244,13 @@ impl UnitBase {
         };
         // `GetAPMultiplier` non-normalized arm.
         let att_speed = attack_time_ms / 1000.0;
-        let base_value = self.total_attack_power(att) / 14.0 * att_speed;
-        let (weapon_min, weapon_max) = self.base_weapon_damage[att.min(2)];
+        let base_value = if index == 0 {
+            self.total_attack_power(att) / 14.0 * att_speed
+        } else {
+            0.0
+        };
+        let (weapon_min, weapon_max) =
+            self.base_weapon_damage[att.min(2)][index.min(MAX_ITEM_PROTO_DAMAGES - 1)];
         (base_value + weapon_min, base_value + weapon_max)
     }
 }
@@ -1532,5 +1564,21 @@ mod tests {
             "INT 100 must read {want}, got {v2}"
         );
         assert!(v2 > v1, "INT gain must raise the store");
+    }
+
+    #[test]
+    fn indexed_damage_zeroes_ap_term_past_row_zero() {
+        let mut unit = unit_with(1, 0);
+        // AP 140 at 2000 ms: row 0 adds exactly 20 per end.
+        unit.values().set_i32(offsets::UNIT_FIELD_ATTACK_POWER, 140);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        unit.base_weapon_damage[0] = [(5.0, 9.0), (10.0, 20.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)];
+        assert_eq!(unit.calculate_min_max_damage(0), (25.0, 29.0));
+        assert_eq!(unit.calculate_min_max_damage_indexed(0, 0), (25.0, 29.0));
+        // Past row 0 the AP-fed base value zeroes: the
+        // weapon row stands alone (C++ `StatSystem.cpp:437-442`
+        // base arm; TOTAL_VALUE/phys zeroing is the DRV-18 seam).
+        assert_eq!(unit.calculate_min_max_damage_indexed(0, 1), (10.0, 20.0));
     }
 }

@@ -43,7 +43,9 @@ use mangos_world_data::item_enchantment::{
     ITEM_ENCHANTMENT_TYPE_DAMAGE, ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL,
     ITEM_ENCHANTMENT_TYPE_RESISTANCE, ITEM_ENCHANTMENT_TYPE_STAT, ITEM_ENCHANTMENT_TYPE_TOTEM,
 };
-use mangos_world_data::item_prototype::{ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototypes};
+use mangos_world_data::item_prototype::{
+    ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototypes, MAX_ITEM_PROTO_DAMAGES,
+};
 use mangos_world_data::item_set::ItemSetEntry;
 use mangos_world_data::player_info::{PlayerInfos, RaceDbc};
 use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
@@ -674,8 +676,17 @@ struct EquippedBonuses {
     resist_enchant: [f32; MAX_SPELL_SCHOOL],
     /// Shield-block flat sum.
     block_flat: f32,
-    /// Damage row 0 per attack type (fists default).
-    weapon_damage: [(f32, f32); 3],
+    /// Damage rows per attack type (`m_weaponDamage`
+    /// ranges, `Player.cpp:7046-7067`): row 0 is the
+    /// field-fed row, rows 1..4 the multi-row tail.
+    /// Fists default on row 0, zeros past it.
+    weapon_damage: [[(f32, f32); MAX_ITEM_PROTO_DAMAGES]; 3],
+    /// Damage school per attack type and row
+    /// (`WeaponDamageInfo.school`, `:7059`).
+    weapon_damage_school: [[u32; MAX_ITEM_PROTO_DAMAGES]; 3],
+    /// Live row count per attack type
+    /// (`m_weaponDamageCount`, `:7044-7070`; floor 1).
+    weapon_damage_count: [u8; 3],
     /// Attack times per attack type (2000 until a weapon delay
     /// applies).
     attack_time_ms: [f32; 3],
@@ -710,7 +721,9 @@ impl Default for EquippedBonuses {
             armor_enchant: 0.0,
             resist_enchant: [0.0; MAX_SPELL_SCHOOL],
             block_flat: 0.0,
-            weapon_damage: [(1.0, 2.0); 3],
+            weapon_damage: [[(1.0, 2.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]; 3],
+            weapon_damage_school: [[0; MAX_ITEM_PROTO_DAMAGES]; 3],
+            weapon_damage_count: [1; 3],
             attack_time_ms: [2000.0; 3],
             has_offhand_weapon: false,
             weapon_skill: [0; 3],
@@ -912,8 +925,22 @@ fn equipped_bonuses_from_rows(
                 _ => 0,
             };
             out.weapon_skill[att] = weapon_proficiency_skill(proto.subclass);
-            if proto.damages[0].max != 0.0 {
-                out.weapon_damage[att] = (proto.damages[0].min, proto.damages[0].max);
+            // Multi-row weapon block
+            // (`Player::_ApplyItemBonuses`,
+            // `Player.cpp:7044-7070`): reset the count,
+            // copy rows until the first zero-max row,
+            // count the live rows, floor at 1.
+            out.weapon_damage_count[att] = 0;
+            for (i, row) in proto.damages.iter().enumerate() {
+                if row.max == 0.0 {
+                    break;
+                }
+                out.weapon_damage[att][i] = (row.min, row.max);
+                out.weapon_damage_school[att][i] = row.damage_type;
+                out.weapon_damage_count[att] += 1;
+            }
+            if out.weapon_damage_count[att] == 0 {
+                out.weapon_damage_count[att] = 1;
             }
             if inv.slot == 16 {
                 out.has_offhand_weapon = true;
@@ -2546,6 +2573,8 @@ impl Player {
     /// and an offhand weapon).
     fn apply_weapon_state(&mut self, bonuses: &EquippedBonuses) {
         self.unit.base_weapon_damage = bonuses.weapon_damage;
+        self.unit.weapon_damage_school = bonuses.weapon_damage_school;
+        self.unit.weapon_damage_count = bonuses.weapon_damage_count;
         {
             // Attack time: raw delay × attack-speed pct.
             let pct = self.unit.mod_attack_speed_pct;

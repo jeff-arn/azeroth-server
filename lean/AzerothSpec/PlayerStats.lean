@@ -173,10 +173,20 @@ structure ItemSpell where
   trigger : Nat
 deriving DecidableEq
 
+/-- One prototype damage row (extraction input; Rust
+`proto.damages`, `ItemDamage`): the min/max ends plus
+the school the row swings (`damage_type`). -/
+structure ItemDamage where
+  min : Rat
+  max : Rat
+  school : Nat
+deriving DecidableEq
+
 /-- One equipped-row prototype view (extraction input:
 the equip-range and broken gates plus every field
 `equipped_bonuses_from_rows` reads, `player.rs:636-731`).
-`damageMin0/damageMax0` are damage row 0 only.
+`damages` is the full damage-row view the multi-row
+weapon loop reads (EXC-DRV-17).
 `spells` is the trigger-1 view the equip-spell
 dispatch reads (EXC-DRV-16b). `setId` is the
 `item_set` key and `inSetRange` the bag-inclusive
@@ -200,8 +210,7 @@ structure ItemRow where
   itemClass : Nat
   inventoryType : Nat
   slot : Nat
-  damageMin0 : Rat
-  damageMax0 : Rat
+  damages : List ItemDamage
   delay : Nat
   spells : List ItemSpell
   enchants : List Nat
@@ -209,7 +218,10 @@ deriving DecidableEq
 
 /-- The retained item aggregates (Rust `EquippedBonuses`,
 `player.rs:567-588`). Weapon ranges and attack times use
-three explicit slots: 0 main, 1 off, 2 ranged. The
+three explicit slots: 0 main, 1 off, 2 ranged. Each
+slot keeps its row-0 range (the field-fed row), its
+row-0 school, the rows-1+ tail with schools, and the
+live row count (EXC-DRV-17). The
 enchant aggregates compose at the TOTAL position, apart
 from the proto-only item bases (EXC-DRV-16a). -/
 structure EquippedBonuses where
@@ -231,6 +243,15 @@ structure EquippedBonuses where
   weaponMain : Rat × Rat
   weaponOff : Rat × Rat
   weaponRanged : Rat × Rat
+  weaponMainSchool : Nat
+  weaponOffSchool : Nat
+  weaponRangedSchool : Nat
+  weaponMainTail : List ItemDamage
+  weaponOffTail : List ItemDamage
+  weaponRangedTail : List ItemDamage
+  weaponMainCount : Nat
+  weaponOffCount : Nat
+  weaponRangedCount : Nat
   attackTimeMain : Rat
   attackTimeOff : Rat
   attackTimeRanged : Rat
@@ -239,11 +260,13 @@ deriving DecidableEq
 
 /-- Empty aggregates (Rust `EquippedBonuses::default`,
 `player.rs:590-606`: fists `(1, 2)`, attack times
-`2000`). Also the no-prototype-table result. -/
+`2000`, schools `NORMAL`, empty tails, counts 1).
+Also the no-prototype-table result. -/
 def equippedBonusesDefault : EquippedBonuses :=
   ⟨statVecZero, statVecZero, statVecZero, 0, 0, 0,
     resistVecZero, statVecZero, statVecZero, statVecZero,
     0, 0, 0, resistVecZero, 0, (1, 2), (1, 2), (1, 2),
+    0, 0, 0, [], [], [], 1, 1, 1,
     2000, 2000, 2000, false⟩
 
 /-- Add one stat to the base sum and the sign-picked
@@ -309,6 +332,59 @@ def setWeaponDamage (b : EquippedBonuses) (att : Nat)
   | 2 => { b with weaponRanged := range }
   | _ => { b with weaponMain := range }
 
+/-- Store a row-0 damage school in one attack slot
+(Rust `weapon_damage_school`, EXC-DRV-17). -/
+def setWeaponSchool (b : EquippedBonuses) (att : Nat)
+    (school : Nat) : EquippedBonuses :=
+  match att with
+  | 1 => { b with weaponOffSchool := school }
+  | 2 => { b with weaponRangedSchool := school }
+  | _ => { b with weaponMainSchool := school }
+
+/-- Store a rows-1+ tail in one attack slot (Rust
+`weapon_damage` rows past 0, EXC-DRV-17). -/
+def setWeaponTail (b : EquippedBonuses) (att : Nat)
+    (tail : List ItemDamage) : EquippedBonuses :=
+  match att with
+  | 1 => { b with weaponOffTail := tail }
+  | 2 => { b with weaponRangedTail := tail }
+  | _ => { b with weaponMainTail := tail }
+
+/-- Store a live row count in one attack slot (Rust
+`weapon_damage_count`, EXC-DRV-17). -/
+def setWeaponCount (b : EquippedBonuses) (att : Nat)
+    (count : Nat) : EquippedBonuses :=
+  match att with
+  | 1 => { b with weaponOffCount := count }
+  | 2 => { b with weaponRangedCount := count }
+  | _ => { b with weaponMainCount := count }
+
+/-- Live damage rows: the prefix before the first
+zero-max row (the loop break, `Player.cpp:7048-7049`;
+Rust `equipped_bonuses_from_rows`). -/
+def liveDamageRows : List ItemDamage → List ItemDamage
+  | [] => []
+  | d :: ds => if d.max = 0 then [] else d :: liveDamageRows ds
+
+/-- One weapon's row contribution: the live rows land
+(row 0 as range + school, the rest as tail) and the
+count is the live length floored at 1
+(`Player.cpp:7061-7070`; Rust
+`equipped_bonuses_from_rows`). No live rows writes
+the floor only — ranges stay untouched. -/
+def setWeaponRows (b : EquippedBonuses) (att : Nat)
+    (damages : List ItemDamage) : EquippedBonuses :=
+  let live := liveDamageRows damages
+  match live with
+  | [] => setWeaponCount b att 1
+  | r0 :: tail =>
+    setWeaponCount
+      (setWeaponTail
+        (setWeaponSchool (setWeaponDamage b att (r0.min, r0.max))
+          att r0.school)
+        att tail)
+      att live.length
+
 /-- Store a weapon delay by EQUIPMENT slot (15 main,
 16 off, 17 ranged), not by attack slot (Rust
 `player.rs:716-727`). P-DRV-6. -/
@@ -322,9 +398,10 @@ def setAttackTime (b : EquippedBonuses) (slot : Nat)
 
 /-- One row's full contribution: stat entries, nonzero
 armor/block, the six magic resists, and the class-2
-weapon routing (Rust `player.rs:673-729`). A row-0 max
-of `0` leaves the slot's range untouched; slot 16 sets
-the offhand flag even then. P-DRV-6. -/
+weapon routing (Rust `player.rs:673-729`). The weapon
+arm runs the multi-row loop over `r.damages`
+(`setWeaponRows`); slot 16 sets the offhand flag even
+with no live rows. P-DRV-6. -/
 def applyItemRow (b : EquippedBonuses) (r : ItemRow) :
     EquippedBonuses :=
   let b := r.stats.foldl applyItemStat b
@@ -351,10 +428,7 @@ def applyItemRow (b : EquippedBonuses) (r : ItemRow) :
   if r.itemClass ≠ 2 then b
   else
     let att := weaponAttackSlot r.slot r.inventoryType
-    let b :=
-      if r.damageMax0 ≠ 0 then
-        setWeaponDamage b att (r.damageMin0, r.damageMax0)
-      else b
+    let b := setWeaponRows b att r.damages
     let b :=
       if r.slot = 16 then { b with hasOffhandWeapon := true }
       else b
@@ -385,9 +459,13 @@ counts read `ItemRow.setId` at
 `equipped_equip_spell_ids` plus the map
 post-refresh, modeled by `setPieceCount` +
 `equipSpellsDesiredFull`).
-EXC-DRV-17 (named here): only damage row 0 is read and
-no per-row school is kept, where C++ walks every damage
-row (`Player.cpp:7048-7070`). With `hasTable = false`
+EXC-DRV-17 CLOSED by the DRV-17 fix (was: only
+damage row 0 was read and no per-row school was kept;
+now the weapon loop reads `ItemRow.damages` into
+per-slot row-0 range + school, tail, and count,
+modeled by `liveDamageRows` + `setWeaponRows`, and the
+send shape reads back count + schools via
+`attackerStateShape`). With `hasTable = false`
 the result is the default, as in Rust. -/
 def equippedBonusesOf (rows : List ItemRow)
     (hasTable : Bool) : EquippedBonuses :=
@@ -398,6 +476,28 @@ def equippedBonusesOf (rows : List ItemRow)
         if !r.inEquipRange || r.broken then b
         else applyItemRow b r)
       equippedBonusesDefault
+
+/-- Attacker-state sub-block shape for one attack slot:
+the live count plus the per-row schools in send order
+(Rust `send_attacker_state`; C++
+`SendAttackStateUpdate`, `Unit.cpp:4542-4554`). Row
+damages are roll outcomes, not modeled — only the
+count byte and the school slots. P-DRV-6. -/
+def attackerStateShape (b : EquippedBonuses) (att : Nat) :
+    Nat × List Nat :=
+  let school0 := match att with
+    | 1 => b.weaponOffSchool
+    | 2 => b.weaponRangedSchool
+    | _ => b.weaponMainSchool
+  let tail := match att with
+    | 1 => b.weaponOffTail
+    | 2 => b.weaponRangedTail
+    | _ => b.weaponMainTail
+  let count := match att with
+    | 1 => b.weaponOffCount
+    | 2 => b.weaponRangedCount
+    | _ => b.weaponMainCount
+  (count, (school0 :: tail.map ItemDamage.school).take count)
 
 /-- `ITEM_SPELLTRIGGER_ON_EQUIP`
 (`ItemPrototype.h:43`, Rust `item_prototype.rs`):

@@ -136,6 +136,11 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.applyItemRow_sword_pins
 #print axioms AzerothSpec.Derived.applyItemRow_zero_max_pins
 #print axioms AzerothSpec.Derived.applyItemRow_nonweapon_pins
+#print axioms AzerothSpec.Derived.liveDamageRows_break_pins
+#print axioms AzerothSpec.Derived.setWeaponRows_count_pins
+#print axioms AzerothSpec.Derived.applyItemRow_tworow_pins
+#print axioms AzerothSpec.Derived.applyItemRow_zero_first_pins
+#print axioms AzerothSpec.Derived.attackerStateShape_pins
 #print axioms AzerothSpec.Derived.equippedBonusesOf_sword_pins
 #print axioms AzerothSpec.Derived.equipSpellsDesired_nil
 #print axioms AzerothSpec.Derived.equipSpellsDesired_no_table

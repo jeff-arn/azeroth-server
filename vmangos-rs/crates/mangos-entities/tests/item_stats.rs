@@ -338,5 +338,5 @@ fn equipped_items_feed_stat_pipeline() {
 
     assert_eq!(player.shield_block_flat, 25.0);
     assert!(!player.has_offhand_weapon);
-    assert_eq!(unit.base_weapon_damage[0], (10.0, 20.0));
+    assert_eq!(unit.base_weapon_damage[0][0], (10.0, 20.0));
 }

@@ -105,16 +105,16 @@ total-pct 2 — every register off identity. -/
 def gTest : StatModGroup := ⟨3, 3 / 2, 4, 2⟩
 
 /-- Test item row: a main-hand sword (+5 strength,
-+3 stamina, 10 armor, 4 fire resist, damage 5..9,
-delay 2000). -/
++3 stamina, 10 armor, 4 fire resist, one NORMAL damage
+row 5..9, delay 2000). -/
 def rowSword : ItemRow :=
   { inEquipRange := true, broken := false, setId := 0,
     inSetRange := true,
     stats := [⟨4, 5⟩, ⟨7, 3⟩], armor := 10, block := 0,
     holyRes := 0, fireRes := 4, natureRes := 0, frostRes := 0,
     shadowRes := 0, arcaneRes := 0, itemClass := 2,
-    inventoryType := 13, slot := 15, damageMin0 := 5,
-    damageMax0 := 9, delay := 2000, spells := [],
+    inventoryType := 13, slot := 15,
+    damages := [⟨5, 9, 0⟩], delay := 2000, spells := [],
     enchants := [] }
 
 /-- The same sword, broken. -/
@@ -272,6 +272,8 @@ macro "drv_eval" : tactic =>
     statVecAdd, resistVecZero, resistVecAt, resistVecAdd,
     equippedBonusesDefault, equippedAddStat, applyItemStat,
     equippedAddEnchantStat, weaponAttackSlot, setWeaponDamage,
+    setWeaponSchool, setWeaponTail, setWeaponCount,
+    liveDamageRows, setWeaponRows, attackerStateShape,
     setAttackTime, applyItemRow, equippedBonusesOf,
     itemSpellTriggerOnEquip, addEquipSpell, equipSpellsDesired,
     formStanceBit, stanceVetoes, equipHolderKept, equipSpellHeld,
@@ -1533,7 +1535,8 @@ theorem resistVecAdd_at (v : ResistVec) (x : Rat) :
   ⟨rfl, rfl, rfl⟩
 
 /-- Default aggregates: fists (1, 2), 2000 attack times,
-no offhand weapon, zero bases. -/
+no offhand weapon, zero bases, NORMAL schools, empty
+tails, counts 1. -/
 theorem equippedBonusesDefault_fields :
     equippedBonusesDefault.weaponMain = (1, 2) ∧
       equippedBonusesDefault.weaponOff = (1, 2) ∧
@@ -1542,8 +1545,14 @@ theorem equippedBonusesDefault_fields :
             equippedBonusesDefault.hasOffhandWeapon
               = false ∧
               equippedBonusesDefault.healthBase = 0 ∧
-                equippedBonusesDefault.armorBase = 0 :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+                equippedBonusesDefault.armorBase = 0 ∧
+                  equippedBonusesDefault.weaponMainSchool
+                      = 0 ∧
+                    equippedBonusesDefault.weaponMainTail
+                        = [] ∧
+                      equippedBonusesDefault.weaponMainCount
+                          = 1 :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- With no prototype table the accumulation is the
 default, whatever rows claim. -/
@@ -1654,26 +1663,28 @@ theorem applyItemRow_sword_pins :
                 rowSword).hasOffhandWeapon = false := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
 
-/-- A row-0 max of zero leaves the weapon range at
-fists but still writes the delay; and on slot 16 the
-offhand flag sets even with a zero max. EXC-DRV-17
-(modeled Rust side pinned, not closed): only damage
-row 0 is ever read — there is no second damage row an
-input could supply. -/
+/-- No live rows leaves the weapon range at fists
+but still writes the delay and the count floor; and
+on slot 16 the offhand flag sets even with no live
+rows. EXC-DRV-17 (closed): the loop reads every row
+until the first zero-max row. -/
 theorem applyItemRow_zero_max_pins :
     (applyItemRow equippedBonusesDefault
-        { rowSword with damageMax0 := 0, delay := 1500 }).weaponMain
+        { rowSword with damages := [], delay := 1500 }).weaponMain
         = (1, 2) ∧
       (applyItemRow equippedBonusesDefault
-          { rowSword with damageMax0 := 0, delay := 1500 }).attackTimeMain
+          { rowSword with damages := [], delay := 1500 }).attackTimeMain
           = 1500 ∧
         (applyItemRow equippedBonusesDefault
-            { rowSword with slot := 16, damageMax0 := 0 }).hasOffhandWeapon
-            = true ∧
+            { rowSword with damages := [] }).weaponMainCount
+            = 1 ∧
           (applyItemRow equippedBonusesDefault
-              { rowSword with slot := 16, damageMax0 := 0 }).weaponOff
-              = (1, 2) := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+              { rowSword with slot := 16, damages := [] }).hasOffhandWeapon
+              = true ∧
+            (applyItemRow equippedBonusesDefault
+                { rowSword with slot := 16, damages := [] }).weaponOff
+                = (1, 2) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- Non-weapon rows (item class other than 2) never
 touch the weapon fields, even with damage numbers
@@ -1689,6 +1700,79 @@ theorem applyItemRow_nonweapon_pins :
             { rowSword with itemClass := 4 }).armorBase
             = 10 := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The loop break: live rows are the prefix before
+the first zero-max row; later live rows never leak
+past the break. -/
+theorem liveDamageRows_break_pins :
+    liveDamageRows ([] : List ItemDamage) = [] ∧
+      liveDamageRows [⟨5, 9, 0⟩, ⟨5, 15, 2⟩]
+          = [⟨5, 9, 0⟩, ⟨5, 15, 2⟩] ∧
+        liveDamageRows [⟨5, 9, 0⟩, ⟨1, 0, 2⟩, ⟨3, 4, 1⟩]
+            = [⟨5, 9, 0⟩] := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Row stores by ATTACK slot: the count is the live
+length floored at 1, and row 0 lands as range +
+school with the rest as tail. -/
+theorem setWeaponRows_count_pins :
+    (setWeaponRows equippedBonusesDefault 0
+        []).weaponMainCount = 1 ∧
+      (setWeaponRows equippedBonusesDefault 0
+          [⟨10, 20, 0⟩, ⟨5, 15, 2⟩]).weaponMainCount
+          = 2 ∧
+        (setWeaponRows equippedBonusesDefault 1
+            [⟨10, 20, 3⟩]).weaponOff
+            = (10, 20) ∧
+          (setWeaponRows equippedBonusesDefault 1
+              [⟨10, 20, 3⟩]).weaponOffSchool
+              = 3 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Two-row sword end to end (the adopted probe's
+shape): row 0 lands as range + school, row 1 as the
+tail, count 2. -/
+theorem applyItemRow_tworow_pins :
+    (applyItemRow equippedBonusesDefault
+        { rowSword with damages := [⟨10, 20, 0⟩, ⟨5, 15, 2⟩] }).weaponMain
+        = (10, 20) ∧
+      (applyItemRow equippedBonusesDefault
+          { rowSword with damages := [⟨10, 20, 0⟩, ⟨5, 15, 2⟩] }).weaponMainSchool
+          = 0 ∧
+        (applyItemRow equippedBonusesDefault
+            { rowSword with damages := [⟨10, 20, 0⟩, ⟨5, 15, 2⟩] }).weaponMainTail
+            = [⟨5, 15, 2⟩] ∧
+          (applyItemRow equippedBonusesDefault
+              { rowSword with damages := [⟨10, 20, 0⟩, ⟨5, 15, 2⟩] }).weaponMainCount
+              = 2 := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- A zero-max first row breaks before any copy: later
+live rows do not land, ranges stay at fists, count
+floors at 1. -/
+theorem applyItemRow_zero_first_pins :
+    (applyItemRow equippedBonusesDefault
+        { rowSword with damages := [⟨5, 0, 0⟩, ⟨5, 15, 2⟩] }).weaponMain
+        = (1, 2) ∧
+      (applyItemRow equippedBonusesDefault
+          { rowSword with damages := [⟨5, 0, 0⟩, ⟨5, 15, 2⟩] }).weaponMainTail
+          = [] ∧
+        (applyItemRow equippedBonusesDefault
+            { rowSword with damages := [⟨5, 0, 0⟩, ⟨5, 15, 2⟩] }).weaponMainCount
+            = 1 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Send shape: fists send one NORMAL block; the
+two-row sword sends count 2 with schools [0, 2]
+(the adopted probe's expectation, modeled). -/
+theorem attackerStateShape_pins :
+    attackerStateShape equippedBonusesDefault 0
+        = (1, [0]) ∧
+      attackerStateShape
+          (applyItemRow equippedBonusesDefault
+            { rowSword with damages := [⟨10, 20, 0⟩, ⟨5, 15, 2⟩] }) 0
+        = (2, [0, 2]) := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-6 end to end on one row: the fold over the
 sword reproduces the row pins through the public
