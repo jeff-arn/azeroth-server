@@ -746,20 +746,17 @@ fn spawn_unit(
     set(
         map,
         offsets::UNIT_FIELD_BASEATTACKTIME,
-        as_u32(get_int(unit_map, "base_time"), &format!("{what} base_time")),
+        parse_float(obj(unit_map, "base_time"), &format!("{what} base_time")).to_bits(),
     );
     set(
         map,
         offsets::UNIT_FIELD_BASEATTACKTIME + 1,
-        as_u32(get_int(unit_map, "off_time"), &format!("{what} off_time")),
+        parse_float(obj(unit_map, "off_time"), &format!("{what} off_time")).to_bits(),
     );
     set(
         map,
         offsets::UNIT_FIELD_RANGEDATTACKTIME,
-        as_u32(
-            get_int(unit_map, "ranged_time"),
-            &format!("{what} ranged_time"),
-        ),
+        parse_float(obj(unit_map, "ranged_time"), &format!("{what} ranged_time")).to_bits(),
     );
     let health = as_u32(get_int(unit_map, "health"), &format!("{what} health"));
     set(map, offsets::UNIT_FIELD_HEALTH, health);

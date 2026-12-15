@@ -2,6 +2,7 @@ import Mathlib.Tactic
 import AzerothSpec.CoeffCore
 import AzerothSpec.BonusCombine
 import AzerothSpec.ProcChance
+import AzerothSpec.Gen
 
 /-!
 Spell coefficient theorems (coeff seam JEF-332, slice
@@ -43,22 +44,24 @@ Centerpieces, per the slice brief:
   channeled DoT does not take the non-channeled 3500 arm.
 * PPM monotonicity in weapon speed:
   `ppmProcChance_mono_speed` for every PPM rate, strict
-  when the rate is positive, composed through the raw
-  speed source and the dealer-side aura ladder arm.
+  when the rate is positive, composed through the
+  dealer-side aura ladder arm.
 
-Named exceptions stay named, never closed. Where Rust and
-the C++ oracle diverge (EXC-COE-1..EXC-COE-10), the
-theorems pin the modeled Rust side only and say so at the
-theorem: the channeled infinite-duration base
-(EXC-COE-1, contrast pin against the unapplied C++
-contrast definition), the absent Seal of Righteousness
-arm (EXC-COE-2), the chain arm dead at its wired caller
-(EXC-COE-3), the PPM speed bit pattern with its
-auto-passing roll (EXC-COE-4) and the missing de-haste
-and ranged field (EXC-COE-5, EXC-COE-6), the
-pet-owner spell-mod gap (EXC-COE-8), the proto school
-mask (EXC-COE-9), and the absent paladin fallthrough
-(EXC-COE-10). The item and enchant ladders are
+Named exceptions stay named, except EXC-COE-4, which the
+fixed PPM speed read closes. Where Rust and the C++
+oracle diverge (EXC-COE-1..EXC-COE-3, EXC-COE-5,
+EXC-COE-6, EXC-COE-8..EXC-COE-10), the theorems pin the
+modeled Rust side only and say so at the theorem: the
+channeled infinite-duration base (EXC-COE-1, contrast
+pin against the unapplied C++ contrast definition), the
+absent Seal of Righteousness arm (EXC-COE-2), the chain
+arm dead at its wired caller (EXC-COE-3), the fixed PPM
+speed decode with its no-auto-pass pin (EXC-COE-4,
+closed) and the missing de-haste and ranged field
+(EXC-COE-5, EXC-COE-6), the pet-owner spell-mod gap
+(EXC-COE-8), the proto school mask (EXC-COE-9), and the
+absent paladin fallthrough (EXC-COE-10). The item and
+enchant ladders are
 EXC-COE-7: they have no Rust runtime until JEF-436
 lands, so their theorems are theorems-only pins of the
 modeled C++ math, marked as such at every theorem.
@@ -76,7 +79,7 @@ evaluation shortcuts.
 namespace AzerothSpec.Coeff
 
 open AzerothSpec.CoeffCore AzerothSpec.BonusCombine
-  AzerothSpec.ProcChance
+  AzerothSpec.ProcChance AzerothSpec.Gen
 
 /-- Test effect slot with the given effect/aura ids. -/
 def eff (effect aura : Nat) : SpellEffectLite :=
@@ -179,7 +182,7 @@ macro "coe_eval" : tactic =>
     blessingOfLightAdds, directDamageBonus,
     applySnapshotDamageDone, applySnapshotHealingDone,
     snapshotRoute, periodicTickBonus, rollChanceF,
-    ppmProcChance, unitBaseAttackTimeRaw,
+    ppmProcChance, unitBaseAttackTimeMs, f32ToRat,
     excCoe5CppAttackTimeMs, auraProcChance, auraProcRolls,
     wrathGateOk, wrathOfCenariusPreSection,
     omenOfClarityPreSection, itemCombatSpellChance,
@@ -2953,81 +2956,65 @@ theorem ppmProcChance_pins :
             ppmProcChance 2400 2 = 8 := by
   coe_eval
 
-/-! ## The raw speed source (EXC-COE-4/5/6) -/
+/-! ## The decoded speed source (EXC-COE-4 fixed; EXC-COE-5/6 open) -/
 
-/-- The off-hand reads the off-hand field; every other
-attack type reads the main-hand field, zero filling to
-2000 — in one equation. -/
-theorem unitBaseAttackTimeRaw_eq (base off t : Nat) :
-    unitBaseAttackTimeRaw base off t =
-      if (if t == attOff then off else base) == 0 then 2000
-      else (if t == attOff then off else base) := rfl
+/-- A zero field reads as 0, both hands: the old 0-to-2000
+default is dropped (no production writer emits exact
+`0.0`), so a zero word yields chance 0 like C++. -/
+theorem unitBaseAttackTimeMs_zero :
+    unitBaseAttackTimeMs 0 500 attBase = 0 ∧
+      unitBaseAttackTimeMs 500 0 attOff = 0 := by
+  coe_eval
 
-/-- The raw speed source is always positive. -/
-theorem unitBaseAttackTimeRaw_pos (base off t : Nat) :
-    0 < unitBaseAttackTimeRaw base off t := by
-  rw [unitBaseAttackTimeRaw_eq]
-  by_cases hv : (if t == attOff then off else base) = 0
-  · rw [ite_eq_left]
-    · norm_num
-    · simp only [beq_iff_eq] at hv ⊢
-      exact hv
-  · rw [ite_eq_right]
-    · omega
-    · simp only [beq_iff_eq] at hv ⊢
-      exact hv
+/-- Decode pins: a 2000 ms weapon's word reads as 2000
+ms, the off-hand selects its own field, and a 1999.5 ms
+field truncates toward zero to 1999 (the C++ `(uint32)`
+cast). -/
+theorem unitBaseAttackTimeMs_decode_pins :
+    unitBaseAttackTimeMs 1157234688 0 attBase = 2000 ∧
+      unitBaseAttackTimeMs 0 1163575296 attOff = 3500 ∧
+        unitBaseAttackTimeMs 1157230592 0 attBase = 1999 := by
+  coe_eval
 
-/-- A zero field reads as the 2000 default, both hands. -/
-theorem unitBaseAttackTimeRaw_zero :
-    unitBaseAttackTimeRaw 0 500 attBase = 2000 ∧
-      unitBaseAttackTimeRaw 500 0 attOff = 2000 := by
+/-- Saturation pins (the Rust `as u32` policy off the
+valid domain): a negative, `NaN`, `-inf`, and `-0.0`
+word read 0; a huge word (1e10) and `+inf` saturate to
+`u32::MAX`, pinned at both sides of the 2^32 boundary
+(4294967040 exact, 2^32 saturated). -/
+theorem unitBaseAttackTimeMs_saturation_pins :
+    unitBaseAttackTimeMs 3212836864 0 attBase = 0 ∧
+      unitBaseAttackTimeMs 2143289344 0 attBase = 0 ∧
+        unitBaseAttackTimeMs 4286578688 0 attBase = 0 ∧
+          unitBaseAttackTimeMs 2147483648 0 attBase = 0 ∧
+            unitBaseAttackTimeMs 1343554297 0 attBase =
+              4294967295 ∧
+              unitBaseAttackTimeMs 2139095040 0 attBase =
+                4294967295 ∧
+                unitBaseAttackTimeMs 1333788671 0 attBase =
+                  4294967040 ∧
+                  unitBaseAttackTimeMs 1333788672 0 attBase =
+                    4294967295 := by
   coe_eval
 
 /-- EXC-COE-6 (ranged reads the main-hand field; named,
 not closed): the ranged attack type takes the main-hand
 word, and so does every nonzero attack type but
-off-hand — pinned against the off-hand read. -/
+off-hand — pinned against the off-hand read, over
+realistic `f32` words. -/
 theorem excCoe6_ranged_reads_mainhand :
-    unitBaseAttackTimeRaw 111 222 attRanged = 111 ∧
-      unitBaseAttackTimeRaw 111 222 attOff = 222 ∧
-        unitBaseAttackTimeRaw 111 222 99 = 111 := by
+    unitBaseAttackTimeMs 1157234688 1163575296 attRanged = 2000 ∧
+      unitBaseAttackTimeMs 1157234688 1163575296 attOff = 3500 ∧
+        unitBaseAttackTimeMs 1157234688 1163575296 99 = 2000 := by
   coe_eval
 
-/-- A present (nonzero) main-hand word reads back as
-itself on the base attack type. -/
-theorem unitBaseAttackTimeRaw_base {a off : Nat}
-    (ha : a ≠ 0) :
-    unitBaseAttackTimeRaw a off attBase = a := by
-  unfold unitBaseAttackTimeRaw attBase attOff
-  have h1 : ¬ (((0 : Nat) == 1) = true) := by decide
-  have h2 : ¬ ((a == 0) = true) := by
-    simp only [beq_iff_eq]
-    exact ha
-  rw [ite_eq_right h1, ite_eq_right h2]
-
-/-- On fields that are really present (nonzero words),
-the raw base-hand read is monotone, so the PPM chance it
-feeds is too — the EXC-COE-4/5/6 source composed with
-`ppmProcChance_mono_speed`. -/
-theorem ppmProcChance_mono_raw_base {a b off : Nat}
-    (ha : 0 < a) (h : a ≤ b) (ppm : Rat) :
-    ppmProcChance (unitBaseAttackTimeRaw a off attBase)
-        ppm ≤
-      ppmProcChance (unitBaseAttackTimeRaw b off attBase)
-        ppm := by
-  apply ppmProcChance_mono_speed
-  rw [unitBaseAttackTimeRaw_base (by omega : a ≠ 0),
-    unitBaseAttackTimeRaw_base (by omega : b ≠ 0)]
-  exact h
-
-/-- EXC-COE-4 (the `f32` bit pattern as milliseconds,
-SEVERE; named, not closed): a 2000 ms weapon's stored
-word reads back verbatim and yields the auto-passing
-chance 48218112/25 — every legal roll procs. -/
-theorem excCoe4_bit_pattern_auto_pass :
-    unitBaseAttackTimeRaw 1157234688 0 attBase = 1157234688 ∧
-      ppmProcChance 1157234688 1 = 48218112 / 25 ∧
-        rollChanceF (ppmProcChance 1157234688 1) 99 = true := by
+/-- EXC-COE-4 (CLOSED): a 2000 ms weapon's stored word
+1157234688 decodes to 2000 ms and yields chance 10/3 at
+1 PPM — a high roll (99) now fails instead of
+auto-passing. -/
+theorem excCoe4_fixed_no_auto_pass :
+    unitBaseAttackTimeMs 1157234688 0 attBase = 2000 ∧
+      ppmProcChance 2000 1 = 10 / 3 ∧
+        rollChanceF (ppmProcChance 2000 1) 99 = false := by
   coe_eval
 
 /-- EXC-COE-5 (no de-haste; named, not closed): the

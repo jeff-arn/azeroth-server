@@ -150,6 +150,14 @@ def cneg1_0 : F32Input := ⟨3212836864, "-1.0"⟩
 def cneg5_0 : F32Input := ⟨3231711232, "-5.0"⟩
 def cneg100_0 : F32Input := ⟨3267887104, "-100.0"⟩
 
+/-- Attack-time field words: realistic `f32` bit patterns
+(`c0_0` covers the zero word). -/
+def t1500 : F32Input := ⟨1153138688, "1500.0"⟩
+def t2000 : F32Input := ⟨1157234688, "2000.0"⟩
+def t3000 : F32Input := ⟨1161527296, "3000.0"⟩
+def t3500 : F32Input := ⟨1163575296, "3500.0"⟩
+def t9999 : F32Input := ⟨1176255488, "9999.0"⟩
+
 /-! ## Spell fixtures (exactly 3 effect slots, the Rust array shape) -/
 
 /-- One effect slot from fixture parts. -/
@@ -1013,9 +1021,9 @@ structure UnitFx where
   pet : Bool
   happiness : Nat
   totem : Bool
-  baseTime : Nat
-  offTime : Nat
-  rangedTime : Nat
+  baseTime : F32Input
+  offTime : F32Input
+  rangedTime : F32Input
   health : Nat
   holders : List HolderFx
 
@@ -1024,14 +1032,14 @@ def jUnitFx (u : UnitFx) : String :=
     ("ctype", toString u.ctype), ("hunter", jBool u.hunter),
     ("pet", jBool u.pet), ("happy", toString u.happiness),
     ("totem", jBool u.totem),
-    ("base_time", toString u.baseTime),
-    ("off_time", toString u.offTime),
-    ("ranged_time", toString u.rangedTime),
+    ("base_time", jFloat u.baseTime),
+    ("off_time", jFloat u.offTime),
+    ("ranged_time", jFloat u.rangedTime),
     ("health", toString u.health),
     ("auras", jArr (u.holders.map jHolderFx))]
 
 def mkUnitFx (player : Bool) : UnitFx :=
-  ⟨player, 0, 7, false, false, 0, false, 2000, 2000, 2000, 1000,
+  ⟨player, 0, 7, false, false, 0, false, t2000, t2000, t2000, 1000,
     []⟩
 
 /-- Creature-type mask exactly as Rust computes it
@@ -2647,9 +2655,10 @@ def procChanceOf (auraProc : Nat) (spe : Option SpeFx)
     (victimSide : Bool) (speedMs : Nat) : Rat :=
   auraProcChance (spe.map speLite) auraProc victimSide speedMs
 
-/-- Raw speed selection over the owner's fields. -/
+/-- Decoded speed selection over the owner's fields. -/
 def procSpeedOf (owner : UnitFx) (att : Nat) : Rat :=
-  (unitBaseAttackTimeRaw owner.baseTime owner.offTime att : Rat)
+  (unitBaseAttackTimeMs owner.baseTime.bits owner.offTime.bits
+    att : Rat)
 
 /-- Ladder-case constructor: chance from inputs, verdict from
 the fire side (`ok` / `rollFailed`). -/
@@ -2657,8 +2666,8 @@ def ladderCase (auraProc : Nat) (spe : Option SpeFx)
     (victimSide : Bool) (raised att : Nat) (kind : String)
     (owner other : UnitFx) (sources : List SourceFx)
     (fireSide : Bool) : ProcCase :=
-  let speed := unitBaseAttackTimeRaw owner.baseTime owner.offTime
-    att
+  let speed := unitBaseAttackTimeMs owner.baseTime.bits
+    owner.offTime.bits att
   let chance := procChanceOf auraProc spe victimSide speed
   let aflags := match spe with | some s => s.flags | none => raised
   ⟨"proc_ladder", 10001, auraProc, aflags,
@@ -2674,14 +2683,16 @@ def ladderPayload (c : ProcCase) :
 /-- `proc_ladder`: DBC flats (0/50/100), custom selection and
 fallback, negative customs, the PPM overwrite (dealer,
 victim exclusion, main/off/ranged selection incl. the
-EXC-COE-6 ranged pin, the zero-field default, the EXC-COE-4
-raw-bits pin), ppm-0/negative arms, pre-roll failure
-observability, and the PPM formula over raw speeds. Every
-vector carries a spe row (cooldown-only where the family
-under test is not the event row) so the failure cooldown
-keeps `rollFailed` distinct from `failed`; the `None` row
-shape is behaviorally identical (same chance arm, same
-event value) and stays unpinned by decision. -/
+EXC-COE-6 ranged pin, the zero-word zero-chance pins on
+both hands, the fixed realistic-word pin), ppm-0/negative
+arms, pre-roll failure observability, and the PPM formula
+over decoded speeds. Attack-time words are realistic
+`f32` bit patterns throughout. Every vector carries a spe
+row (cooldown-only where the family under test is not the
+event row) so the failure cooldown keeps `rollFailed`
+distinct from `failed`; the `None` row shape is
+behaviorally identical (same chance arm, same event
+value) and stays unpinned by decision. -/
 def ladderPayloads : List (String × String × String × String) :=
   let owner := procOwner 10001
   let other := mkUnitFx false
@@ -2735,22 +2746,22 @@ def ladderPayloads : List (String × String × String × String) :=
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3000 }) other [] true),
+        ({ owner with baseTime := t3000 }) other [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3000 }) other [] false),
+        ({ owner with baseTime := t3000 }) other [] false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c100_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3000 }) other [] true),
+        ({ owner with baseTime := t3000 }) other [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c100_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3000 }) other [] false),
+        ({ owner with baseTime := t3000 }) other [] false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfTakeMeleeSwing c2_0 c0_0)) true
@@ -2763,47 +2774,47 @@ def ladderPayloads : List (String × String × String × String) :=
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 1 "none"
-        ({ owner with baseTime := 2000, offTime := 3500 }) other
+        ({ owner with baseTime := t2000, offTime := t3500 }) other
         [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 1 "none"
-        ({ owner with baseTime := 2000, offTime := 3500 }) other
+        ({ owner with baseTime := t2000, offTime := t3500 }) other
         [] false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 2 "none"
         ({ owner with
-          baseTime := 2000, offTime := 3500,
-          rangedTime := 9999 })
+          baseTime := t2000, offTime := t3500,
+          rangedTime := t9999 })
         other [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 2 "none"
         ({ owner with
-          baseTime := 2000, offTime := 3500,
-          rangedTime := 9999 })
+          baseTime := t2000, offTime := t3500,
+          rangedTime := t9999 })
         other [] false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c3_0 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 0, offTime := 0 }) other []
-        true),
+        ({ owner with baseTime := c0_0, offTime := c0_0 }) other []
+        false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c3_0 c0_0)) false
-        pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 0, offTime := 0 }) other []
+        pfDealMeleeSwing 1 "none"
+        ({ owner with baseTime := c0_0, offTime := c0_0 }) other []
         false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 1157234688 }) other [] true),
+        ({ owner with baseTime := t2000 }) other [] true),
     ladderPayload
       (dealer 50
         (some (mkSpeFx pfDealMeleeSwing cneg1_0 c0_0)) false),
@@ -2827,32 +2838,32 @@ def ladderPayloads : List (String × String × String × String) :=
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c3_5 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3500 }) other [] true),
+        ({ owner with baseTime := t3500 }) other [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c3_5 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3500 }) other [] false),
+        ({ owner with baseTime := t3500 }) other [] false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c0_5 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 1500 }) other [] true),
+        ({ owner with baseTime := t1500 }) other [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c0_5 c0_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 1500 }) other [] false),
+        ({ owner with baseTime := t1500 }) other [] false),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c50_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3000 }) other [] true),
+        ({ owner with baseTime := t3000 }) other [] true),
     ladderPayload
       (ladderCase 50
         (some (mkSpeFx pfDealMeleeSwing c2_0 c50_0)) false
         pfDealMeleeSwing 0 "none"
-        ({ owner with baseTime := 3000 }) other [] false),
+        ({ owner with baseTime := t3000 }) other [] false),
     ladderPayload
       (ladderCase 10
         (some (mkSpeFx pfTakeMeleeSwing c0_0 c50_0)) true
@@ -2913,8 +2924,8 @@ verdict on fallthrough). -/
 def wrathCase (auraProc : Nat) (spe : Option SpeFx)
     (victimSide : Bool) (raised : Nat) (kind : String)
     (owner other : UnitFx) (fireSide : Bool) : ProcCase :=
-  let speed := unitBaseAttackTimeRaw owner.baseTime owner.offTime
-    0
+  let speed := unitBaseAttackTimeMs owner.baseTime.bits
+    owner.offTime.bits 0
   -- On gate pass the pre-section rolls the DBC chance (spe
   -- ignored); on fallthrough the ladder chance rules.
   let ladder := procChanceOf auraProc spe victimSide speed
@@ -3044,8 +3055,8 @@ CHANCE_OF_SUCCESS sums, verdict from the fire side. -/
 def pmodCase (auraProc : Nat) (owner other : UnitFx)
     (sources : List SourceFx) (fireSide : Bool)
     (auraEx3 : Nat) : ProcCase :=
-  let speed := unitBaseAttackTimeRaw owner.baseTime owner.offTime
-    0
+  let speed := unitBaseAttackTimeMs owner.baseTime.bits
+    owner.offTime.bits 0
   let base :=
     procChanceOf auraProc
       (some (mkSpeFx pfDealMeleeSwing c0_0 c0_0)) false speed
@@ -3066,8 +3077,8 @@ def pmodPayload (c : ProcCase) :
     (String × String × String × String) :=
   let speed := procSpeedOf c.owner c.attType
   let raw :=
-    unitBaseAttackTimeRaw c.owner.baseTime c.owner.offTime
-      c.attType
+    unitBaseAttackTimeMs c.owner.baseTime.bits
+      c.owner.offTime.bits c.attType
   let base := procChanceOf c.auraProc c.spe false raw
   let sums :=
     scanModSums c.sources c.owner.holders 0 0x1

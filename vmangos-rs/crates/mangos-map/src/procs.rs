@@ -1248,7 +1248,20 @@ impl Map {
         self.proc_damage_and_spell(killer, args);
     }
 
-    /// Base attack time for PPM (`GetAttackTime`).
+    /// Base attack time for PPM (`GetAttackTime`,
+    /// `Unit.h:421`): the attack-time field holds an `f32`
+    /// (written via `SetFloatValue`, `Unit.h:422-424`), so
+    /// decode the word as float and truncate to `u32`
+    /// (the `(uint32)` cast) before the `speed * PPM /
+    /// 600` step (`GetPPMProcChance`, `Unit.cpp:5949-5954`).
+    /// The `as` saturation is the policy off the valid
+    /// domain (negative and `NaN` read 0, huge reads
+    /// `u32::MAX`; the C++ cast is undefined there and the
+    /// writers never produce such values). No de-haste
+    /// division (stays a later slice: the C++ `/ pct` at
+    /// `Unit.h:421`); `RANGED` still reads the main-hand
+    /// field. A zero field reads 0 (no `2000` default: no
+    /// production writer emits `0.0`).
     fn unit_base_attack_time(&self, guid: ObjectGuid, attack_type: u32) -> u32 {
         use mangos_protocol::update_field_table::offsets;
         let index = if attack_type == att_type::OFF {
@@ -1256,8 +1269,12 @@ impl Map {
         } else {
             offsets::UNIT_FIELD_BASEATTACKTIME
         };
-        let value = self.unit_value_u32(guid, index);
-        if value == 0 { 2000 } else { value }
+        let ms = f32::from_bits(self.unit_value_u32(guid, index));
+        #[allow(clippy::cast_possible_truncation)]
+        // Truncation toward zero is the (uint32) cast semantic.
+        {
+            ms as u32
+        }
     }
 
     /// Re-find a live holder matching a match-time
@@ -2910,4 +2927,271 @@ pub(crate) struct ProcRaiseCtx {
     pub triggered_by_aura: bool,
     pub att_type: u32,
     pub applied_mods: Vec<(u32, u8)>,
+}
+
+#[cfg(test)]
+mod probe_jef433 {
+    use super::att_type;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+    use mangos_guid::ObjectGuid;
+    use mangos_protocol::update_field_table::offsets;
+    use mangos_world_data::spawn_support::RespawnTimes;
+
+    use crate::WorldRng;
+    use crate::map::{Map, MapConfig};
+    use crate::stores::WorldStores;
+
+    // PARITY-PROBE fixture (JEF-433 pre-fix red leg; fixer adopts).
+    fn test_infos() -> mangos_world_data::player_info::PlayerInfos {
+        use mangos_world_data::player_info::{
+            PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+        };
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn test_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Probe{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                instance: 0,
+                zone: 0,
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0xFFFF_FFFF,
+                create_time: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn materialize(guid: u32, infos: &mangos_world_data::player_info::PlayerInfos) -> Player {
+        let inputs = MaterializeInputs {
+            infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(test_load(guid), &inputs).expect("materialize")
+    }
+
+    // PARITY-PROBE JEF-433 (coordinator pre-fix red leg; fixer adopts/extends):
+    // a 2000.0ms f32 attack-time field must read back as 2000ms, not as
+    // the raw f32 bits (1157234688). Golden id 352 is the must-trip leg:
+    // it encodes the buggy chance as expected-ok and must flip post-fix.
+    #[test]
+    fn probe_433_base_attack_time_reads_ms() {
+        let (mut map, guid) = probe_map_with_player();
+        map.unit_base_mut(guid)
+            .expect("probe unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 2000.0);
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::BASE),
+            2000,
+            "f32 2000.0ms field must read as 2000ms"
+        );
+    }
+
+    fn probe_map_with_player() -> (Map, ObjectGuid) {
+        let infos = test_infos();
+        let stores = WorldStores::empty();
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(7),
+        );
+        let player = materialize(7, &infos);
+        let guid = player.unit.guid();
+        map.add_player(player, &RespawnTimes::default(), 1_800_000_000, 0);
+        (map, guid)
+    }
+
+    // JEF-433 off-hand arm: the +1 field decodes the same way.
+    #[test]
+    fn probe_433_offhand_reads_ms() {
+        let (mut map, guid) = probe_map_with_player();
+        map.unit_base_mut(guid)
+            .expect("probe unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME + 1, 1500.0);
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::OFF),
+            1500,
+            "f32 1500.0ms off-hand field must read as 1500ms"
+        );
+    }
+
+    // JEF-433 truncation: the C++ `(uint32)` cast truncates
+    // toward zero, so 1999.5ms reads as 1999ms.
+    #[test]
+    fn probe_433_truncates_fraction_ms() {
+        let (mut map, guid) = probe_map_with_player();
+        map.unit_base_mut(guid)
+            .expect("probe unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 1999.5);
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::BASE),
+            1999,
+            "f32 1999.5ms field must truncate to 1999ms"
+        );
+    }
+
+    // JEF-433 zero policy: no production writer emits exact
+    // 0.0 (player delay guard, creature template fix-up), so
+    // the old 0 -> 2000 default is dropped and a zero field
+    // reads 0 like the C++ `(uint32)(0.0 / pct)`.
+    #[test]
+    fn probe_433_zero_reads_zero() {
+        let (mut map, guid) = probe_map_with_player();
+        map.unit_base_mut(guid)
+            .expect("probe unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, 0.0);
+        assert_eq!(
+            map.unit_base_attack_time(guid, att_type::BASE),
+            0,
+            "f32 0.0ms field must read as 0ms (no 2000 default)"
+        );
+    }
+
+    // JEF-433 saturation domain: Rust `as` saturation is the
+    // policy off the valid range (the C++ cast is undefined
+    // there and unreachable with valid attack-time data).
+    #[test]
+    fn probe_433_saturation_domain() {
+        let (mut map, guid) = probe_map_with_player();
+        for (field, want, why) in [
+            (-1.0f32, 0u32, "negative reads 0"),
+            (f32::NAN, 0u32, "NaN reads 0"),
+            (f32::NEG_INFINITY, 0u32, "-inf reads 0"),
+            (1.0e10f32, u32::MAX, "huge saturates to u32::MAX"),
+            (f32::INFINITY, u32::MAX, "+inf saturates to u32::MAX"),
+        ] {
+            map.unit_base_mut(guid)
+                .expect("probe unit")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_BASEATTACKTIME, field);
+            assert_eq!(
+                map.unit_base_attack_time(guid, att_type::BASE),
+                want,
+                "{why}: field {field:?}"
+            );
+        }
+    }
 }

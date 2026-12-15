@@ -1,4 +1,5 @@
 import AzerothSpec.CoeffCore
+import AzerothSpec.Gen
 
 /-
 Proc chances — Lean 4 model (JEF-332, slice 2).
@@ -45,7 +46,7 @@ observation.
 
 namespace AzerothSpec.ProcChance
 
-open AzerothSpec.CoeffCore
+open AzerothSpec.CoeffCore AzerothSpec.Gen
 
 /-- `att_type::BASE` (Rust `procs.rs:91`). -/
 def attBase : Nat := 0
@@ -104,39 +105,53 @@ def rollChanceF (chance roll : Rat) : Bool :=
 `procs.rs:1101`; C++ `GetPPMProcChance`,
 `Unit.cpp:5949-5955`): a non-positive PPM never procs,
 else `speedMs * ppm / 600` percent. The speed is an
-explicit input entering raw as each side reads it —
-how Rust misreads it is EXC-COE-4/5/6 at
-`unitBaseAttackTimeRaw` below. -/
+explicit input entering as each side reads it — the
+Rust read is `unitBaseAttackTimeMs` below. -/
 def ppmProcChance (speedMs : Nat) (ppm : Rat) : Rat :=
   if ppm ≤ 0 then 0 else (speedMs : Rat) * ppm / 600
 
 /-- The PPM speed source as Rust reads it (Rust
-`unit_base_attack_time`, `procs.rs:1252-1261`): the raw
-`u32` word of the base-attack-time field (off-hand
-takes the next field), with 0 reading as 2000. Three
-named divergences meet here:
-- EXC-COE-4 (SEVERE): the field words hold `f32` values
-  (written as floats, e.g. `player.rs:1728-1730`), so
-  the raw word is the bit pattern — a 2000 ms weapon
-  reads as 1157234688 "ms" and every dealer-side PPM
-  aura auto-passes its roll. C++ `GetAttackTime`
-  (`Unit.h:421`) reads the float value.
+`unit_base_attack_time`, `procs.rs:1252-1278`): the
+selected attack-time field word decoded as `f32`
+(`f32ToRat`), truncated toward zero (`truncRatToNat`)
+— the C++ `(uint32)` cast (`Unit.h:421`) — and
+saturated to `u32::MAX`, which is the Rust `as u32`
+cast exactly (negatives and `NaN` read 0, huge reads
+`u32::MAX`; the C++ cast is undefined there and no
+production writer emits such values). Off-hand takes
+the next field. Zero reads 0: the old 0-to-2000
+default is dropped (no production writer emits exact
+`0.0`). Two named divergences remain:
 - EXC-COE-5: no de-haste division: C++ divides by
   `m_modAttackSpeedPct` (`Unit.h:421`); Rust uses the
-  hasted field raw, over-proccing under haste once
-  EXC-COE-4 is fixed. The correct in-tree pattern is
-  the Seal of Righteousness handler (`procs.rs:2768-
-  2781`, `from_bits` then `/ pct`).
+  hasted field raw, over-proccing under haste. The
+  correct in-tree pattern is the Seal of Righteousness
+  handler (`procs.rs:2768-2781`, `from_bits` then
+  `/ pct`).
 - EXC-COE-6: a RANGED attack type reads the main-hand
   field (`procs.rs:1254-1257`); C++ indexes
   `RANGEDATTACKTIME` (`Unit.h:421`).
-Inputs are the two stored field words exactly as read. -/
-def unitBaseAttackTimeRaw (baseFieldBits offFieldBits
+EXC-COE-4 (the raw-bits misread) is CLOSED by the
+decoder: a 2000 ms weapon's word 1157234688 reads as
+2000 ms. Inputs are the two stored field words exactly
+as read. -/
+def unitBaseAttackTimeMs (baseFieldBits offFieldBits
     attackType : Nat) : Nat :=
-  let v :=
+  let w :=
     if attackType == attOff then offFieldBits
     else baseFieldBits
-  if v == 0 then 2000 else v
+  let e := w / 2 ^ 23 % 256
+  let s := w / 2 ^ 31 % 2
+  let f := w % 2 ^ 23
+  -- Non-finite words (exponent 255): `+inf` saturates to
+  -- `u32::MAX` under Rust `as` (`f32ToRat` maps these to
+  -- 0 instead); `NaN` and `-inf` read 0 on both sides.
+  if e == 255 then
+    if (s == 0 && f == 0) then 4294967295 else 0
+  -- Finite words at exponent 159+ are ≥ 2^32 and saturate
+  -- (`as u32`); below that the truncation is exact.
+  else if 159 ≤ e then 4294967295
+  else truncRatToNat (f32ToRat w)
 
 /-- EXC-COE-5 contrast, NOT applied: the C++
 `GetAttackTime` value (`Unit.h:421`) — the stored
