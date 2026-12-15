@@ -113,10 +113,30 @@ def rowSword : ItemRow :=
     holyRes := 0, fireRes := 4, natureRes := 0, frostRes := 0,
     shadowRes := 0, arcaneRes := 0, itemClass := 2,
     inventoryType := 13, slot := 15, damageMin0 := 5,
-    damageMax0 := 9, delay := 2000 }
+    damageMax0 := 9, delay := 2000, spells := [] }
 
 /-- The same sword, broken. -/
 def rowBroken : ItemRow := { rowSword with broken := true }
+
+/-- Broken sword carrying a trigger-1 spell (gate pin). -/
+def rowBrokenSpells : ItemRow :=
+  { rowSword with broken := true, spells := [⟨7, 1⟩] }
+
+/-- Out-of-range sword carrying a trigger-1 spell (gate pin). -/
+def rowRangedSpells : ItemRow :=
+  { rowSword with inEquipRange := false, spells := [⟨8, 1⟩] }
+
+/-- Sword carrying a mixed trigger list (routing pin). -/
+def rowMixedSpells : ItemRow :=
+  { rowSword with spells := [⟨0, 1⟩, ⟨5, 0⟩, ⟨6, 1⟩, ⟨7, 2⟩, ⟨8, 1⟩] }
+
+/-- Sword carrying one trigger-1 spell (dedup pin). -/
+def rowSingleSpell : ItemRow :=
+  { rowSword with spells := [⟨9, 1⟩] }
+
+/-- Sword carrying a repeat plus a new spell (dedup pin). -/
+def rowRepeatSpells : ItemRow :=
+  { rowSword with spells := [⟨9, 1⟩, ⟨10, 1⟩] }
 
 /-- Test health flat aura (+50, aura 34). -/
 def auraHp : AuraAmount := ⟨34, 0, 50⟩
@@ -150,7 +170,10 @@ macro "drv_eval" : tactic =>
     statVecAdd, resistVecZero, resistVecAt, resistVecAdd,
     equippedBonusesDefault, equippedAddStat, applyItemStat,
     weaponAttackSlot, setWeaponDamage, setAttackTime,
-    applyItemRow, equippedBonusesOf, playerStatField,
+    applyItemRow, equippedBonusesOf, itemSpellTriggerOnEquip,
+    addEquipSpell, equipSpellsDesired, formStanceBit,
+    stanceVetoes, equipHolderKept, equipSpellHeld,
+    reconcileEquipSpells, playerStatField,
     composedStatField, playerArmorField,
     playerResistanceField, healthBonusFromStamina,
     manaBonusFromIntellect, playerMaxHealth, createPower,
@@ -189,7 +212,9 @@ macro "drv_eval" : tactic =>
     AzerothSpec.Combat.spellResistChance,
     AzerothSpec.Combat.clampRat, AzerothSpec.Combat.ratTrunc,
     AzerothSpec.Combat.ratFloor, gTest, rowSword,
-    rowBroken, auraHp, auraHpPct, auraPow])
+    rowBroken, rowBrokenSpells, rowRangedSpells, rowMixedSpells,
+    rowSingleSpell, rowRepeatSpells,
+    auraHp, auraHpPct, auraPow])
 
 /-! ## Substrate: floors, truncations, rounding, clamps -/
 
@@ -1551,10 +1576,12 @@ theorem applyItemRow_nonweapon_pins :
 
 /-- P-DRV-6 end to end on one row: the fold over the
 sword reproduces the row pins through the public
-entry. EXC-DRV-16 (modeled Rust side pinned, not
-closed): enchantment, equip-spell, ammo, and set
-channels have no `ItemRow` field — this fold over the
-row fields is the entire modeled accumulation. -/
+entry. EXC-DRV-16a/c/d (modeled Rust side pinned,
+not closed): enchantment, ammo, and set channels
+have no `ItemRow` field — this fold over the row
+fields is the entire modeled stat accumulation;
+the equip-spell channel (EXC-DRV-16b, closed)
+reads `ItemRow.spells` below. -/
 theorem equippedBonusesOf_sword_pins :
     (equippedBonusesOf [rowSword] true).armorBase = 10 ∧
       (equippedBonusesOf [rowSword] true).statBase
@@ -1564,6 +1591,77 @@ theorem equippedBonusesOf_sword_pins :
           (equippedBonusesOf [rowBroken, rowSword]
               true).armorBase = 10 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-6: equip-spell dispatch (EXC-DRV-16b) -/
+
+/-- No rows want no equip spells. -/
+theorem equipSpellsDesired_nil :
+    equipSpellsDesired [] true = [] := rfl
+
+/-- With no prototype table nothing is wanted,
+whatever rows claim. -/
+theorem equipSpellsDesired_no_table (rows : List ItemRow) :
+    equipSpellsDesired rows false = [] := rfl
+
+/-- The spell-less sword wants nothing: the new
+`spells` field defaults out of every prior pin. -/
+theorem equipSpellsDesired_sword_empty :
+    equipSpellsDesired [rowSword] true = [] := by drv_eval
+
+/-- Broken and out-of-range rows contribute no
+spells, however trigger-1 their lists. -/
+theorem equipSpellsDesired_gate_skips :
+    equipSpellsDesired [rowBrokenSpells, rowRangedSpells] true
+      = [] := by drv_eval
+
+/-- Trigger routing: zero ids skip, trigger 0 and 2
+skip, trigger 1 lands, in spell order. -/
+theorem equipSpellsDesired_trigger_pins :
+    equipSpellsDesired [rowMixedSpells] true = [6, 8] := by drv_eval
+
+/-- First-occurrence dedup across rows: the repeated
+9 keeps its first slot, the new 10 appends. -/
+theorem equipSpellsDesired_dedup_pins :
+    equipSpellsDesired [rowSingleSpell, rowRepeatSpells] true
+      = [9, 10] := by drv_eval
+
+/-- Reconcile end to end: the allowed real holder
+stays, the departed equip holder drops, the
+on-use self holder and the foreign holder stay
+(the C++ on-use keep), the allowed minimal is
+rebuilt real, and the allowed-but-unheld spell
+is added real. -/
+theorem reconcileEquipSpells_end_to_end_pins :
+    reconcileEquipSpells
+        [{ spellId := 11, mine := true, fromEquip := true,
+            minimal := false },
+          { spellId := 12, mine := true, fromEquip := true,
+            minimal := false },
+          { spellId := 13, mine := true, fromEquip := false,
+            minimal := false },
+          { spellId := 14, mine := false, fromEquip := false,
+            minimal := false },
+          { spellId := 15, mine := true, fromEquip := true,
+            minimal := true }]
+        [11, 13, 15, 16]
+      = [{ spellId := 11, mine := true, fromEquip := true,
+            minimal := false },
+          { spellId := 13, mine := true, fromEquip := false,
+            minimal := false },
+          { spellId := 14, mine := false, fromEquip := false,
+            minimal := false },
+          { spellId := 15, mine := true, fromEquip := true,
+            minimal := false },
+          { spellId := 16, mine := true, fromEquip := true,
+            minimal := false }] := by drv_eval
+
+/-- Stance veto arm: bear form 5 hits mask 16, form 0
+hits nothing, and a disjoint mask passes. -/
+theorem stanceVetoes_pins :
+    stanceVetoes 16 5 = true ∧
+      stanceVetoes 16 0 = false ∧
+        stanceVetoes 8 5 = false := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-! ## P-DRV-7/8/9: field writes and truncation points -/
 

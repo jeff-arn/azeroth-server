@@ -164,10 +164,21 @@ structure ItemStat where
   value : Int
 deriving DecidableEq
 
+/-- One prototype spell entry (extraction input; Rust
+`proto.spells`, `ItemSpell`): only the two fields
+the equip path reads. Charges/ppm/cooldowns belong
+to the on-use and proc paths. -/
+structure ItemSpell where
+  spellId : Nat
+  trigger : Nat
+deriving DecidableEq
+
 /-- One equipped-row prototype view (extraction input:
 the equip-range and broken gates plus every field
 `equipped_bonuses_from_rows` reads, `player.rs:636-731`).
-`damageMin0/damageMax0` are damage row 0 only. -/
+`damageMin0/damageMax0` are damage row 0 only.
+`spells` is the trigger-1 view the equip-spell
+dispatch reads (EXC-DRV-16b). -/
 structure ItemRow where
   inEquipRange : Bool
   broken : Bool
@@ -186,6 +197,7 @@ structure ItemRow where
   damageMin0 : Rat
   damageMax0 : Rat
   delay : Nat
+  spells : List ItemSpell
 deriving DecidableEq
 
 /-- The retained item aggregates (Rust `EquippedBonuses`,
@@ -324,11 +336,18 @@ out-of-range and broken rows contribute nothing, the
 rest fold in row order (Rust `equipped_bonuses_from_rows`,
 `player.rs:636-731`; C++ gates `Player.cpp:6916-6923`,
 `_ApplyItemBonuses` `:6968-7135` — STRUCTURAL).
-EXC-DRV-16 (named here): the C++ enchantment,
-equip-spell, ammo, and item-set channels
-(`Player.cpp:6931-6953,11723`) have no Rust input —
-`ItemRow` has no field that could carry them (Rust
-documents the same gap at `player.rs:1707-1712`).
+EXC-DRV-16a (named here): the C++ enchantment channel
+(`Player.cpp:6931-6953,11723`) has no Rust input.
+EXC-DRV-16b CLOSED by the 16b fix (was: the C++
+equip-spell channel had no Rust input; now the
+trigger-1 dispatch reads `ItemRow.spells` at
+`equipped_equip_spell_ids` plus the map
+post-refresh, modeled by `equipSpellsDesired` +
+`reconcileEquipSpells`). EXC-DRV-16c (named here):
+the C++ ammo channel has no Rust input. EXC-DRV-16d
+(named here): the C++ item-set channel has no Rust
+input (Rust documents the same gap family at
+`player.rs:1707-1712`).
 EXC-DRV-17 (named here): only damage row 0 is read and
 no per-row school is kept, where C++ walks every damage
 row (`Player.cpp:7048-7070`). With `hasTable = false`
@@ -342,6 +361,108 @@ def equippedBonusesOf (rows : List ItemRow)
         if !r.inEquipRange || r.broken then b
         else applyItemRow b r)
       equippedBonusesDefault
+
+/-- `ITEM_SPELLTRIGGER_ON_EQUIP`
+(`ItemPrototype.h:43`, Rust `item_prototype.rs`):
+the trigger value the equip path dispatches. -/
+def itemSpellTriggerOnEquip : Nat := 1
+
+/-- One spell entry's contribution to the desired
+equip-spell set: zero ids and non-1 triggers skip,
+else first-occurrence dedup (Rust
+`equipped_equip_spell_ids` inner arm). P-DRV-6. -/
+def addEquipSpell (acc : List Nat) (s : ItemSpell) :
+    List Nat :=
+  if s.spellId = 0 || s.trigger != itemSpellTriggerOnEquip then acc
+  else if acc.contains s.spellId then acc
+  else acc ++ [s.spellId]
+
+/-- Desired equip-spell set over the equipped rows
+(Rust `equipped_equip_spell_ids`, `player.rs`;
+C++ apply arm `Player.cpp:7243-7248`):
+out-of-range and broken rows contribute nothing,
+the rest fold spell-by-spell in row order with
+first-occurrence dedup. With `hasTable = false`
+the set is empty, as in Rust. P-DRV-6. -/
+def equipSpellsDesired (rows : List ItemRow)
+    (hasTable : Bool) : List Nat :=
+  if !hasTable then []
+  else
+    rows.foldl
+      (fun acc r =>
+        if !r.inEquipRange || r.broken then acc
+        else r.spells.foldl addEquipSpell acc)
+      []
+
+/-- Form stance bit for the gate (Rust
+`shapeshift_cast_error`, `cooldown.rs`: form 0
+reads mask 0, else bit `form - 1`). -/
+def formStanceBit (form : Nat) : Nat :=
+  if form = 0 then 0 else 2 ^ (form - 1)
+
+/-- The `stancesNot` veto arm of the form gate: the
+form bit hits the spell's forbidden mask (Rust
+`shapeshift_cast_error` `FAILED_NOT_SHAPESHIFT`
+arm; C++ `GetErrorAtShapeshiftedCast`). The full
+gate also consults the form-table flags and spell
+attributes in Rust — only the veto arm is modeled
+(extraction residual). -/
+def stanceVetoes (stancesNot form : Nat) : Bool :=
+  formStanceBit form &&& stancesNot != 0
+
+/-- Live-holder view the reconcile reads
+(extraction input; Rust `AuraHolder`
+`spell_id`/caster/`from_equip`/effects): `mine`
+is caster-self, `fromEquip` the equip
+attribution, `minimal` the effect-less
+placeholder the entities refresh stages. -/
+structure EquipHolder where
+  spellId : Nat
+  mine : Bool
+  fromEquip : Bool
+  minimal : Bool
+deriving DecidableEq
+
+/-- Holder kept by the remove pass: not
+equip-attributed, or still wanted and already
+real (Rust `equip_spell_drop_index` negation:
+minimals are rebuilt real by the add arm).
+`allowed` is the extraction input carrying
+desired ∩ known ∩ gate-ok ∩ funnel-admitted. -/
+def equipHolderKept (h : EquipHolder)
+    (allowed : List Nat) : Bool :=
+  !h.fromEquip || (allowed.contains h.spellId && !h.minimal)
+
+/-- Spell already held by a live caster-self holder
+of any origin (Rust held-checks in both
+reconciles; C++ already-active arm,
+`Player.cpp:7279-7299`). -/
+def equipSpellHeld (holders : List EquipHolder)
+    (spell : Nat) : Bool :=
+  holders.any (fun h => h.spellId == spell && h.mine)
+
+/-- Composed refresh end-state (Rust entities
+`reconcile_equipped_spells` plus the map
+post-refresh): drop equip holders outside
+`allowed` (departed, unknown, or form-vetoed —
+the C++ remove half, `Player.cpp:7249-7268`),
+keep every other holder (on-use and foreign
+holders are never `from_equip`, so the C++
+on-use keep holds), and add one real holder per
+allowed-but-unheld spell (the C++ triggered
+item cast, `:7303`). -/
+def reconcileEquipSpells (holders : List EquipHolder)
+    (allowed : List Nat) : List EquipHolder :=
+  let kept :=
+    holders.filter (fun h => equipHolderKept h allowed)
+  allowed.foldl
+    (fun acc s =>
+      if equipSpellHeld acc s then acc
+      else
+        acc
+          ++ [{ spellId := s, mine := true, fromEquip := true,
+                minimal := false }])
+    kept
 
 /-- P-DRV-7 stat totals write: the composed total
 truncates to the `i32` stat field (Rust

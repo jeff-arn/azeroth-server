@@ -94,6 +94,13 @@ pub const MAX_ITEM_PROTO_STATS: usize = 10;
 pub const MAX_ITEM_PROTO_DAMAGES: usize = 5;
 /// `MAX_ITEM_PROTO_SPELLS`.
 pub const MAX_ITEM_PROTO_SPELLS: usize = 5;
+/// `ITEM_SPELLTRIGGER_ON_EQUIP` (`ItemPrototype.h:43`):
+/// the trigger value whose spells the equip path
+/// dispatches (`Player::ApplyItemEquipSpell`,
+/// `Player.cpp:7246-7247`). The sibling values (0
+/// on-use, 2 chance-on-hit) stay unmodeled: the
+/// equip path never dispatches them.
+pub const ITEM_SPELLTRIGGER_ON_EQUIP: u32 = 1;
 /// `ITEM_EXTRA_MAIL_STATIONERY`.
 pub const ITEM_EXTRA_MAIL_STATIONERY: u32 = 0x01;
 

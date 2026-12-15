@@ -39,12 +39,13 @@ use mangos_protocol::update_field_table::{PLAYER_END, offsets};
 use mangos_protocol::update_fields::TypeMask;
 use mangos_spells::defines::effect;
 use mangos_spells::entry::{SkillLineAbilityEntry, SpellStore};
-use mangos_world_data::item_prototype::ItemPrototypes;
+use mangos_world_data::item_prototype::{ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototypes};
 use mangos_world_data::player_info::{PlayerInfos, RaceDbc};
 use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
 use mangos_world_data::skill_info::{SkillDbc, SkillRange};
 use mangos_world_data::spawns::WorldLocation;
 
+use crate::aura::AuraHolder;
 use crate::object::ObjectBase;
 use crate::unit::{
     DeathState, MAX_POWERS, MAX_SPELL_SCHOOL, MAX_STATS, ModelData, POWER_ENERGY, POWER_FOCUS,
@@ -873,6 +874,48 @@ fn equipped_bonuses_from_rows(
                     17 => out.attack_time_ms[2] = delay,
                     _ => {}
                 }
+            }
+        }
+    }
+    out
+}
+
+/// The trigger-1 (`ITEM_SPELLTRIGGER_ON_EQUIP`) spell
+/// ids the equipped rows want held (C++
+/// `Player::ApplyItemEquipSpell` apply arm,
+/// `Player.cpp:7243-7248`): nonzero spell ids with
+/// trigger 1 from in-range, unbroken, prototyped
+/// rows — the same gating as
+/// [`equipped_bonuses_from_rows`]. Deduped: two rows
+/// naming one spell want one holder. `None` (no
+/// table) wants nothing, like the bonuses default.
+/// Shared with the map post-refresh so both halves
+/// reconcile against one desired set.
+#[must_use]
+pub fn equipped_equip_spell_ids(
+    inventory: &[InventoryRow],
+    items: Option<&ItemPrototypes>,
+) -> Vec<u32> {
+    let mut out = Vec::new();
+    let Some(items) = items else {
+        return out;
+    };
+    for inv in inventory {
+        if inv.bag != 0 || inv.slot >= EQUIPMENT_SLOT_END {
+            continue;
+        }
+        let Some(proto) = items.get(inv.item.item_id) else {
+            continue;
+        };
+        if proto.max_durability > 0 && inv.item.durability == 0 {
+            continue;
+        }
+        for spell in &proto.spells {
+            if spell.spell_id != 0
+                && spell.trigger == ITEM_SPELLTRIGGER_ON_EQUIP
+                && !out.contains(&spell.spell_id)
+            {
+                out.push(spell.spell_id);
             }
         }
     }
@@ -1970,6 +2013,10 @@ impl Player {
         // Refill included; restore_health_powers then
         // overwrites with the saved values like LoadFromDB.
         self.recompute_derived_stats(&bonuses, true);
+        // Equip spells re-derive from the rows (saves
+        // skip `from_equip` holders, which carry no
+        // round-trippable attribution).
+        self.reconcile_equipped_spells(inputs.item_prototypes);
         // Pet-loyalty byte for rage/mana classes.
         let power_type = self.unit.power_type();
         if power_type == POWER_RAGE as u8 || power_type == POWER_MANA as u8 {
@@ -2027,13 +2074,66 @@ impl Player {
     }
 
     /// Equip-change stat refresh: recompute the equipped aggregates
-    /// from the live rows, then the no-refill derived-stat pass.
+    /// from the live rows, then the no-refill derived-stat pass,
+    /// then the equip-spell reconcile (C++
+    /// `_ApplyItemMods` order: bonuses, then
+    /// `ApplyItemEquipSpell`, `Player.cpp:6938-6943`).
     pub fn refresh_equipped_bonuses(
         &mut self,
         items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
     ) {
         self.equipped = equipped_bonuses_from_rows(&self.deferred.inventory, items);
         self.refresh_derived_stats();
+        self.reconcile_equipped_spells(items);
+    }
+
+    /// Equip-spell dispatch against the desired trigger-1
+    /// set (C++ `Player::ApplyItemEquipSpell`,
+    /// `Player.cpp:7228-7269`, apply half): minimal
+    /// `from_equip` holders for wanted-but-unheld
+    /// spells, and removal of minimal `from_equip`
+    /// holders whose spell left the set (the C++
+    /// remove half, `:7249-7268` — on-use holders are
+    /// never `from_equip`, so the on-use keep holds).
+    ///
+    /// Entities-side only: a minimal holder carries no
+    /// effects, no slot, and permanent duration — the
+    /// map post-refresh upgrades it to a real cast
+    /// (validity, form gate, durations, modifiers) or
+    /// drops it. Effect-ful `from_equip` holders are
+    /// map-owned: dropping one here would skip the
+    /// removal funnel's unapply, so only effect-less
+    /// minimals are removed; the map prunes the rest.
+    /// Already-held spells (any caster-self holder)
+    /// are skipped, like the C++ already-active arm
+    /// (`:7279-7299`).
+    fn reconcile_equipped_spells(
+        &mut self,
+        items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
+    ) {
+        let desired = equipped_equip_spell_ids(&self.deferred.inventory, items);
+        self.unit.auras.retain(|holder| {
+            !(holder.from_equip
+                && holder.effects.iter().all(Option::is_none)
+                && !desired.contains(&holder.spell_id))
+        });
+        let caster = self.unit.guid();
+        let level = self.unit.level();
+        for spell_id in desired {
+            let held = self
+                .unit
+                .auras
+                .iter()
+                .any(|holder| holder.spell_id == spell_id && holder.caster == caster);
+            if held {
+                continue;
+            }
+            let mut holder = AuraHolder::new(spell_id, caster, level, -1, true, true);
+            holder.triggered = true;
+            holder.from_item = true;
+            holder.from_equip = true;
+            self.unit.auras.push(holder);
+        }
     }
 
     /// Aura stat-change refresh: stat totals, max health/powers,

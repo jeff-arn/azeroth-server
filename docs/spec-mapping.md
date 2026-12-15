@@ -1200,7 +1200,7 @@ JEF-446, gate JEF-447.
 | P-DRV-3 | stat aura routing aura.rs:423-514 (29 misc -2..4 TotalValue+display; 80 players-only misc -1..4 BasePct no display; 137 misc -1..4 TotalPct+percent display) | SpellAuras.cpp:4507-4566/4568-4585/4616-4644 (EXACT minus EXC-DRV-27) | `statAuraApplies`, `statAuraKind`, `applyStatAuraToGroup`, `statAuraDisplay` (`DerivedCore.lean`) | 16 thms | 7 on [propext, Classical.choice, Quot.sound], 9 on [propext] | JEF-446 NOT-diffed: aura routing over live holder state; extraction inputs explicit, dispatch by code pin |
 | P-DRV-4 | display halves aura.rs:353-364/:367-379; load seed player.rs:1883-1891 | Player.h:1538-1543; Player.cpp:6989-7006 (EXACT) | `applyStatBuffMod`, `applyStatPercentBuffMod` (`DerivedCore.lean`); seed halves in `EquippedBonuses.posStat/negStat` | 8 thms | 8 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: display halves over live Player state + item-split seed; halves pinned by theorems |
 | P-DRV-5 | `stat()` u32->float unit.rs:796-802 | `GetStat` Unit.h:390 (EXACT) | `statRead` (`DerivedCore.lean`) | 3 thms | 2 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-446 NOT-diffed: `Unit::stat` method over the live stat word; one-line read, no harness this slice |
-| P-DRV-6 | item accumulation player.rs:636-731 (equip/broken/zero skips, types 0/1/3/4/5/6/7, armor, block, 6 resists, class-2 weapon routing) | Player.cpp:6916-6923/:6968-7135; ItemPrototype.h:29-35 (STRUCTURAL; EXC-DRV-16/17) | `AzerothSpec.PlayerStats.equippedBonusesOf` + `ItemRow`, `applyItemStat`, `weaponAttackSlot` (`lean/AzerothSpec/PlayerStats.lean`) | 19 thms | 17 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on [propext] | JEF-446 NOT-diffed: accumulation over the live prototype table + equip/broken state; rows are extraction inputs |
+| P-DRV-6 | item accumulation player.rs:636-731 (equip/broken/zero skips, types 0/1/3/4/5/6/7, armor, block, 6 resists, class-2 weapon routing) + equip-spell dispatch player.rs:895-923 (desired trigger-1 set), :2019 + :2087-2137 (minimal-holder reconcile at materialize + refresh), aura.rs:764-872 (map post-refresh: validity + form gate + upgrade via the funnels), inventory.rs:1106-1108 (post-refresh call) | Player.cpp:6916-6923/:6968-7135; ItemPrototype.h:29-35 (STRUCTURAL; EXC-DRV-16a/c/d; EXC-DRV-16b CLOSED; EXC-DRV-17) + :7228-7319 (equip-spell apply/remove/form gate, EXACT modulo desired-set dedup) | `AzerothSpec.PlayerStats.equippedBonusesOf` + `ItemRow`, `applyItemStat`, `weaponAttackSlot`, `equipSpellsDesired`, `addEquipSpell`, `reconcileEquipSpells`, `stanceVetoes` (`lean/AzerothSpec/PlayerStats.lean`) | 27 thms | 22 on [propext, Classical.choice, Quot.sound], 2 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-454 NOT-diffed: dispatch over the live prototype table + equip/broken state + live holders; rows + allowed set are extraction inputs; desired-set gates/dedup + reconcile end-state + veto arm pinned by theorems + adopted Rust probes (equip-spell dispatch + real-holder/stat, unequip-remove/restore, form-gate) |
 | P-DRV-7 | stat totals write player.rs:1877-1882 truncating i32 | StatSystem.cpp:89-96 (EXACT) | `playerStatField`, `composedStatField` (`PlayerStats.lean`) | 20 thms | 18 on [propext, Classical.choice, Quot.sound], 2 on [propext, Quot.sound] | JEF-446 NOT-diffed: field writes over live Player totals; truncation characterized by theorems |
 | P-DRV-8 | player armor player.rs:1892-1894 (armor_base+agi*2.0) as i32 | StatSystem.cpp:127-146 (MATCH at identity; EXC-DRV-12) | `playerArmorField` | 3 thms | 3 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: armor write over live Player fields; post-write-agility order pinned by theorems |
 | P-DRV-9 | player resistances player.rs:2131-2139 holy->0 else trunc + display (dispatch arms aura.rs:591-598 + route :356-358 + halves aura.rs:397-408/:425-433 + zeroing player.rs:2121-2126) | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) + SpellAuras.cpp:4415/:4436/:4469 + Player.cpp:3382-3389 (EXACT display; EXC-DRV-28 CLOSED) | `playerResistanceField` + `applyResistBuffMod`, `resistBuffModsZero` (`DerivedCore.lean`) (EXC-DRV-28 CLOSED) | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound] | JEF-446 NOT-diffed: resistance write over live Player fields + display halves over live aura state; read half diffed under P-DRV-26; halves pinned by targeted Rust tests (probe_drv28 adopted + 7 drv28_* arms: pos/neg land, remove clears, materialize zeroes, pct/exclusive record, refresh preserves, roll independence) + theorems |
@@ -1287,8 +1287,12 @@ players-only and `unit_block_value` multiplies
 `(100+sum)/100`, single-aura exact; DRV-14-finding
 remainder landed in-slice, no new issue: `unit_stat_f32`
 now reads int words via `float(u32)` per `GetStat`);
--16 enchant/equip-spell/ammo/set
-absent (`equippedBonusesOf`); -17 weapon row-0-only (same def);
+-16a enchant absent (`equippedBonusesOf`);
+-16b CLOSED by the 16b fix (was: equip-spell absent;
+now trigger-1 dispatch at refresh + map post-refresh
+with remove funnel + form gate, `equipSpellsDesired` +
+`reconcileEquipSpells`); -16c ammo absent (same def);
+-16d set absent (same def); -17 weapon row-0-only (same def);
 -18 damage groups identity-only (`calculateMinMaxDamage`); -19
 druid forms absent (`attackPowerFromStats`); -20 CLOSED by
 the DRV-20 fix (was: disarm x0.4 absent; now the BASE
@@ -1405,12 +1409,12 @@ the two still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the three kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv25*`) carried
 as closure pins by the 448/490/453 fixes; no new exception opened.
-Tally check: 428 theorems ==
-428 audit prints (both directions, same source order)
-== audited theorems; 360 on [propext, Classical.choice,
-Quot.sound], 29 on [propext, Quot.sound], 23 on [propext],
-16 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 428
+Tally check: 436 theorems ==
+436 audit prints (both directions, same source order)
+== audited theorems; 365 on [propext, Classical.choice,
+Quot.sound], 30 on [propext, Quot.sound], 23 on [propext],
+18 axiom-free; no `sorryAx`, nothing outside the
+allowlist; per-pin allocations in the table sum to 436
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->

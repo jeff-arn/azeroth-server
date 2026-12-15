@@ -4429,13 +4429,14 @@ mod tests {
     };
     use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, SpawnRng};
     use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+    use mangos_entities::unit::STAT_STRENGTH;
     use mangos_guid::ObjectGuid;
     use mangos_protocol::update_field_table::offsets;
     use mangos_spells::defines::{aura as aura_type, effect};
     use mangos_spells::entry::{SpellEffectData, SpellEntry};
     use mangos_threat::{AddDecision, ThreatHost};
     use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
-    use mangos_world_data::item_prototype::ItemPrototype;
+    use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell};
     use mangos_world_data::spawn_support::{
         ClassLevelStats, DisplayInfoAddons, EquipmentTemplates, RespawnTimes,
     };
@@ -6182,6 +6183,238 @@ mod tests {
         assert!(
             (equipped - moved).abs() < 1e-6,
             "equip refresh must preserve aura percentages, {moved} -> {equipped}"
+        );
+    }
+
+    const EQSP_STR_SPELL: u32 = 92_401;
+    const EQSP_PROTO: u32 = 92_402;
+    const EQSP_GATED_SPELL: u32 = 92_403;
+
+    fn eqsp_str_spell() -> SpellEntry {
+        SpellEntry {
+            id: EQSP_STR_SPELL,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: aura_type::MOD_STAT,
+                    misc_value: 0, // STAT_STRENGTH
+                    base_points: 9,
+                    die_sides: 1,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn eqsp_proto(spells: &[(u32, u32)]) -> ItemPrototype {
+        let mut proto = ItemPrototype {
+            item_id: EQSP_PROTO,
+            class: 4,          // armor
+            subclass: 1,       // cloth
+            inventory_type: 5, // chest
+            allowable_class: 1,
+            allowable_race: 1,
+            ..Default::default()
+        };
+        for (i, (spell_id, trigger)) in spells.iter().enumerate() {
+            proto.spells[i] = ItemSpell {
+                spell_id: *spell_id,
+                trigger: *trigger,
+                ..Default::default()
+            };
+        }
+        proto
+    }
+
+    fn eqsp_chest_row(item_guid: u32) -> InventoryRow {
+        InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: String::new(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid,
+                item_id: EQSP_PROTO,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 4, // chest
+        }
+    }
+
+    fn eqsp_strength(map: &Map, guid: ObjectGuid) -> f32 {
+        map.players
+            .get(&guid)
+            .expect("player")
+            .player
+            .unit
+            .stat(STAT_STRENGTH)
+    }
+
+    fn eqsp_sync_equip(map: &mut Map, guid: ObjectGuid) -> u32 {
+        let pre = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .clone();
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(eqsp_chest_row(item_guid));
+        map.sync_inventory(guid, &pre);
+        item_guid
+    }
+
+    #[test]
+    fn eqsp_equip_casts_real_holder_and_moves_stat() {
+        let mut stores = WorldStores::empty();
+        stores
+            .spells
+            .spells
+            .insert(EQSP_STR_SPELL, eqsp_str_spell());
+        stores
+            .item_prototypes
+            .insert_for_tests(eqsp_proto(&[(EQSP_STR_SPELL, 1)]));
+        let (mut map, guid) = drv_probe_map(stores);
+        let before = eqsp_strength(&map, guid);
+        eqsp_sync_equip(&mut map, guid);
+        let holder = map
+            .aura_holders(guid)
+            .iter()
+            .find(|h| h.spell_id == EQSP_STR_SPELL)
+            .expect("equip spell holder")
+            .clone();
+        assert!(holder.from_equip, "holder must be equip-attributed");
+        let amount = holder.effects[0].expect("real effects").amount;
+        #[allow(clippy::cast_precision_loss)]
+        let want = amount as f32;
+        let moved = eqsp_strength(&map, guid) - before;
+        assert!(
+            (moved - want).abs() < 1e-6,
+            "strength must move by the aura amount, {before} -> {} (amount {amount})",
+            eqsp_strength(&map, guid),
+        );
+    }
+
+    #[test]
+    fn eqsp_unequip_removes_holder_and_restores_stat() {
+        let mut stores = WorldStores::empty();
+        stores
+            .spells
+            .spells
+            .insert(EQSP_STR_SPELL, eqsp_str_spell());
+        stores
+            .item_prototypes
+            .insert_for_tests(eqsp_proto(&[(EQSP_STR_SPELL, 1)]));
+        let (mut map, guid) = drv_probe_map(stores);
+        let before = eqsp_strength(&map, guid);
+        let item_guid = eqsp_sync_equip(&mut map, guid);
+        assert!(
+            map.aura_holders(guid)
+                .iter()
+                .any(|h| h.spell_id == EQSP_STR_SPELL),
+            "equip must land the holder first"
+        );
+        let pre = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .clone();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .retain(|row| row.item.item_guid != item_guid);
+        map.sync_inventory(guid, &pre);
+        assert!(
+            !map.aura_holders(guid)
+                .iter()
+                .any(|h| h.spell_id == EQSP_STR_SPELL),
+            "unequip must drop the equip holder"
+        );
+        assert!(
+            (eqsp_strength(&map, guid) - before).abs() < 1e-6,
+            "strength must restore, {before} -> {}",
+            eqsp_strength(&map, guid),
+        );
+    }
+
+    #[test]
+    fn eqsp_form_gate_blocks_gated_spell_only() {
+        const EQSP_BEAR_SPELL: u32 = 92_404;
+        let mut stores = WorldStores::empty();
+        stores
+            .spells
+            .spells
+            .insert(EQSP_STR_SPELL, eqsp_str_spell());
+        let mut gated = eqsp_str_spell();
+        gated.id = EQSP_GATED_SPELL;
+        gated.stances_not = 1 << (5 - 1); // bear form 5
+        stores.spells.spells.insert(EQSP_GATED_SPELL, gated);
+        stores.spells.spells.insert(
+            EQSP_BEAR_SPELL,
+            SpellEntry {
+                id: EQSP_BEAR_SPELL,
+                effects: [
+                    SpellEffectData {
+                        effect: effect::APPLY_AURA,
+                        apply_aura_name: aura_type::MOD_SHAPESHIFT,
+                        misc_value: 5,
+                        ..Default::default()
+                    },
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        stores.shapeshift_forms.insert(5, 0);
+        stores
+            .item_prototypes
+            .insert_for_tests(eqsp_proto(&[(EQSP_STR_SPELL, 1), (EQSP_GATED_SPELL, 1)]));
+        let (mut map, guid) = drv_probe_map(stores);
+        // Real form, not a poked byte: the nested
+        // funnel refreshes re-derive form from live
+        // shapeshift holders.
+        map.apply_aura_by_id(guid, EQSP_BEAR_SPELL, guid);
+        assert_eq!(
+            map.unit_base_mut(guid)
+                .expect("unit")
+                .values()
+                .get_byte(offsets::UNIT_FIELD_BYTES_1, 2),
+            5,
+            "shapeshift aura must drive form 5"
+        );
+        eqsp_sync_equip(&mut map, guid);
+        let holders = map.aura_holders(guid);
+        assert!(
+            holders.iter().any(|h| h.spell_id == EQSP_STR_SPELL),
+            "the fitting spell must land (the path ran)"
+        );
+        assert!(
+            !holders.iter().any(|h| h.spell_id == EQSP_GATED_SPELL),
+            "the form-gated spell must not land, minimal or real"
         );
     }
 }

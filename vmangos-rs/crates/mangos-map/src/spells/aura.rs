@@ -172,6 +172,17 @@ impl Map {
         const ATTR_PASSIVE: u32 = 0x0000_0040;
         let mut rows = Vec::new();
         for holder in holders {
+            // Equip-spell holders re-derive from the
+            // equipped rows at materialize, so they
+            // are never saved: C++ round-trips them
+            // through the cast-item guid
+            // (`Player::_SaveAuras`), but the Rust row
+            // carries no equip-origin attribution to
+            // restore (a reloaded plain holder would
+            // linger past unequip).
+            if holder.from_equip {
+                continue;
+            }
             let Some(spell) = self.stores.spells.get(holder.spell_id) else {
                 continue;
             };
@@ -748,6 +759,116 @@ impl Map {
             unit.pct_aura_crit_ranged = crit_ranged;
             unit.pct_aura_shield_blockvalue = shield_blockvalue;
         }
+    }
+
+    /// Equip-spell post-refresh (C++
+    /// `Player::ApplyItemEquipSpell`,
+    /// `Player.cpp:7228-7269`, plus the
+    /// `Player.cpp:6943` call order): the
+    /// entities refresh can only stage minimal
+    /// `from_equip` holders — it holds no spell
+    /// store and no cast — so the swap-path
+    /// post-refresh, next to
+    /// `recompute_pct_aura_totals`, finishes the
+    /// dispatch against the same desired set:
+    ///
+    /// * remove, through the removal funnel: a
+    ///   `from_equip` holder whose spell left the
+    ///   set, names no known spell (C++ `:7259`),
+    ///   or fails the form gate is dropped.
+    ///   On-use cast holders are never
+    ///   `from_equip`, so the C++ on-use keep
+    ///   (`:7254-7255` plus the Nostalrius `:7264`
+    ///   keep) holds structurally.
+    /// * apply, as a triggered item cast
+    ///   (`CastSpell(this, spell, true, item)`,
+    ///   `:7303`): wanted, known, form-fitting
+    ///   (`:7276`) spells with no live
+    ///   caster-self holder go through
+    ///   `apply_spell_aura` and are stamped
+    ///   `from_equip`. Minimal holders are
+    ///   removed first so the apply arm builds
+    ///   real effects instead of refreshing the
+    ///   placeholder; a live holder of any origin
+    ///   skips, like the C++ already-active arm
+    ///   (`:7279-7299`).
+    ///
+    /// Non-aura trigger-1 spells land nothing:
+    /// `apply_spell_aura` returns holder-less, so
+    /// the upgrade nets a removal — the C++ cast
+    /// would run their one-shot effects, which
+    /// stays a named residual, as does the
+    /// form-change re-dispatch (C++
+    /// `UpdateEquipSpellsAtFormChange`, `:7321`).
+    /// Players only, like the oracle.
+    pub(crate) fn reconcile_equipped_spells(&mut self, guid: ObjectGuid) {
+        if !guid.is_player() {
+            return;
+        }
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        let rows = entry.player.deferred.inventory.clone();
+        let desired = mangos_entities::player::equipped_equip_spell_ids(
+            &rows,
+            Some(&self.stores.item_prototypes),
+        );
+        while let Some(index) = self.equip_spell_drop_index(guid, &desired) {
+            self.remove_aura_at(guid, index);
+        }
+        for spell_id in desired {
+            let Some(spell) = self.stores.spells.get(spell_id).cloned() else {
+                continue;
+            };
+            if self.shapeshift_cast_error(guid, &spell).is_some() {
+                continue;
+            }
+            if let Some(index) = self.unit_base(guid).and_then(|unit| {
+                unit.auras
+                    .iter()
+                    .position(|h| h.spell_id == spell_id && h.caster == guid)
+            }) {
+                let minimal = self.unit_base(guid).is_some_and(|unit| {
+                    unit.auras[index].from_equip
+                        && unit.auras[index].effects.iter().all(Option::is_none)
+                });
+                if !minimal {
+                    continue;
+                }
+                self.remove_aura_at(guid, index);
+            }
+            self.apply_spell_aura(guid, &spell, guid, None, [None; 3], true, true);
+            if let Some(unit) = self.unit_base_mut(guid) {
+                if let Some(holder) = unit
+                    .auras
+                    .iter_mut()
+                    .find(|h| h.spell_id == spell_id && h.caster == guid)
+                {
+                    holder.from_equip = true;
+                }
+            }
+        }
+    }
+
+    /// First live `from_equip` holder to drop: its
+    /// spell left the desired set, names no known
+    /// spell, or fails the current form gate.
+    fn equip_spell_drop_index(&mut self, guid: ObjectGuid, desired: &[u32]) -> Option<usize> {
+        for (index, holder) in self.aura_holders(guid).iter().enumerate() {
+            if !holder.from_equip {
+                continue;
+            }
+            if !desired.contains(&holder.spell_id) {
+                return Some(index);
+            }
+            let Some(spell) = self.stores.spells.get(holder.spell_id).cloned() else {
+                return Some(index);
+            };
+            if self.shapeshift_cast_error(guid, &spell).is_some() {
+                return Some(index);
+            }
+        }
+        None
     }
 
     /// Health/power total-group presence

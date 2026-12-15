@@ -37,21 +37,26 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
+use mangos_db::character_load::{
+    CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
+};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
+use mangos_entities::unit::STAT_STRENGTH;
+use mangos_entities::unit::UnitBase;
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{aura as aura_type, dmg_class, effect, power, school, spellmod};
 use mangos_spells::entry::{SpellEffectData, SpellEntry, SpellThreatEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
-use mangos_world_data::item_prototype::{ItemPrototype, ItemPrototypes};
+use mangos_world_data::item_prototype::{ItemPrototype, ItemPrototypes, ItemSpell};
 use mangos_world_data::player_info::{
     PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
 };
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
 
+use crate::map::MapEvent;
 use crate::map::TotemState;
 use crate::spells::CastTarget;
 use crate::stores::WorldStores;
@@ -2497,5 +2502,1153 @@ fn drv21_negative_ap_sum_floors_factor() {
     assert!(
         (floored - base * 0.7).abs() < base * 0.01,
         "floored AP must scale damage to ~x0.7 of {base}, got {floored}"
+    );
+}
+
+// Batch-5b red legs (JEF-454, coordinator-written, #[ignore]d for
+// fixer adoption). 16b/16c/17 assert FIXED behavior and fail on
+// current code; 16a/16d are GREEN characterization pins of the gap
+// (their fix needs new stores) for the fixer to flip.
+const B5B_EQUIP_SPELL_PROTO: u32 = 91_201;
+const B5B_EQUIP_SPELL: u32 = 91_202;
+const B5B_BOW_PROTO: u32 = 91_203;
+const B5B_ARROW_PROTO: u32 = 91_204;
+const B5B_TWOROW_PROTO: u32 = 91_205;
+const B5B_ENCHANT_PROTO: u32 = 91_206;
+const B5B_SET_PROTO_A: u32 = 91_207;
+const B5B_SET_PROTO_B: u32 = 91_208;
+const SMSG_ATTACKERSTATEUPDATE: u16 = 330;
+
+fn b5b_row(item_id: u32, item_guid: u32, bag: u32, slot: u8) -> InventoryRow {
+    InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count: 1,
+            duration: 0,
+            charges: String::new(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 100,
+            text: 0,
+            item_guid,
+            item_id,
+            generated_loot: 0,
+        },
+        bag,
+        slot,
+    }
+}
+
+fn b5b_equip_aura_entry() -> SpellEntry {
+    SpellEntry {
+        id: B5B_EQUIP_SPELL,
+        effects: [
+            SpellEffectData {
+                effect: effect::APPLY_AURA,
+                apply_aura_name: aura_type::MOD_STAT,
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn probe_454_equip_spell_dispatches() {
+    let mut proto = item_proto(B5B_EQUIP_SPELL_PROTO, 4, 1, 5, 1);
+    proto.spells[0] = ItemSpell {
+        spell_id: B5B_EQUIP_SPELL,
+        trigger: 1,
+        ..Default::default()
+    };
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(
+        101,
+        1,
+        vec![b5b_row(B5B_EQUIP_SPELL_PROTO, 501, 0, 4)],
+        |stores| {
+            stores.item_prototypes.insert_for_tests(proto.clone());
+            stores
+                .spells
+                .spells
+                .insert(B5B_EQUIP_SPELL, b5b_equip_aura_entry());
+        },
+    );
+    {
+        let stores = Arc::clone(&map.stores);
+        map.players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    }
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == B5B_EQUIP_SPELL),
+        "equipping a trigger-1 item must dispatch its spell as an aura"
+    );
+}
+
+#[test]
+#[ignore = "JEF-454 DRV-16c red leg: ammo never feeds ranged damage"]
+fn probe_454_ammo_applies() {
+    let mut bow = item_proto(B5B_BOW_PROTO, 2, 2, 15, 1);
+    bow.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 10.0,
+        max: 20.0,
+        damage_type: 0,
+    };
+    bow.delay = 2000;
+    let mut arrows = item_proto(B5B_ARROW_PROTO, 6, 2, 24, 200);
+    arrows.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 4.0,
+        max: 6.0,
+        damage_type: 0,
+    };
+    arrows.allowable_class = 1;
+    arrows.allowable_race = 1;
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(
+        102,
+        1,
+        vec![
+            b5b_row(B5B_BOW_PROTO, 502, 0, 17),
+            b5b_row(B5B_ARROW_PROTO, 503, 1, 0),
+        ],
+        |stores| {
+            stores.item_prototypes.insert_for_tests(bow.clone());
+            stores.item_prototypes.insert_for_tests(arrows.clone());
+        },
+    );
+    let ranged_before = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINRANGEDDAMAGE);
+    assert!(ranged_before > 0.0, "bow must route to the ranged slot");
+    map.set_ammo(caster, B5B_ARROW_PROTO);
+    let ammo_id = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_u32(offsets::PLAYER_AMMO_ID);
+    assert_eq!(ammo_id, B5B_ARROW_PROTO, "set_ammo must pass its gates");
+    {
+        let stores = Arc::clone(&map.stores);
+        map.players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    }
+    let ranged_after = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINRANGEDDAMAGE);
+    assert!(
+        (ranged_after - ranged_before).abs() > 0.001,
+        "setting ammo must move ranged damage, stayed {ranged_before}"
+    );
+}
+
+fn b5b_skip_packed_guid(body: &[u8], mut at: usize) -> usize {
+    let mask = body[at];
+    at += 1;
+    at += mask.count_ones() as usize;
+    at
+}
+
+fn b5b_attacker_state_counts(body: &[u8]) -> (u32, u8, Vec<u32>) {
+    let mut at = 4;
+    at = b5b_skip_packed_guid(body, at);
+    at = b5b_skip_packed_guid(body, at);
+    let damage = u32::from_le_bytes(body[at..at + 4].try_into().expect("damage"));
+    at += 4;
+    let count = body[at];
+    at += 1;
+    let mut schools = Vec::new();
+    for _ in 0..count {
+        let school = u32::from_le_bytes(body[at..at + 4].try_into().expect("school"));
+        schools.push(school);
+        at += 4 + 4 + 4 + 4 + 4;
+    }
+    (damage, count, schools)
+}
+
+#[test]
+#[ignore = "JEF-454 DRV-17 red leg: multi-row weapon lands row 0 only"]
+fn probe_454_multirow_count_school() {
+    let mut sword = item_proto(B5B_TWOROW_PROTO, 2, 7, 13, 1);
+    sword.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 10.0,
+        max: 20.0,
+        damage_type: 0,
+    };
+    sword.damages[1] = mangos_world_data::item_prototype::ItemDamage {
+        min: 5.0,
+        max: 15.0,
+        damage_type: 2,
+    };
+    sword.delay = 2000;
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup_with(
+        103,
+        1,
+        vec![b5b_row(B5B_TWOROW_PROTO, 504, 0, 15)],
+        |stores| {
+            stores.item_prototypes.insert_for_tests(sword.clone());
+        },
+    );
+    let _ = map.drain_events();
+    map.unit_base_mut(caster).expect("base").melee_victim = Some(victim);
+    let mut saw_two_row_hit = false;
+    let mut damaging_hits = 0;
+    for _ in 0..30 {
+        map.unit_base_mut(caster).expect("base").attack_timers = [0, 0];
+        map.update_melee_attacking(caster);
+        for event in map.drain_events() {
+            if let MapEvent::Packet { packet, .. } = event {
+                if packet.opcode() != SMSG_ATTACKERSTATEUPDATE {
+                    continue;
+                }
+                let (damage, count, schools) = b5b_attacker_state_counts(packet.body());
+                if damage > 0 {
+                    damaging_hits += 1;
+                }
+                if count == 2 && schools == vec![0, 2] {
+                    saw_two_row_hit = true;
+                }
+            }
+        }
+    }
+    assert!(damaging_hits > 0, "fixture must land damaging swings");
+    assert!(
+        saw_two_row_hit,
+        "a damaging swing must land both rows with schools [0, 2]"
+    );
+}
+
+#[test]
+fn leg_454_enchant_stats_ignored() {
+    let mut chest = item_proto(B5B_ENCHANT_PROTO, 4, 1, 5, 1);
+    chest.stats[0] = mangos_world_data::item_prototype::ItemStat {
+        stat_type: 4,
+        value: 10,
+    };
+    let mut row = b5b_row(B5B_ENCHANT_PROTO, 505, 0, 4);
+    row.item.enchantments = "1 0 0 0 0 0 0".to_owned();
+    let Fixture { map, caster, .. } = setup_with(104, 1, vec![row], |stores| {
+        stores.item_prototypes.insert_for_tests(chest.clone());
+    });
+    let player = &map.players.get(&caster).expect("caster").player;
+    let strength = player.unit.stat(STAT_STRENGTH);
+    let create = player.unit.create_stats[STAT_STRENGTH];
+    assert!(
+        (strength - (create + 10.0)).abs() < f32::EPSILON,
+        "GAP PIN (flip at fix): enchanted row contributes proto stats only, no enchant term (str {strength}, create {create})"
+    );
+}
+
+#[test]
+fn leg_454_set_threshold_inert() {
+    let mut piece_a = item_proto(B5B_SET_PROTO_A, 4, 1, 5, 1);
+    piece_a.item_set = 99;
+    let mut piece_b = item_proto(B5B_SET_PROTO_B, 4, 1, 7, 1);
+    piece_b.item_set = 99;
+    let Fixture { map, caster, .. } = setup_with(
+        105,
+        1,
+        vec![
+            b5b_row(B5B_SET_PROTO_A, 506, 0, 4),
+            b5b_row(B5B_SET_PROTO_B, 507, 0, 6),
+        ],
+        |stores| {
+            stores.item_prototypes.insert_for_tests(piece_a.clone());
+            stores.item_prototypes.insert_for_tests(piece_b.clone());
+        },
+    );
+    assert!(
+        map.aura_holders(caster).is_empty(),
+        "GAP PIN (flip at fix): 2pc set grants no threshold aura"
+    );
+}
+
+// Batch-5b red legs (JEF-455 part 1, coordinator-written,
+// #[ignore]d for fixer adoption). All assert FIXED behavior.
+const B5B_RANGED_AP_SPELL: u32 = 91_301;
+const B5B_AP_PCT_SPELL: u32 = 91_302;
+const B5B_RESIST_SPELL: u32 = 91_303;
+const B5B_INT_ARMOR_SPELL: u32 = 91_304;
+const B5B_DMG_FLAT_SPELL: u32 = 91_305;
+const B5B_DRV26_PCT_SPELL: u32 = 91_306;
+const B5B_DRV26_FLAT_SPELL: u32 = 91_307;
+const B5B_DRV26_ENERGY_SPELL: u32 = 91_308;
+const B5B_POWER_PCT_SPELL: u32 = 91_309;
+const B5B_SCORPID_STING_SPELL: u32 = 91_310;
+const B5B_OVERRIDE_SCRIPTS_SPELL: u32 = 91_311;
+const B5B_OFFHAND_PROTO: u32 = 91_312;
+
+fn b5b_aura_entry(id: u32, aura_name: u32, misc: i32) -> SpellEntry {
+    SpellEntry {
+        id,
+        effects: [
+            SpellEffectData {
+                effect: effect::APPLY_AURA,
+                apply_aura_name: aura_name,
+                misc_value: misc,
+                ..Default::default()
+            },
+            SpellEffectData::default(),
+            SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-10 red leg: ranged-AP aura never lands in ranged mods"]
+fn probe_455_ranged_ap_applies() {
+    let Fixture {
+        mut map, caster, ..
+    } = setup(106, 1, Vec::new());
+    let spell = b5b_aura_entry(B5B_RANGED_AP_SPELL, 100, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(50), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == B5B_RANGED_AP_SPELL),
+        "fixture must land the ranged-AP holder"
+    );
+    let (neg, pos) = {
+        let v = map
+            .players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .unit
+            .values();
+        (
+            v.get_i16(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS, 0),
+            v.get_i16(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS, 1),
+        )
+    };
+    assert_eq!(
+        (neg, pos),
+        (0, 50),
+        "ranged-AP +50 must land in the ranged mods halves"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-10 red leg: AP-PCT aura never writes the mult field"]
+fn probe_455_ap_pct_applies() {
+    let Fixture {
+        mut map, caster, ..
+    } = setup(107, 1, Vec::new());
+    let spell = b5b_aura_entry(B5B_AP_PCT_SPELL, aura_type::MOD_ATTACK_POWER_PCT, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(20), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == B5B_AP_PCT_SPELL),
+        "fixture must land the AP-PCT holder"
+    );
+    let mult = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_ATTACK_POWER_MULTIPLIER);
+    assert!(
+        (mult - 0.2).abs() < 0.001,
+        "AP-PCT +20 must write mult 0.2, got {mult}"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-12 red leg: resist slots 83/142/101 ignored at read"]
+fn probe_455_resist_slots_compose() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(108, 1, Vec::new());
+    map.creatures
+        .get_mut(&victim)
+        .expect("victim")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_i32(offsets::UNIT_FIELD_RESISTANCES + 2, 100);
+    for (id, aura_name, amount) in [
+        (B5B_RESIST_SPELL, aura_type::MOD_RESISTANCE, 20),
+        (B5B_RESIST_SPELL + 1, 83, 30),
+        (B5B_RESIST_SPELL + 2, 142, 10),
+        (B5B_RESIST_SPELL + 3, 101, 50),
+    ] {
+        let spell = b5b_aura_entry(id, aura_name, 1 << 2);
+        map.apply_spell_aura(
+            caster,
+            &spell,
+            victim,
+            None,
+            [Some(amount), None, None],
+            false,
+            false,
+        );
+    }
+    let got = map.unit_resistance(victim, 2);
+    assert_eq!(got, 244, "((100+30)*1.1+20)*1.5 composes to 244");
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-12 red leg: intellect armor term absent"]
+fn probe_455_intellect_armor_term() {
+    let Fixture {
+        mut map, caster, ..
+    } = setup(109, 1, Vec::new());
+    let (intellect, armor_before) = {
+        let player = &mut map.players.get_mut(&caster).expect("caster").player;
+        (
+            player.unit.stat(mangos_entities::unit::STAT_INTELLECT),
+            player
+                .unit
+                .values()
+                .get_i32(offsets::UNIT_FIELD_RESISTANCES),
+        )
+    };
+    let spell = b5b_aura_entry(B5B_INT_ARMOR_SPELL, 182, 1);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(50), None, None],
+        false,
+        false,
+    );
+    {
+        let stores = Arc::clone(&map.stores);
+        map.players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    }
+    let armor_after = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    // Coordinator allow: owned by the DRV-12 slice, which adopts this leg.
+    #[allow(clippy::cast_precision_loss)]
+    let moved = (armor_after - armor_before) as f32;
+    assert!(
+        (moved - intellect * 0.5).abs() < 1.0,
+        "182 +50% must add int*0.5 armor (int {intellect}), moved {}",
+        armor_after - armor_before
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-18 red leg: flat damage aura never moves the range"]
+fn probe_455_damage_group_flat_applies() {
+    let sword = item_proto(91_306, 2, 7, 13, 1);
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(110, 1, vec![b5b_row(91_306, 507, 0, 15)], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+    });
+    let min_before = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
+    let spell = b5b_aura_entry(B5B_DMG_FLAT_SPELL, aura_type::MOD_DAMAGE_DONE, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(50), None, None],
+        false,
+        false,
+    );
+    {
+        let stores = Arc::clone(&map.stores);
+        map.players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    }
+    let min_after = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE);
+    assert!(
+        (min_after - min_before - 50.0).abs() < 0.01,
+        "flat +50 damage aura must move MINDAMAGE by 50, moved {}",
+        min_after - min_before
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-18 red leg: cat form keeps the weapon range"]
+fn probe_455_shapeshift_overrides_range() {
+    let mut sword = item_proto(91_307, 2, 7, 13, 1);
+    sword.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 10.0,
+        max: 20.0,
+        damage_type: 0,
+    };
+    sword.delay = 2000;
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(111, 1, vec![b5b_row(91_307, 508, 0, 15)], |stores| {
+        stores.item_prototypes.insert_for_tests(sword.clone());
+    });
+    let attack_ms = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_BASEATTACKTIME);
+    assert!(attack_ms > 0.0, "fixture must seed attack time");
+    map.players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, 1);
+    let (min, max) = map
+        .players
+        .get(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .calculate_min_max_damage(0);
+    let speed_s = attack_ms / 1000.0;
+    assert!(
+        (min - 60.0 * 0.85 * speed_s).abs() < 0.01 && (max - 60.0 * 1.25 * speed_s).abs() < 0.01,
+        "cat form must override to lvl*0.85/1.25*speed, got ({min}, {max})"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-18 leg: broken offhand damage shape"]
+fn probe_455_broken_offhand_fists() {
+    let mut offhand = item_proto(91_308, 2, 7, 13, 1);
+    offhand.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 10.0,
+        max: 20.0,
+        damage_type: 0,
+    };
+    offhand.delay = 2000;
+    offhand.max_durability = 100;
+    let mut row = b5b_row(91_308, 509, 0, 16);
+    row.item.durability = 0;
+    let Fixture { map, caster, .. } = setup_with(112, 1, vec![row], |stores| {
+        stores.item_prototypes.insert_for_tests(offhand.clone());
+    });
+    let player = &map.players.get(&caster).expect("caster").player;
+    let (min, max) = player.unit.calculate_min_max_damage(1);
+    assert!(
+        (min - 1.0).abs() < 0.01 && (max - 2.0).abs() < 0.01,
+        "broken offhand must read 1.0/2.0 fists, got ({min}, {max})"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-19 red leg: druid form AP uses the caster default"]
+fn probe_455_druid_form_ap() {
+    let melee = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, false);
+    assert!(
+        (melee - 284.0).abs() < 0.01,
+        "CAT + Predatory Strikes 40 must read 284, got {melee} (fix adds form/mult inputs; adapt leg)"
+    );
+    let ranged = UnitBase::attack_power_for_stats(11, 60.0, 100.0, 80.0, true);
+    assert!(
+        ranged.abs() < 0.01,
+        "ranged AP in form must read 0.0, got {ranged} (fix adds form input; adapt leg)"
+    );
+}
+
+// Batch-5b red legs, part 2 (JEF-455 DRV-22/23/24/26, coordinator-written,
+// #[ignore]d for fixer adoption). All assert FIXED behavior except the DRV-24
+// keep-pin, which asserts current saturation pending the parent keep-vs-fix
+// ruling (flip it if the parent rules emulate-the-wrap).
+fn b5b_creature_info(damage_school: u32, level: u32, armor_mult: f32) -> CreatureInfo {
+    CreatureInfo {
+        entry: VICTIM_ENTRY,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        level_min: level,
+        level_max: level,
+        armor_multiplier: armor_mult,
+        damage_school,
+        ..Default::default()
+    }
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-22 red leg: SPELL_CUSTOM_IGNORE_ARMOR never bypasses"]
+fn probe_455_ignore_armor_flag_bypasses() {
+    let run = |custom: u32| {
+        let Fixture {
+            mut map,
+            caster,
+            victim,
+        } = setup_with(112, 1, Vec::new(), |stores| {
+            stores.creature_templates =
+                CreatureTemplates::from_entries_for_tests(vec![b5b_creature_info(0, 60, 50.0)]);
+        });
+        let armor = map.unit_resistance(victim, school::NORMAL);
+        assert!(
+            armor > 500,
+            "precondition: victim must be armored, got {armor}"
+        );
+        let mut spell = map.stores.spells.spells[&MAGIC_SPELL].clone();
+        spell.school = school::NORMAL;
+        spell.custom = custom;
+        let before = health(&map, victim);
+        map.school_damage(caster, &spell, victim, 100, 0, None, None, None);
+        before - health(&map, victim)
+    };
+    let control = run(0);
+    assert!(
+        (1..100).contains(&control),
+        "precondition: unflagged NORMAL must armor-reduce 100, dealt {control}"
+    );
+    let flagged = run(0x020);
+    assert!(
+        flagged > control,
+        "0x020-flagged NORMAL must bypass armor: flagged {flagged} vs control {control}"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-23 red leg: elemental melee school never bypasses armor"]
+fn probe_455_elemental_melee_bypasses_armor() {
+    let run = |damage_school: u32| {
+        let Fixture {
+            mut map,
+            caster,
+            victim: attacker,
+        } = setup_with(113, 1, Vec::new(), |stores| {
+            stores.creature_templates =
+                CreatureTemplates::from_entries_for_tests(vec![b5b_creature_info(
+                    damage_school,
+                    60,
+                    50.0,
+                )]);
+        });
+        let pos = map.unit_position(caster).expect("caster positioned");
+        let victim = map
+            .summon_creature(VICTIM_ENTRY, pos, ObjectGuid::EMPTY, 0, 0)
+            .expect("summon victim");
+        let armor = map.unit_resistance(victim, school::NORMAL);
+        assert!(
+            armor > 500,
+            "precondition: victim must be armored, got {armor}"
+        );
+        // Fixed weapon roll so the comparative leg measures armor only.
+        if let Some(creature) = map.creatures.get_mut(&attacker) {
+            creature
+                .unit
+                .world
+                .object
+                .values_mut()
+                .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 500.0);
+            creature
+                .unit
+                .world
+                .object
+                .values_mut()
+                .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 500.0);
+        }
+        map.melee_base_damage(attacker, victim, false)
+    };
+    let phys = run(0);
+    let fire = run(2);
+    assert!(
+        fire > phys,
+        "fire-school melee must bypass armor: fire {fire} vs phys {phys}"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-24 keep-pin: hostile power pct saturates at 0 (flip if parent rules emulate)"]
+fn probe_455_negative_power_saturates() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(114, 1, Vec::new());
+    let max_before = map.unit_base(victim).expect("victim base").max_power(0);
+    assert!(max_before > 0, "precondition: victim must have mana");
+    let spell = b5b_aura_entry(
+        B5B_POWER_PCT_SPELL,
+        aura_type::MOD_INCREASE_ENERGY_PERCENT,
+        0,
+    );
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(-150), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == B5B_POWER_PCT_SPELL),
+        "fixture must land the power-pct holder"
+    );
+    assert_eq!(
+        map.unit_base(victim).expect("victim base").max_power(0),
+        0,
+        "hostile -150% power must saturate at 0 (C++ uint32 cast is UB; keep-pin)"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-26a red leg: Lifegiving Gem never heals 15% max"]
+fn probe_455_lifegiving_gem_heals() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(115, 1, Vec::new());
+    map.unit_base_mut(victim)
+        .expect("victim base")
+        .set_health(100);
+    let spell = b5b_aura_entry(23782, aura_type::MOD_INCREASE_HEALTH, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(500), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(victim).iter().any(|h| h.spell_id == 23782),
+        "fixture must land the 23782 holder"
+    );
+    let unit = map.unit_base(victim).expect("victim base");
+    let max_new = u64::from(unit.max_health());
+    let expected = (100 + 500 + (max_new * 15) / 100).min(max_new) as u32;
+    let got = unit.health();
+    assert!(
+        (i64::from(got) - i64::from(expected)).abs() <= 2,
+        "Lifegiving Gem must heal flat 500 + 15% of max {max_new}: got {got} want {expected}"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-26b red leg: max-1 victim survives %health aura"]
+fn probe_455_max_one_percent_aura_kills() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(116, 1, Vec::new());
+    let m = map.unit_base(victim).expect("victim base").max_health();
+    let shrink = i32::try_from(m.saturating_sub(1)).expect("max fits i32");
+    let flat = b5b_aura_entry(B5B_DRV26_FLAT_SPELL, aura_type::MOD_INCREASE_HEALTH, 0);
+    map.apply_spell_aura(
+        caster,
+        &flat,
+        victim,
+        None,
+        [Some(-shrink), None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        map.unit_base(victim).expect("victim base").max_health(),
+        1,
+        "precondition: flat aura must shrink max to 1"
+    );
+    let pct = b5b_aura_entry(
+        B5B_DRV26_PCT_SPELL,
+        aura_type::MOD_INCREASE_HEALTH_PERCENT,
+        0,
+    );
+    map.apply_spell_aura(
+        caster,
+        &pct,
+        victim,
+        None,
+        [Some(1), None, None],
+        false,
+        false,
+    );
+    assert!(
+        !map.unit_base(victim).expect("victim base").is_alive(),
+        "max==1 victim must die on %health aura apply (C++ :4831-4832)"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-26c red leg: percent preserve truncates to 0 instead of 1"]
+fn probe_455_percent_preserve_min_one() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(117, 1, Vec::new());
+    let pct = b5b_aura_entry(
+        B5B_DRV26_PCT_SPELL,
+        aura_type::MOD_INCREASE_HEALTH_PERCENT,
+        0,
+    );
+    map.apply_spell_aura(
+        caster,
+        &pct,
+        victim,
+        None,
+        [Some(900), None, None],
+        false,
+        false,
+    );
+    let max_big = map.unit_base(victim).expect("victim base").max_health();
+    map.unit_base_mut(victim)
+        .expect("victim base")
+        .set_health(1);
+    map.remove_auras_due_to_spell(victim, B5B_DRV26_PCT_SPELL);
+    let unit = map.unit_base(victim).expect("victim base");
+    let max_small = unit.max_health();
+    assert!(
+        max_big > max_small,
+        "precondition: remove must shrink max ({max_big} -> {max_small})"
+    );
+    assert_eq!(
+        unit.health(),
+        1,
+        "1hp scaled onto a smaller pool must floor at 1 (C++ SetHealthPercent)"
+    );
+}
+
+#[test]
+#[ignore = "JEF-455 DRV-26d red leg: dead-unit power never drops on aura remove"]
+fn probe_455_dead_power_still_drops() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(118, 1, Vec::new());
+    let spell = b5b_aura_entry(B5B_DRV26_ENERGY_SPELL, aura_type::MOD_INCREASE_ENERGY, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(30), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == B5B_DRV26_ENERGY_SPELL),
+        "fixture must land the energy holder"
+    );
+    // Park current power below (max - 30) so the max-clamp and the C++
+    // unconditional subtract give different answers (clamp keeps, C++ drops).
+    map.unit_base_mut(victim)
+        .expect("victim base")
+        .set_power(0, 35);
+    let cur = map.unit_base(victim).expect("victim base").power(0);
+    assert_eq!(cur, 35, "precondition: parked current power must stick");
+    map.kill_unit(victim, Some(caster));
+    assert!(
+        map.aura_holders(victim)
+            .iter()
+            .all(|h| h.spell_id != B5B_DRV26_ENERGY_SPELL),
+        "precondition: death must strip the energy holder"
+    );
+    assert_eq!(
+        map.unit_base(victim).expect("victim base").power(0),
+        cur.saturating_sub(30),
+        "death-strip must still drop power by 30 on the corpse (C++ ModifyPower unconditional)"
+    );
+}
+
+// Batch-5b red legs, part 3 (JEF-456 DRV-27/32, coordinator-written,
+// #[ignore]d for fixer adoption). All assert FIXED behavior.
+fn b5b_offhand_proto() -> ItemPrototype {
+    let mut proto = item_proto(B5B_OFFHAND_PROTO, 2, 7, 22, 1);
+    proto.damages[0] = mangos_world_data::item_prototype::ItemDamage {
+        min: 10.0,
+        max: 20.0,
+        damage_type: 0,
+    };
+    proto.delay = 2000;
+    proto.allowable_class = 1;
+    proto.allowable_race = 1;
+    proto
+}
+
+fn b5b_min_offhand(map: &mut Map, guid: ObjectGuid) -> f32 {
+    map.players
+        .get_mut(&guid)
+        .expect("player")
+        .player
+        .unit
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINOFFHANDDAMAGE)
+}
+
+fn b5b_refresh_weapons(map: &mut Map, guid: ObjectGuid) {
+    let stores = Arc::clone(&map.stores);
+    map.players
+        .get_mut(&guid)
+        .expect("player")
+        .player
+        .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    map.players
+        .get_mut(&guid)
+        .expect("player")
+        .player
+        .refresh_derived_stats();
+    map.refresh_weapon_damage_fields(guid);
+}
+
+#[test]
+#[ignore = "JEF-456 DRV-27 red leg: Scorpid Sting never triggers 19486"]
+fn probe_456_scorpid_casts_19486() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(119, 1, Vec::new());
+    // Caster talent: Improved Scorpid Sting rank 2 (20%).
+    let scripts = b5b_aura_entry(
+        B5B_OVERRIDE_SCRIPTS_SPELL,
+        aura_type::OVERRIDE_CLASS_SCRIPTS,
+        2389,
+    );
+    map.apply_spell_aura(
+        caster,
+        &scripts,
+        caster,
+        None,
+        [Some(1), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == B5B_OVERRIDE_SCRIPTS_SPELL),
+        "fixture must land the 112 holder on the caster"
+    );
+    let mut sting = b5b_aura_entry(
+        B5B_SCORPID_STING_SPELL,
+        aura_type::MOD_STAT,
+        i32::try_from(STAT_STRENGTH).expect("stat fits i32"),
+    );
+    sting.spell_family_name = 9;
+    sting.spell_family_flags = 1 << 15;
+    map.apply_spell_aura(
+        caster,
+        &sting,
+        victim,
+        None,
+        [Some(100), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == B5B_SCORPID_STING_SPELL),
+        "fixture must land the sting holder on the victim"
+    );
+    let holders = map.aura_holders(victim);
+    let triggered: Vec<_> = holders.iter().filter(|h| h.spell_id == 19486).collect();
+    assert_eq!(
+        triggered.len(),
+        1,
+        "Scorpid Sting + rank-2 talent must trigger exactly one 19486 on the victim"
+    );
+    let amount = triggered[0]
+        .effects
+        .iter()
+        .flatten()
+        .next()
+        .expect("19486 effect")
+        .amount;
+    assert_eq!(
+        amount, 20,
+        "rank-2 talent must remove 20% of 100 stamina (fix adapts if the custom-cast stores the value elsewhere)"
+    );
+}
+
+#[test]
+#[ignore = "JEF-456 DRV-32 red leg: re-derive after unlearn drops offhand (C++ latch restores)"]
+fn probe_456_unlearn_keeps_offhand() {
+    let proto = b5b_offhand_proto();
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(
+        120,
+        1,
+        vec![b5b_row(B5B_OFFHAND_PROTO, 502, 0, 16)],
+        |stores| {
+            stores.item_prototypes.insert_for_tests(proto.clone());
+        },
+    );
+    map.players
+        .get_mut(&caster)
+        .expect("player")
+        .player
+        .learn_spell(674);
+    b5b_refresh_weapons(&mut map, caster);
+    assert!(
+        b5b_min_offhand(&mut map, caster) > 0.0,
+        "precondition: learned 674 + offhand must set offhand fields"
+    );
+    assert!(
+        map.remove_spell_full(caster, 674),
+        "precondition: unlearn must remove 674"
+    );
+    assert!(
+        !map.players
+            .get(&caster)
+            .expect("player")
+            .player
+            .deferred
+            .spells
+            .iter()
+            .any(|r| r.spell == 674),
+        "precondition: 674 must be gone from learned spells"
+    );
+    // Both deny arms skip the write (stale fields persist), so force the
+    // recompute-from-clean that a re-equip or relog performs: C++ restores
+    // from the sticky latch, pre-fix Rust leaves the zero.
+    if let Some(entry) = map.players.get_mut(&caster) {
+        let v = entry.player.unit.values();
+        v.set_f32(offsets::UNIT_FIELD_MINOFFHANDDAMAGE, 0.0);
+        v.set_f32(offsets::UNIT_FIELD_MAXOFFHANDDAMAGE, 0.0);
+    }
+    b5b_refresh_weapons(&mut map, caster);
+    assert!(
+        b5b_min_offhand(&mut map, caster) > 0.0,
+        "unlearned 674 must restore offhand fields on re-derive (C++ sticky latch, zero unset sites)"
+    );
+}
+
+#[test]
+#[ignore = "JEF-456 DRV-32 red leg: equip gate and damage gates disagree on inactive 674"]
+fn probe_456_equip_damage_agree() {
+    // Phase 1: the equip gate (Gate C) on an inactive-674 row.
+    let proto = b5b_offhand_proto();
+    let Fixture {
+        mut map, caster, ..
+    } = setup(121, 1, Vec::new());
+    {
+        let player = &mut map.players.get_mut(&caster).expect("player").player;
+        player.learn_spell(674);
+        player
+            .deferred
+            .spells
+            .iter_mut()
+            .find(|r| r.spell == 674)
+            .expect("674 row")
+            .active = 0;
+        player.deferred.skills.push(SkillRow {
+            skill: 43,
+            value: 300,
+            max: 300,
+        });
+    }
+    let player = map.players.get(&caster).expect("player").player.clone();
+    let allowed = map.can_equip_item(&player, 16, &proto, None, false).is_ok();
+    // Phase 2: the damage gates (A + B) with the offhand worn.
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(
+        122,
+        1,
+        vec![b5b_row(B5B_OFFHAND_PROTO, 502, 0, 16)],
+        |stores| {
+            stores.item_prototypes.insert_for_tests(proto.clone());
+        },
+    );
+    {
+        let player = &mut map.players.get_mut(&caster).expect("player").player;
+        player.learn_spell(674);
+        player
+            .deferred
+            .spells
+            .iter_mut()
+            .find(|r| r.spell == 674)
+            .expect("674 row")
+            .active = 0;
+    }
+    b5b_refresh_weapons(&mut map, caster);
+    let fields_set = b5b_min_offhand(&mut map, caster) > 0.0;
+    assert_eq!(
+        allowed, fields_set,
+        "equip gate ({allowed}) and damage gates ({fields_set}) must agree on inactive 674 (direction-free: the fix picks the latch rule)"
     );
 }

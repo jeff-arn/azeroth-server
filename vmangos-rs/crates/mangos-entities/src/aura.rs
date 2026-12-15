@@ -142,6 +142,21 @@ pub struct AuraHolder {
     /// login (C++ `SetLoadedState`,
     /// `SpellAuras.h:229-237`).
     pub from_item: bool,
+    /// Holder dispatched by the equip-spell path for
+    /// a trigger-1 (`ITEM_SPELLTRIGGER_ON_EQUIP`)
+    /// prototype spell (C++
+    /// `Player::ApplyItemEquipSpell`,
+    /// `Player.cpp:7228-7269`). The equip refresh
+    /// reconciles exactly these holders against the
+    /// equipped rows: on-use cast holders share
+    /// `from_item` but never carry this flag, so the
+    /// C++ remove path's on-use keep (the
+    /// `:7254-7255` arm plus the Nostalrius `:7264`
+    /// keep) falls out structurally. Runtime-only:
+    /// never persisted — saves skip these holders
+    /// and materialize re-derives them from the
+    /// rows.
+    pub from_equip: bool,
 }
 
 impl AuraHolder {
@@ -173,6 +188,7 @@ impl AuraHolder {
             visible_score: 0,
             triggered: false,
             from_item: false,
+            from_equip: false,
         }
     }
 

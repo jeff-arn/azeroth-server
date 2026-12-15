@@ -1029,7 +1029,7 @@ impl Map {
     /// with post values), destroys for removed.
     /// Also recomputes visible equipment and, when
     /// an equipment slot changed hands, derived
-    /// stats + weapon fields.
+    /// stats, equip spells, + weapon fields.
     pub(crate) fn sync_inventory(&mut self, guid: ObjectGuid, pre: &[InventoryRow]) {
         let Some(entry) = self.players.get(&guid) else {
             return;
@@ -1099,6 +1099,12 @@ impl Map {
                     .player
                     .refresh_equipped_bonuses(Some(&self.stores.item_prototypes));
             }
+        }
+        // Equip-spell post-refresh after the bonuses
+        // refresh staged its minimal holders (C++
+        // `_ApplyItemMods` order, `Player.cpp:6938-6943`).
+        if equip_touched {
+            self.reconcile_equipped_spells(guid);
         }
         if equip_touched {
             self.refresh_weapon_damage_fields(guid);
