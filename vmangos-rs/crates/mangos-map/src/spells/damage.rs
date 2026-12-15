@@ -2209,9 +2209,10 @@ impl Map {
 
     // ------------------------------------------------ hit/resist/crit math
 
-    /// Spell-resist chance (fraction; no
-    /// target-resistance penetration auras in the
-    /// subset).
+    /// Spell-resist chance (fraction): base
+    /// victim resistance plus the attacker's live
+    /// spell-penetration aura sum
+    /// (`MOD_TARGET_RESISTANCE`, school mask).
     #[allow(clippy::cast_precision_loss)]
     fn spell_resist_chance(
         &self,
@@ -2221,7 +2222,12 @@ impl Map {
         innate_resists: bool,
     ) -> f32 {
         let base_resistance = self.unit_resistance(victim, school_id) as f32;
-        let mut chance = base_resistance;
+        let penetration = self.total_aura_modifier(
+            caster,
+            aura_type::MOD_TARGET_RESISTANCE,
+            Some(1 << school_id),
+        );
+        let mut chance = base_resistance + penetration as f32;
         if chance < 0.0 && base_resistance >= 0.0 {
             chance = 0.0;
         }
@@ -2911,6 +2917,49 @@ mod damage_log_tests {
         assert!(
             (mirror - (-50.0 / 100.0)).abs() < 1e-6,
             "mirror divisor must be caster level (-1/2), got {mirror}"
+        );
+    }
+
+    // PARITY-PROBE JEF-506 (adopted): caster-held
+    // penetration aura 123 (fire mask, -50) must reduce
+    // the victim fire read 100 -> 50, so the chance is
+    // 0.125 instead of 0.25.
+    #[test]
+    fn probe_506_penetration_reduces_resist() {
+        let (mut map, caster, victim) = probe_map();
+        set_level(&mut map, caster, 60);
+        set_level(&mut map, victim, 60);
+        map.unit_base_mut(victim)
+            .expect("victim base")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_RESISTANCES + school::FIRE as u16, 100);
+        let mut holder = AuraHolder::new(99902, caster, 60, 60000, false, true);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::MOD_TARGET_RESISTANCE,
+            amount: -50,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 1i32 << school::FIRE,
+            mod_charges: 0,
+        });
+        map.unit_base_mut(caster)
+            .expect("caster base")
+            .auras
+            .push(holder);
+        assert!(
+            map.unit_base(caster)
+                .expect("caster base")
+                .auras
+                .iter()
+                .any(|h| h.spell_id == 99902),
+            "H3 guard: 123 holder must be stored on the caster"
+        );
+        let chance = map.spell_resist_chance(caster, victim, school::FIRE, false);
+        assert!(
+            (chance - 0.125).abs() < 1e-6,
+            "penetration must reduce resist (0.125), got {chance}"
         );
     }
 

@@ -609,8 +609,10 @@ fn mirror_chance(
     let raw = i64::from(field) + i64::from(aura22);
     let clamped: i64 = if raw < 0 && field >= 0 { 0 } else { raw };
     let base = clamped as f64;
-    // Penetration is 0 by EXC-CBT-6 reference; the zeroing test is
-    // dead in DRV (`c0 == base`) and kept here for fidelity.
+    // Penetration is 0 on the derived path (no pen input;
+    // EXC-CBT-6 closed on the CBT-8 side, DRV extraction still
+    // fixes 0); the zeroing test is dead in DRV (`c0 == base`)
+    // and kept here for fidelity.
     let c0 = base;
     let c1 = if c0 < 0.0 && base >= 0.0 { 0.0 } else { c0 };
     if c1 < 0.0 {

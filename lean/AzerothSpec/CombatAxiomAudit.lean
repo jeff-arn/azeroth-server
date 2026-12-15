@@ -167,6 +167,7 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.one_sub_spellResistChance_bounds
 #print axioms AzerothSpec.Combat.spellResistChance_zero
 #print axioms AzerothSpec.Combat.spellResistChance_penetration_zeroed
+#print axioms AzerothSpec.Combat.spellResistChance_penetration_pin
 #print axioms AzerothSpec.Combat.spellResistChance_negative_pin
 #print axioms AzerothSpec.Combat.spellResistChance_negative_floor_pin
 #print axioms AzerothSpec.Combat.spellResistChance_positive_pin

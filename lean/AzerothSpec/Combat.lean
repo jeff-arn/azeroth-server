@@ -912,10 +912,11 @@ negative divides by `max(casterSkillMax, 100)` and floors at
 only) joins, the sum scales by `(3/20) / casterLevel`, and the
 result clamps to `[0, 3/4]`. `casterLevel` is used as
 `max casterLevel 1` (Rust :2235; C++ divides by raw `GetLevel()`
-— U7). EXC-CBT-6: C++ penetration is the attacker's
-`MOD_TARGET_RESISTANCE` school-mask sum; Rust has no penetration
-aura, so extraction passes `0` and the zeroing branch is dead in
-Rust. The innate difference is effective-level based in C++
+— U7). EXC-CBT-6 (CLOSED): penetration is the attacker's live
+`MOD_TARGET_RESISTANCE` school-mask sum on both sides now, and the
+`resist_damage` extraction passes it through (`rd-pen*` vectors),
+so the zeroing branch is live in Rust. The innate difference is
+effective-level based in C++
 (boss-aware) and raw-level based in Rust (EXC-CBT-2);
 `casterSkillMax` likewise: C++ `this->GetSkillMaxForLevel(victim)`
 on the caster (`SpellCaster.cpp:622`) is the CASTER's effective

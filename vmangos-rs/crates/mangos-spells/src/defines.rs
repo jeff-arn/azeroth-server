@@ -313,6 +313,11 @@ pub mod aura {
     /// the attacker's spell-hit chance by school mask,
     /// in `MagicSpellHitChance` (`SpellCaster.cpp:583`).
     pub const MOD_ATTACKER_SPELL_HIT_CHANCE: u32 = 186;
+    /// `SPELL_AURA_MOD_TARGET_RESISTANCE`
+    /// (`SpellAuraDefines.h:261`): attacker spell
+    /// penetration by school mask, summed live into
+    /// the resist chance (`SpellCaster.cpp:608-611`).
+    pub const MOD_TARGET_RESISTANCE: u32 = 123;
     /// True for the periodic family whose zero amplitude
     /// defaults to 5000 at load.
     #[must_use]

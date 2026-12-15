@@ -91,10 +91,12 @@ def armorFraction (victimArmor : Int)
 `SpellCaster.cpp:871-873` — MATCH formula).
 EXC-DRV-1 (named here): C++ first adds the attacker's
 `MOD_TARGET_RESISTANCE` NORMAL-mask penetration sum to
-armor (`SpellCaster.cpp:855-858`, shared root with
-EXC-CBT-6); the Rust entry point takes raw armor with
-no penetration input — see `excDrv1CppArmorReducedDamage`
-for the unapplied contrast.
+armor (`SpellCaster.cpp:855-858`; EXC-CBT-6 closed the
+shared root on the spell-resist side only — this armor
+side stays open); the Rust entry point takes raw armor
+with no penetration input — see
+`excDrv1CppArmorReducedDamage` for the unapplied
+contrast.
 EXC-DRV-2 (named here): C++ takes `uint32` damage and
 truncates the reduced result back to `uint32` before
 the min-1 test, where Rust carries `f32` through to
@@ -260,10 +262,12 @@ def rustCasterSkillMax (casterLevel : Nat) : Nat :=
 /-- P-DRV-26 Rust resist chance, BY REFERENCE to CBT-8:
 `Combat.spellResistChance` fed with the Rust extraction
 choices — clamped read (EXC-DRV-3 closed by JEF-448),
-penetration `0` (EXC-CBT-6 by reference), raw caster
-skill-max (EXC-DRV-4 closed by JEF-449; boss-caster
-remainder by reference), raw innate level difference
-(EXC-CBT-2 by reference). The victim level stays an
+penetration `0` (EXC-CBT-6 closed on the CBT-8 side; the
+derived extraction still fixes `0` — no pen input on
+derived vectors, residual), raw caster skill-max
+(EXC-DRV-4 closed by JEF-449; boss-caster remainder by
+reference), raw innate level difference (EXC-CBT-2 by
+reference). The victim level stays an
 extraction input (it drives the DRT spawn and the
 `level_diff` consistency check) but provably does not
 reach the divisor (`excDrv4_victim_irrelevant`). The

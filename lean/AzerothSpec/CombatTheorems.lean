@@ -1269,13 +1269,20 @@ theorem spellResistChance_zero (skillMax caster : Nat) (vPlayer : Bool)
 
 /-- A penetration-driven negative is zeroed when the base itself
 is non-negative: base 10 with penetration -20 reads factor 0,
-not a vulnerability. (EXC-CBT-6: Rust has no penetration aura, so
-this arm is oracle-shaped and dead in Rust extraction.) -/
+not a vulnerability. (EXC-CBT-6 CLOSED: this arm is live in Rust
+extraction via the `rd-pen-zero` vector.) -/
 theorem spellResistChance_penetration_zeroed (skillMax caster : Nat)
     (vPlayer : Bool) (diff : Int) :
     spellResistChance 10 (-20) skillMax caster false vPlayer diff
       = 0 := by
   norm_num [spellResistChance, clampRat]
+
+/-- EXC-CBT-6 fix pin (CLOSED): penetration -50 on base 100 reads
+`(100 - 50) * (3/20) / 60 = 1/8` — the `probe_506` numbers at the
+model. -/
+theorem spellResistChance_penetration_pin :
+    spellResistChance 100 (-50) 300 60 false false 0 = 1 / 8 := by
+  norm_num [spellResistChance, clampRat, ratTrunc, ratFloor]
 
 /-- Negative-arm pin: base -50 over a 100 denominator is exactly
 `-1/2`, above the `-3/4` floor. -/

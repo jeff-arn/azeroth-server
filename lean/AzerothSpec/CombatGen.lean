@@ -67,8 +67,12 @@ construction, screened in `/tmp/cbt_screen*.py` (not checked in):
   at caster level 60 are excluded knife-edges).
 
 Excluded by predicate (Rust-unrepresentable inputs, the UNDERFLOW-1
-precedent): nonzero penetration (Rust has no penetration term,
-EXC-CBT-6) and level-0 casters (U7; `Rat` totality vs `f32` infinity).
+precedent): level-0 casters (U7; `Rat` totality vs `f32` infinity).
+Nonzero penetration left this list when EXC-CBT-6 closed: Rust sums
+the attacker 123 school-mask holders live, and `resist_damage`
+vectors carry them end to end (`rd-pen*`). `magic_hit` still fixes
+penetration at `0` (that path has no pen input yet — a generator gap,
+not a Rust one).
 The C++ spell-crit oracle defs (`cppSpellCritChance`, `cppIsSpellCrit`,
 `shatterBonus`) have no Rust counterpart by design (EXC-CBT-5/7) and
 carry no vectors; theorems cover them. CBT-18 facing geometry is
@@ -377,6 +381,15 @@ negative-misc masking is two's-complement in Rust and has no exact
 def maskedResistSum (school : Nat) (hs : List HolderSpec) : Int :=
   hs.foldl (fun acc h =>
     if h.aura = 22 && h.misc.toNat &&& (1 <<< school) ≠ 0 then
+      acc + h.amount
+    else acc) 0
+
+/-- Attacker penetration sum: aura-123 holders whose misc
+school mask covers `school` (Rust `total_aura_modifier`
+with `MOD_TARGET_RESISTANCE`, `damage.rs`). -/
+def maskedPenSum (school : Nat) (hs : List HolderSpec) : Int :=
+  hs.foldl (fun acc h =>
+    if h.aura = 123 && h.misc.toNat &&& (1 <<< school) ≠ 0 then
       acc + h.amount
     else acc) 0
 
@@ -1229,7 +1242,8 @@ def magPayload (c : MagCase) : (String × String × String × List String) :=
   let casterSkillMax := Nat.max (c.attLvl * 5) 100
   -- `magic_hit_chance` passes `innate_resists = false` (damage.rs), so the
   -- innate bump never fires on this path; the victim/player and level-diff
-  -- args are moot here.
+  -- args are moot here. Penetration stays `0`: no `magic_hit` vector
+  -- plants 123 (EXC-CBT-6 closed on the `resist_damage` path only).
   let resist := spellResistChance (c.resField + res22Sum) 0
     casterSkillMax c.attLvl false false 0
   -- Unrounded pre-truncation hit, mirroring `magicHitChance100`, so the
@@ -1679,6 +1693,7 @@ structure ResistCase where
   victPlayer : Bool
   resField : Int
   res22 : List HolderSpec
+  pen123 : List HolderSpec
   baseDamage : Int
   isDot : Bool
   roll : Nat
@@ -1687,9 +1702,10 @@ structure ResistCase where
 def resistPayload (c : ResistCase)
     : (String × String × String × List String) :=
   let res22Sum := maskedResistSum c.spell.school c.res22
+  let penSum := maskedPenSum c.spell.school c.pen123
   let casterSkillMax := Nat.max (c.casterLvl * 5) 100
   -- The damage path passes `innate_resists = true` (damage.rs).
-  let res := spellResistChance (c.resField + res22Sum) 0
+  let res := spellResistChance (c.resField + res22Sum) penSum
     casterSkillMax c.casterLvl true c.victPlayer
     ((c.victLvl : Int) - (c.casterLvl : Int))
   -- `school_damage` resist gates (damage.rs:1208-1215), emitter-side:
@@ -1724,6 +1740,7 @@ def resistPayload (c : ResistCase)
       ("vict_player", jBool c.victPlayer),
       ("res_field", toString c.resField),
       ("res22_holders", jHolders c.res22),
+      ("pen123_holders", jHolders c.pen123),
       ("base_damage", toString c.baseDamage),
       ("is_dot", jBool c.isDot), ("roll", toString c.roll)],
     jObj [("resist", jRat res), ("idx", toString idx),
@@ -1736,50 +1753,68 @@ def resistPayload (c : ResistCase)
 def resistCases : List ResistCase :=
   let noHolders : List HolderSpec := []
   let h22 : Int → HolderSpec := (⟨72001, 22, ·, 4⟩)
+  let h123 : Int → HolderSpec := (⟨72201, 123, ·, 4⟩)
   let fire := magFireIgnore
-  [⟨fire, 60, 60, false, 0, noHolders, 100, false, 50,
+  [⟨fire, 60, 60, false, 0, noHolders, noHolders, 100, false, 50,
       ["rd-zero"]⟩,
-    ⟨fire, 57, 60, false, 0, noHolders, 100, false, 0,
+    ⟨fire, 57, 60, false, 0, noHolders, noHolders, 100, false, 0,
       ["rd-innate-hi"]⟩,
-    ⟨fire, 57, 60, false, 0, noHolders, 100, false, 50,
+    ⟨fire, 57, 60, false, 0, noHolders, noHolders, 100, false, 50,
       ["rd-innate-zero"]⟩,
     -- Negative level diff: bump `trunc(-22.857) = -22` (toward zero;
     -- floor would give `-23` and a different bucket), `c2 = 23 - 22 = 1`.
-    ⟨fire, 60, 57, false, 23, noHolders, 100, false, 0,
+    ⟨fire, 60, 57, false, 23, noHolders, noHolders, 100, false, 0,
       ["rd-innate-neg"]⟩,
-    ⟨fire, 57, 60, true, 0, noHolders, 100, false, 50,
+    ⟨fire, 57, 60, true, 0, noHolders, noHolders, 100, false, 50,
       ["rd-player-noinnate"]⟩,
-    ⟨fire, 60, 60, false, -75, noHolders, 100, false, 10,
+    ⟨fire, 60, 60, false, -75, noHolders, noHolders, 100, false, 10,
       ["rd-vuln"]⟩,
-    ⟨fire, 60, 60, false, -225, noHolders, 100, false, 50,
+    ⟨fire, 60, 60, false, -225, noHolders, noHolders, 100, false, 50,
       ["rd-vuln-clamp"]⟩,
-    ⟨fire, 60, 60, false, 400, noHolders, 100, false, 90,
+    ⟨fire, 60, 60, false, 400, noHolders, noHolders, 100, false, 90,
       ["rd-clamp-hi"]⟩,
-    ⟨fire, 60, 60, false, 184, noHolders, 100, true, 3,
+    ⟨fire, 60, 60, false, 184, noHolders, noHolders, 100, true, 3,
       ["rd-dot-tenth"]⟩,
-    ⟨magDotExempt, 60, 60, false, 184, noHolders, 100, true, 40,
-      ["rd-dot-exempt"]⟩,
-    ⟨fire, 60, 60, false, 184, noHolders, 100, false, 9,
+    ⟨magDotExempt, 60, 60, false, 184, noHolders, noHolders, 100, true,
+      40, ["rd-dot-exempt"]⟩,
+    ⟨fire, 60, 60, false, 184, noHolders, noHolders, 100, false, 9,
       ["rd-bucket-75"]⟩,
-    ⟨fire, 60, 60, false, 184, noHolders, 100, false, 40,
+    ⟨fire, 60, 60, false, 184, noHolders, noHolders, 100, false, 40,
       ["rd-bucket-50"]⟩,
-    ⟨fire, 60, 60, false, 184, noHolders, 100, false, 80,
+    ⟨fire, 60, 60, false, 184, noHolders, noHolders, 100, false, 80,
       ["rd-bucket-25"]⟩,
-    ⟨fire, 60, 60, false, 184, noHolders, 100, false, 96,
+    ⟨fire, 60, 60, false, 184, noHolders, noHolders, 100, false, 96,
       ["rd-bucket-0"]⟩,
-    ⟨fire, 60, 60, false, 196, noHolders, 100, false, 12,
+    ⟨fire, 60, 60, false, 196, noHolders, noHolders, 100, false, 12,
       ["rd-interp-75"]⟩,
-    ⟨fire, 60, 60, false, 196, noHolders, 100, false, 97,
+    ⟨fire, 60, 60, false, 196, noHolders, noHolders, 100, false, 97,
       ["rd-interp-0"]⟩,
-    ⟨magBinaryIgnore, 60, 60, false, 184, noHolders, 100, false, 9,
-      ["rd-binary-skip"]⟩,
-    ⟨magFireIgnoreResist, 60, 60, false, 184, noHolders, 100, false,
-      9, ["rd-ex4-skip"]⟩,
-    ⟨magBinaryIgnore, 60, 60, false, -75, noHolders, 100, false, 10,
-      ["rd-binary-vuln"]⟩,
+    ⟨magBinaryIgnore, 60, 60, false, 184, noHolders, noHolders, 100,
+      false, 9, ["rd-binary-skip"]⟩,
+    ⟨magFireIgnoreResist, 60, 60, false, 184, noHolders, noHolders, 100,
+      false, 9, ["rd-ex4-skip"]⟩,
+    ⟨magBinaryIgnore, 60, 60, false, -75, noHolders, noHolders, 100,
+      false, 10, ["rd-binary-vuln"]⟩,
     -- Masked +22 stack on top of the field (fire mask 4).
-    ⟨fire, 60, 60, false, 100, [h22 84], 100, false, 40,
-      ["rd-masked22"]⟩]
+    ⟨fire, 60, 60, false, 100, [h22 84], noHolders, 100, false, 40,
+      ["rd-masked22"]⟩,
+    -- Penetration -50 on a 234 field reads the screened 184 total
+    -- (same outcome as `rd-masked22`).
+    ⟨fire, 60, 60, false, 234, noHolders, [h123 (-50)], 100, false,
+      40, ["rd-pen"]⟩,
+    -- A wrong-mask 123 decoy (frost mask 16, -999) must not count:
+    -- same screened 184 total as `rd-pen`.
+    ⟨fire, 60, 60, false, 234, noHolders,
+      [h123 (-50), ⟨72202, 123, -999, 16⟩], 100, false, 40,
+      ["rd-pen-masked"]⟩,
+    -- Penetration-driven negative (10 - 20) zeroes: the 1.9 floor
+    -- arm, same outcome as `rd-zero`.
+    ⟨fire, 60, 60, false, 10, noHolders, [h123 (-20)], 100, false,
+      50, ["rd-pen-zero"]⟩,
+    -- Penetration into vulnerability (-50 - 25 = -75): same -1/4
+    -- amplification as `rd-vuln`.
+    ⟨fire, 60, 60, false, -50, noHolders, [h123 (-25)], 100, false,
+      10, ["rd-pen-vuln"]⟩]
 
 def resistPayloads
     : List (String × String × String × List String) :=

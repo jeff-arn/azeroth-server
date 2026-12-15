@@ -56,8 +56,10 @@
 //!   Strict vectors use agreeing diffs only; no allowlist vector can
 //!   reach the coin.
 //! * Excluded by predicate (Rust-unrepresentable, the UNDERFLOW-1
-//!   precedent): nonzero penetration (no Rust term, EXC-CBT-6) and
-//!   level-0 casters (U7).
+//!   precedent): level-0 casters (U7). Nonzero penetration left this
+//!   list when EXC-CBT-6 closed: `resist_damage` vectors carry the
+//!   caster 123 holders end to end (`rd-pen*`); `magic_hit` still
+//!   fixes penetration at 0 (no pen input on that path yet).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/combat.jsonl` beside the workspace root, located via
@@ -73,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 717;
+const EXPECTED_VECTORS: u32 = 721;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -2958,6 +2960,16 @@ fn check_resist_damage(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
+    let pen123 = match get(inj, "pen123_holders") {
+        Ok(v) => match as_arr(v, "pen123_holders") {
+            Ok(items) => match parse_holders(items, "pen123_holders") {
+                Ok(h) => h,
+                Err(err) => return ctx.fail(vec_tag(id, &err)),
+            },
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
     let want_resisted = match get(lean, "resisted") {
         Ok(v) => match as_rat(v, "resisted") {
             Ok((num, den)) => {
@@ -3056,6 +3068,7 @@ fn check_resist_damage(
         );
     }
     install_holders(&mut fix.map, victim, &res22);
+    install_holders(&mut fix.map, caster, &pen123);
     // Input cross-checks: the private resist factor reads these three.
     let got_caster_lvl = fix.map.unit_level(caster);
     let got_vict_lvl = fix.map.unit_level(victim);
@@ -5747,6 +5760,10 @@ fn check_pins(ctx: &mut Ctx) {
         "rd-ex4-skip",
         "rd-binary-vuln",
         "rd-masked22",
+        "rd-pen",
+        "rd-pen-masked",
+        "rd-pen-zero",
+        "rd-pen-vuln",
         "pb-base",
         "pb-149-resist",
         "pb-149-delay",
