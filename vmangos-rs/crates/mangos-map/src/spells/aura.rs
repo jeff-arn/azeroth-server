@@ -3183,6 +3183,30 @@ impl Map {
             }
         };
 
+        // Execute-time dead-victim backstop (C++
+        // `EffectApplyAura`, `SpellEffects.cpp:1611`):
+        // a dead victim takes no aura unless the spell
+        // targets the dead or is death-persistent. It
+        // sits after the duration gate and before the
+        // refresh arm, mirroring the oracle order
+        // (diminished-duration suppression at
+        // `DoSpellHitOnUnit` precedes `:1611`, which
+        // precedes the rank check and every add path —
+        // so a re-cast on a dead victim neither
+        // refreshes nor re-applies). The C++ ghost-mode
+        // `PlayerLoading` waiver has no counterpart by
+        // design (LOAD-BYPASS): the load path
+        // (`apply_saved_auras`) builds holders
+        // directly and never enters here, so saved
+        // auras still restore onto dead-at-load
+        // players.
+        if !(self.unit_is_alive(victim)
+            || spell.can_target_dead_target()
+            || spell.is_death_persistent_spell())
+        {
+            return;
+        }
+
         let refreshed = self.unit_base_mut(victim).and_then(|unit| {
             unit.auras
                 .iter_mut()
@@ -4873,7 +4897,6 @@ mod seal_exclusivity_tests {
     // C++ EffectApplyAura returns on dead victims (SpellEffects.cpp:1611)
     // unless dead-target/death-persistent; Rust applies unconditionally.
     #[test]
-    #[ignore = "JEF-486 red leg: aura applies to dead victim"]
     fn probe_486_dead_victim_skips_apply() {
         use mangos_entities::unit::DeathState;
 
@@ -4884,6 +4907,46 @@ mod seal_exclusivity_tests {
         assert!(
             holder_ids(&map, victim).is_empty(),
             "dead victim must not receive a normal aura (C++ :1611 backstop)"
+        );
+    }
+
+    // JEF-486 negative control: the backstop's two
+    // allow arms still land on a dead victim — the
+    // EX3 death-persistent bit (ghost 8326's arm)
+    // and the EX2 allow-dead-target bit (each alone;
+    // the `:1611` OR). Ghost-bit / 2584 / mask arms
+    // ride `can_target_dead_target` (entry-tested).
+    #[test]
+    fn backstop_486_allow_arms_land_on_dead() {
+        use mangos_entities::unit::DeathState;
+
+        let (mut map, paladin, _, victim) = three_player_map();
+        map.player_mut(victim).expect("victim").unit.death_state = DeathState::JustDied;
+        assert!(!map.unit_is_alive(victim), "fixture victim must be dead");
+        let base = map
+            .stores
+            .spells
+            .get(SEAL_A)
+            .cloned()
+            .expect("stand-in spell");
+        // Death-persistent: EX3 0x100000 only.
+        let mut persistent = base.clone();
+        persistent.attributes_ex3 |= 0x0010_0000;
+        map.apply_spell_aura(paladin, &persistent, victim, None, [None; 3], false, false);
+        assert_eq!(
+            holder_ids(&map, victim),
+            vec![SEAL_A],
+            "death-persistent aura must land on a dead victim"
+        );
+        map.remove_auras_due_to_spell(victim, SEAL_A);
+        // Allow-dead-target: EX2 0x1 only.
+        let mut allow_dead = base.clone();
+        allow_dead.attributes_ex2 |= 0x0000_0001;
+        map.apply_spell_aura(paladin, &allow_dead, victim, None, [None; 3], false, false);
+        assert_eq!(
+            holder_ids(&map, victim),
+            vec![SEAL_A],
+            "allow-dead-target aura must land on a dead victim"
         );
     }
 

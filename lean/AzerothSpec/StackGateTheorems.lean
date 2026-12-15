@@ -131,9 +131,12 @@ theorem gate_constants :
       attrDoNotDisplay = 0x80 ∧ attrEx3DotStackingRule = 0x80 ∧
       customAllowStackBetweenCaster = 0x1 ∧
       customSeparateAuraPerCaster = 0x1000 ∧
-      maxPositiveAuras = 32 ∧ maxAuras = 48 ∧ nullAuraSlot = 0xFF :=
+      maxPositiveAuras = 32 ∧ maxAuras = 48 ∧ nullAuraSlot = 0xFF ∧
+      attrEx2AllowDeadTarget = 0x1 ∧ attrEx3OnlyOnGhosts = 0x1000 ∧
+      attrEx3AllowAuraWhileDead = 0x100000 ∧
+      deathOnlySpellId = 2584 :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-   rfl, rfl⟩
+   rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- `hasBit` is exactly the nonzero masked-word test. -/
 theorem hasBit_iff {flags mask : Nat} :
@@ -2164,48 +2167,140 @@ theorem gateStep_block_after_strip_pin :
 nothing — not even a refresh of a held pair. -/
 theorem applyAura_none_duration (store : List SpellInfo)
     (chains : List ChainNode) (hs : List Held) (victim caster : Nat)
+    (alive : Bool)
     (new : SpellInfo) (effs : List (Option Aura.EffectState))
     (now : Nat) :
-    applyAura store chains hs victim caster new none effs now = none :=
+    applyAura store chains hs victim caster alive new none effs now =
+      none :=
   rfl
+
+/-! ## Dead-victim backstop (U-AUR-2) -/
+
+/-- A live victim always takes the aura. -/
+theorem deadVictimTakes_alive (spell : SpellInfo) :
+    deadVictimTakes spell true = true := by
+  simp [deadVictimTakes]
+
+/-- Dead-target eligibility suffices for a dead victim. -/
+theorem deadVictimTakes_of_canTargetDead {spell : SpellInfo}
+    {alive : Bool} (h : canTargetDeadTarget spell = true) :
+    deadVictimTakes spell alive = true := by
+  simp [deadVictimTakes, h]
+
+/-- Death persistence suffices for a dead victim. -/
+theorem deadVictimTakes_of_persistent {spell : SpellInfo}
+    {alive : Bool} (h : isDeathPersistentSpell spell = true) :
+    deadVictimTakes spell alive = true := by
+  simp [deadVictimTakes, h]
+
+/-- A dead victim with neither arm takes nothing. -/
+theorem deadVictimTakes_dead_plain {spell : SpellInfo}
+    (hcan : canTargetDeadTarget spell = false)
+    (hper : isDeathPersistentSpell spell = false) :
+    deadVictimTakes spell false = false := by
+  simp [deadVictimTakes, hcan, hper]
+
+/-- The backstop suppresses before the gate: a failing
+`takes` verdict applies nothing — not even a refresh. -/
+theorem applyAura_backstopped (store : List SpellInfo)
+    (chains : List ChainNode) (hs : List Held) (victim caster : Nat)
+    (alive : Bool) (new : SpellInfo) (d : Int)
+    (effs : List (Option Aura.EffectState)) (now : Nat)
+    (ht : deadVictimTakes new alive = false) :
+    applyAura store chains hs victim caster alive new (some d) effs now =
+      none := by
+  simp [applyAura, ht]
+
+/-- A dead victim that takes the aura sees exactly the live
+result: liveness only gates, never reshapes. -/
+theorem applyAura_dead_takes_congr (store : List SpellInfo)
+    (chains : List ChainNode) (hs : List Held) (victim caster : Nat)
+    (new : SpellInfo) (d : Int)
+    (effs : List (Option Aura.EffectState)) (now : Nat)
+    (ht : deadVictimTakes new false = true) :
+    applyAura store chains hs victim caster false new (some d) effs now =
+      applyAura store chains hs victim caster true new (some d) effs now := by
+  simp [applyAura, ht, deadVictimTakes_alive]
+
+/-- Fixture: death-persistent buff (EX3
+allow-aura-while-dead). -/
+def persistentBuff : SpellInfo :=
+  { buffR1 with attributesEx3 := attrEx3AllowAuraWhileDead }
+
+/-- Fixture: allow-dead-target buff (EX2 bit). -/
+def allowDeadBuff : SpellInfo :=
+  { buffR1 with attributesEx2 := attrEx2AllowDeadTarget }
+
+/-- Predicate pins: the allow arms read their bits, the
+hardcoded 2584 reads death-only, and a plain buff reads
+neither. -/
+theorem deadTarget_predicate_pins :
+    isDeathPersistentSpell persistentBuff = true ∧
+      isDeathPersistentSpell buffR1 = false ∧
+      canTargetDeadTarget allowDeadBuff = true ∧
+      canTargetDeadTarget buffR1 = false ∧
+      canTargetDeadTarget { buffR1 with id := deathOnlySpellId } =
+        true := by
+  decide
+
+/-- A plain buff on a dead victim suppresses (Rust
+probe_486). -/
+theorem applyAura_dead_plain_skips_pin :
+    applyAura [] [] [] 9 7 false buffR1 (some 1000) [] 0 = none := by
+  decide
+
+/-- Death-persistent and allow-dead buffs land on a dead
+victim (Rust negative control). -/
+theorem applyAura_dead_allow_lands_pins :
+    (applyAura [] [] [] 9 7 false persistentBuff (some 1000) [] 0).isSome =
+        true ∧
+      (applyAura [] [] [] 9 7 false allowDeadBuff (some 1000) [] 0).isSome =
+        true := by
+  decide
 
 /-- A refresh verdict passes through with no landing. -/
 theorem applyAura_of_refresh {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {now : Nat}
+    (htakes : deadVictimTakes new alive = true)
     (hstep : gateStep store chains hs caster new = (.refresh, out)) :
-    applyAura store chains hs victim caster new (some d) effs now =
+    applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := .refresh
           holders := out
           landed := false
           evicted := none } := by
-  simp [applyAura, hstep]
+  simp [applyAura, htakes, hstep]
 
 /-- A block verdict passes through with no landing (any pairs it
 carries were already removed by the gate step). -/
 theorem applyAura_of_block {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {out : List Held} {r : BlockReason}
     {rem : List (Nat × Nat)} (d : Int)
     (effs : List (Option Aura.EffectState)) {now : Nat}
+    (htakes : deadVictimTakes new alive = true)
     (hstep : gateStep store chains hs caster new =
       (.block r rem, out)) :
-    applyAura store chains hs victim caster new (some d) effs now =
+    applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := .block r rem
           holders := out
           landed := false
           evicted := none } := by
-  simp [applyAura, hstep]
+  simp [applyAura, htakes, hstep]
 
 /-- A landed verdict with a built holder and no eviction
 appends it last. -/
 theorem applyAura_of_landed {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {held : Held} {now : Nat}
+    (htakes : deadVictimTakes new alive = true)
     (hstep : gateStep store chains hs caster new = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
@@ -2213,51 +2308,54 @@ theorem applyAura_of_landed {store : List SpellInfo}
     (hevict : limitEvictPair (out ++ [held]) held.positive
         (if held.positive then maxPositiveAuras
           else debuffLimit) = none) :
-    applyAura store chains hs victim caster new (some d) effs now =
+    applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := v
           holders := out ++ [held]
           landed := true
           evicted := none } := by
   cases hv with
-  | inl hv => subst hv; simp [applyAura, hstep, hfresh, hevict]
+  | inl hv => subst hv; simp [applyAura, htakes, hstep, hfresh, hevict]
   | inr hv =>
       obtain ⟨r, hv⟩ := hv
       subst hv
-      simp [applyAura, hstep, hfresh, hevict]
+      simp [applyAura, htakes, hstep, hfresh, hevict]
 
 /-- A landed verdict whose holder cannot be built (all effects
 absent) lands nothing, but the displacements stand. -/
 theorem applyAura_of_suppressed_build {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {now : Nat}
+    (htakes : deadVictimTakes new alive = true)
     (hstep : gateStep store chains hs caster new = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
       none) :
-    applyAura store chains hs victim caster new (some d) effs now =
+    applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := v
           holders := out
           landed := false
           evicted := none } := by
   cases hv with
-  | inl hv => subst hv; simp [applyAura, hstep, hfresh]
+  | inl hv => subst hv; simp [applyAura, htakes, hstep, hfresh]
   | inr hv =>
       obtain ⟨r, hv⟩ := hv
       subst hv
-      simp [applyAura, hstep, hfresh]
+      simp [applyAura, htakes, hstep, hfresh]
 
 /-- The landed shape of a full application without
 eviction: the result's holders are the gate step's survivors
 plus exactly the built holder, appended last. -/
 theorem applyAura_landed_shape {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {d : Int}
     {effs : List (Option Aura.EffectState)} {res : ApplyResult}
     {now : Nat}
-    (h : applyAura store chains hs victim caster new (some d) effs now =
+    (h : applyAura store chains hs victim caster alive new (some d) effs now =
       some res) (hl : res.landed = true) (he : res.evicted = none) :
     ∃ out held,
       gateStep store chains hs caster new = (res.verdict, out) ∧
@@ -2265,10 +2363,21 @@ theorem applyAura_landed_shape {store : List SpellInfo}
       freshHeld out victim caster chains new (some d) effs now =
         some held ∧
       res.holders = out ++ [held] := by
+  -- A `some` result means the backstop passed.
+  have htakes : deadVictimTakes new alive = true := by
+    cases ht : deadVictimTakes new alive with
+    | true => rfl
+    | false =>
+        have hnone := applyAura_backstopped store chains hs victim caster
+          alive new d effs now ht
+        rw [hnone] at h
+        simp at h
   obtain ⟨v, out, hstep⟩ :
       ∃ v out, gateStep store chains hs caster new = (v, out) :=
     ⟨_, _, rfl⟩
   unfold applyAura at h
+  rw [htakes] at h
+  simp only [ite_true] at h
   rw [hstep] at h
   cases v with
   | block r rem =>
@@ -2347,10 +2456,11 @@ exactly one holder carries the application's `(spell, caster)`
 pair. -/
 theorem applyAura_landed_pair_unique {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {d : Int}
     {effs : List (Option Aura.EffectState)} {res : ApplyResult}
     {now : Nat}
-    (h : applyAura store chains hs victim caster new (some d) effs now =
+    (h : applyAura store chains hs victim caster alive new (some d) effs now =
       some res) (hl : res.landed = true) (he : res.evicted = none) :
     (res.holders.filter (fun x =>
       x.base.spellId = new.id && x.base.caster = caster)).length =
@@ -2381,10 +2491,11 @@ new application's own pair — and by
 latter. -/
 theorem applyAura_landed_no_conflict {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {d : Int}
     {effs : List (Option Aura.EffectState)} {res : ApplyResult}
     {now : Nat}
-    (h : applyAura store chains hs victim caster new (some d) effs now =
+    (h : applyAura store chains hs victim caster alive new (some d) effs now =
       some res) (hl : res.landed = true) (he : res.evicted = none) :
     ∀ x ∈ res.holders,
       scanOne store chains caster new x = .allows [] ∨
@@ -2408,10 +2519,11 @@ list by exactly one over the gate survivors, and the
 appended holder is the new pair at stack 1 (EXC-AUR-1). -/
 theorem applyAura_landed_length_stack {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {d : Int}
     {effs : List (Option Aura.EffectState)} {res : ApplyResult}
     {now : Nat}
-    (h : applyAura store chains hs victim caster new (some d) effs now =
+    (h : applyAura store chains hs victim caster alive new (some d) effs now =
       some res) (hl : res.landed = true) (he : res.evicted = none) :
     ∃ out held, res.holders = out ++ [held] ∧
       res.holders.length = out.length + 1 ∧
@@ -2528,8 +2640,10 @@ theorem removeFirstPair_pins :
 nothing: the survivors stand. -/
 theorem applyAura_of_newcomer_evicted {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {held : Held} {now : Nat}
+    (htakes : deadVictimTakes new alive = true)
     (hstep : gateStep store chains hs caster new = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
@@ -2537,26 +2651,28 @@ theorem applyAura_of_newcomer_evicted {store : List SpellInfo}
     (hevict : limitEvictPair (out ++ [held]) held.positive
         (if held.positive then maxPositiveAuras
           else debuffLimit) = some (heldPair held)) :
-    applyAura store chains hs victim caster new (some d) effs now =
+    applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := v
           holders := out
           landed := false
           evicted := none } := by
   cases hv with
-  | inl hv => subst hv; simp [applyAura, hstep, hfresh, hevict]
+  | inl hv => subst hv; simp [applyAura, htakes, hstep, hfresh, hevict]
   | inr hv =>
       obtain ⟨r, hv⟩ := hv
       subst hv
-      simp [applyAura, hstep, hfresh, hevict]
+      simp [applyAura, htakes, hstep, hfresh, hevict]
 
 /-- A landed verdict whose eviction names another holder
 removes it and re-allots the newcomer over the survivors. -/
 theorem applyAura_of_other_evicted {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
+    {alive : Bool}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {held : Held} {now : Nat}
     {q : Nat × Nat}
+    (htakes : deadVictimTakes new alive = true)
     (hstep : gateStep store chains hs caster new = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
@@ -2565,7 +2681,7 @@ theorem applyAura_of_other_evicted {store : List SpellInfo}
         (if held.positive then maxPositiveAuras
           else debuffLimit) = some q)
     (hne : q ≠ heldPair held) :
-    applyAura store chains hs victim caster new (some d) effs now =
+    applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := v
           holders := removeFirstPair out q ++
@@ -2573,11 +2689,11 @@ theorem applyAura_of_other_evicted {store : List SpellInfo}
           landed := true
           evicted := some q } := by
   cases hv with
-  | inl hv => subst hv; simp [applyAura, hstep, hfresh, hevict, hne]
+  | inl hv => subst hv; simp [applyAura, htakes, hstep, hfresh, hevict, hne]
   | inr hv =>
       obtain ⟨r, hv⟩ := hv
       subst hv
-      simp [applyAura, hstep, hfresh, hevict, hne]
+      simp [applyAura, htakes, hstep, hfresh, hevict, hne]
 
 end AzerothSpec.StackGate
 

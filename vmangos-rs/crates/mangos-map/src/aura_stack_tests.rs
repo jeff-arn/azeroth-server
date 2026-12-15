@@ -51,7 +51,7 @@ use crate::stores::WorldStores;
 use mangos_db::character_load::{AuraRow, CharacterLoad, CharacterRow};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
-use mangos_entities::unit::{STAT_SPIRIT, UnitBase};
+use mangos_entities::unit::{DeathState, STAT_SPIRIT, UnitBase};
 use mangos_guid::ObjectGuid;
 use mangos_spells::defines::{aura as aura_type, effect, spellmod, target};
 use mangos_spells::entry::{DurationEntry, SpellChainNode, SpellEffectData, SpellEntry};
@@ -1246,7 +1246,7 @@ fn materialize(guid: u32, infos: &PlayerInfos) -> Player {
 struct Fixture {
     map: Map,
     /// Unit index: 0 = victim player, 1 = creature, 2 = caster B,
-    /// 3 = caster C.
+    /// 3 = caster C, 4 = dead player victim (U-AUR-2).
     guids: Vec<ObjectGuid>,
 }
 
@@ -1265,24 +1265,30 @@ fn setup() -> Fixture {
     map.add_player(materialize(7, &infos), &respawns, 0, 0);
     map.add_player(materialize(8, &infos), &respawns, 0, 0);
     map.add_player(materialize(9, &infos), &respawns, 0, 0);
+    map.add_player(materialize(10, &infos), &respawns, 0, 0);
     let p0 = materialize(7, &infos).unit.guid();
     let p1 = materialize(8, &infos).unit.guid();
     let p2 = materialize(9, &infos).unit.guid();
-    assert!(p0.is_player() && p1.is_player() && p2.is_player());
+    let pdead = materialize(10, &infos).unit.guid();
+    assert!(p0.is_player() && p1.is_player() && p2.is_player() && pdead.is_player());
     let base = map.unit_position(p0).expect("victim positioned");
-    for guid in [p1, p2] {
+    for guid in [p1, p2, pdead] {
         map.teleport_unit_within_map(
             guid,
             mangos_movement::movement_info::Position::new(base.x, base.y, base.z, 0.0),
         );
     }
+    // U-AUR-2: unit 4 is the dead victim (probe_486's
+    // JustDied shape); nothing resurrects it mid-trace.
+    map.player_mut(pdead).expect("dead victim").unit.death_state = DeathState::JustDied;
+    assert!(!map.unit_is_alive(pdead), "fixture victim 4 must be dead");
     let creature = map
         .summon_creature(CREATURE_ENTRY, base, p0, 0, 0)
         .expect("summon creature");
     let _ = map.drain_events();
     Fixture {
         map,
-        guids: vec![p0, creature, p1, p2],
+        guids: vec![p0, creature, p1, p2, pdead],
     }
 }
 
@@ -1582,6 +1588,16 @@ fn check_sync(ctx: &mut Ctx, fix: &Fixture, step: &Step) {
                 row.id, row.durms
             ));
         }
+        // U-AUR-2 seam: the Lean dead-target predicate
+        // omits the Targets-mask arm, so every fixture
+        // spell must carry a zero mask (the full Rust
+        // predicate is entry-unit-tested).
+        if entry.targets != 0 {
+            ctx.fail(format!(
+                "{here}: spell {} targets mask {} != 0 (Lean seam)",
+                row.id, entry.targets
+            ));
+        }
     }
     // Chain table: exact equality both directions.
     let mut want_chains = BTreeSet::new();
@@ -1832,7 +1848,24 @@ fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid
         .map(|h| (h.spell_id, h.caster))
         .collect();
     let golden = step.verdict.as_str();
-    let verdict_ok = if dur_opt.is_none() {
+    // U-AUR-2 liveness contract: victim 4 is the dead
+    // player; every other apply victim is alive (death
+    // steps are trace-terminal, so no apply ever lands
+    // on a mid-trace corpse).
+    let alive = fix.map.unit_is_alive(victim);
+    if alive == (step.victim == 4) {
+        ctx.fail(format!(
+            "{here}: victim {} liveness {alive} breaks the dead-victim contract",
+            step.victim
+        ));
+        return;
+    }
+    // The dead-victim backstop suppresses like a
+    // missing duration: a full no-op before the gate.
+    let backstopped = !(fix.map.unit_is_alive(victim)
+        || entry.can_target_dead_target()
+        || entry.is_death_persistent_spell());
+    let verdict_ok = if dur_opt.is_none() || backstopped {
         golden == "suppressed" && !landed && !refreshed && removed.is_empty()
     } else if refreshed {
         golden == "refresh"
@@ -2664,7 +2697,7 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
 
 fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
     let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
-    if step.victim > 1 {
+    if step.victim > 1 && step.victim != 4 {
         ctx.fail(format!("{here}: victim index {} out of range", step.victim));
         return;
     }
@@ -2737,7 +2770,7 @@ fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-const EXPECTED_STEPS: usize = 319;
+const EXPECTED_STEPS: usize = 324;
 
 #[test]
 fn aura_stacking_trace_diff() {

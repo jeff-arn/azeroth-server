@@ -913,6 +913,43 @@ impl SpellEntry {
         const SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT: u32 = 0x0000_0004;
         self.attributes_ex2 & SPELL_ATTR_EX2_IGNORE_LINE_OF_SIGHT != 0
     }
+
+    /// `IsDeathOnlySpell` (`SpellEntry.h:879`): the
+    /// ghost-only shape (EX3 ghost bit), a dead-target
+    /// cast mask arm, or the hardcoded BG "Waiting to
+    /// Resurrect" spell 2584.
+    #[must_use]
+    pub fn is_death_only_spell(&self) -> bool {
+        const SPELL_ATTR_EX3_ONLY_ON_GHOSTS: u32 = 0x0000_1000;
+        const TARGET_FLAG_CORPSE_ENEMY: u32 = 0x0000_0200;
+        const TARGET_FLAG_UNIT_DEAD: u32 = 0x0000_0400;
+        const TARGET_FLAG_CORPSE_ALLY: u32 = 0x0000_8000;
+        const WAITING_TO_RESURRECT: u32 = 2584;
+        self.attributes_ex3 & SPELL_ATTR_EX3_ONLY_ON_GHOSTS != 0
+            || self.targets
+                & (TARGET_FLAG_CORPSE_ENEMY | TARGET_FLAG_UNIT_DEAD | TARGET_FLAG_CORPSE_ALLY)
+                != 0
+            || self.id == WAITING_TO_RESURRECT
+    }
+
+    /// `CanTargetDeadTarget` (`SpellEntry.h:881`):
+    /// the EX2 dead-target bit or the death-only
+    /// shape above.
+    #[must_use]
+    pub fn can_target_dead_target(&self) -> bool {
+        const SPELL_ATTR_EX2_ALLOW_DEAD_TARGET: u32 = 0x0000_0001;
+        self.attributes_ex2 & SPELL_ATTR_EX2_ALLOW_DEAD_TARGET != 0 || self.is_death_only_spell()
+    }
+
+    /// `IsDeathPersistentSpell` (`SpellEntry.h:891`;
+    /// the 1.12.1 arm): the EX3 death-persistent bit.
+    /// Death-persistent auras both land on and survive
+    /// dead victims.
+    #[must_use]
+    pub fn is_death_persistent_spell(&self) -> bool {
+        const SPELL_ATTR_EX3_ALLOW_AURA_WHILE_DEAD: u32 = 0x0010_0000;
+        self.attributes_ex3 & SPELL_ATTR_EX3_ALLOW_AURA_WHILE_DEAD != 0
+    }
 }
 
 /// One skill-line-ability row (fields 0..14), as the trainer
@@ -2248,5 +2285,74 @@ mod spell_specific_tests {
             no_family.is_elemental_shield(),
             "0x400 without shaman family must still classify (no C++ gate)"
         );
+    }
+
+    // Dead-target predicates mirror the oracle
+    // (`SpellEntry.h:879-898`): EX2 allow-dead and the
+    // death-only shape (EX3 ghost bit, dead-target
+    // mask arm, hardcoded 2584) feed
+    // `can_target_dead_target`; the EX3 persist bit
+    // feeds `is_death_persistent_spell` alone (it does
+    // NOT imply can-target-dead — the `:1611`
+    // backstop ORs the two).
+    #[test]
+    fn dead_target_predicates_mirror_oracle() {
+        let plain = SpellEntry {
+            id: 9401,
+            ..Default::default()
+        };
+        assert!(!plain.is_death_only_spell());
+        assert!(!plain.can_target_dead_target());
+        assert!(!plain.is_death_persistent_spell());
+
+        let allow_dead = SpellEntry {
+            id: 9401,
+            attributes_ex2: 0x0000_0001,
+            ..Default::default()
+        };
+        assert!(!allow_dead.is_death_only_spell());
+        assert!(allow_dead.can_target_dead_target());
+        assert!(!allow_dead.is_death_persistent_spell());
+
+        let ghost = SpellEntry {
+            id: 9401,
+            attributes_ex3: 0x0000_1000,
+            ..Default::default()
+        };
+        assert!(ghost.is_death_only_spell());
+        assert!(ghost.can_target_dead_target());
+        assert!(!ghost.is_death_persistent_spell());
+
+        for mask in [0x0000_0200_u32, 0x0000_0400, 0x0000_8000] {
+            let masked = SpellEntry {
+                id: 9401,
+                targets: mask,
+                ..Default::default()
+            };
+            assert!(
+                masked.is_death_only_spell(),
+                "targets mask {mask:#x} must be death-only"
+            );
+            assert!(
+                masked.can_target_dead_target(),
+                "targets mask {mask:#x} must target the dead"
+            );
+        }
+
+        let resurrect_wait = SpellEntry {
+            id: 2584,
+            ..Default::default()
+        };
+        assert!(resurrect_wait.is_death_only_spell());
+        assert!(resurrect_wait.can_target_dead_target());
+
+        let persistent = SpellEntry {
+            id: 8326,
+            attributes_ex3: 0x0010_0000,
+            ..Default::default()
+        };
+        assert!(!persistent.is_death_only_spell());
+        assert!(!persistent.can_target_dead_target());
+        assert!(persistent.is_death_persistent_spell());
     }
 }

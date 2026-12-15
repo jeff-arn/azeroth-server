@@ -243,6 +243,23 @@ application from another caster stacks instead of replacing
 (P-AUR-3). -/
 def attrEx3DotStackingRule : Nat := 0x80
 
+/-- `SPELL_ATTR_EX2_ALLOW_DEAD_TARGET` (AttributesEx2 bit 0,
+`SpellDefines.h:853`): the spell may target dead units. -/
+def attrEx2AllowDeadTarget : Nat := 0x1
+
+/-- `SPELL_ATTR_EX3_ONLY_ON_GHOSTS` (AttributesEx3 bit 12,
+`SpellDefines.h:905`): the death-only ghost shape. -/
+def attrEx3OnlyOnGhosts : Nat := 0x1000
+
+/-- `SPELL_ATTR_EX3_ALLOW_AURA_WHILE_DEAD` (AttributesEx3 bit 20,
+`SpellDefines.h:914`): death-persistent auras land on and
+survive dead victims. -/
+def attrEx3AllowAuraWhileDead : Nat := 0x100000
+
+/-- Hardcoded death-only spell id (BG "Waiting to Resurrect",
+`SpellEntry.h:879`, cast at `Player.cpp` repop). -/
+def deathOnlySpellId : Nat := 2584
+
 /-- `SPELL_CUSTOM_ALLOW_STACK_BETWEEN_CASTER` (customFlags
 bit 0, aura.rs:2177). EXC-AUR-3 (kept): Rust treats this like
 the separate-per-caster bit below — each caster's application
@@ -1631,6 +1648,32 @@ def stackGate (store : List SpellInfo) (chains : List ChainNode)
     (newSpell : SpellInfo) : Verdict :=
   (gateStep store chains holders caster newSpell).1
 
+/-- Dead-target eligibility (Rust `can_target_dead_target`,
+entry.rs; C++ `CanTargetDeadTarget`, `SpellEntry.h:881`):
+the EX2 allow-dead bit or the death-only shape (EX3 ghost
+bit or the hardcoded 2584). The C++ Targets-mask arm
+(`SpellEntry.h:879`) is unmodeled: every fixture spell on
+both sides carries `targets = 0` (asserted in the Rust
+DRT sync check), so the DRT slice agrees exactly, and the
+full Rust predicate including the mask arm is pinned by
+Rust unit tests. -/
+def canTargetDeadTarget (spell : SpellInfo) : Bool :=
+  hasBit spell.attributesEx2 attrEx2AllowDeadTarget
+    || hasBit spell.attributesEx3 attrEx3OnlyOnGhosts
+    || spell.id = deathOnlySpellId
+
+/-- Death persistence (Rust `is_death_persistent_spell`;
+C++ `IsDeathPersistentSpell`, `SpellEntry.h:891`, the
+1.12.1 arm): the EX3 allow-aura-while-dead bit. -/
+def isDeathPersistentSpell (spell : SpellInfo) : Bool :=
+  hasBit spell.attributesEx3 attrEx3AllowAuraWhileDead
+
+/-- The `:1611` backstop verdict: a dead victim takes the
+aura exactly when the spell targets the dead or is
+death-persistent (Rust `apply_spell_aura`, aura.rs). -/
+def deadVictimTakes (spell : SpellInfo) (victimAlive : Bool) : Bool :=
+  victimAlive || canTargetDeadTarget spell || isDeathPersistentSpell spell
+
 /-- Result of one full application (`applyAura`). -/
 structure ApplyResult where
   /-- Gate verdict. -/
@@ -1662,65 +1705,76 @@ nothing) and the newcomer re-allots over the survivors.
 Amount snapshots, spell-mod charges, script inits, immunity
 purges, and event hooks inside the construct loop never
 change which holders exist and stay out; `freshEffects`
-carries their timer-seam result. Victim liveness is upstream of
-apply in Rust and stays caller-side (U-AUR-2). -/
+carries their timer-seam result. Victim liveness gates
+inside apply (U-AUR-2, closed): a dead victim takes
+nothing unless the spell targets the dead or is
+death-persistent (`deadVictimTakes`, C++
+`SpellEffects.cpp:1611` via Rust `apply_spell_aura`);
+the backstop sits after the duration gate and before
+the refresh test, so `none` covers both suppressions.
+The C++ ghost-mode `PlayerLoading` waiver has no
+counterpart by design (LOAD-BYPASS): the Rust load
+path builds holders directly and never enters apply. -/
 def applyAura (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (victim caster : Nat)
+    (victimAlive : Bool)
     (newSpell : SpellInfo) (duration : Option Int)
     (freshEffects : List (Option Aura.EffectState))
     (now : Nat) : Option ApplyResult :=
   match duration with
   | none => none
   | some _ =>
-    let step := gateStep store chains holders caster newSpell
-    match step.1 with
-    | .block _ _ | .refresh =>
-      some
-        { verdict := step.1
-          holders := step.2
-          landed := false
-          evicted := none }
-    | .displace _ | .fresh =>
-      match freshHeld step.2 victim caster chains newSpell
-          duration freshEffects now with
-      | none =>
+    if deadVictimTakes newSpell victimAlive then
+      let step := gateStep store chains holders caster newSpell
+      match step.1 with
+      | .block _ _ | .refresh =>
         some
           { verdict := step.1
             holders := step.2
             landed := false
             evicted := none }
-      | some held =>
-        -- Limit eviction over the candidates (Rust
-        -- `add_aura_holder` check): the newcomer joins the
-        -- count, then the loser leaves.
-        let cands := step.2 ++ [held]
-        let limit :=
-          if held.positive then maxPositiveAuras else debuffLimit
-        match limitEvictPair cands held.positive limit with
+      | .displace _ | .fresh =>
+        match freshHeld step.2 victim caster chains newSpell
+            duration freshEffects now with
         | none =>
           some
             { verdict := step.1
-              holders := cands
-              landed := true
+              holders := step.2
+              landed := false
               evicted := none }
-        | some q =>
-          if q = heldPair held then
-            -- The newcomer lost: the survivors stand and
-            -- nothing lands (Rust returns slotless).
+        | some held =>
+          -- Limit eviction over the candidates (Rust
+          -- `add_aura_holder` check): the newcomer joins the
+          -- count, then the loser leaves.
+          let cands := step.2 ++ [held]
+          let limit :=
+            if held.positive then maxPositiveAuras else debuffLimit
+          match limitEvictPair cands held.positive limit with
+          | none =>
             some
               { verdict := step.1
-                holders := step.2
-                landed := false
-                evicted := none }
-          else
-            -- The newcomer re-allots over the
-            -- post-eviction survivors (Rust scans after
-            -- the eviction).
-            let survivors := removeFirstPair step.2 q
-            some
-              { verdict := step.1
-                holders := survivors ++ [reallot held survivors]
+                holders := cands
                 landed := true
-                evicted := some q }
+                evicted := none }
+          | some q =>
+            if q = heldPair held then
+              -- The newcomer lost: the survivors stand and
+              -- nothing lands (Rust returns slotless).
+              some
+                { verdict := step.1
+                  holders := step.2
+                  landed := false
+                  evicted := none }
+            else
+              -- The newcomer re-allots over the
+              -- post-eviction survivors (Rust scans after
+              -- the eviction).
+              let survivors := removeFirstPair step.2 q
+              some
+                { verdict := step.1
+                  holders := survivors ++ [reallot held survivors]
+                  landed := true
+                  evicted := some q }
+    else none
 
 end AzerothSpec.StackGate

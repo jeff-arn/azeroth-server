@@ -425,7 +425,7 @@ evicts 9510); -24 `channel-funnel` s1-2; -25
 s4-5. Finding: all match.
 
 Unresolved: U-AUR-1 server-side cancelable enforcement [JEF-335 verdict JEF-469: SPLIT — enforcement core PIN, gates filed JEF-480]; U-AUR-2
-victim-liveness gating upstream of apply [verdict: routed to JEF-478; execute-time backstop filed separately JEF-486]; U-AUR-3 seal/elemental-shield
+victim-liveness gating upstream of apply [verdict: CLOSED by the JEF-486 fix — execute-time backstop in `apply_spell_aura` (post-duration, pre-refresh, so re-casts on dead victims neither refresh nor re-apply) over entry `can_target_dead_target`/`is_death_persistent_spell` (C++ `SpellEffects.cpp:1611`); Lean `applyAura` gains the liveness input + backstop arm and the false caller-side comment is retired; goldens 0 flips 5 adds (`apply-dead-victim` s1/s2 skip, s4 no-refresh placement pin; allow arms Rust-unit-pinned, Targets-mask arm a named Lean seam); C++ ghost-mode `PlayerLoading` waiver decided LOAD-BYPASS (the load path builds holders directly, so the waiver outcome holds structurally); the 478 fill half stays with JEF-478]; U-AUR-3 seal/elemental-shield
 bodies [verdict: SPLIT — seal PIN, elemshield mask filed JEF-481; JEF-481 closed the elemshield half: mask 0x142→bit-10 0x400 family-blind per C++ IsElementalShield, seal half stays PIN]; U-AUR-4 C++ EffectDispel count/order [verdict: SPLIT — mask/faction/resist/count pins, order named EXC-AUR-27, count gaps filed JEF-482]; U-AUR-5
 Creature.cpp:3807 AURA_BOUNCED context [verdict: confirmed PIN].
 

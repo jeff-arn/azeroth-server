@@ -184,6 +184,15 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.stackGate_coexist_pins
 #print axioms AzerothSpec.StackGate.gateStep_block_after_strip_pin
 #print axioms AzerothSpec.StackGate.applyAura_none_duration
+#print axioms AzerothSpec.StackGate.deadVictimTakes_alive
+#print axioms AzerothSpec.StackGate.deadVictimTakes_of_canTargetDead
+#print axioms AzerothSpec.StackGate.deadVictimTakes_of_persistent
+#print axioms AzerothSpec.StackGate.deadVictimTakes_dead_plain
+#print axioms AzerothSpec.StackGate.applyAura_backstopped
+#print axioms AzerothSpec.StackGate.applyAura_dead_takes_congr
+#print axioms AzerothSpec.StackGate.deadTarget_predicate_pins
+#print axioms AzerothSpec.StackGate.applyAura_dead_plain_skips_pin
+#print axioms AzerothSpec.StackGate.applyAura_dead_allow_lands_pins
 #print axioms AzerothSpec.StackGate.applyAura_of_refresh
 #print axioms AzerothSpec.StackGate.applyAura_of_block
 #print axioms AzerothSpec.StackGate.applyAura_of_landed

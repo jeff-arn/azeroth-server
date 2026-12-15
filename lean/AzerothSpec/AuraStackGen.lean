@@ -59,7 +59,8 @@ this shape; keep the two in sync):
 Branch intent: the traces below step every modeled behavior —
 apply-pipeline verdicts (refresh, block with each reason, displace,
 fresh coexistence, strongest-wins, duration suppression,
-construct suppression), `chain_rank_compare`, pair/spell/all
+dead-victim suppression, construct suppression),
+`chain_rank_compare`, pair/spell/all
 removals, each funnel mode path (default/cancel/dispel/expire),
 dispel masks/skips/resists, interrupt strips, aura-kind removal,
 expiry sweep, death cleanup, CD-9 coupling on every path, the save
@@ -446,11 +447,14 @@ def seedInfo (spellId : Nat) : SpellCooldownInfo :=
 /-! ## Trace scripts -/
 
 /-- Unit indices: 0 = player victim, 1 = creature (victim or
-caster), 2/3 = player casters B/C. -/
+caster), 2/3 = player casters B/C, 4 = dead player victim
+(U-AUR-2: the Rust fixture kills it at setup; every other
+victim stays alive). -/
 def VICTIM_PLAYER : Nat := 0
 def CREATURE : Nat := 1
 def CASTER_B : Nat := 2
 def CASTER_C : Nat := 3
+def VICTIM_DEAD : Nat := 4
 
 /-- Step actions. `channel_cast` folds as a plain apply; the Rust
 side opens a real channel via `cast_spell` and additionally pins
@@ -1128,6 +1132,22 @@ def traces : List TraceDef :=
         , { step CREATURE .channel_cast with
             caster := CASTER_B, spell := CHCAST, dur := 3000 }
         , rat CREATURE 0 .default 0 ] }
+  -- Last: appended here (not with the apply group) so the
+  -- golden grows by pure addition — a mid-list insert
+  -- would renumber every following step id.
+  , { name := "apply-dead-victim", victim := VICTIM_DEAD,
+      steps :=
+        [ step VICTIM_DEAD .sync
+        -- U-AUR-2: a normal buff on a dead victim
+        -- suppresses (C++ `:1611` backstop).
+        , ap VICTIM_DEAD CASTER_B B1 1000
+        -- A DoT likewise lands nothing.
+        , ap VICTIM_DEAD CASTER_B D1 3000
+        -- The backstop precedes even refresh: the held
+        -- pair sits spent and stays spent.
+        , fab VICTIM_DEAD B1 CASTER_B 0 true true 1 500 1000
+            [fx1 auraModStat, none, none]
+        , ap VICTIM_DEAD CASTER_B B1 1000 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/
@@ -1297,8 +1317,12 @@ def runStep (st : TraceState) (s : StepDef) :
   | .apply | .channel_cast =>
     let spell := spellRow s.spell
     let dur := if s.supp then none else some s.dur
+    -- Victim 4 is the dead player; every other apply
+    -- victim is alive (death steps are trace-terminal;
+    -- the Rust DRT asserts the contract per apply).
+    let alive := s.victim != VICTIM_DEAD
     match applyAura fixtureSpells auraChains st.holders s.victim
-        s.caster spell dur (freshInputs spell) s.now with
+        s.caster alive spell dur (freshInputs spell) s.now with
     | none =>
       (("suppressed", false, st.holders, [], [], [], [], false, []), st)
     | some r =>
