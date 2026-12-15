@@ -435,6 +435,14 @@ pub struct UnitBase {
     /// (`m_weaponDamageCount`, `Player.cpp:7044-7070`;
     /// floor 1). The melee count loop bound.
     pub weapon_damage_count: [u8; 3],
+    /// Ammo DPS (`m_ammoDPS`, `Player.h:1463`): the equipped-ammo
+    /// row-0 average, recomputed from `PLAYER_AMMO_ID` plus the
+    /// ranged-slot weapon by the entities ammo arm
+    /// (`Player::_ApplyAmmoBonuses`, `Player.cpp:7596-7618`).
+    /// Feeds the ranged row-0 term in
+    /// [`Self::calculate_min_max_damage_indexed`]. Creatures keep
+    /// 0.0 (no ammo channel).
+    pub ammo_dps: f32,
     /// Runtime-only visibility, default on, never persisted.
     pub visibility: UnitVisibility,
     /// Summoned totem guids by slot (runtime-only;
@@ -517,6 +525,7 @@ impl UnitBase {
             base_weapon_damage: [[(1.0, 2.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]; 3],
             weapon_damage_school: [[0; MAX_ITEM_PROTO_DAMAGES]; 3],
             weapon_damage_count: [1; 3],
+            ammo_dps: 0.0,
             visibility: UnitVisibility::On,
             totem_slots: [mangos_guid::ObjectGuid::EMPTY; 4],
             reactive_defense: None,
@@ -1217,9 +1226,11 @@ impl UnitBase {
     }
 
     /// Min/max damage at identity damage-modifier groups: the aura-fed
-    /// pct/flat groups, shapeshift weapon override, and the ranged
-    /// ammo-DPS term contribute their no-aura identities (ammo
-    /// bonuses are not applied). `att` as in [`Self::total_attack_power`].
+    /// pct/flat groups and the shapeshift weapon override contribute
+    /// their no-aura identities. The ranged ammo-DPS term is live
+    /// (the DRV-18 ammo sub-arm, covered by the DRV-16c fix —
+    /// JEF-455 DRV-18 must not reduplicate it). `att` as in
+    /// [`Self::total_attack_power`].
     #[must_use]
     pub fn calculate_min_max_damage(&self, att: usize) -> (f32, f32) {
         self.calculate_min_max_damage_indexed(att, 0)
@@ -1227,12 +1238,14 @@ impl UnitBase {
 
     /// Row-indexed [`Self::calculate_min_max_damage`]
     /// (`Player::CalculateMinMaxDamage`, `StatSystem.cpp:353-446`):
-    /// row `index` reads its own weapon range (`:379-380`).
-    /// Past row 0 the AP-fed `base_value` zeroes (`:437-442`;
-    /// 454-clean). The `TOTAL_VALUE` + physical zeroing on that
-    /// same arm is the DRV-18 seam (JEF-455): Rust carries no
-    /// such terms yet, so there is nothing to zero here — the
-    /// zeroing lands with the terms. Named-unimplemented, not
+    /// row `index` reads its own weapon range (`:379-380`). Ranged
+    /// row 0 adds the ammo term (`:431-435`): ammo DPS × attack
+    /// speed on both weapon ends (the DRV-18 ammo sub-arm, covered
+    /// here by the DRV-16c fix). Past row 0 the AP-fed `base_value`
+    /// zeroes (`:437-442`; 454-clean). The `TOTAL_VALUE` + physical
+    /// zeroing on that same arm is the DRV-18 seam (JEF-455): Rust
+    /// carries no such terms yet, so there is nothing to zero here —
+    /// the zeroing lands with the terms. Named-unimplemented, not
     /// forgotten.
     #[must_use]
     pub fn calculate_min_max_damage_indexed(&self, att: usize, index: usize) -> (f32, f32) {
@@ -1249,8 +1262,13 @@ impl UnitBase {
         } else {
             0.0
         };
-        let (weapon_min, weapon_max) =
+        let (mut weapon_min, mut weapon_max) =
             self.base_weapon_damage[att.min(2)][index.min(MAX_ITEM_PROTO_DAMAGES - 1)];
+        if att == 2 && index == 0 {
+            let ammo = self.ammo_dps * att_speed;
+            weapon_min += ammo;
+            weapon_max += ammo;
+        }
         (base_value + weapon_min, base_value + weapon_max)
     }
 }
@@ -1580,5 +1598,21 @@ mod tests {
         // weapon row stands alone (C++ `StatSystem.cpp:437-442`
         // base arm; TOTAL_VALUE/phys zeroing is the DRV-18 seam).
         assert_eq!(unit.calculate_min_max_damage_indexed(0, 1), (10.0, 20.0));
+    }
+
+    #[test]
+    fn ranged_row_zero_adds_ammo_dps_times_speed() {
+        let mut unit = unit_with(1, 0);
+        unit.values()
+            .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 2000.0);
+        unit.base_weapon_damage[2][0] = (10.0, 20.0);
+        unit.ammo_dps = 5.0;
+        // Ammo 5.0 × speed 2.0 lands on both ranged row-0 ends
+        // (C++ `StatSystem.cpp:431-435`).
+        assert_eq!(unit.calculate_min_max_damage(2), (20.0, 30.0));
+        assert_eq!(unit.calculate_min_max_damage_indexed(2, 0), (20.0, 30.0));
+        // Melee row 0 and ranged past row 0 never see the term.
+        assert_eq!(unit.calculate_min_max_damage(0), (1.0, 2.0));
+        assert_eq!(unit.calculate_min_max_damage_indexed(2, 1), (0.0, 0.0));
     }
 }

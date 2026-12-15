@@ -141,6 +141,9 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.applyItemRow_tworow_pins
 #print axioms AzerothSpec.Derived.applyItemRow_zero_first_pins
 #print axioms AzerothSpec.Derived.attackerStateShape_pins
+#print axioms AzerothSpec.Derived.ammoCompatible_pins
+#print axioms AzerothSpec.Derived.ammoDpsOf_gates_pins
+#print axioms AzerothSpec.Derived.ammoDpsOf_edge_pins
 #print axioms AzerothSpec.Derived.equippedBonusesOf_sword_pins
 #print axioms AzerothSpec.Derived.equipSpellsDesired_nil
 #print axioms AzerothSpec.Derived.equipSpellsDesired_no_table
@@ -239,6 +242,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.calculateMinMaxDamage_mono_ap
 #print axioms AzerothSpec.Derived.calculateMinMaxDamage_pin
 #print axioms AzerothSpec.Derived.calculateMinMaxDamage_zero_ap
+#print axioms AzerothSpec.Derived.ammoDamageTerm_pins
+#print axioms AzerothSpec.Derived.calculateMinMaxDamageAmmo_probe_pins
 #print axioms AzerothSpec.Derived.playerOffhandGate_iff
 #print axioms AzerothSpec.Derived.botOffhandGate_iff
 #print axioms AzerothSpec.Derived.offhandGates_disagree_pins

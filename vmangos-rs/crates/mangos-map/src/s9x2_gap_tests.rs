@@ -2596,7 +2596,6 @@ fn probe_454_equip_spell_dispatches() {
 }
 
 #[test]
-#[ignore = "JEF-454 DRV-16c red leg: ammo never feeds ranged damage"]
 fn probe_454_ammo_applies() {
     let mut bow = item_proto(B5B_BOW_PROTO, 2, 2, 15, 1);
     bow.damages[0] = mangos_world_data::item_prototype::ItemDamage {

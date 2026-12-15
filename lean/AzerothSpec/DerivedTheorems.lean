@@ -274,6 +274,7 @@ macro "drv_eval" : tactic =>
     equippedAddEnchantStat, weaponAttackSlot, setWeaponDamage,
     setWeaponSchool, setWeaponTail, setWeaponCount,
     liveDamageRows, setWeaponRows, attackerStateShape,
+    ammoCompatible, ammoDpsOf,
     setAttackTime, applyItemRow, equippedBonusesOf,
     itemSpellTriggerOnEquip, addEquipSpell, equipSpellsDesired,
     formStanceBit, stanceVetoes, equipHolderKept, equipSpellHeld,
@@ -292,7 +293,8 @@ macro "drv_eval" : tactic =>
     playerMaxPower, attackPowerFromStats, toI16Saturating,
     apBucketsZero, applyAttackPowerMod, apModFields,
     attackPowerField, totalAttackPower, weaponRangeOf,
-    attackTimeOf, calculateMinMaxDamage, playerOffhandGate,
+    attackTimeOf, calculateMinMaxDamage, ammoDamageTerm,
+    calculateMinMaxDamageAmmo, playerOffhandGate,
     botOffhandGate, pctClassBase, dodgeRate, critRate,
     agiInterp, skillDelta, combatPercentages, playerBlockValue,
     levelUpHealthGain, levelUpManaGain, reportedManaGain,
@@ -1774,6 +1776,39 @@ theorem attackerStateShape_pins :
         = (2, [0, 2]) := by
   refine ⟨?_, ?_⟩ <;> drv_eval
 
+/-- Compat map: bows and crossbows take arrows, guns take
+bullets; gun+arrow, bow+bullet, and wand+arrow all miss
+(the default arm). -/
+theorem ammoCompatible_pins :
+    ammoCompatible 2 2 = true ∧
+      ammoCompatible 18 2 = true ∧
+        ammoCompatible 3 3 = true ∧
+          ammoCompatible 3 2 = false ∧
+            ammoCompatible 2 3 = false ∧
+              ammoCompatible 19 2 = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Ammo DPS gates: bow+arrow averages the row, gun+bullet
+too; a non-projectile class, no usable weapon, a wand, or
+a gun+arrow mismatch all read 0. -/
+theorem ammoDpsOf_gates_pins :
+    ammoDpsOf 6 2 2 2 true 4 6 = 5 ∧
+      ammoDpsOf 6 3 2 3 true 1 3 = 2 ∧
+        ammoDpsOf 0 2 2 2 true 4 6 = 0 ∧
+          ammoDpsOf 6 2 2 2 false 4 6 = 0 ∧
+            ammoDpsOf 6 2 2 19 true 4 6 = 0 ∧
+              ammoDpsOf 6 2 2 3 true 4 6 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Ammo DPS edges: a zero row averages to 0 with no
+zero-gate (C++ has none), a non-weapon ranged item reads
+0, and crossbow+bullet misses. -/
+theorem ammoDpsOf_edge_pins :
+    ammoDpsOf 6 2 2 2 true 0 0 = 0 ∧
+      ammoDpsOf 6 2 4 2 true 4 6 = 0 ∧
+        ammoDpsOf 6 3 2 18 true 4 6 = 0 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
 /-- P-DRV-6 end to end on one row: the fold over the
 sword reproduces the row pins through the public
 entry. EXC-DRV-16a/c/d (modeled Rust side pinned,
@@ -2798,6 +2833,25 @@ theorem calculateMinMaxDamage_zero_ap (t wmin wmax : Rat) :
   change (0 / 14 * (t / 1000) + wmin,
       0 / 14 * (t / 1000) + wmax) = (wmin, wmax)
   norm_num
+
+/-- Ammo term gating: ranged row 0 adds DPS × seconds,
+melee and past-row-0 arms read 0. -/
+theorem ammoDamageTerm_pins :
+    ammoDamageTerm 5 2000 2 0 = 10 ∧
+      ammoDamageTerm 5 2000 0 0 = 0 ∧
+        ammoDamageTerm 5 2000 2 1 = 0 := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- The adopted probe's shape end to end (bow 10..20 at
+2000 ms, ammo DPS 5): ranged row 0 lands (20, 30),
+melee and ranged row 1 keep the bare range. AP is 0 so
+the unmodeled AP-term zeroing stays invisible — this
+pins ammo-term gating only. -/
+theorem calculateMinMaxDamageAmmo_probe_pins :
+    calculateMinMaxDamageAmmo 0 2000 10 20 5 2 0 = (20, 30) ∧
+      calculateMinMaxDamageAmmo 0 2000 10 20 5 0 0 = (10, 20) ∧
+        calculateMinMaxDamageAmmo 0 2000 10 20 5 2 1 = (10, 20) := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-14: the player offhand gate is exactly
 learned-674 AND an offhand weapon. -/

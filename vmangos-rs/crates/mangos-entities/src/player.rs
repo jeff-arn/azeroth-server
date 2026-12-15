@@ -72,6 +72,21 @@ const DEATH_EXPIRE_CLAMP: u64 = 3 * 5 * 60;
 const EXPLORED_ZONES_SIZE: u32 = 64;
 /// Equipment slot count (bag-0 slots 0..19).
 const EQUIPMENT_SLOT_END: u8 = 19;
+/// Ranged equipment slot (`EQUIPMENT_SLOT_RANGED`, `Player.h`): the
+/// ammo-compatibility weapon lookup reads bag-0 slot 17.
+const EQUIPMENT_SLOT_RANGED: u8 = 17;
+/// `ITEM_CLASS_WEAPON` (`ItemPrototype.h:139`).
+const ITEM_CLASS_WEAPON: u32 = 2;
+/// `ITEM_CLASS_PROJECTILE` (`ItemPrototype.h:143`): the ammo class gate.
+const ITEM_CLASS_PROJECTILE: u32 = 6;
+/// Bow / gun / crossbow weapon subclasses
+/// (`ItemPrototype.h:194-195,210`).
+const WEAPON_SUBCLASS_BOW: u32 = 2;
+const WEAPON_SUBCLASS_GUN: u32 = 3;
+const WEAPON_SUBCLASS_CROSSBOW: u32 = 18;
+/// Arrow / bullet projectile subclasses (`ItemPrototype.h:260-261`).
+const PROJECTILE_SUBCLASS_ARROW: u32 = 2;
+const PROJECTILE_SUBCLASS_BULLET: u32 = 3;
 /// Equipment + equipped-bag slot count (bag-0 slots
 /// 0..23, C++ `INVENTORY_SLOT_BAG_END`,
 /// `Player.h:509`): the set-count loop range.
@@ -795,6 +810,20 @@ fn weapon_proficiency_skill(subclass: u32) -> u32 {
         19 => 228,
         20 => SKILL_FISHING,
         _ => 0,
+    }
+}
+
+/// Ammo-vs-weapon compatibility (`Player::CheckAmmoCompatibility`,
+/// `Player.cpp:7620-7651`): bows and crossbows take arrows, guns
+/// take bullets; every other ranged-slot weapon (wands, thrown,
+/// melee) takes nothing.
+fn ammo_compatible_with_weapon(weapon_subclass: u32, ammo_subclass: u32) -> bool {
+    match weapon_subclass {
+        WEAPON_SUBCLASS_BOW | WEAPON_SUBCLASS_CROSSBOW => {
+            ammo_subclass == PROJECTILE_SUBCLASS_ARROW
+        }
+        WEAPON_SUBCLASS_GUN => ammo_subclass == PROJECTILE_SUBCLASS_BULLET,
+        _ => false,
     }
 }
 
@@ -2269,6 +2298,10 @@ impl Player {
         }
         let bonuses = equipped_bonuses(load, inputs.item_prototypes);
         self.equipped = bonuses;
+        // Ammo seed at load (the C++ `_ApplyAllItemMods` ranged arm,
+        // `Player.cpp:7568-7569`): the restored `PLAYER_AMMO_ID`
+        // feeds ranged damage from the first weapon-state write.
+        self.apply_ammo_bonuses(inputs.item_prototypes);
         // Refill included; restore_health_powers then
         // overwrites with the saved values like LoadFromDB.
         self.recompute_derived_stats(&bonuses, true);
@@ -2337,9 +2370,88 @@ impl Player {
         self.unit.set_power(POWER_HAPPINESS, 0);
     }
 
+    /// Current ammo DPS from the live `PLAYER_AMMO_ID` plus the
+    /// ranged-slot weapon (`Player::_ApplyAmmoBonuses`,
+    /// `Player.cpp:7596-7618`): a missing id, a missing or
+    /// non-projectile ammo proto (`:7606`), a missing, broken, or
+    /// non-weapon ranged item (the `GetWeaponForAttack` nonbroken
+    /// arm, `:8464-8493`), or an incompatible pair
+    /// (`CheckAmmoCompatibility`, `:7620-7651`) all read 0.0; else
+    /// the ammo row-0 average (`:7609`).
+    fn current_ammo_dps(
+        &self,
+        items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
+    ) -> f32 {
+        let ammo_id = self
+            .unit
+            .world
+            .object
+            .values()
+            .get_u32(offsets::PLAYER_AMMO_ID);
+        if ammo_id == 0 {
+            return 0.0;
+        }
+        let Some(items) = items else {
+            return 0.0;
+        };
+        let Some(ammo) = items.get(ammo_id) else {
+            return 0.0;
+        };
+        if ammo.class != ITEM_CLASS_PROJECTILE {
+            return 0.0;
+        }
+        let weapon_subclass = self.deferred.inventory.iter().find_map(|inv| {
+            if inv.bag != 0 || inv.slot != EQUIPMENT_SLOT_RANGED {
+                return None;
+            }
+            let proto = items.get(inv.item.item_id)?;
+            if proto.class != ITEM_CLASS_WEAPON {
+                return None;
+            }
+            if proto.max_durability > 0 && inv.item.durability == 0 {
+                return None;
+            }
+            Some(proto.subclass)
+        });
+        let Some(weapon_subclass) = weapon_subclass else {
+            return 0.0;
+        };
+        if !ammo_compatible_with_weapon(weapon_subclass, ammo.subclass) {
+            return 0.0;
+        }
+        // C++ averages min+max over 2 exactly (`Player.cpp:7609`).
+        #[allow(clippy::manual_midpoint)]
+        let avg = (ammo.damages[0].min + ammo.damages[0].max) / 2.0;
+        avg
+    }
+
+    /// Ammo-DPS recompute (`Player::_ApplyAmmoBonuses`,
+    /// `Player.cpp:7596-7618`): store the current ammo DPS, with the
+    /// C++ exact-equality early-out (`:7611`). Returns whether the
+    /// store moved. The ranged refresh rides with the caller: the
+    /// equip/materialize refreshes run this before the weapon-state
+    /// write, and `set_ammo` funnels through the derived-stat
+    /// refresh, so the C++ `UpdateDamagePhysical(RANGED)` arm
+    /// (`:7616-7617`) lands as the recompute's ranged-field write.
+    /// No `CanModifyStats` load gate: the recompute always converges
+    /// to the load end state instead of deferring it.
+    pub fn apply_ammo_bonuses(
+        &mut self,
+        items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
+    ) -> bool {
+        let current = self.current_ammo_dps(items);
+        #[allow(clippy::float_cmp)] // C++ compares the stored DPS exactly (:7611)
+        if current == self.unit.ammo_dps {
+            return false;
+        }
+        self.unit.ammo_dps = current;
+        true
+    }
+
     /// Equip-change stat refresh: recompute the equipped aggregates
     /// from the live rows, maintain the enchant display split by
-    /// delta, then the no-refill derived-stat pass, then the
+    /// delta, re-derive ammo from the live ammo id + ranged slot,
+    /// then the no-refill derived-stat pass, then the
     /// equip-spell reconcile (C++ `_ApplyItemMods` order: bonuses,
     /// then `ApplyItemEquipSpell`, `Player.cpp:6938-6943`).
     pub fn refresh_equipped_bonuses(
@@ -2350,6 +2462,11 @@ impl Player {
         let new = equipped_bonuses_from_rows(&self.deferred.inventory, items);
         self.equipped = new;
         self.refresh_enchant_display(&old, &new);
+        // Ammo re-derives on every equip refresh (the C++ ranged-slot
+        // `_ApplyAmmoBonuses` hook, `Player.cpp:6940-6941/:6957-6958`,
+        // in recompute form), before the weapon-state write below
+        // consumes it.
+        self.apply_ammo_bonuses(items);
         self.refresh_derived_stats();
         self.reconcile_equipped_spells(items);
     }

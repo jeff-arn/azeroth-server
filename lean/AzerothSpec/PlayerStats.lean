@@ -451,8 +451,12 @@ equip-spell channel had no Rust input; now the
 trigger-1 dispatch reads `ItemRow.spells` at
 `equipped_equip_spell_ids` plus the map
 post-refresh, modeled by `equipSpellsDesired` +
-`reconcileEquipSpells`). EXC-DRV-16c (named here):
-the C++ ammo channel has no Rust input.
+`reconcileEquipSpells`). EXC-DRV-16c CLOSED by
+the DRV-16c fix (was: the C++ ammo channel had no Rust
+input; now the ammo DPS re-derives from the ammo id +
+ranged-slot weapon through the compat map, modeled by
+`ammoCompatible` + `ammoDpsOf`, and feeds ranged row 0
+via `ammoDamageTerm` + `calculateMinMaxDamageAmmo`).
 EXC-DRV-16d CLOSED by the 16d fix (was: the C++
 item-set channel had no Rust input; now the set
 counts read `ItemRow.setId` at
@@ -498,6 +502,34 @@ def attackerStateShape (b : EquippedBonuses) (att : Nat) :
     | 2 => b.weaponRangedCount
     | _ => b.weaponMainCount
   (count, (school0 :: tail.map ItemDamage.school).take count)
+
+/-- Ammo-vs-weapon compatibility (Rust
+`ammo_compatible_with_weapon`, `player.rs`; C++
+`Player::CheckAmmoCompatibility`, `Player.cpp:7620-7651`):
+bows (2) and crossbows (18) take arrows (2), guns (3)
+take bullets (3); every other weapon subclass takes
+nothing. P-DRV-6. -/
+def ammoCompatible (weaponSub ammoSub : Nat) : Bool :=
+  match weaponSub with
+  | 2 => ammoSub == 2
+  | 18 => ammoSub == 2
+  | 3 => ammoSub == 3
+  | _ => false
+
+/-- Equipped-ammo DPS (Rust `Player::current_ammo_dps`,
+`player.rs`; C++ `Player::_ApplyAmmoBonuses`,
+`Player.cpp:7596-7618`): the ammo row-0 average gated on
+the projectile class (6), a usable ranged weapon
+(`hasWeapon`: present, class 2, unbroken — the
+`GetWeaponForAttack` nonbroken arm, `:8464-8493`, as an
+extraction input), and `ammoCompatible`. Anything else
+reads 0. P-DRV-6. -/
+def ammoDpsOf (ammoClass ammoSub weaponClass weaponSub : Nat)
+    (hasWeapon : Bool) (dmgMin dmgMax : Rat) : Rat :=
+  if ammoClass == 6 && hasWeapon && weaponClass == 2
+      && ammoCompatible weaponSub ammoSub then
+    (dmgMin + dmgMax) / 2
+  else 0
 
 /-- `ITEM_SPELLTRIGGER_ON_EQUIP`
 (`ItemPrototype.h:43`, Rust `item_prototype.rs`):
@@ -1119,13 +1151,40 @@ non-normalized AP multiplier (Rust
 `CalculateMinMaxDamage`, `StatSystem.cpp:353-437` —
 MATCH at identity groups). EXC-DRV-18 (named here):
 the C++ damage aura groups, shapeshift weapon
-override, ammo-DPS term, and broken-weapon arms all
-contribute their identities in Rust — there are no
-group inputs that could move this result. -/
+override, and broken-weapon arms all contribute their
+identities in Rust — there are no group inputs that
+could move this result. The ammo-DPS term sub-arm is
+COVERED by the DRV-16c fix (JEF-455 DRV-18 must not
+reduplicate it): ranged row 0 adds `ammoDamageTerm`,
+modeled by `calculateMinMaxDamageAmmo`. -/
 def calculateMinMaxDamage (totalAp attackTimeMs
     weaponMin weaponMax : Rat) : Rat × Rat :=
   let baseValue : Rat := totalAp / 14 * (attackTimeMs / 1000)
   (baseValue + weaponMin, baseValue + weaponMax)
+
+/-- Ranged row-0 ammo term (Rust
+`UnitBase::calculate_min_max_damage_indexed`, `unit.rs`;
+C++ `StatSystem.cpp:431-435`): ammo DPS × attack speed on
+the ranged attack (`att = 2`) at row 0 only. P-DRV-13;
+the DRV-18 ammo sub-arm, covered by the DRV-16c fix. -/
+def ammoDamageTerm (ammoDps attackTimeMs : Rat)
+    (att index : Nat) : Rat :=
+  if att == 2 && index == 0 then ammoDps * (attackTimeMs / 1000)
+  else 0
+
+/-- Min/max damage with the ammo term: the identity-group
+formula over weapon ends already shifted by
+`ammoDamageTerm` (Rust `calculate_min_max_damage_indexed`
+ammo arm; C++ `:431-435` composed under `:444-445`).
+`index` gates the ammo term only — the AP-term zeroing
+past row 0 is the DRV-17 Rust pin, not modeled here.
+P-DRV-13. -/
+def calculateMinMaxDamageAmmo (totalAp attackTimeMs
+    weaponMin weaponMax ammoDps : Rat) (att index : Nat) :
+    Rat × Rat :=
+  let term := ammoDamageTerm ammoDps attackTimeMs att index
+  calculateMinMaxDamage totalAp attackTimeMs (weaponMin + term)
+    (weaponMax + term)
 
 /-- P-DRV-14 player-side offhand gate: the dual-wield
 passive in the LEARNED spell list and an offhand weapon

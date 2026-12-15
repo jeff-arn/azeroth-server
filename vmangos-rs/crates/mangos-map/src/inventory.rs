@@ -1838,10 +1838,10 @@ impl Map {
     /// `Player.cpp` `SetAmmo`/`CanUseAmmo`/`RemoveAmmo`): dead check,
     /// count check, removal, already-set early-out, `INVTYPE_AMMO`
     /// (24) + `CanUseItem` gates with the item id in the
-    /// required-level slot, else the `PLAYER_AMMO_ID` write. The
-    /// ammo-DPS recompute (`_ApplyAmmoBonuses`) is unmodeled (no
-    /// ammo-DPS stat yet), so ranged damage does not refresh on swap.
-    /// Silent when the player row is missing.
+    /// required-level slot, else the `PLAYER_AMMO_ID` write plus the
+    /// ammo-DPS recompute (`_ApplyAmmoBonuses`) with a ranged refresh
+    /// when the store moves (the C++ `UpdateDamagePhysical(RANGED)`
+    /// arm in recompute form). Silent when the player row is missing.
     pub fn set_ammo(&mut self, guid: ObjectGuid, ammo_item: u32) {
         let Some(entry) = self.players.get(&guid) else {
             return;
@@ -1862,6 +1862,15 @@ impl Map {
                     mangos_protocol::update_field_table::offsets::PLAYER_AMMO_ID,
                     0,
                 );
+                // Removal arm (`Player::RemoveAmmo`,
+                // `Player.cpp:10093-10101`): the store zeroes and
+                // ranged damage refreshes when it moves.
+                if entry
+                    .player
+                    .apply_ammo_bonuses(Some(&self.stores.item_prototypes))
+                {
+                    entry.player.refresh_derived_stats();
+                }
             }
             return;
         }
@@ -1927,6 +1936,15 @@ impl Map {
                 mangos_protocol::update_field_table::offsets::PLAYER_AMMO_ID,
                 ammo_item,
             );
+            // Set arm (`Player::SetAmmo`, `Player.cpp:10088-10090`):
+            // the ammo store re-derives and ranged damage refreshes
+            // when it moves.
+            if entry
+                .player
+                .apply_ammo_bonuses(Some(&self.stores.item_prototypes))
+            {
+                entry.player.refresh_derived_stats();
+            }
         }
     }
 
