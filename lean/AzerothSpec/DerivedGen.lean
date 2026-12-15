@@ -45,7 +45,7 @@ DRT cells):
   test asserts the `i32 as f32` round-trip); damage inputs are
   exact-valued bits or honest inexact bits.
 * `resist_chance`: `Mitigation.rustResistChance` (CBT-8 BY
-  REFERENCE plus the DRV extraction wiring: unclamped read,
+  REFERENCE plus the DRV extraction wiring: clamped read,
   penetration `0`, raw victim skill-max, raw innate level diff)
   vs a test-side `f64` mirror within `1e-12` (the coeff
   validated-mirror precedent). The mirror failing means the
@@ -263,7 +263,10 @@ def chanceInnate : List ChanceCase :=
 
 /-- Aura-22 split sweep off `(60, 60, innate, creature)`:
 field-only, aura-only, mixed, offsetting, and negative-sum
-(EXC-DRV-3 shape: curse-style negatives reaching the vuln arm). -/
+shapes. The `(0, -100)` curse-style negative now zeroes at
+the patch-1.9 floor (EXC-DRV-3 closed by JEF-448); only
+the `(-50, -50)` innate-vulnerability shape still reaches
+the vuln arm. -/
 def chanceSplits : List ChanceCase :=
   [(100, 0), (0, 100), (60, 40), (150, -50), (-50, -50),
     (0, -100)].map fun (f, a) => ⟨f, a, 60, 60, true, false⟩
@@ -275,9 +278,17 @@ def chanceSkill : List ChanceCase :=
   [⟨-50, 0, 10, 60, false, false⟩, ⟨-50, 0, 19, 60, false, false⟩,
     ⟨-50, 0, 20, 60, false, false⟩, ⟨-100, 0, 1, 60, false, false⟩]
 
+/-- EXC-DRV-3 fix pin (CLOSED by JEF-448): the amplify-pin
+shape — a -35 curse sum on a 10 field reads 0 through the
+patch-1.9 floor, so the chance is 0 instead of the old -1/4
+(mirrors `excDrv3_amplify_pin`: victim 20 / caster 60, no
+innate, creature). -/
+def chanceAmplifyPin : List ChanceCase :=
+  [⟨10, -35, 20, 60, false, false⟩]
+
 def chancePayloads : List (String × String × String × String) :=
   (chanceResists ++ chanceGaps ++ chanceInnate ++ chanceSplits
-    ++ chanceSkill).map chancePayload
+    ++ chanceSkill ++ chanceAmplifyPin).map chancePayload
 
 /-! ## Map-side vectors: resist outcome -/
 

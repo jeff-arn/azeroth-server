@@ -880,8 +880,15 @@ def spellIsBinary (dmgClass : DmgClass) (school spellId : Nat)
 
 /-- CBT-10 resistance read: stored field plus the
 `MOD_RESISTANCE` (22) aura sum for the school (Rust
-`unit_resistance`, `damage.rs:2247-2254`, school bit
-`1 << school`). EXC-CBT-17: C++ `GetResistance` reads the field
+`unit_resistance`, `damage.rs:2263-2272`, school bit
+`1 << school`), with the patch-1.9 floor: a negative raw sum
+reads `0` unless the field itself is negative (C++
+`GetTotalResistanceValue`, `Unit.cpp:8029-8030` — JEF-448
+closed EXC-DRV-3 by porting the `!vulnerability` guard with
+the Rust field standing in for create). A negative field is
+innate template vulnerability and passes through to amplify
+(`SpellCaster.cpp:619-628`); this is NOT a naive `max 0`.
+EXC-CBT-17: C++ `GetResistance` reads the field
 only (`Objects/Unit.h:393`); the aura reaches the field when
 stats refresh, with player holy forced to `0` and separate
 base/percent aura slots (`StatSystem.cpp:116-125`) — Rust folds
@@ -890,7 +897,8 @@ be nonzero here. U5/U6 cover field maintenance and which auras
 the DBC actually feeds. School `0` is armor; this read backs
 both, but only the magic schools reach the resist factor. -/
 def unitResistance (fieldValue auraSum : Int) : Int :=
-  fieldValue + auraSum
+  let raw := fieldValue + auraSum
+  if raw < 0 && fieldValue ≥ 0 then 0 else raw
 
 /-- CBT-8 spell resist factor: the fraction resisted (negative
 means vulnerability) behind binary spells and partial resists

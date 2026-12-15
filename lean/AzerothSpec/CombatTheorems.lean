@@ -1195,14 +1195,23 @@ theorem spellIsBinary_pins :
 
 /-! ## CBT-10 resistance read -/
 
-/-- CBT-10: the read is field plus aura sum (EXC-CBT-17 records
-the oracle's field-refresh and holy rules; no holy zeroing
-happens in this definition). -/
-theorem unitResistance_eq (f a : Int) : unitResistance f a = f + a := rfl
+/-- CBT-10: the read is the raw field-plus-aura sum with the
+patch-1.9 floor — a negative raw sum reads `0` unless the
+field itself is negative (EXC-CBT-17 records the oracle's
+field-refresh and holy rules; no holy zeroing happens in
+this definition). -/
+theorem unitResistance_eq (f a : Int) :
+    unitResistance f a
+      = if f + a < 0 && f ≥ 0 then 0 else f + a := rfl
 
-/-- With no aura sum the read is the bare field. -/
+/-- With no aura sum the read is the bare field (the floor
+never fires: `f < 0` and `f ≥ 0` cannot both hold). -/
 theorem unitResistance_zero_aura (f : Int) : unitResistance f 0 = f := by
-  simp [unitResistance]
+  by_cases h1 : f + 0 < 0
+  · by_cases h2 : f ≥ 0
+    · omega
+    · simp [unitResistance, h2]
+  · simp [unitResistance]
 
 /-! ## CBT-8 spell resist factor -/
 

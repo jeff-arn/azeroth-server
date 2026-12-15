@@ -71,11 +71,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected `side = map` vector count. Bump together with the generator.
-const EXPECTED_MAP_VECTORS: u32 = 222;
+const EXPECTED_MAP_VECTORS: u32 = 223;
 
 /// Expected total golden lines (both sides). Pins the checked-in file
 /// against truncation/hand-edits when the emitter is absent.
-const EXPECTED_TOTAL_VECTORS: u32 = 267;
+const EXPECTED_TOTAL_VECTORS: u32 = 268;
 
 /// Relative tolerance for folded averages (one `/100` rounding plus
 /// at most two more `f32` ops; worst-case rounding stays two orders
@@ -601,7 +601,12 @@ fn mirror_chance(
     victim_player: bool,
     level_diff: i32,
 ) -> f64 {
-    let base = (i64::from(field) + i64::from(aura22)) as f64;
+    // Patch-1.9 floor (`Unit.cpp:8029-8030`, `clamp_resistance_read`):
+    // a negative raw sum reads 0 unless the field itself is negative
+    // (innate vulnerability passes through; NOT a naive `max(0)`).
+    let raw = i64::from(field) + i64::from(aura22);
+    let clamped: i64 = if raw < 0 && field >= 0 { 0 } else { raw };
+    let base = clamped as f64;
     // Penetration is 0 by EXC-CBT-6 reference; the zeroing test is
     // dead in DRV (`c0 == base`) and kept here for fidelity.
     let c0 = base;

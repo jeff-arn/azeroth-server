@@ -2244,13 +2244,31 @@ impl Map {
         chance.clamp(0.0, 0.75)
     }
 
+    /// Curse-driven resistance clamp
+    /// (`Unit.cpp:8029-8030`
+    /// `GetTotalResistanceValue`): auras (curses)
+    /// cannot drag a non-vulnerable read below
+    /// zero, but innate template vulnerability (a
+    /// negative field, which `SpellCaster.cpp:619-628`
+    /// still amplifies) passes through. NOT a naive
+    /// `max(0)`: the `field >= 0` guard is the
+    /// `!vulnerability` half of the C++ condition,
+    /// with the Rust field (create + items, auras
+    /// unfolded) standing in for create.
+    fn clamp_resistance_read(field: i32, aura_sum: i32) -> i32 {
+        let raw = field + aura_sum;
+        if raw < 0 && field >= 0 { 0 } else { raw }
+    }
+
     pub(crate) fn unit_resistance(&self, guid: ObjectGuid, school_id: u32) -> i32 {
         let index = offsets::UNIT_FIELD_RESISTANCES + school_id as u16;
         // `MOD_RESISTANCE` auras fold in at read (the
         // client resistance field is not refreshed
         // with them in this subset; recorded).
-        i32::from_ne_bytes(self.unit_value_u32(guid, index).to_ne_bytes())
-            + self.total_aura_modifier(guid, aura_type::MOD_RESISTANCE, Some(1 << school_id))
+        let field = i32::from_ne_bytes(self.unit_value_u32(guid, index).to_ne_bytes());
+        let aura_sum =
+            self.total_aura_modifier(guid, aura_type::MOD_RESISTANCE, Some(1 << school_id));
+        Self::clamp_resistance_read(field, aura_sum)
     }
 
     /// Total aura modifier: sum of holder effect
@@ -2571,6 +2589,20 @@ impl Map {
 #[cfg(test)]
 mod damage_log_tests {
     use super::Map;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::aura::{AuraEffectState, AuraHolder};
+    use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
+    use mangos_guid::ObjectGuid;
+    use mangos_protocol::update_field_table::offsets;
+    use mangos_spells::defines::{aura as aura_type, school};
+    use mangos_world_data::spawn_support::RespawnTimes;
+
+    use crate::WorldRng;
+    use crate::map::MapConfig;
+    use crate::stores::WorldStores;
 
     /// Non-melee damage log body (wire layout):
     /// packed target, packed caster, spell u32, damage
@@ -2628,5 +2660,226 @@ mod damage_log_tests {
             4,
             "Frost periodic must encode raw index 4, not mask 16"
         );
+    }
+
+    // PARITY-PROBE fixture (JEF-448/449 pre-fix red legs; fixer adopts).
+    fn test_infos() -> mangos_world_data::player_info::PlayerInfos {
+        use mangos_world_data::player_info::{
+            PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+        };
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn test_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Probe{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                instance: 0,
+                zone: 0,
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0xFFFF_FFFF,
+                create_time: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn materialize(guid: u32, infos: &mangos_world_data::player_info::PlayerInfos) -> Player {
+        let inputs = MaterializeInputs {
+            infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(test_load(guid), &inputs).expect("materialize")
+    }
+
+    fn probe_map() -> (Map, ObjectGuid, ObjectGuid) {
+        let infos = test_infos();
+        let stores = WorldStores::empty();
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(7),
+        );
+        let respawns = RespawnTimes::default();
+        let caster = {
+            let p = materialize(7, &infos);
+            let g = p.unit.guid();
+            map.add_player(p, &respawns, 1_800_000_000, 0);
+            g
+        };
+        let victim = {
+            let p = materialize(8, &infos);
+            let g = p.unit.guid();
+            map.add_player(p, &respawns, 1_800_000_000, 0);
+            g
+        };
+        (map, caster, victim)
+    }
+
+    fn set_level(map: &mut Map, guid: ObjectGuid, level: u32) {
+        map.unit_base_mut(guid)
+            .expect("probe unit")
+            .values()
+            .set_u32(offsets::UNIT_FIELD_LEVEL, level);
+    }
+
+    // PARITY-PROBE JEF-448 (coordinator pre-fix red leg; fixer adopts/extends):
+    // curse-driven negative (field 10 + aura -35) must read 0, so the
+    // resist chance is 0 instead of riding the vuln arm to -1/4.
+    #[test]
+    fn probe_448_curse_driven_negative_zeroed() {
+        let (mut map, caster, victim) = probe_map();
+        set_level(&mut map, caster, 60);
+        set_level(&mut map, victim, 10);
+        let base = map.unit_base_mut(victim).expect("victim base");
+        base.values()
+            .set_u32(offsets::UNIT_FIELD_RESISTANCES + school::FIRE as u16, 10);
+        let mut holder = AuraHolder::new(99901, caster, 60, 60000, false, true);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::MOD_RESISTANCE,
+            amount: -35,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 1i32 << school::FIRE,
+            mod_charges: 0,
+        });
+        base.auras.push(holder);
+        let chance = map.spell_resist_chance(caster, victim, school::FIRE, false);
+        assert!(
+            (chance - 0.0).abs() < f32::EPSILON,
+            "curse-driven negative must zero pre-vuln, got {chance}"
+        );
+    }
+
+    // JEF-448 faithful-port matrix (fixture-free): the clamp zeroes
+    // curse-driven negatives but preserves innate vulnerability, per
+    // `Unit.cpp:8029-8030` (`!vulnerability` guard).
+    #[test]
+    fn clamp_448_faithful_port_matrix() {
+        // Curse-driven negative zeroed ...
+        assert_eq!(Map::clamp_resistance_read(10, -35), 0);
+        // ... positive sums untouched ...
+        assert_eq!(Map::clamp_resistance_read(150, -50), 100);
+        // ... innate vulnerability preserved ...
+        assert_eq!(Map::clamp_resistance_read(-50, -50), -100);
+        assert_eq!(Map::clamp_resistance_read(-50, 0), -50);
+        // ... and the zero corner reads zero.
+        assert_eq!(Map::clamp_resistance_read(0, 0), 0);
     }
 }

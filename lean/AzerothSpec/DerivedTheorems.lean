@@ -59,18 +59,22 @@ Centerpieces, per the slice brief:
   cap is reached at `resistForCap L = 5*L` (300 at
   level 60, the last CBT-9 row).
 
-Named exceptions stay named, never closed. Where Rust
-and the C++ oracle diverge (EXC-DRV-1..EXC-DRV-32), the
+Named exceptions stay named, except EXC-DRV-3, which
+the JEF-448 patch-1.9 floor closes. Where Rust
+and the C++ oracle diverge (EXC-DRV-1, EXC-DRV-2,
+EXC-DRV-4..EXC-DRV-32), the
 theorems pin the modeled Rust side only and say so at
 the theorem; the unapplied C++ contrast definitions
 (`excDrv1*`, `excDrv2*`, `excDrv3*`, `excDrv21*`,
 `excDrv25*`) get contrast pins showing the two sides
-differ on reachable inputs. The two SEVERE divergences
-are pinned with exact values: EXC-DRV-3 (a curse-driven
-negative read amplifies to -1/4 where the C++ field
-clamp gives 0) and EXC-DRV-4 (the vulnerability divisor
-is the victim's raw level, so the negative arm is
-provably independent of the caster level).
+differ on reachable inputs. The remaining SEVERE
+divergence is pinned with exact values: EXC-DRV-4 (the
+vulnerability divisor is the victim's raw level, so the
+negative arm is provably independent of the caster
+level). EXC-DRV-3 was the other SEVERE divergence (a
+curse-driven negative read amplified to -1/4 where the
+C++ field clamp gives 0); its pins are now fix pins of
+the closed floor.
 
 Proof methods are decidable/Nat automation (`omega`,
 `split_ifs`, `interval_cases`) plus
@@ -1632,8 +1636,9 @@ theorem playerResistanceField_other {school : Nat}
 
 /-- Resistance field pins: a fractional base truncates
 toward zero, and a NEGATIVE base writes a negative
-field (which the unclamped read later amplifies —
-EXC-DRV-3, pinned in the mitigation section). -/
+field (innate vulnerability, which still amplifies
+through the vuln arm — the EXC-DRV-3 fix zeroes only
+curse-driven negatives at the read). -/
 theorem playerResistanceField_pins :
     playerResistanceField 2 (25 / 2) = 12 ∧
       playerResistanceField 2 (-25 / 2) = -12 ∧
@@ -3467,10 +3472,15 @@ theorem executeTakesTriggered_pins :
 
 /-! ## P-DRV-26: the resist chain by reference -/
 
-/-- The Rust read is field plus aura-22 sum,
-unclamped (CBT-10 by reference). -/
+/-- The Rust read is the raw field-plus-aura-22
+sum with the patch-1.9 floor (CBT-10 by reference):
+a negative raw sum reads `0` unless the field
+itself is negative. -/
 theorem rustResistanceRead_eq (f a : Int) :
-    rustResistanceRead f a = f + a := rfl
+    rustResistanceRead f a
+      = if f + a < 0 && f ≥ 0 then 0 else f + a := by
+  unfold rustResistanceRead
+  exact AzerothSpec.Combat.unitResistance_eq _ _
 
 /-- The Rust vulnerability divisor input is the
 victim's raw level times 5. -/
@@ -3498,19 +3508,21 @@ theorem rustResistChance_bounds (f a : Int) (vl cl : Nat)
       rustResistChance f a vl cl ir vp diff ≤ 3 / 4 :=
   AzerothSpec.Combat.spellResistChance_bounds _ _ _ _ _ _ _
 
-/-- EXC-DRV-3 SEVERE (modeled Rust side pinned, not
-closed): a -35 curse sum on a 10 field reads -25
-straight through the unclamped read. -/
+/-- EXC-DRV-3 fix pin (CLOSED by JEF-448): a -35
+curse sum on a 10 field now reads 0 through the
+patch-1.9 floor — it no longer reaches the read as
+-25. -/
 theorem excDrv3_read_pin :
-    rustResistanceRead 10 (-35) = -25 := by drv_eval
+    rustResistanceRead 10 (-35) = 0 := by drv_eval
 
-/-- EXC-DRV-3 SEVERE, the amplification: that read
-reaches the vulnerability arm and gives chance -1/4
-(25% MORE damage on average at the outcome stage),
-where the C++ field clamp below zeroes it. -/
+/-- EXC-DRV-3 fix pin (CLOSED by JEF-448): the
+zeroed read gives chance 0, not the old -1/4
+amplification (which dealt 25% MORE damage on
+average at the outcome stage). The C++ field clamp
+below still zeroes the same numbers. -/
 theorem excDrv3_amplify_pin :
     rustResistChance 10 (-35) 20 60 false false 0
-      = -1 / 4 := by drv_eval
+      = 0 := by drv_eval
 
 /-- The unapplied C++ field clamp at the same numbers:
 composed -25 with a non-negative create floors to 0. -/
@@ -3577,7 +3589,9 @@ theorem partialResistApplies_iff (dp n b i : Bool)
 
 /-- A negative chance reaches the gate even on the
 unresistible arms (binary or ignore-resistances) —
-this is the door EXC-DRV-3 amplifies through. -/
+this is the door innate-vulnerability negatives
+amplify through (EXC-DRV-3 closed the curse-driven
+half of it). -/
 theorem partialResistApplies_negative_bypass_pins :
     partialResistApplies true false true true (-1 / 4)
         = true ∧
@@ -4023,8 +4037,10 @@ theorem expectedResistFraction_cap_gap :
   norm_num
 
 /-- At the vulnerability floor the expectation is
--11/16: a maximally cursed target takes 11/16 MORE
-damage on average (the EXC-DRV-3 endpoint). -/
+-11/16: a maximally vulnerable target takes 11/16 MORE
+damage on average (the vuln-floor endpoint, reachable
+only through innate vulnerability since EXC-DRV-3
+closed). -/
 theorem expectedResistFraction_at_floor :
     expectedResistFraction (-3 / 4 : Rat) false 0
       = -11 / 16 := by
@@ -4076,8 +4092,9 @@ theorem expectedDamageFactor_bounds (c : Rat) (d : Bool)
 
 /-- Factor at the cap and at the floor: cap leaves
 5/16 of damage; the vulnerability floor AMPLIFIES to
-27/16 — the average-damage face of EXC-DRV-3 and
-EXC-DRV-4. -/
+27/16 — the average-damage face of the vulnerability
+floor (EXC-DRV-4's arm; EXC-DRV-3's curse-driven
+route there is closed). -/
 theorem expectedDamageFactor_cap_pins :
     expectedDamageFactor (3 / 4 : Rat) false 0 = 5 / 16 ∧
       expectedDamageFactor (-3 / 4 : Rat) false 0
@@ -4159,10 +4176,17 @@ theorem rustResistChance_at_resistForCap {L vl : Nat}
   have hLr : (1 : Rat) ≤ (L : Rat) := by
     exact_mod_cast hL
   have hLne : (L : Rat) ≠ 0 := by linarith
-  norm_num [rustResistChance, rustResistanceRead,
+  -- With no aura sum the patch-1.9 floor never fires
+  -- (CBT-10 by reference), so reduce the read before
+  -- the formula unfolds. Universally quantified so the
+  -- rule matches regardless of normal form.
+  have hzero : ∀ f : Int, rustResistanceRead f 0 = f := by
+    intro f
+    unfold rustResistanceRead
+    exact AzerothSpec.Combat.unitResistance_zero_aura _
+  norm_num [hzero, rustResistChance,
     rustVictimSkillMax, resistForCap,
     AzerothSpec.Combat.spellResistChance,
-    AzerothSpec.Combat.unitResistance,
     AzerothSpec.Combat.clampRat, AzerothSpec.Combat.ratTrunc,
     AzerothSpec.Combat.ratFloor, hLne,
     show max L 1 = L by omega]

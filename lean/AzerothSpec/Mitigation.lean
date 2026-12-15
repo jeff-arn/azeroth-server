@@ -203,19 +203,23 @@ def executeTakesTriggered (procSpellId : Nat)
     && victimHealthPct ≤ 20 && secondHealthPct > 20
 
 /-- Rust resistance read, by reference to CBT-10:
-stored field plus the aura-22 school sum, UNCLAMPED
-(Rust `unit_resistance`, `damage.rs:2247-2254` =
-`AzerothSpec.Combat.unitResistance`).
-EXC-DRV-3 SEVERE (named here): C++ clamps the stored
-field so auras cannot push it below `0` unless the
-create value was already vulnerable (patch-1.9 floor,
+stored field plus the aura-22 school sum, with the
+patch-1.9 floor (Rust `unit_resistance`,
+`damage.rs:2263-2272` =
+`AzerothSpec.Combat.unitResistance`, which inherits the
+clamp from `clamp_resistance_read`, `damage.rs:2258-2261`).
+EXC-DRV-3 is CLOSED (was SEVERE, named here): C++ clamps
+the stored field so auras cannot push it below `0` unless
+the create value was already vulnerable (patch-1.9 floor,
 `Unit.cpp:8025-8032`) and then zeroes a penetration-only
 negative chance (`SpellCaster.cpp:613-616`, inside CBT-8);
-Rust folds curse-style negative aura sums straight into
-this read, so they reach the vulnerability arm of
-`rustResistChance` and AMPLIFY damage where C++ zeroes.
-See `excDrv3CppClampedResistance` for the unapplied
-field clamp. -/
+JEF-448 ported the `!vulnerability` guard to the Rust
+read, so curse-style negative aura sums now zero here
+instead of reaching the vulnerability arm of
+`rustResistChance` and AMPLIFYING damage. A negative
+field (innate vulnerability) still passes through, as in
+C++. See `excDrv3CppClampedResistance` for the C++
+group-composition contrast. -/
 def rustResistanceRead (fieldValue aura22Sum : Int) : Int :=
   AzerothSpec.Combat.unitResistance fieldValue aura22Sum
 
@@ -252,11 +256,11 @@ def rustVictimSkillMax (victimLevel : Nat) : Nat :=
 
 /-- P-DRV-26 Rust resist chance, BY REFERENCE to CBT-8:
 `Combat.spellResistChance` fed with the Rust extraction
-choices — unclamped read (EXC-DRV-3), penetration `0`
-(EXC-CBT-6 by reference), raw victim skill-max
-(EXC-DRV-4), raw innate level difference (EXC-CBT-2 by
-reference). The formula itself stays pinned in the
-combat seam (Rust `spell_resist_chance`,
+choices — clamped read (EXC-DRV-3 closed by JEF-448),
+penetration `0` (EXC-CBT-6 by reference), raw victim
+skill-max (EXC-DRV-4), raw innate level difference
+(EXC-CBT-2 by reference). The formula itself stays pinned
+in the combat seam (Rust `spell_resist_chance`,
 `damage.rs:2216-2245`; C++ `GetSpellResistChance`,
 `SpellCaster.cpp:603-646`). DRV adds only the
 expectation operator and caps below. -/
