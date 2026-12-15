@@ -533,27 +533,28 @@ def sittingScale (standing : Bool) (value : Rat) : Rat :=
   if standing then value else value * (3 / 2 : Rat)
 
 /-- P-REG-16 food contribution, Rust shape (Rust
-`regen.rs:314-324`) — C++ `Player.cpp:2427-2432`:
+`regen.rs:324-334`) — C++ `Player.cpp:2427-2432`:
 each `MOD_REGEN` effect adds
 `amount * (2000 / period)`.
 
-EXC-REG-1 SEVERE (named here, at the guard): Rust
-skips every effect with `period_ms = 0`
-(`regen.rs:316`), and fresh food always has period 0,
-because `MOD_REGEN` (84) is in neither periodic list:
-not the apply-time list (`aura.rs:2615-2629`) and not
-`is_periodic` (`mangos-entities/aura.rs:41-64`), so
-apply seeds `period_ms = 0` (`aura.rs:2647-2649`).
-Fresh food therefore never feeds this sum. C++
-`HandleModRegen` defaults a zero period to 5000
-(`SpellAuras.cpp:4682-4683`) and `RegenerateHealth`
-adds every held food effect with no guard
-(`Player.cpp:2431`); see `excReg1CppFoodAdd`. The
-Rust header note (`regen.rs:18-20`) calls the zero
-case nonexistent spell data; which amplitudes real
-food carries is U-REG-2, but the mechanism above is
-pinned regardless. The modeled sum keeps the Rust
-guard exactly. -/
+EXC-REG-1 CLOSED (was SEVERE: fresh food always
+carried period 0 and the guard skipped it, so food
+regen was dead): `MOD_REGEN` (84) is now in both
+periodic lists — the apply-time list
+(`aura.rs:2624-2639`) and `is_periodic`
+(`mangos-entities/aura.rs:41-70`) — apply seeds the
+amplitude-derived period with the `HandleModRegen`
+0-to-5000 default (`aura.rs:2645-2650`), and reload
+re-applies the default (`aura.rs:2791-2793`), so a
+zero period is unreachable from the pipeline. The
+modeled sum keeps the Rust guard (`regen.rs:326`)
+exactly: a totality guard over degenerate direct
+inputs, never fired on pipeline output. C++ adds
+unguarded (`Player.cpp:2431`) but likewise never
+feeds 0 (the default runs at apply and at load);
+see the closed reference `excReg1CppFoodAdd`.
+U-REG-2 closes with this fix (the bite was
+structural; amplitude data cannot exonerate). -/
 def foodAdd (effects : List AuraEffectLite) : Rat :=
   effects.foldl
     (fun acc e =>
@@ -562,10 +563,12 @@ def foodAdd (effects : List AuraEffectLite) : Rat :=
       else acc)
     0
 
-/-- EXC-REG-1 contrast (unapplied): the C++ food sum.
-A zero amplitude reads as 5000 (`HandleModRegen`,
-`SpellAuras.cpp:4682-4683`) and every `MOD_REGEN`
-effect contributes (`Player.cpp:2431`). -/
+/-- EXC-REG-1 closed reference (unapplied): the C++
+food sum. A zero amplitude reads as 5000
+(`HandleModRegen`, `SpellAuras.cpp:4682-4683`) and
+every `MOD_REGEN` effect contributes
+(`Player.cpp:2431`). Kept as the closed record: the
+Rust sum agrees with it on every pipeline output. -/
 def excReg1CppFoodAdd (effects : List AuraEffectLite) :
     Rat :=
   effects.foldl

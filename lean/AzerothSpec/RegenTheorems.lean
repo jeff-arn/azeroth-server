@@ -71,20 +71,23 @@ Centerpieces, per the slice brief:
   interrupt percent caps at 100 (top only; negative
   sums pass through), and spirit health floors at 0.
 
-Named exceptions stay named, never closed. Where Rust
-and the C++ oracle diverge (EXC-REG-1..EXC-REG-11),
-the theorems pin the modeled Rust side only and say
-so at the theorem; the unapplied C++ contrast
-definitions get contrast pins showing the two sides
-differ on reachable inputs: EXC-REG-1 (fresh food
-feeds 0 where C++ feeds 40), EXC-REG-2 (the
-channeled hold), EXC-REG-3 (polymorph overlap),
-EXC-REG-4 (negative truncation), EXC-REG-5 (no anger
-rage), EXC-REG-6 (1000 vs 5000 cadence), EXC-REG-7
-(combat creature mana), EXC-REG-8 (controlled
-formula), EXC-REG-9 (totem skip, no flag gates, no
-evade arm), EXC-REG-10 (gate interval records),
-EXC-REG-11 (negative rates unclamped).
+Named exceptions stay named, except EXC-REG-1,
+which the JEF-463 fresh-food period fix closes.
+Where Rust and the C++ oracle diverge
+(EXC-REG-2..EXC-REG-11), the theorems pin the
+modeled Rust side only and say so at the theorem;
+the unapplied C++ contrast definitions get contrast
+pins showing the two sides differ on reachable
+inputs: EXC-REG-2 (the channeled hold), EXC-REG-3
+(polymorph overlap), EXC-REG-4 (negative
+truncation), EXC-REG-5 (no anger rage), EXC-REG-6
+(1000 vs 5000 cadence), EXC-REG-7 (combat creature
+mana), EXC-REG-8 (controlled formula), EXC-REG-9
+(totem skip, no flag gates, no evade arm),
+EXC-REG-10 (gate interval records), EXC-REG-11
+(negative rates unclamped). The closed EXC-REG-1
+keeps its reference (`excReg1CppFoodAdd`) with
+equality pins (fresh food feeds 40 on both sides).
 
 Proof methods are decidable/Nat automation (`omega`,
 `split_ifs`) plus `norm_num`/`linarith`/`nlinarith`
@@ -130,9 +133,10 @@ def fxDuringFood : List AuraEffectLite :=
   [ { auraType := 116, amount := 50, miscValue := 0, periodMs := 0 }
   , { auraType := 84, amount := 5, miscValue := 0, periodMs := 2000 } ]
 
-/-- Fresh food: period 0 (EXC-REG-1). -/
+/-- Fresh food post-apply: the 0-to-5000 default
+has run (EXC-REG-1 closed). -/
 def fxFoodFresh : List AuraEffectLite :=
-  [ { auraType := 84, amount := 100, miscValue := 0, periodMs := 0 } ]
+  [ { auraType := 84, amount := 100, miscValue := 0, periodMs := 5000 } ]
 
 /-- Rage percent effect (misc = rage), amount 100. -/
 def fxRagePct : List AuraEffectLite :=
@@ -1828,10 +1832,11 @@ theorem foodAdd_cons_step (e : AuraEffectLite)
 /-- The empty food sum is zero. -/
 theorem foodAdd_nil : foodAdd [] = 0 := rfl
 
-/-- EXC-REG-1 at the step: a food effect with
-period 0 contributes nothing on the Rust side —
-and fresh food always has period 0, so fresh food
-never feeds. Named, not closed. -/
+/-- The totality guard: a food effect with
+period 0 contributes nothing on the Rust side.
+Unreachable from the pipeline post-fix (apply and
+reload both guarantee nonzero food periods), so
+this pins the degenerate direct input only. -/
 theorem foodAdd_cons_fresh_skips
     {e : AuraEffectLite} {l : List AuraEffectLite}
     (hp : e.periodMs = 0) :
@@ -1857,9 +1862,9 @@ theorem foodAdd_append (a b : List AuraEffectLite) :
   rw [List.foldl_append]
   exact foodAdd_foldl_add _ _
 
-/-- EXC-REG-1 pin: fresh food (amount 100, period
-0) feeds exactly nothing. -/
-theorem foodAdd_fresh_pin : foodAdd fxFoodFresh = 0 := by
+/-- EXC-REG-1 fix pin (CLOSED): fresh food
+(amount 100, seeded period 5000) feeds exactly 40. -/
+theorem foodAdd_fresh_pin : foodAdd fxFoodFresh = 40 := by
   reg_eval
 
 /-- Period scaling pins: amount 100 feeds 200 at
@@ -1872,7 +1877,7 @@ theorem foodAdd_period_scaling_pins :
   reg_eval
 
 /-- Accumulator shift for the EXC-REG-1 C++ food
-contrast. -/
+reference. -/
 theorem excReg1CppFoodAdd_foldl_add (init : Rat)
     (l : List AuraEffectLite) :
     l.foldl
@@ -1918,18 +1923,21 @@ theorem excReg1CppFoodAdd_foldl_add (init : Rat)
     rw [ih, htotal]
     split_ifs <;> ring
 
-/-- EXC-REG-1 contrast pin: the C++ sum defaults
-the zero period to 5000 and feeds 40 on the same
-fresh food that feeds 0 above. The sides differ;
-named, not closed. -/
+/-- EXC-REG-1 contrast pin, now an equality
+(CLOSED): the C++ reference feeds 40 on fresh food
+and the Rust sum feeds the same 40. -/
 theorem excReg1_contrast_pin :
     excReg1CppFoodAdd fxFoodFresh = 40
-      ∧ foodAdd fxFoodFresh ≠ excReg1CppFoodAdd fxFoodFresh := by
+      ∧ foodAdd fxFoodFresh = excReg1CppFoodAdd fxFoodFresh := by
   reg_eval
 
-/-- EXC-REG-1 agreement side: once every held food
-effect carries a positive period, the two sums
-coincide exactly. -/
+/-- EXC-REG-1 agreement side (CLOSED; subsumes the
+old contrast): once every held food effect carries
+a positive period, the two sums coincide exactly.
+The fix discharges the hypothesis pipeline-wide —
+apply seeds the default and reload re-applies it —
+so this is now the closure theorem, not a
+conditional. -/
 theorem excReg1_agree_of_periods_pos
     {l : List AuraEffectLite}
     (h : ∀ e ∈ l, e.auraType = auraModRegen

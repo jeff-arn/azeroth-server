@@ -258,8 +258,10 @@ def fxDuring : List AuraEffectLite := [⟨116, 50, 0, 0⟩]
 def fxDuringPair : List AuraEffectLite :=
   [⟨116, 50, 0, 0⟩, ⟨116, 50, 0, 0⟩]
 
+/-- Fresh food post-apply (EXC-REG-1 closed):
+the 0-to-5000 default has run. -/
 def fxFoodFresh : List AuraEffectLite :=
-  [⟨84, 100, 0, 0⟩]
+  [⟨84, 100, 0, 5000⟩]
 
 def fxRagePct : List AuraEffectLite :=
   [⟨110, 100, 1, 0⟩]

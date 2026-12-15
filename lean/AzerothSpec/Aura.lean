@@ -47,11 +47,14 @@ namespace AzerothSpec.Aura
 /-- Periodic aura type ids (Rust `mangos-spells/src/defines.rs`
 aura module). Two membership lists exist in Rust and both are
 modeled: the apply-side list that earns a period
-(`spells/aura.rs:2616-2629`) and the tick-side `is_periodic`
-list (`mangos-entities/src/aura.rs:41-65`), which additionally
-contains DUMMY. The `period > 0` conjunct of `isPeriodic` keeps
-an apply-side DUMMY (period `0`) from ever ticking, so the lists
-agree on every state `newEffectState` can build. -/
+(`spells/aura.rs:2624-2639`, plus the `MOD_REGEN`
+default arm at :2645-2650) and the tick-side
+`is_periodic` list
+(`mangos-entities/src/aura.rs:41-70`), which
+additionally contains DUMMY. The `period > 0`
+conjunct of `isPeriodic` keeps an apply-side DUMMY
+(period `0`) from ever ticking, so the lists agree
+on every state `newEffectState` can build. -/
 def auraPeriodicDamage : Nat := 3
 
 /-- Tick-side only periodic type (see `auraPeriodicDamage`). -/
@@ -81,6 +84,10 @@ def auraPeriodicHealthFunnel : Nat := 62
 /-- Periodic mana-leech aura type id. -/
 def auraPeriodicManaLeech : Nat := 64
 
+/-- Food regen aura type id (`MOD_REGEN`): periodic
+with the 0-to-5000 default (`newEffectState`). -/
+def auraModRegen : Nat := 84
+
 /-- Periodic damage-percent aura type id. -/
 def auraPeriodicDamagePercent : Nat := 89
 
@@ -109,7 +116,7 @@ def excTmr26TimerZeroSpells : List Nat :=
    14298, 14299, 14300, 14301, 23184, 25041]
 
 /-- Tick-side periodicity by aura type (Rust `is_periodic` type
-test, `mangos-entities/src/aura.rs:43-64`). -/
+test, `mangos-entities/src/aura.rs:43-70`). -/
 def isPeriodicTickType (auraType : Nat) : Bool :=
   auraType = auraPeriodicDamage
     || auraType = auraPeriodicHeal
@@ -118,6 +125,7 @@ def isPeriodicTickType (auraType : Nat) : Bool :=
     || auraType = auraPeriodicDamagePercent
     || auraType = auraPeriodicLeech
     || auraType = auraDummy
+    || auraType = auraModRegen
     || auraType = auraObsModHealth
     || auraType = auraObsModMana
     || auraType = auraPeriodicHealthFunnel
@@ -125,8 +133,9 @@ def isPeriodicTickType (auraType : Nat) : Bool :=
     || auraType = auraPowerBurnMana
 
 /-- Apply-side periodicity by aura type (Rust
-`spells/aura.rs:2616-2629`): the tick list without DUMMY. The
-haunting-spirits script period (`newEffectState`) is separate. -/
+`spells/aura.rs:2624-2639`): the tick list without
+DUMMY. The haunting-spirits script period and the
+`MOD_REGEN` default (`newEffectState`) are separate. -/
 def isPeriodicApplyType (auraType : Nat) : Bool :=
   isPeriodicTickType auraType && auraType ≠ auraDummy
 
@@ -156,17 +165,24 @@ def isPeriodic (e : EffectState) : Bool :=
   e.periodMs > 0 && isPeriodicTickType e.auraType
 
 /-- AU-3: effect construction at apply (Rust
-`spells/aura.rs:2614-2681`). The period is `5000` for the
+`spells/aura.rs:2614-2697`). The period is `5000` for the
 haunting-spirits script effect (spell 7057, effect 0 — the
-`haunt` input), else the ACTIVATION_TIME-modded amplitude for
-apply-side periodic types, else `0`; the countdown starts at a
-full period and the tick count at zero. C++ applies the same
-mod then sets `m_periodicTimer = periodictime`
+`haunt` input), else the raw amplitude with the 0-to-5000
+default for `MOD_REGEN` (`aura.rs:2645-2650`, C++
+`HandleModRegen`, `SpellAuras.cpp:4680-4687`), else the
+ACTIVATION_TIME-modded amplitude for the remaining
+apply-side periodic types, else `0`; the countdown starts at
+a full period and the tick count at zero. No mod touches the
+food arm: C++ `CalculatePeriodic` returns early for types
+outside its list (`SpellAuras.cpp:7886-7909`), so the
+`moddedPeriodMs` input for `MOD_REGEN` is the raw amplitude.
+C++ applies the same mod then sets
+`m_periodicTimer = periodictime`
 (`SpellAuras.cpp:7909-7914`, :7939) — EXC-TMR-26 (kept): except
 for `excTmr26TimerZeroSpells`, which C++ leaves at `0` for an
 immediate first tick and Rust starts at a full period like
 everything else. The modded period arrives post-cast
-(`apply_spell_mod(...) as u32`, `aura.rs:2638-2645`: a negative
+(`apply_spell_mod(...) as u32`, `aura.rs:2654-2661`: a negative
 modded amplitude saturates to `0` in that cast, killing
 periodicity — inputs here are the saturated `Nat`). Rust also
 writes the timer through a wrapping `period_ms as i32` cast;
@@ -174,6 +190,8 @@ scope keeps periods below `2^31`. -/
 def newEffectState (auraType : Nat) (amount miscValue : Int)
     (haunt : Bool) (moddedPeriodMs : Nat) : EffectState :=
   let period := if haunt then 5000
+    else if auraType = auraModRegen then
+      (if moddedPeriodMs = 0 then 5000 else moddedPeriodMs)
     else if isPeriodicApplyType auraType then moddedPeriodMs
     else 0
   { auraType := auraType

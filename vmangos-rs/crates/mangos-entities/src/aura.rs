@@ -50,6 +50,12 @@ impl AuraEffectState {
                     | mangos_spells::defines::aura::PERIODIC_LEECH
                     // DUMMY auras also run periodic ticks.
                     | mangos_spells::defines::aura::DUMMY
+                    // Food: C++ `HandleModRegen` sets
+                    // `m_isPeriodic = apply` with a fixed
+                    // 5000 ms timer for the eat emote
+                    // (`SpellAuras.cpp:4680-4687`,
+                    // :6211-6217).
+                    | mangos_spells::defines::aura::MOD_REGEN
                     // S9x3 tick arms: obs-mod health/mana
                     // share the heal/energize shapes,
                     // health funnel shares the leech arm,

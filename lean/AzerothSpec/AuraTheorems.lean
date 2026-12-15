@@ -117,12 +117,15 @@ theorem enumerate_fst_lt {k : Nat} {x : α} {xs : List α}
 /-! ## Periodicity predicates and AU-3 construction -/
 
 /-- Damage is on both periodicity lists; DUMMY is tick-side only,
-so an apply-side DUMMY earns no period. -/
+so an apply-side DUMMY earns no period. Food (`MOD_REGEN`)
+is on both lists with the 0-to-5000 default at construction. -/
 theorem periodic_type_pins :
     isPeriodicTickType auraPeriodicDamage = true ∧
       isPeriodicTickType auraDummy = true ∧
       isPeriodicApplyType auraPeriodicDamage = true ∧
-      isPeriodicApplyType auraDummy = false := by
+      isPeriodicApplyType auraDummy = false ∧
+      isPeriodicTickType auraModRegen = true ∧
+      isPeriodicApplyType auraModRegen = true := by
   decide
 
 /-- The full periodic predicate is the positive-period and
@@ -148,24 +151,49 @@ theorem newEffectState_haunt (t : Nat) (amt misc : Int) (per : Nat) :
       (newEffectState t amt misc true per).periodicTicks = 0 := by
   simp [newEffectState]
 
-/-- AU-3 periodic arm: the countdown starts at a full period. -/
+/-- AU-3 periodic arm: the countdown starts at a full period.
+Food with a zero input takes the 0-to-5000 default instead,
+so the arm needs food to carry a nonzero input. -/
 theorem newEffectState_periodic {t : Nat} (amt misc : Int)
-    (per : Nat) (h : isPeriodicApplyType t = true) :
+    (per : Nat) (h : isPeriodicApplyType t = true)
+    (h84 : t = auraModRegen → per ≠ 0) :
     (newEffectState t amt misc false per).periodMs = per ∧
       (newEffectState t amt misc false per).periodicTimer =
         (per : Int) ∧
       (newEffectState t amt misc false per).periodicTicks = 0 := by
-  simp [newEffectState, h]
+  simp only [newEffectState, h, ite_true]
+  by_cases ht : t = auraModRegen
+  · by_cases hp : per = 0
+    · exact False.elim (h84 ht hp)
+    · simp [ht, hp]
+  · simp [ht]
+
+/-- AU-3 food arm: `MOD_REGEN` takes the raw amplitude with
+the 0-to-5000 default (C++ `HandleModRegen`). -/
+theorem newEffectState_mod_regen (amt misc : Int) (per : Nat) :
+    (newEffectState auraModRegen amt misc false per).periodMs =
+      (if per = 0 then 5000 else per) ∧
+      (newEffectState auraModRegen amt misc false per).periodicTimer =
+        ((if per = 0 then 5000 else per : Nat) : Int) ∧
+      (newEffectState auraModRegen amt misc false per).periodicTicks
+        = 0 := by
+  simp [newEffectState]
 
 /-- AU-3 inert arm: no period, no countdown, never periodic. -/
 theorem newEffectState_inert {t : Nat} (amt misc : Int) (per : Nat)
     (h : isPeriodicApplyType t = false) :
     (newEffectState t amt misc false per).periodMs = 0 ∧
       isPeriodic (newEffectState t amt misc false per) = false := by
+  have hne : t ≠ auraModRegen := by
+    intro heq
+    have htrue : isPeriodicApplyType auraModRegen = true := by decide
+    simp [heq, htrue] at h
+  have hper : (newEffectState t amt misc false per).periodMs = 0 := by
+    simp [newEffectState, h, hne]
   constructor
-  · simp [newEffectState, h]
+  · exact hper
   · apply isPeriodic_of_period_zero
-    simp [newEffectState, h]
+    exact hper
 
 /-- Every freshly built effect starts its countdown at a full
 period with zero ticks (the uniform start EXC-TMR-26 records the

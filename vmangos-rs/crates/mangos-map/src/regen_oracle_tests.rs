@@ -70,7 +70,8 @@
 //!
 //! Named divergence pins (hit lists asserted non-empty at the end;
 //! the Lean model matches the Rust side of every EXC, so these pin
-//! behavior, not divergence): EXC-REG-1 fresh food skipped,
+//! behavior, not divergence): EXC-REG-1 CLOSED (fresh food feeds;
+//! the pin now covers contributing-period food),
 //! EXC-REG-2 always-clear on over-expiry, EXC-REG-3 armor row reads
 //! poly, EXC-REG-4 negative amounts saturate to a no-op,
 //! EXC-REG-5 rage decay-only (post never exceeds cur),
@@ -2274,7 +2275,9 @@ fn check_health_step(
         check_knife(ctx, &format!("{tag} total"), total);
         check_knife(ctx, &format!("{tag} clamped"), clamped);
     }
-    if fx.iter().any(|e| e.t == aura_type::MOD_REGEN && e.per == 0) {
+    // EXC-REG-1 closed: apply seeds a nonzero food period, so the
+    // coverage now pins contributing-period food on the fixed arm.
+    if fx.iter().any(|e| e.t == aura_type::MOD_REGEN && e.per > 0) {
         ctx.hit("exc-reg-1", id);
     }
     if cur == max {

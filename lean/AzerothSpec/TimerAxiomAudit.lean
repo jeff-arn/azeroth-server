@@ -290,6 +290,7 @@ audit on every build.
 #print axioms AzerothSpec.Aura.periodicEffect_isPeriodic
 #print axioms AzerothSpec.Aura.newEffectState_haunt
 #print axioms AzerothSpec.Aura.newEffectState_periodic
+#print axioms AzerothSpec.Aura.newEffectState_mod_regen
 #print axioms AzerothSpec.Aura.newEffectState_inert
 #print axioms AzerothSpec.Aura.newEffectState_timer_eq_period
 #print axioms AzerothSpec.Aura.initialDuration_zero_raw

@@ -15,9 +15,12 @@
 //! instead of transform state, which the aura
 //! engine does not track (equal unless two transforms
 //! overlap; the last-applied-wins bookkeeping
-//! joins TRANSFORM aura handling); `MOD_REGEN` food
-//! auras with a zero periodic time are skipped where
-//! the original divides by zero (no such spell data).
+//! joins TRANSFORM aura handling); the `MOD_REGEN`
+//! food guard below is totality-only: a zero period
+//! is unreachable from apply (amplitude or the 5000
+//! default) and reload (the default re-applied), and
+//! C++ likewise never feeds 0 (`HandleModRegen`
+//! defaults at apply and at load).
 
 use mangos_entities::aura::AuraHolder;
 use mangos_entities::player::Player;
@@ -310,7 +313,14 @@ fn regenerate_health(player: &mut Player, polymorphed: bool, rates: RegenRates) 
             add_value *= 1.5;
         }
 
-        // Food.
+        // Food. The zero-period guard is kept
+        // deliberately (C++ adds unguarded,
+        // `Player.cpp:2431`): apply and reload both
+        // guarantee a nonzero food period, so the
+        // guard never fires on pipeline output — it
+        // only keeps the sum total on degenerate
+        // direct inputs, where C++ itself is
+        // unreachable.
         if !in_combat {
             for effect in auras.iter().flat_map(|h| h.effects.iter().flatten()) {
                 if effect.aura_type == aura_type::MOD_REGEN && effect.period_ms > 0 {

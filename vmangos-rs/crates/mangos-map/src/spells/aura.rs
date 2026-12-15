@@ -2612,7 +2612,17 @@ impl Map {
             // OnBeforeApply: SetPeriodicTimer(5s)
             // (sets isPeriodic + period + timer).
             let haunt = spell.id == 7057 && i == 0;
+            // Food (`HandleModRegen`,
+            // `SpellAuras.cpp:4680-4687`): periodic with an
+            // amplitude-derived period, 0 defaulted to 5000
+            // below. C++ `CalculatePeriodic` returns early
+            // for types outside its list
+            // (`SpellAuras.cpp:7886-7909`), so the
+            // ACTIVATION_TIME spellmod never touches
+            // MOD_REGEN — the default arm bypasses it.
+            let mod_regen = eff.apply_aura_name == aura_type::MOD_REGEN;
             let periodic = haunt
+                || mod_regen
                 || matches!(
                     eff.apply_aura_name,
                     aura_type::PERIODIC_DAMAGE
@@ -2632,6 +2642,12 @@ impl Map {
             // same null-spell rule as charges above).
             let period_ms = if haunt {
                 5000
+            } else if mod_regen {
+                if eff.amplitude == 0 {
+                    5000
+                } else {
+                    eff.amplitude
+                }
             } else if periodic {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
                 {
@@ -2756,7 +2772,7 @@ impl Map {
                 let eff = spell.effects[i];
                 #[allow(clippy::cast_possible_truncation)]
                 let amount = row.base_points[i] as i32;
-                let period_ms = if row.periodic_time[i] > 0 {
+                let mut period_ms = if row.periodic_time[i] > 0 {
                     #[allow(clippy::cast_possible_truncation)]
                     {
                         row.periodic_time[i] as u32
@@ -2764,6 +2780,17 @@ impl Map {
                 } else {
                     0
                 };
+                // Food reload re-applies the 0 -> 5000
+                // default: C++ `LoadAura` restores the saved
+                // period (`SetLoadedState`) and
+                // `AddSpellAuraHolder` then runs the handler
+                // (`ApplyAuraModifiers`), so a pre-fix save
+                // carrying 0 still lands at 5000
+                // (`Player.cpp:15246-15300`,
+                // `SpellAuras.cpp:4680-4687`).
+                if eff.apply_aura_name == aura_type::MOD_REGEN && period_ms == 0 {
+                    period_ms = 5000;
+                }
                 // Saved rows carry no live mod charges
                 // (save writes 0); a surviving modifier
                 // aura therefore reseeds like a fresh

@@ -48,10 +48,10 @@ use crate::WorldRng;
 use crate::map::{Map, MapConfig};
 use crate::spells::{AuraRemoveMode, CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
-use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_db::character_load::{AuraRow, CharacterLoad, CharacterRow};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
-use mangos_entities::unit::UnitBase;
+use mangos_entities::unit::{STAT_SPIRIT, UnitBase};
 use mangos_guid::ObjectGuid;
 use mangos_spells::defines::{aura as aura_type, effect, spellmod, target};
 use mangos_spells::entry::{DurationEntry, SpellChainNode, SpellEffectData, SpellEntry};
@@ -2833,4 +2833,130 @@ fn aura_stacking_golden_byte_stable() {
         output.stdout, checked_in,
         "aura_stack.jsonl is not byte-stable"
     );
+}
+
+// PARITY-PROBE JEF-463 (coordinator pre-fix red leg; fixer adopts/extends):
+// fresh food (MOD_REGEN) must seed a 5000ms period like C++
+// HandleModRegen (SpellAuras.cpp:4682-4683), not period 0 (which the
+// regen.rs:316 guard skips, killing all fresh food regen).
+#[test]
+fn probe_463_fresh_food_period_seeded() {
+    let Fixture { mut map, guids } = setup();
+    let eater = guids[0];
+    map.apply_aura_by_id(eater, FOOD, eater);
+    let holders = map.aura_holders(eater);
+    let food = holders
+        .iter()
+        .find(|h| h.spell_id == FOOD)
+        .expect("food holder applied");
+    let period = food.effects[0].expect("food effect").period_ms;
+    assert_eq!(period, 5000, "fresh food must seed 5000ms period");
+}
+
+// JEF-463 end-to-end: fresh food (amount 100) feeds 40/tick through
+// the real players-gate regen. Spirit is zeroed so the spirit arm
+// contributes exactly 0 and the food term stands alone.
+#[test]
+fn fix_463_food_regen_end_to_end() {
+    let Fixture { mut map, guids } = setup();
+    let eater = guids[0];
+    {
+        let player = map.player_mut(eater).expect("eater present");
+        assert!(!player.unit.is_in_combat(), "fixture must start OOC");
+        player.unit.set_stat(STAT_SPIRIT, 0);
+        let max = player.unit.max_health();
+        assert!(max > 60, "fixture needs regen headroom");
+        player.unit.set_health(max - 50);
+        player.carry_health_regen = 0.0;
+    }
+    let base_hp = map.player(eater).expect("eater present").unit.health();
+    map.update_players(2000);
+    let naked_hp = map.player(eater).expect("eater present").unit.health();
+    assert_eq!(naked_hp, base_hp, "zeroed spirit must regen nothing");
+    let spell = map.stores.spells.get(FOOD).cloned().expect("food entry");
+    map.apply_spell_aura(eater, &spell, eater, None, [Some(100), None, None]);
+    let food = map
+        .aura_holders(eater)
+        .into_iter()
+        .find(|h| h.spell_id == FOOD)
+        .expect("food holder applied");
+    assert_eq!(
+        food.effects[0].expect("food effect").period_ms,
+        5000,
+        "fresh food must seed 5000ms period"
+    );
+    map.update_players(2000);
+    let fed_hp = map.player(eater).expect("eater present").unit.health();
+    assert_eq!(
+        fed_hp - naked_hp,
+        40,
+        "fresh food amount 100 must feed 40/tick"
+    );
+}
+
+// JEF-463 reload disposition: a pre-fix save carrying period 0 for
+// MOD_REGEN re-applies the 5000 default at load, matching C++
+// (`LoadAura` restores the saved period, then `HandleModRegen`
+// defaults it via `ApplyAuraModifiers`).
+#[test]
+fn fix_463_reload_reapplies_food_default() {
+    let Fixture { mut map, guids } = setup();
+    let eater = guids[0];
+    map.player_mut(eater)
+        .expect("eater present")
+        .deferred
+        .auras
+        .push(AuraRow {
+            caster_guid: eater.raw(),
+            item_guid: 0,
+            spell: FOOD,
+            stacks: 1,
+            charges: 0,
+            base_points: [100.0, 0.0, 0.0],
+            periodic_time: [0, 0, 0],
+            max_duration: 60000,
+            duration: 60000,
+            effect_index_mask: 1,
+        });
+    map.apply_saved_auras(eater);
+    let food = map
+        .aura_holders(eater)
+        .into_iter()
+        .find(|h| h.spell_id == FOOD)
+        .expect("reloaded food holder");
+    let effect = food.effects[0].expect("food effect");
+    assert_eq!(effect.amount, 100, "reload restores the saved amount");
+    assert_eq!(
+        effect.period_ms, 5000,
+        "reloaded food must re-apply the 5000ms default"
+    );
+}
+
+// JEF-463 tick-side pin: live food is periodic (C++
+// `HandleModRegen` sets `m_isPeriodic`), while a zero period or a
+// non-listed type stays non-periodic.
+#[test]
+fn fix_463_mod_regen_is_periodic() {
+    let live = AuraEffectState {
+        aura_type: aura_type::MOD_REGEN,
+        amount: 100,
+        base_points: 100,
+        period_ms: 5000,
+        periodic_timer: 5000,
+        periodic_ticks: 0,
+        misc_value: 0,
+        mod_charges: 0,
+    };
+    assert!(live.is_periodic(), "live food must be periodic");
+    let zero = AuraEffectState {
+        period_ms: 0,
+        periodic_timer: 0,
+        ..live
+    };
+    assert!(!zero.is_periodic(), "zero-period food stays non-periodic");
+    let other = AuraEffectState {
+        aura_type: aura_type::MOD_STAT,
+        ..live
+    };
+    assert!(!other.is_periodic(), "non-listed types stay non-periodic");
 }
