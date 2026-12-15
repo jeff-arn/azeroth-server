@@ -1587,6 +1587,22 @@ the two new 1:1 copyright warning pins for
 RegenTheorems/RegenAxiomAudit, the only new build
 warnings); `lean/ci.sh` untouched by this slice.
 
+## Offhand equip gating (JEF-563)
+
+Inventory (fixer slice): 1 pin P-EQP-1, 0 divergences
+(check-order residual (b) and 2H-`!swap` code residual (c)
+ride the JEF-563 close-note, not numbered exceptions;
+dual-wield auto-learn U2 out of slice). Verdict: ONE
+mini-model `Equip.lean` (offhand demand predicate +
+outcome function over caller-side facts), 8 theorems,
+NOT-diffed (no equip-trace generator exists; judged not
+cheap — the composed arms are pinned by six Rust tests,
+`ai.rs` `probe_563_*` / `equip_563_*`, instead). Rust
+shorthand: `inventory.rs` = `mangos-map/src/`.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-EQP-1 | offhand dual-wield demand weapons-only inventory.rs:960-965 (`matches! 13 \| 22`, MATCH) + kept two-hand arm :931-933 (MATCH) | Player.cpp:9701-9712 (dual-then-2Hused; WEAPON=13/WEAPONOFFHAND=22 gated, SHIELD=14/HOLDABLE=23 bypass, 2H mainhand-only Item.cpp:628-630) | `needsDualWield`, `offhandGate` (`lean/AzerothSpec/Equip.lean`; Rust check order; type-13 Rust slot pre-filter + order residual (b) named at the defs) | `needsDualWield_pins` (13/22 true, 14/23/17 false), `offhandGate_shield_bypass`/`holdable_bypass` (= 0 w/o 674), `offhandGate_weaponoffhand_deny`/`allow` (= 14/0), `offhandGate_weapon_deny` (gate-level 14), `offhandGate_twohand_shield`/`twohand_order` (= 13; C++ yields 14 on the order pin) (`EquipTheorems.lean`) | clean (`EquipAxiomAudit.lean`) | NOT-diffed (no equip-trace generator): 6 Rust pins green (`probe_563_shield_equips_without_dual_wield` RED Err(14) vs Ok(16) then green + holdable/weaponoffhand-x2/2H/shield-vs-2H arms), 0 golden flips (no equip goldens exist) |
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor

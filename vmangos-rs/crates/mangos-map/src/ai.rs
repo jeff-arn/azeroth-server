@@ -4378,7 +4378,7 @@ mod tests {
     use std::sync::Arc;
 
     use mangos_db::character_load::{
-        CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
+        CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow, SpellRow,
     };
     use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, SpawnRng};
     use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
@@ -4396,7 +4396,10 @@ mod tests {
 
     use super::{AiKind, CreatureAi};
     use crate::WorldRng;
-    use crate::inventory::EQUIPMENT_SLOT_END;
+    use crate::inventory::{
+        EQUIPMENT_SLOT_END, ERR_CANT_DUAL_WIELD, ERR_TWOHANDED_EQUIPPED, NULL_SLOT, SLOT_MAIN_HAND,
+        SLOT_OFF_HAND,
+    };
     use crate::map::{Map, MapConfig};
     use crate::stores::WorldStores;
 
@@ -4788,6 +4791,275 @@ mod tests {
             .expect("player")
             .player
             .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    }
+
+    // JEF-563 (adopted red leg): C++ CanEquipItem
+    // gates offhand dual-wield only for weapon
+    // types (Player.cpp:9701-9709); shields
+    // bypass. RED was Err(14) vs Ok(16).
+    #[test]
+    fn probe_563_shield_equips_without_dual_wield() {
+        let mut stores = WorldStores::empty();
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        assert!(
+            !map.players
+                .get(&guid)
+                .expect("player")
+                .player
+                .deferred
+                .spells
+                .iter()
+                .any(|s| s.spell == 674),
+            "fixture must lack dual-wield (674)"
+        );
+        // Shields proficiency so the use-check passes.
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .skills
+            .push(SkillRow {
+                skill: 433,
+                value: 300,
+                max: 300,
+            });
+        let player = map.players.get(&guid).expect("player").player.clone();
+        let proto = drv6_shield_proto();
+        let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);
+        assert_eq!(
+            got,
+            Ok(SLOT_OFF_HAND),
+            "shield must equip offhand without 674"
+        );
+    }
+
+    /// Holdable proto (`INVTYPE_HOLDABLE`,
+    /// misc armor: no proficiency skill).
+    fn holdable_563_proto() -> ItemPrototype {
+        ItemPrototype {
+            item_id: 8101,
+            class: 4,
+            subclass: 0,
+            inventory_type: 23,
+            allowable_class: 1,
+            allowable_race: 1,
+            ..Default::default()
+        }
+    }
+
+    /// Offhand-weapon proto
+    /// (`INVTYPE_WEAPONOFFHAND`, 1H sword:
+    /// skill 43).
+    fn offhand_563_weapon_proto() -> ItemPrototype {
+        ItemPrototype {
+            item_id: 8102,
+            class: 2,
+            subclass: 7,
+            inventory_type: 22,
+            allowable_class: 1,
+            allowable_race: 1,
+            ..Default::default()
+        }
+    }
+
+    const TWOHAND_563: u32 = 8103;
+
+    /// Two-hand weapon proto
+    /// (`INVTYPE_2HWEAPON`, 2H sword:
+    /// skill 55).
+    fn twohand_563_proto() -> ItemPrototype {
+        ItemPrototype {
+            item_id: TWOHAND_563,
+            class: 2,
+            subclass: 8,
+            inventory_type: 17,
+            allowable_class: 1,
+            allowable_race: 1,
+            ..Default::default()
+        }
+    }
+
+    /// Equipment row for the JEF-563 gate pins
+    /// (placed directly; the gate only reads
+    /// rows).
+    fn equip_563_row(item_id: u32, item_guid: u32, slot: u8) -> InventoryRow {
+        InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: String::new(),
+                random_property_id: 0,
+                durability: 100,
+                text: 0,
+                item_guid,
+                item_id,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot,
+        }
+    }
+
+    /// Seed one proficiency skill at max rank.
+    fn seed_563_skill(map: &mut Map, guid: ObjectGuid, skill: u32) {
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .skills
+            .push(SkillRow {
+                skill,
+                value: 300,
+                max: 300,
+            });
+    }
+
+    /// Assert the JEF-563 U1 shape: the fixture
+    /// learns dual-wield only via spell 674.
+    fn assert_563_no_dual_wield(map: &Map, guid: ObjectGuid) {
+        assert!(
+            !map.players
+                .get(&guid)
+                .expect("player")
+                .player
+                .deferred
+                .spells
+                .iter()
+                .any(|s| s.spell == 674),
+            "fixture must lack dual-wield (674)"
+        );
+    }
+
+    // JEF-563: holdables bypass the dual-wield
+    // demand like shields (`Player.cpp:9701-9709`
+    // has no arm for `INVTYPE_HOLDABLE`).
+    #[test]
+    fn equip_563_holdable_equips_without_dual_wield() {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(holdable_563_proto());
+        let (map, guid) = drv_probe_map(stores);
+        assert_563_no_dual_wield(&map, guid);
+        let player = map.players.get(&guid).expect("player").player.clone();
+        let proto = holdable_563_proto();
+        let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);
+        assert_eq!(
+            got,
+            Ok(SLOT_OFF_HAND),
+            "holdable must equip offhand without 674"
+        );
+    }
+
+    // JEF-563: offhand weapons keep the
+    // dual-wield demand (`Player.cpp:9701-9705`).
+    #[test]
+    fn equip_563_weaponoffhand_denied_without_dual_wield() {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(offhand_563_weapon_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        assert_563_no_dual_wield(&map, guid);
+        seed_563_skill(&mut map, guid, 43);
+        let player = map.players.get(&guid).expect("player").player.clone();
+        let proto = offhand_563_weapon_proto();
+        let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);
+        assert_eq!(
+            got,
+            Err(ERR_CANT_DUAL_WIELD),
+            "offhand weapon must demand 674"
+        );
+    }
+
+    // JEF-563: learning 674 opens the offhand
+    // weapon arm.
+    #[test]
+    fn equip_563_weaponoffhand_equips_with_dual_wield() {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(offhand_563_weapon_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        seed_563_skill(&mut map, guid, 43);
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .spells
+            .push(SpellRow {
+                spell: 674,
+                active: 1,
+                disabled: 0,
+            });
+        let player = map.players.get(&guid).expect("player").player.clone();
+        let proto = offhand_563_weapon_proto();
+        let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);
+        assert_eq!(got, Ok(SLOT_OFF_HAND), "offhand weapon must equip with 674");
+    }
+
+    // JEF-563: the 2H arm is untouched — a 2H
+    // equip with the offhand occupied stays
+    // blocked without swap.
+    #[test]
+    fn equip_563_twohand_blocked_with_offhand_occupied() {
+        let mut stores = WorldStores::empty();
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        stores.item_prototypes.insert_for_tests(twohand_563_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        seed_563_skill(&mut map, guid, 55);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(equip_563_row(DRV6_SHIELD, item_guid, SLOT_OFF_HAND));
+        let player = map.players.get(&guid).expect("player").player.clone();
+        let proto = twohand_563_proto();
+        let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);
+        assert_eq!(
+            got,
+            Err(ERR_TWOHANDED_EQUIPPED),
+            "2H must stay blocked with offhand occupied"
+        );
+    }
+
+    // JEF-563: the kept two-hand arm still
+    // covers shields (`Player.cpp:9711-9712`).
+    #[test]
+    fn equip_563_shield_blocked_with_twohand_equipped() {
+        let mut stores = WorldStores::empty();
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        stores.item_prototypes.insert_for_tests(twohand_563_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        assert_563_no_dual_wield(&map, guid);
+        seed_563_skill(&mut map, guid, 433);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(equip_563_row(TWOHAND_563, item_guid, SLOT_MAIN_HAND));
+        let player = map.players.get(&guid).expect("player").player.clone();
+        let proto = drv6_shield_proto();
+        let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);
+        assert_eq!(
+            got,
+            Err(ERR_TWOHANDED_EQUIPPED),
+            "shield must stay blocked with 2H equipped"
+        );
     }
 
     /// Offhand shield row with the given

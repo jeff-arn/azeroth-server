@@ -952,7 +952,15 @@ impl Map {
                 }
             }
         }
-        if dest == SLOT_OFF_HAND && !Self::can_dual_wield(player) {
+        // Dual-wield demand is weapons-only
+        // (`Player::CanEquipItem`,
+        // `Player.cpp:9701-9709`): shields and
+        // holdables bypass to the two-hand
+        // check above.
+        if dest == SLOT_OFF_HAND
+            && matches!(proto.inventory_type, 13 | 22)
+            && !Self::can_dual_wield(player)
+        {
             return Err(ERR_CANT_DUAL_WIELD);
         }
         // Disarmed weapons block (dynflags unmodeled:

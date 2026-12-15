@@ -73,7 +73,8 @@
 #         `AzerothSpec/HonorAxiomAudit.lean`, 353 theorems;
 #         `AzerothSpec/CoeffAxiomAudit.lean`, 285 theorems;
 #         `AzerothSpec/DerivedAxiomAudit.lean`, 399 theorems;
-#         `AzerothSpec/RegenAxiomAudit.lean`, 326 theorems) is
+#         `AzerothSpec/RegenAxiomAudit.lean`, 326 theorems;
+#         `AzerothSpec/EquipAxiomAudit.lean`, 8 theorems) is
 #         elaborated directly via `lake env lean`, its capture
 #         normalized (pretty-printer continuation lines joined — long
 #         Cooldown names wrap `depends on axioms:` across lines), and
@@ -203,7 +204,9 @@
 # ExecuteGateTheorems.lean / ExecuteGateAxiomAudit.lean /
 # HonorTheorems.lean / HonorAxiomAudit.lean /
 # CoeffTheorems.lean / CoeffAxiomAudit.lean /
-# DerivedTheorems.lean / DerivedAxiomAudit.lean.
+# DerivedTheorems.lean / DerivedAxiomAudit.lean /
+# RegenTheorems.lean / RegenAxiomAudit.lean /
+# EquipTheorems.lean / EquipAxiomAudit.lean.
 # They are pinned below:
 # any warning outside the pin fails the gate, and a pinned warning that
 # stops appearing also fails (stale pin — fix the script in the same diff
@@ -335,10 +338,10 @@ leg2_axiom_audit() {
         || fail leg2 "'lake build' failed" "$log"
 
     # --- residual-warning pin (fail-closed both directions) ---
-    local pin_alt='Mathlib\.Tactic.*module system|XpTheorems\.lean:1:1:|XpAxiomAudit\.lean:1:1:|CooldownTheorems\.lean:1:1:|CooldownAxiomAudit\.lean:1:1:|TimerTheorems\.lean:1:1:|SwingTheorems\.lean:1:1:|CastTheorems\.lean:1:1:|AuraTheorems\.lean:1:1:|TimerAxiomAudit\.lean:1:1:|CombatTheorems\.lean:1:1:|CombatAxiomAudit\.lean:1:1:|RemovalFunnelTheorems\.lean:1:1:|AuraStackAxiomAudit\.lean:1:1:|LootTheorems\.lean:1:1:|LootAxiomAudit\.lean:1:1:|SrpTheorems\.lean:1:1:|SrpAxiomAudit\.lean:1:1:|OpcodeTheorems\.lean:1:1:|OpcodeAxiomAudit\.lean:1:1:|ThreatTheorems\.lean:1:1:|ThreatAxiomAudit\.lean:1:1:|ExecuteGateTheorems\.lean:1:1:|ExecuteGateAxiomAudit\.lean:1:1:|GateTheorems\.lean:1:1:|GateAxiomAudit\.lean:1:1:|HonorTheorems\.lean:1:1:|HonorAxiomAudit\.lean:1:1:|CoeffTheorems\.lean:1:1:|CoeffAxiomAudit\.lean:1:1:|DerivedTheorems\.lean:1:1:|DerivedAxiomAudit\.lean:1:1:|RegenTheorems\.lean:1:1:|RegenAxiomAudit\.lean:1:1:'
+    local pin_alt='Mathlib\.Tactic.*module system|XpTheorems\.lean:1:1:|XpAxiomAudit\.lean:1:1:|CooldownTheorems\.lean:1:1:|CooldownAxiomAudit\.lean:1:1:|TimerTheorems\.lean:1:1:|SwingTheorems\.lean:1:1:|CastTheorems\.lean:1:1:|AuraTheorems\.lean:1:1:|TimerAxiomAudit\.lean:1:1:|CombatTheorems\.lean:1:1:|CombatAxiomAudit\.lean:1:1:|RemovalFunnelTheorems\.lean:1:1:|AuraStackAxiomAudit\.lean:1:1:|LootTheorems\.lean:1:1:|LootAxiomAudit\.lean:1:1:|SrpTheorems\.lean:1:1:|SrpAxiomAudit\.lean:1:1:|OpcodeTheorems\.lean:1:1:|OpcodeAxiomAudit\.lean:1:1:|ThreatTheorems\.lean:1:1:|ThreatAxiomAudit\.lean:1:1:|ExecuteGateTheorems\.lean:1:1:|ExecuteGateAxiomAudit\.lean:1:1:|GateTheorems\.lean:1:1:|GateAxiomAudit\.lean:1:1:|HonorTheorems\.lean:1:1:|HonorAxiomAudit\.lean:1:1:|CoeffTheorems\.lean:1:1:|CoeffAxiomAudit\.lean:1:1:|DerivedTheorems\.lean:1:1:|DerivedAxiomAudit\.lean:1:1:|RegenTheorems\.lean:1:1:|RegenAxiomAudit\.lean:1:1:|EquipTheorems\.lean:1:1:|EquipAxiomAudit\.lean:1:1:'
     local warnlog; warnlog="$(log_of leg2-warnings)"
     grep '^warning:' "$log" | sort -u >"$warnlog" || true
-    local pins=( 'Mathlib\.Tactic.*module system' 'XpTheorems\.lean:1:1:' 'XpAxiomAudit\.lean:1:1:' 'CooldownTheorems\.lean:1:1:' 'CooldownAxiomAudit\.lean:1:1:' 'TimerTheorems\.lean:1:1:' 'SwingTheorems\.lean:1:1:' 'CastTheorems\.lean:1:1:' 'AuraTheorems\.lean:1:1:' 'TimerAxiomAudit\.lean:1:1:' 'CombatTheorems\.lean:1:1:' 'CombatAxiomAudit\.lean:1:1:' 'RemovalFunnelTheorems\.lean:1:1:' 'AuraStackAxiomAudit\.lean:1:1:' 'LootTheorems\.lean:1:1:' 'LootAxiomAudit\.lean:1:1:' 'SrpTheorems\.lean:1:1:' 'SrpAxiomAudit\.lean:1:1:' 'OpcodeTheorems\.lean:1:1:' 'OpcodeAxiomAudit\.lean:1:1:' 'ThreatTheorems\.lean:1:1:' 'ThreatAxiomAudit\.lean:1:1:' 'ExecuteGateTheorems\.lean:1:1:' 'ExecuteGateAxiomAudit\.lean:1:1:' 'GateTheorems\.lean:1:1:' 'GateAxiomAudit\.lean:1:1:' 'HonorTheorems\.lean:1:1:' 'HonorAxiomAudit\.lean:1:1:' 'CoeffTheorems\.lean:1:1:' 'CoeffAxiomAudit\.lean:1:1:' 'DerivedTheorems\.lean:1:1:' 'DerivedAxiomAudit\.lean:1:1:' 'RegenTheorems\.lean:1:1:' 'RegenAxiomAudit\.lean:1:1:' )
+    local pins=( 'Mathlib\.Tactic.*module system' 'XpTheorems\.lean:1:1:' 'XpAxiomAudit\.lean:1:1:' 'CooldownTheorems\.lean:1:1:' 'CooldownAxiomAudit\.lean:1:1:' 'TimerTheorems\.lean:1:1:' 'SwingTheorems\.lean:1:1:' 'CastTheorems\.lean:1:1:' 'AuraTheorems\.lean:1:1:' 'TimerAxiomAudit\.lean:1:1:' 'CombatTheorems\.lean:1:1:' 'CombatAxiomAudit\.lean:1:1:' 'RemovalFunnelTheorems\.lean:1:1:' 'AuraStackAxiomAudit\.lean:1:1:' 'LootTheorems\.lean:1:1:' 'LootAxiomAudit\.lean:1:1:' 'SrpTheorems\.lean:1:1:' 'SrpAxiomAudit\.lean:1:1:' 'OpcodeTheorems\.lean:1:1:' 'OpcodeAxiomAudit\.lean:1:1:' 'ThreatTheorems\.lean:1:1:' 'ThreatAxiomAudit\.lean:1:1:' 'ExecuteGateTheorems\.lean:1:1:' 'ExecuteGateAxiomAudit\.lean:1:1:' 'GateTheorems\.lean:1:1:' 'GateAxiomAudit\.lean:1:1:' 'HonorTheorems\.lean:1:1:' 'HonorAxiomAudit\.lean:1:1:' 'CoeffTheorems\.lean:1:1:' 'CoeffAxiomAudit\.lean:1:1:' 'DerivedTheorems\.lean:1:1:' 'DerivedAxiomAudit\.lean:1:1:' 'RegenTheorems\.lean:1:1:' 'RegenAxiomAudit\.lean:1:1:' 'EquipTheorems\.lean:1:1:' 'EquipAxiomAudit\.lean:1:1:' )
     local pin unmatched=0
     for pin in "${pins[@]}"; do
         grep -qE "$pin" "$warnlog" \
@@ -390,6 +393,8 @@ leg2_axiom_audit() {
         AzerothSpec/DerivedTheorems.lean:AzerothSpec.Derived
     audit_one Regen AzerothSpec/RegenAxiomAudit.lean "$results" "$log" \
         AzerothSpec/RegenTheorems.lean:AzerothSpec.Regen
+    audit_one Equip AzerothSpec/EquipAxiomAudit.lean "$results" "$log" \
+        AzerothSpec/EquipTheorems.lean:AzerothSpec.Equip
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"

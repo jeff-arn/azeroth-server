@@ -77,3 +77,6 @@ import AzerothSpec.Regen
 import AzerothSpec.RegenTheorems
 import AzerothSpec.RegenAxiomAudit
 import AzerothSpec.RegenGen
+import AzerothSpec.Equip
+import AzerothSpec.EquipTheorems
+import AzerothSpec.EquipAxiomAudit
