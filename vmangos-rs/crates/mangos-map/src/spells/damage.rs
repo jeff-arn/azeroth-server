@@ -941,6 +941,7 @@ impl Map {
         mut applied_mods: Option<&mut Vec<(u32, u8)>>,
         proc_ctx: Option<&ProcRaiseCtx>,
     ) {
+        const CUSTOM_IGNORE_ARMOR: u32 = 0x020;
         if base_damage <= 0 {
             return;
         }
@@ -1183,12 +1184,20 @@ impl Map {
         }
 
         // Armor after bonus+crit (mitigation stage),
-        // NORMAL school only, direct damage only:
-        // periodic ticks never call armor reduction
-        // (armor runs only in melee damage), so
-        // periodic ticks (bleeds included) bypass armor
-        // here, then ditheru.
-        if damage_f > 0.0 && spell.school == school::NORMAL && !dot {
+        // NORMAL school only, direct damage only,
+        // unless SPELL_CUSTOM_IGNORE_ARMOR (0x020,
+        // `SpellCaster.cpp:1005`): periodic ticks never
+        // call armor reduction (armor runs only in
+        // melee damage), so periodic ticks (bleeds
+        // included) bypass armor here, then ditheru.
+        // (The oracle tests the NORMAL mask bit while
+        // this gate tests school equality; multi-school
+        // nuance rides with combat U2.)
+        if damage_f > 0.0
+            && spell.school == school::NORMAL
+            && !dot
+            && spell.custom & CUSTOM_IGNORE_ARMOR == 0
+        {
             let victim_armor = self.unit_resistance(victim, school::NORMAL);
             damage_f = mangos_spells::armor_reduced_damage(
                 damage_f,

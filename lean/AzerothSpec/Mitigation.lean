@@ -153,25 +153,27 @@ def excDrv23CppMeleeArmors (schoolIsNormal : Bool) : Bool :=
   schoolIsNormal
 
 /-- P-DRV-24 spell armor gate: positive damage, NORMAL
-school, direct (non-periodic) only (Rust
-`damage.rs:1191-1198`; C++ `CalculateSpellDamage`,
-`SpellCaster.cpp:951-1010`, NORMAL bit; the periodic
+school, direct (non-periodic) only, and no
+`SPELL_CUSTOM_IGNORE_ARMOR` opt-out (Rust
+`damage.rs:1196-1207`; C++ `CalculateSpellDamage`,
+`SpellCaster.cpp:951-1010`, NORMAL bit plus the
+0x020 conjunct at `:1005`; the periodic
 path `SpellAuras.cpp:5675-5765` is verified armor-free
-— MATCH). EXC-DRV-22 (named here): the C++
-`SPELL_CUSTOM_IGNORE_ARMOR` opt-out
-(`SpellCaster.cpp:1004`) is absent in Rust, so no
-ignore flag reaches this gate. -/
+— MATCH). EXC-DRV-22 CLOSED by the DRV-22 fix (was:
+the ignore-armor opt-out absent in Rust; now the
+`ignoreArmor` extraction input reaches this gate). -/
 def spellArmorApplies (damage : Rat)
-    (schoolIsNormal isDot : Bool) : Bool :=
-  damage > 0 && schoolIsNormal && !isDot
+    (schoolIsNormal isDot ignoreArmor : Bool) : Bool :=
+  damage > 0 && schoolIsNormal && !isDot && !ignoreArmor
 
 /-- P-DRV-24 spell armor step at the CASTER level when
 the gate passes, else the damage unchanged (Rust
-`damage.rs:1191-1198`). -/
+`damage.rs:1196-1207`). -/
 def spellArmorStep (damage : Rat)
-    (schoolIsNormal isDot : Bool) (victimArmor : Int)
-    (casterLevel : Nat) : Rat :=
-  if spellArmorApplies damage schoolIsNormal isDot then
+    (schoolIsNormal isDot ignoreArmor : Bool)
+    (victimArmor : Int) (casterLevel : Nat) : Rat :=
+  if spellArmorApplies damage schoolIsNormal isDot
+      ignoreArmor then
     armorReducedDamage damage victimArmor casterLevel
   else damage
 

@@ -4507,42 +4507,57 @@ theorem meleeArmorStep_pin :
     meleeArmorStep 100 16500 60 = 25 := by drv_eval
 
 /-- P-DRV-24 gate, exactly: positive damage, NORMAL
-school, direct only. EXC-DRV-22 (modeled Rust side
-pinned, not closed): no ignore-armor flag reaches
-this gate. -/
-theorem spellArmorApplies_iff (d : Rat) (n dot : Bool) :
-    spellArmorApplies d n dot = true
-      ↔ 0 < d ∧ n = true ∧ dot = false := by
+school, direct only, no ignore-armor flag.
+EXC-DRV-22 CLOSED: the flag reaches this gate. -/
+theorem spellArmorApplies_iff (d : Rat)
+    (n dot ign : Bool) :
+    spellArmorApplies d n dot ign = true
+      ↔ 0 < d ∧ n = true ∧ dot = false
+        ∧ ign = false := by
   simp [spellArmorApplies, and_assoc]
 
 /-- On a passing gate the spell site armors at the
 CASTER level. -/
 theorem spellArmorStep_of_applies (d : Rat)
-    {n dot : Bool} (h : spellArmorApplies d n dot = true)
+    {n dot ign : Bool}
+    (h : spellArmorApplies d n dot ign = true)
     (armor : Int) (lvl : Nat) :
-    spellArmorStep d n dot armor lvl
+    spellArmorStep d n dot ign armor lvl
       = armorReducedDamage d armor lvl := by
   unfold spellArmorStep
   rw [ite_eq_left h]
 
 /-- On a failing gate the damage passes through
 untouched (periodic damage stays armor-free). -/
-theorem spellArmorStep_of_not (d : Rat) {n dot : Bool}
-    (h : spellArmorApplies d n dot = false) (armor : Int)
-    (lvl : Nat) :
-    spellArmorStep d n dot armor lvl = d := by
+theorem spellArmorStep_of_not (d : Rat)
+    {n dot ign : Bool}
+    (h : spellArmorApplies d n dot ign = false)
+    (armor : Int) (lvl : Nat) :
+    spellArmorStep d n dot ign armor lvl = d := by
   unfold spellArmorStep
   rw [ite_eq_right (by simp [h])]
 
 /-- Spell site pins: direct NORMAL at cap quarters,
 the DoT and off-school arms bypass, zero damage
-bypasses. -/
+bypasses (all unflagged). -/
 theorem spellArmorStep_pins :
-    spellArmorStep 100 true false 16500 60 = 25 ∧
-      spellArmorStep 100 true true 16500 60 = 100 ∧
-        spellArmorStep 100 false false 16500 60 = 100 ∧
-          spellArmorStep 0 true false 16500 60 = 0 := by
+    spellArmorStep 100 true false false 16500 60
+        = 25 ∧
+      spellArmorStep 100 true true false 16500 60
+        = 100 ∧
+        spellArmorStep 100 false false false 16500 60
+          = 100 ∧
+          spellArmorStep 0 true false false 16500 60
+            = 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Spell site ignore-armor pin: the 0x020-flagged
+direct NORMAL bypasses armor at cap (EXC-DRV-22
+closure pin). -/
+theorem spellArmorStep_ignoreArmor_pin :
+    spellArmorStep 100 true false true 16500 60
+      = 100 := by
+  drv_eval
 
 /-- P-DRV-25 divisor bounds: the reduced-100 sits in
 [1, 100] — positive (the reconstitution division

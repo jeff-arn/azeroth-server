@@ -1218,7 +1218,7 @@ JEF-446, gate JEF-447.
 | P-DRV-21 | creature 30pct rule + pet happiness + disarm ai.rs:4339-4408 (0.7+0.3*now/base over the field-read AP total, then hunter-pet x1.25/x0.75, then BASE-only x0.4 when weaponed + flagged) + aura.rs:1602-1617 (flag recompute) + :1492/:2760 (flag-before-damage order) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-21 CLOSED — now feeds `GetTotalAttackPowerValue` incl mult + floor, Unit.cpp:8137-8161; EXC-DRV-20 CLOSED at :904-909) + :1078-1096 (EXC-DRV-29 CLOSED) | `creatureApNow`, `creatureApFactor`, `scaledRange`, `petHappinessMult`, `disarmMult` | 22 thms | 22 on [propext, Classical.choice, Quot.sound] | JEF-453 NOT-diffed: 30% rule + happiness + disarm over live creature AP/range fields + pet state + aura holders (golden seam is mitigation-only; no creature DRT); factor shape + applied AP total + closure/fix pins + 3 happiness arms + threshold edges + disarm cut/clean/control/truth-table pinned by theorems + adopted Rust probes (follows-happiness, CONTENT-baseline, SUMMON-control, disarm-cut + unarmed-control + removal-restores, mult-plant + neg-sum-floor) |
 | P-DRV-22 | armor formula entry.rs:730-737 | SpellCaster.cpp:850-874 (MATCH formula; EXC-DRV-1/2) | `AzerothSpec.Mitigation.armorReducedDamage` + `armorFraction` (`lean/AzerothSpec/Mitigation.lean`) | 31 thms | 31 on [propext, Classical.choice, Quot.sound] | JEF-446 green: 45 `armor_reduced` vs the real entry fn (damage/armor/level sweeps, cap exact ±1 at 1/30/60, min-1 both ways; max rel 2.2e-7; 11/11 branches) |
 | P-DRV-23 | melee armor site ai.rs:2883-2917 (roll->armor(attacker lvl)->dither) | Unit.cpp:1336-1347 (MATCH order; EXC-DRV-2/23) | `meleeArmorStep` | 3 thms | 2 on [propext, Classical.choice, Quot.sound], 1 on no axioms | JEF-446 PARTIAL: formula arm = `armorReducedDamage`, diffed via P-DRV-22 vectors; site order (roll→armor→dither) NOT-diffed (live Map `melee_base_damage`, ai.rs:2883-2917) |
-| P-DRV-24 | spell armor site damage.rs:1191-1198 (NORMAL + direct + >0, caster lvl) | SpellCaster.cpp:951-1010; SpellAuras.cpp:5675-5765 armor-free (MATCH; EXC-DRV-22) | `spellArmorApplies`, `spellArmorStep` | 4 thms | 3 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-446 PARTIAL: armor arm shared with P-DRV-22 at caster level; gate+site NOT-diffed (inline damage.rs:1191, live Map, no callable unit) |
+| P-DRV-24 | spell armor site damage.rs:1196-1207 (NORMAL + direct + >0 + no-0x020, caster lvl) | SpellCaster.cpp:951-1010 + :1005 0x020 conjunct; SpellAuras.cpp:5675-5765 armor-free (MATCH; EXC-DRV-22 CLOSED) | `spellArmorApplies`, `spellArmorStep` | 5 thms | 4 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-455 NOT-diffed: armor arm shared with P-DRV-22 at caster level; gate+site over live Map (ignore arm pinned by adopted Rust probe probe_455_ignore_armor_flag_bypasses: RED flagged 84 vs control 84, GREEN flagged bypasses + theorems) |
 | P-DRV-25 | reconstitution procs.rs:2126-2132/:2407-2416 (Execute 26654 arm)/:2650-2658 | UnitAuraProcHandler.cpp:619/628/635/:948 (EXACT shape modulo EXC-DRV-1/2) | `armorReduced100`, `reconstitutedAmount`, `executeTakesTriggered` | 9 thms | 7 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on no axioms | JEF-446 PARTIAL: divisor/amount arms share `armorReducedDamage` (P-DRV-22); reconstitution sites + Execute gate NOT-diffed (live map + rng, procs.rs inline) |
 | P-DRV-26 | chance-table chain spells.rs:547-621 + gate damage.rs:1211-1232 + signed rounding | Unit.cpp:1798-1828/:2536-2605/:1831-1870 (EXACT = CBT-9; EXC-DRV-3/4 closed, EXC-CBT-2 by ref, EXC-CBT-6 closed on the CBT-8 side with DRV extraction still fixing 0; boss-caster remainder named) | `rustResistanceRead`, `rustResistChance` (CBT-8/10 by reference), `partialResistApplies`, `expectedResistFraction` (E-operator, new math), `averageMitigatedDamage` | 46 thms | 43 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 2 on no axioms | JEF-446 green + JEF-448 fix + JEF-449 fix: 45 `resist_chance` (mirror 2.8e-17; gaps low/equal/high, vuln slope/floor, innate matrix, skill floor, clamp zero/mid/hi; id80/id85 pins preserved; id81-83 flip -1/2 -> -1/6, id84 -3/4 -> -1/3, new id86-89 caster sweep -> -1/2 x3 + -3/4 floor-bind, later ids shift +4) + 158 `resist_outcome` (explicit rolls vs real outcome fn + exact buckets, 3-way) + 14 `resist_expectation` + 10 `average_mitigated` (exact sums/products + folded real outcomes; max rel 4.0e-8; 44/44 map branches); CBT-8/9 formula-vs-Rust owned by combat DRT (by ref); gate + `resistedProduct` inline NOT-diffed (damage.rs:1211-1232, live Map) |
 | P-DRV-27 | level caps (armor 75%+min1; chance [0,.75], vuln -.75; skill max(.,100); innate creature-only trunc; A=255L+1200, R=5L) | SpellCaster.cpp:603-646/:850-874 (CAP INVENTORY for JEF-445) | `armorCapFraction`, `vulnerabilityFloor`, `skillFloor`, `armorForCap`, `resistForCap` | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 2 on [propext], 1 on no axioms | JEF-446 PARTIAL: armor 75% cap + min-1 pinned via P-DRV-22 cap vectors; vuln floor + skill max pinned via P-DRV-26 vectors; `armorForCap`/`resistForCap`/`skillFloor` inventory data NOT-diffed (no Rust fn; characterized by theorems) |
@@ -1326,8 +1326,11 @@ weaponed + flagged, offhand/ranged uncut);
 (was: 30pct omitted AP mult; now the creature arm feeds
 the field-read `total_attack_power` incl mult + floor,
 proved equal to the kept contrast `excDrv21CppApNow`);
--22
-IGNORE_ARMOR absent (`spellArmorApplies`); -23 elemental melee
+-22 CLOSED by the DRV-22 fix
+(was: IGNORE_ARMOR absent; now the 0x020 conjunct gates
+`spellArmorApplies` via the `ignoreArmor` extraction input,
+pinned by `spellArmorStep_ignoreArmor_pin` + the adopted
+Rust probe); -23 elemental melee
 armored (`meleeArmorStep`); -24 max-power saturate vs wrap
 (`playerMaxPower`); -25 CLOSED by the JEF-490 fix
 (was: creature holy not forced 0; now the spawn
@@ -1433,12 +1436,12 @@ the two still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the three kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv25*`) carried
 as closure pins by the 448/490/453 fixes; no new exception opened.
-Tally check: 464 theorems ==
-464 audit prints (both directions, same source order)
-== audited theorems; 390 on [propext, Classical.choice,
+Tally check: 465 theorems ==
+465 audit prints (both directions, same source order)
+== audited theorems; 391 on [propext, Classical.choice,
 Quot.sound], 30 on [propext, Quot.sound], 23 on [propext],
 21 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 464
+allowlist; per-pin allocations in the table sum to 465
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
@@ -1450,7 +1453,10 @@ pair): old true split 366/29/23/18, plus the 16d delta
 triple) re-elaborates `equippedBonusesDefault_fields`
 from triple to pair on its extended rfl tuple, net +4
 triple +1 pair. The DRV-16c delta (+5 triple) touches
-no existing proof, net +5 triple. Zero
+no existing proof, net +5 triple. The DRV-22 delta (+1
+triple) re-elaborates the 4 P-DRV-24 theorems on the
+extended gate (buckets unchanged: 3 triple + 1 pair)
+and adds the ignore-armor pin, net +1 triple. Zero
 sorry/admit/native_decide/axiom declarations; `lake build`
 green, 6514 jobs (6510 base + 4). New-file warning
 inventory for the JEF-447 pin: DerivedTheorems carries

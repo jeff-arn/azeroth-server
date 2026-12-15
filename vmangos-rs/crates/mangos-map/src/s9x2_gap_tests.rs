@@ -3248,7 +3248,6 @@ fn b5b_creature_info(damage_school: u32, level: u32, armor_mult: f32) -> Creatur
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-22 red leg: SPELL_CUSTOM_IGNORE_ARMOR never bypasses"]
 fn probe_455_ignore_armor_flag_bypasses() {
     let run = |custom: u32| {
         let Fixture {

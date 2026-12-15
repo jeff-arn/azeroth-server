@@ -410,6 +410,7 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.spellArmorStep_of_applies
 #print axioms AzerothSpec.Derived.spellArmorStep_of_not
 #print axioms AzerothSpec.Derived.spellArmorStep_pins
+#print axioms AzerothSpec.Derived.spellArmorStep_ignoreArmor_pin
 #print axioms AzerothSpec.Derived.armorReduced100_bounds
 #print axioms AzerothSpec.Derived.armorReduced100_pins
 #print axioms AzerothSpec.Derived.reconstitutedAmount_eq
