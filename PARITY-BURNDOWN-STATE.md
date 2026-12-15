@@ -203,6 +203,17 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   shared-seam; DRV-14/15/28 disjoint SPLIT.
   ~7-8 commits. Behind: 453 (7 arms; DRV-25 closed by 490),
   454, 455, 456, pairs 478+486 / 485+488, sweep-severe (CBT-6, AUR-23).
+- Batch 4 PROPOSED (parent approval pending; no triage spawned):
+  sweep-severe JEF-506 (CBT-6 pen123) + JEF-539 (AUR-23 slots),
+  then pairs JEF-478+486 (liveness) and JEF-485+488 (distance),
+  then JEF-563 (offhand shields). ~6-8 commits. Shared roots:
+  478 vs 486 merge-or-split by triage proof (486 closes with
+  evidence if 478 covers it); 485 vs 488 distinct sub-gaps, shared
+  neighborhood; 506 checks overlap vs JEF-450 (not in batch) at
+  triage, standalone unless proven; 539 + 563 standalone. Triage
+  cap 3 in severity order; verdicts + pair adjudication to parent
+  before any fixer; serial fixers. Behind: 453 (7 arms), 454, 455,
+  456, COE seam, rest of sweep.
 - Later sketch (Phase-0 order, placement TBD): COE seam
   430,431,432,436,437,438,439,440 (+441 gate).
 - Batch 4 (DRV+REG groups): 450,451,452(+479?),453,454,455,456,464,465,489.
@@ -306,10 +317,10 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   BATCH 3 DONE 7/7: ec4458fa (481), 67096936 (DRV-5+479+writer),
   db20c7ce (DRV-6 reader), 6ba648e8 (DRV-13), 6c9bd431 (DRV-14),
   51b0673f (DRV-15), a19f0b7a (DRV-28). Queue 162 rows / 151 open.
-  Tree: state file only; zero ignored probes left. Next: commit state,
-  report batch completion to parent, send Batch-4 proposal per the
-  severity order + shared roots (478+486, 485+488 intact; sweep-severe
-  CBT-6/AUR-23 eligible) and WAIT for approval. No spawns until then.
+  Tree: state file only; zero ignored probes left. Batch-3 pushed
+  (remote 5fb2ed40, parent-verified). Batch-4 proposal recorded
+  above; proposal sent to parent. Next: WAIT for parent approval.
+  No triage or fixer spawns until approved.
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
