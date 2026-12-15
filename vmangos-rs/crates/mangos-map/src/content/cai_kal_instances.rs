@@ -3203,8 +3203,7 @@ impl Map {
                 }
                 10 => {
                     if let Some(player) = self.escort_player(guid) {
-                        let pos = self.unit_position(guid).unwrap_or_default();
-                        self.group_event_happens(player, BELN_QUEST_EXTINGUISHING, pos);
+                        self.group_event_happens(player, BELN_QUEST_EXTINGUISHING, guid);
                     }
                     self.remove_auras_due_to_spell(guid, BELN_SPELL_IDOL_SHUTDOWN);
                     self.summon_gameobject(

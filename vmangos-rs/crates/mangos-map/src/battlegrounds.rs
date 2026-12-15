@@ -1941,13 +1941,18 @@ impl Map {
                     if p.team != killer_team {
                         continue;
                     }
+                    // `IsAtGroupRewardDistance(pVictim)`
+                    // (`BattleGround.cpp:1761`): the 74-band
+                    // plus both bounding radii
+                    // (`Object.cpp:1613`).
                     let in_range = match (self.object_position(guid), victim_pos) {
                         (Some(a), Some(b)) => {
                             let dx = a.x - b.x;
                             let dy = a.y - b.y;
-                            dx * dx + dy * dy
-                                < self.config.max_group_xp_distance
-                                    * self.config.max_group_xp_distance
+                            let bound = self.config.max_group_xp_distance
+                                + self.bounding_radius_of(guid)
+                                + self.bounding_radius_of(victim);
+                            dx * dx + dy * dy < bound * bound
                         }
                         _ => false,
                     };

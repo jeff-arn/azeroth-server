@@ -18,7 +18,6 @@ use mangos_entities::honor::{
     dishonorable_kill_points,
 };
 use mangos_guid::ObjectGuid;
-use mangos_movement::movement_info::Position;
 use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::world::WorldPacket;
@@ -273,9 +272,12 @@ impl Map {
 
     /// `IsAtGroupRewardDistance` for a player
     /// victim source: raid instances unbounded,
-    /// else the 74yd loot/XP band (corpse arm
-    /// unreachable — distribution gates alive).
-    fn honor_at_reward_distance(&self, pos: Position, victim_pos: Position) -> bool {
+    /// else the 74yd loot/XP band plus both bounding
+    /// radii (`IsWithinDist` default
+    /// `SizeFactor::BoundingRadius`, `Object.cpp:1613`;
+    /// corpse arm unreachable — distribution gates
+    /// alive).
+    fn honor_at_reward_distance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> bool {
         if self
             .stores
             .maps
@@ -284,9 +286,17 @@ impl Map {
         {
             return true;
         }
+        let (Some(pos), Some(victim_pos)) =
+            (self.unit_position(attacker), self.unit_position(victim))
+        else {
+            return false;
+        };
         let dx = pos.x - victim_pos.x;
         let dy = pos.y - victim_pos.y;
-        dx * dx + dy * dy < self.config.max_group_xp_distance * self.config.max_group_xp_distance
+        let bound = self.config.max_group_xp_distance
+            + self.bounding_radius_of(attacker)
+            + self.bounding_radius_of(victim);
+        dx * dx + dy * dy < bound * bound
     }
 
     /// `honorable_kill_points`.
@@ -340,8 +350,8 @@ impl Map {
         if total_damage == 0 {
             return;
         }
-        let (victim_team, victim_pos) = match self.players.get(&victim) {
-            Some(e) => (e.player.team, e.player.unit.world.position()),
+        let victim_team = match self.players.get(&victim) {
+            Some(e) => e.player.team,
             None => return,
         };
         // Damage per group / per alone player.
@@ -358,7 +368,7 @@ impl Map {
                 }
             } else if entry.player.unit.is_alive()
                 && entry.player.team != victim_team
-                && self.honor_at_reward_distance(entry.player.unit.world.position(), victim_pos)
+                && self.honor_at_reward_distance(*attacker, victim)
             {
                 match per_alone.iter_mut().find(|(g, _)| g == attacker) {
                     Some((_, sum)) => *sum += *damage,
@@ -372,11 +382,11 @@ impl Map {
             let rewarded: Vec<ObjectGuid> = self
                 .players
                 .iter()
-                .filter(|(_, e)| {
+                .filter(|(guid, e)| {
                     e.player.group_id == Some(group_id)
                         && e.player.unit.is_alive()
                         && e.player.team != victim_team
-                        && self.honor_at_reward_distance(e.player.unit.world.position(), victim_pos)
+                        && self.honor_at_reward_distance(**guid, victim)
                 })
                 .map(|(g, _)| *g)
                 .collect();

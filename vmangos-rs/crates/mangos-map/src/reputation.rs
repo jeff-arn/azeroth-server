@@ -272,17 +272,13 @@ impl Map {
         let Some(group_id) = group_id else {
             return vec![tap];
         };
-        let victim_pos = self.unit_position(victim).unwrap_or_default();
         let mut recipients: Vec<ObjectGuid> = Vec::new();
         let mut alive_in_distance = false;
         for (guid, entry) in &self.players {
             if entry.player.group_id != Some(group_id) || *guid == tap {
                 continue;
             }
-            let Some(pos) = self.unit_position(*guid) else {
-                continue;
-            };
-            if !self.at_group_reward_distance(pos, victim_pos, victim_info) {
+            if !self.at_group_reward_distance(*guid, victim, victim_info) {
                 continue;
             }
             if entry.player.unit.is_alive() {
@@ -291,9 +287,7 @@ impl Map {
             recipients.push(*guid);
         }
         // The tap player, last.
-        let tap_in_distance = self
-            .unit_position(tap)
-            .is_some_and(|pos| self.at_group_reward_distance(pos, victim_pos, victim_info));
+        let tap_in_distance = self.at_group_reward_distance(tap, victim, victim_info);
         if tap_in_distance {
             if self
                 .players

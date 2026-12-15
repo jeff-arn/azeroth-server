@@ -1324,21 +1324,30 @@ theorem withinLootRange_self (a : Pos) (reach : Rat)
   simp [withinLootRange, distSq_self, mul_pos h h]
 
 /-- Raid maps always share money distance. -/
-theorem withinLootXpDist_raid (d : Rat) (a b : Pos) :
-    withinLootXpDist true d a b = true := by
+theorem withinLootXpDist_raid (d ra rb : Rat) (a b : Pos) :
+    withinLootXpDist true d ra rb a b = true := by
   simp [withinLootXpDist]
 
 /-- The XP band is a strict comparison: at exactly the band
 edge it fails (pin). -/
 theorem withinLootXpDist_strict_pin :
-    withinLootXpDist false 10 ⟨0, 0, 0⟩ ⟨10, 0, 0⟩ = false ∧
-    withinLootXpDist false 10 ⟨0, 0, 0⟩ ⟨9, 0, 0⟩ = true := by
+    withinLootXpDist false 10 0 0 ⟨0, 0, 0⟩ ⟨10, 0, 0⟩ = false ∧
+    withinLootXpDist false 10 0 0 ⟨0, 0, 0⟩ ⟨9, 0, 0⟩ = true := by
+  norm_num [withinLootXpDist, distSq2d]
+
+/-- Both bounding radii widen the XP band: at radii 1 + 1
+the bound is 12, so distance 12 stays out (strict edge)
+while distance 11 flips in (pin). -/
+theorem withinLootXpDist_radii_pin :
+    withinLootXpDist false 10 0 0 ⟨0, 0, 0⟩ ⟨12, 0, 0⟩ = false ∧
+    withinLootXpDist false 10 1 1 ⟨0, 0, 0⟩ ⟨12, 0, 0⟩ = false ∧
+    withinLootXpDist false 10 1 1 ⟨0, 0, 0⟩ ⟨11, 0, 0⟩ = true := by
   norm_num [withinLootXpDist, distSq2d]
 
 /-- Instanceable raid maps always count for reward distance. -/
-theorem atGroupRewardDistance_raid (cf wb : Bool) (d : Rat)
+theorem atGroupRewardDistance_raid (cf wb : Bool) (d ra rb : Rat)
     (a b : Pos) :
-    atGroupRewardDistance true true cf wb d a b = true := by
+    atGroupRewardDistance true true cf wb d ra rb a b = true := by
   simp [atGroupRewardDistance]
 
 /-- Skinning opens to anyone after the deadline, and to

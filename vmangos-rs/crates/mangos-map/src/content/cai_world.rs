@@ -3543,11 +3543,10 @@ impl Map {
             .and_then(|s| s.player_guid)
             .filter(|p| self.players.contains_key(p))
         {
-            let pos = self.unit_position(guid).unwrap_or_default();
             for quest in [TRIAGE_QUEST_A, TRIAGE_QUEST_H] {
                 if self.player_quest_incomplete(player, quest) {
                     if success {
-                        self.group_event_happens(player, quest, pos);
+                        self.group_event_happens(player, quest, guid);
                     } else {
                         self.fail_quest(player, quest);
                     }

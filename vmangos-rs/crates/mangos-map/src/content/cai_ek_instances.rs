@@ -3465,10 +3465,8 @@ impl Map {
                     let player = self
                         .dashel_state_mut(guid)
                         .map_or(ObjectGuid::EMPTY, |s| s.player_guid);
-                    if !player.is_empty()
-                        && let Some(pos) = self.unit_position(guid)
-                    {
-                        self.group_event_happens(player, DASH_QUEST_MISSING_DIPLO_PT8, pos);
+                    if !player.is_empty() && self.unit_position(guid).is_some() {
+                        self.group_event_happens(player, DASH_QUEST_MISSING_DIPLO_PT8, guid);
                     }
                     self.dashel_reset(guid);
                 }

@@ -140,6 +140,7 @@ exactly `does not depend on any axioms`.
 #print axioms AzerothSpec.Loot.withinLootRange_self
 #print axioms AzerothSpec.Loot.withinLootXpDist_raid
 #print axioms AzerothSpec.Loot.withinLootXpDist_strict_pin
+#print axioms AzerothSpec.Loot.withinLootXpDist_radii_pin
 #print axioms AzerothSpec.Loot.atGroupRewardDistance_raid
 #print axioms AzerothSpec.Loot.isSkinnableBy_pins
 #print axioms AzerothSpec.Loot.pickpocketHasPockets_pins

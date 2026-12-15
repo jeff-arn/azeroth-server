@@ -4572,8 +4572,7 @@ impl Map {
         if let Some(leader) = self.follower_leader(kindal)
             && self.player_quest_incomplete(leader, QUEST_FREEDOM_FOR_ALL_CREATURES)
         {
-            let pos = self.unit_position(kindal).unwrap_or_default();
-            self.group_event_happens(leader, QUEST_FREEDOM_FOR_ALL_CREATURES, pos);
+            self.group_event_happens(leader, QUEST_FREEDOM_FOR_ALL_CREATURES, kindal);
             self.do_script_text(SAY_KINDAL_SUCCESS, kindal, Some(leader), -1);
         }
         self.follower_set_complete(kindal, true);

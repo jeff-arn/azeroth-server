@@ -259,28 +259,37 @@ impl Map {
     }
 
     /// `IsAtGroupRewardDistance` via `IsWithinLootXPDist`
-    /// (2D, strict; the 's size-factor addition is
-    /// unmodeled — object sizes are not tracked).
+    /// (2D, strict): the center distance must fall below
+    /// the band plus both bounding radii (`IsWithinDist`
+    /// default `SizeFactor::BoundingRadius`,
+    /// `Object.cpp:1613`). A missing member position reads
+    /// out of band; a missing victim position reads the
+    /// origin (both preserved from the `Position` form).
     pub(crate) fn at_group_reward_distance(
         &self,
-        member_pos: Position,
-        victim_pos: Position,
-        victim: &CreatureInfo,
+        member: ObjectGuid,
+        victim: ObjectGuid,
+        victim_info: &CreatureInfo,
     ) -> bool {
         let map_entry = self.stores.maps.get(self.map_id);
         if let Some(entry) = map_entry
             && entry.instanceable()
-            && (entry.is_raid() || victim.static_flags1 & STATIC_FLAG_CORPSE_RAID != 0)
+            && (entry.is_raid() || victim_info.static_flags1 & STATIC_FLAG_CORPSE_RAID != 0)
         {
             return true;
         }
         let mut dist = self.config.max_group_xp_distance;
-        if victim.rank == RANK_WORLDBOSS {
+        if victim_info.rank == RANK_WORLDBOSS {
             dist += 150.0;
         }
+        let Some(member_pos) = self.unit_position(member) else {
+            return false;
+        };
+        let victim_pos = self.unit_position(victim).unwrap_or_default();
+        let bound = dist + self.bounding_radius_of(member) + self.bounding_radius_of(victim);
         let dx = member_pos.x - victim_pos.x;
         let dy = member_pos.y - victim_pos.y;
-        dx * dx + dy * dy < dist * dist
+        dx * dx + dy * dy < bound * bound
     }
 
     /// The XP arm of `RewardSinglePlayerAtKill` /
@@ -395,7 +404,6 @@ impl Map {
         created_by_spell: bool,
         non_raid_dungeon: bool,
     ) {
-        let victim_pos = self.unit_position(victim).unwrap_or_default();
         let mut count: u32 = 0;
         let mut sum_level: u32 = 0;
         let mut member_with_max: Option<(ObjectGuid, u32)> = None;
@@ -405,10 +413,7 @@ impl Map {
             if entry.player.group_id != Some(group_id) || !entry.player.unit.is_alive() {
                 continue;
             }
-            let Some(pos) = self.unit_position(*guid) else {
-                continue;
-            };
-            if !self.at_group_reward_distance(pos, victim_pos, info) {
+            if !self.at_group_reward_distance(*guid, victim, info) {
                 continue;
             }
             count += 1;
@@ -530,20 +535,16 @@ impl Map {
             .and_then(|e| e.player.group_id);
         let recipients: Vec<ObjectGuid> = match group_id {
             None => vec![reward_player],
-            Some(group_id) => {
-                let victim_pos = self.unit_position(victim).unwrap_or_default();
-                self.players
-                    .iter()
-                    .filter(|(guid, e)| {
-                        e.player.group_id == Some(group_id)
-                            && e.player.unit.is_alive()
-                            && self.unit_position(**guid).is_some_and(|pos| {
-                                self.at_group_reward_distance(pos, victim_pos, &info)
-                            })
-                    })
-                    .map(|(guid, _)| *guid)
-                    .collect()
-            }
+            Some(group_id) => self
+                .players
+                .iter()
+                .filter(|(guid, e)| {
+                    e.player.group_id == Some(group_id)
+                        && e.player.unit.is_alive()
+                        && self.at_group_reward_distance(**guid, victim, &info)
+                })
+                .map(|(guid, _)| *guid)
+                .collect(),
         };
         for recipient in recipients {
             self.quest_kill_credit_one(recipient, victim, entry);
@@ -908,14 +909,17 @@ impl Map {
 
     /// `GroupEventHappens`: credit the
     /// event objective to group members at group
-    /// reward distance from `event_pos` who are not
+    /// reward distance from the event object who are not
     /// ghosts (solo: just the player, no distance
-    /// gate in either beyond membership).
+    /// gate in either beyond membership). The band is
+    /// `GROUP_XP_DISTANCE` plus both bounding radii
+    /// (`IsWithinDist` default
+    /// `SizeFactor::BoundingRadius`, `Object.cpp:1613`).
     pub(crate) fn group_event_happens(
         &mut self,
         player_guid: ObjectGuid,
         quest_id: u32,
-        event_pos: Position,
+        event_source: ObjectGuid,
     ) {
         let group_id = self
             .players
@@ -930,11 +934,14 @@ impl Map {
             // object for non-instance content).
             let members = self.escort_group_members(player_guid);
             let group_xp_distance = self.config.max_group_xp_distance;
+            let event_pos = self.unit_position(event_source).unwrap_or_default();
+            let event_radius = self.bounding_radius_of(event_source);
             for member in members {
                 let in_range = self.unit_position(member).is_some_and(|pos| {
                     let dx = pos.x - event_pos.x;
                     let dy = pos.y - event_pos.y;
-                    dx * dx + dy * dy < group_xp_distance * group_xp_distance
+                    let bound = group_xp_distance + self.bounding_radius_of(member) + event_radius;
+                    dx * dx + dy * dy < bound * bound
                 });
                 let alive = self
                     .players
@@ -1013,12 +1020,19 @@ impl Map {
     /// member at group reward distance of the player who is
     /// alive or not a released ghost. The packet guid is empty
     /// (the reward source is the player, never a creature).
-    /// Distance is 2D strict under `GROUP_XP_DISTANCE`
-    /// (`IsWithinDist(..., false)`); raid instances credit
-    /// regardless of distance (`IsWithinLootXPDist` raid arm —
-    /// the worldboss/corpses-raid arms need a creature victim
+    /// Distance is 2D center distance strict under
+    /// `GROUP_XP_DISTANCE` plus both bounding radii
+    /// (`IsWithinDist(..., false)` default
+    /// `SizeFactor::BoundingRadius`, `Object.cpp:1613`);
+    /// raid instances credit regardless of distance
+    /// (`IsWithinLootXPDist` raid arm — the
+    /// worldboss/corpses-raid arms need a creature victim
     /// and do not apply to a player reward source); dead
-    /// members count at their corpse when the corpse is in range.
+    /// members count at their corpse when the corpse is in
+    /// range (the corpse endpoint reads
+    /// `DEFAULT_WORLD_OBJECT_SIZE` — `Corpse` has no
+    /// `GetObjectBoundingRadius` override, so the
+    /// `WorldObject` base applies).
     pub(crate) fn reward_player_and_group_at_event(
         &mut self,
         player_guid: ObjectGuid,
@@ -1041,22 +1055,26 @@ impl Map {
             .get(self.map_id)
             .is_some_and(|entry| entry.instanceable() && entry.is_raid());
         let group_xp_distance = self.config.max_group_xp_distance;
-        let in_range = |pos: Position| {
+        let source_radius = self.bounding_radius_of(player_guid);
+        let in_range = |pos: Position, radius: f32| {
             raid_wide || {
                 let dx = pos.x - reward_pos.x;
                 let dy = pos.y - reward_pos.y;
-                dx * dx + dy * dy < group_xp_distance * group_xp_distance
+                let bound = group_xp_distance + radius + source_radius;
+                dx * dx + dy * dy < bound * bound
             }
         };
         let members = self.escort_group_members(player_guid);
         for member in members {
-            let member_in_range = self.unit_position(member).is_some_and(in_range);
+            let member_in_range = self
+                .unit_position(member)
+                .is_some_and(|pos| in_range(pos, self.bounding_radius_of(member)));
             let corpse_in_range = self
                 .corpses
                 .values()
                 .filter(|c| c.owner == member)
                 .map(|c| c.world.position())
-                .any(in_range);
+                .any(|pos| in_range(pos, mangos_entities::unit::DEFAULT_WORLD_OBJECT_SIZE));
             if !(member_in_range || corpse_in_range) {
                 continue;
             }

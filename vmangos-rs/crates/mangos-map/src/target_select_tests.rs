@@ -893,11 +893,10 @@ fn probe_485_anticheat_allowed_keeps_raw() {
     );
 }
 
-// PARITY-PROBE JEF-488 (coordinator pre-fix red leg; fixer adopts/extends):
-// C++ IsWithinDist adds both bounding radii to the band
-// (Object.cpp:1613); Rust tests the raw 74.0 center distance.
+// PARITY-PROBE JEF-488 (adopted): C++ IsWithinDist adds
+// both bounding radii to the band (Object.cpp:1613); the
+// Rust 74-band mirrors the widened bound.
 #[test]
-#[ignore = "JEF-488 red leg: 74-band ignores bounding radii"]
 fn probe_488_reward_band_adds_radii() {
     let infos = test_infos();
     let stores = Arc::new(tsel_stores());
@@ -933,6 +932,54 @@ fn probe_488_reward_band_adds_radii() {
     assert!(
         map.within_loot_xp_dist_players(players[0], players[1]),
         "74.3 with 0.389 radii must be within the band (74 + 0.778)"
+    );
+}
+
+/// JEF-488 site-2 pin: `at_group_reward_distance`
+/// (member vs creature victim) widens the 74-band by both
+/// bounding radii, same `Object.cpp:1613` root as the probe.
+#[test]
+fn group_reward_distance_adds_radii() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(28),
+    );
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(9, &infos), &respawns, 1_800_000_000, 0);
+    let member: ObjectGuid = map.players.keys().copied().collect::<Vec<_>>()[0];
+    let victim = summon_at(&mut map, MONSTER_ENTRY, (74.3, 0.0, 0.0));
+    map.relocate_unit(member, Position::new(0.0, 0.0, 0.0, 0.0));
+    map.players
+        .get_mut(&member)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.389);
+    map.creatures
+        .get_mut(&victim)
+        .expect("victim")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.389);
+    let info = map.creatures.get(&victim).expect("victim").info.clone();
+    assert!(
+        map.at_group_reward_distance(member, victim, &info),
+        "74.3 with 0.389 radii must be within the band (74 + 0.778)"
+    );
+    map.relocate_unit(victim, Position::new(75.5, 0.0, 0.0, 0.0));
+    assert!(
+        !map.at_group_reward_distance(member, victim, &info),
+        "75.5 with 0.389 radii must be outside the band (74 + 0.778)"
     );
 }
 

@@ -362,26 +362,30 @@ def withinLootRange (playerPos creaturePos : Pos) (reach : Rat) : Bool :=
   distSq3d playerPos creaturePos < reach * reach
 
 /-- P-LOT-32 money-split band
-(`within_loot_xp_dist_players`, loot.rs:751-763): raid
-maps always share; otherwise 2D distance strictly below
-the configured group XP distance. -/
+(`within_loot_xp_dist_players`, loot.rs:753-768): raid
+maps always share; otherwise the 2D center distance is
+strictly below the configured group XP distance plus both
+bounding radii (`ra`, `rb`; C++ `IsWithinDist` default
+`SizeFactor::BoundingRadius`, `Object.cpp:1613`). -/
 def withinLootXpDist (mapIsRaid : Bool) (maxDist : Rat)
-    (a b : Pos) : Bool :=
-  mapIsRaid || distSq2d a b < maxDist * maxDist
+    (ra rb : Rat) (a b : Pos) : Bool :=
+  mapIsRaid || distSq2d a b < (maxDist + ra + rb) * (maxDist + ra + rb)
 
 /-- P-LOT-32 reward distance (`at_group_reward_distance`,
-xp.rs:264-284): instanceable raid maps (or corpse-raid
+xp.rs:268-293): instanceable raid maps (or corpse-raid
 flagged victims on instanceable maps) always count;
 worldboss victims widen the band by `150`; the comparison
-is strict 2D. `victimRank`/`staticFlags1` enter only
-through the two flags. -/
+is strict 2D center distance below the band plus both
+bounding radii (`ra`, `rb`; C++ `Object.cpp:1613`).
+`victimRank`/`staticFlags1` enter only through the two
+flags. -/
 def atGroupRewardDistance (mapInstanceable mapIsRaid
     corpseRaidFlag isWorldboss : Bool) (maxDist : Rat)
-    (memberPos victimPos : Pos) : Bool :=
+    (ra rb : Rat) (memberPos victimPos : Pos) : Bool :=
   if mapInstanceable && (mapIsRaid || corpseRaidFlag) then true
   else
     let dist := if isWorldboss then maxDist + 150 else maxDist
-    distSq2d memberPos victimPos < dist * dist
+    distSq2d memberPos victimPos < (dist + ra + rb) * (dist + ra + rb)
 
 /-- `IsSkinnableBy` (loot.rs:1099-1111): anyone once the
 head-start deadline has passed (or was never set), else

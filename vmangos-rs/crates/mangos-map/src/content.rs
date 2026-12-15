@@ -5090,8 +5090,7 @@ impl Map {
             }
             17 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, QUEST_TOME_VALOR, pos);
+                    self.group_event_happens(player, QUEST_TOME_VALOR, guid);
                 }
             }
             _ => {}
@@ -5203,8 +5202,7 @@ impl Map {
                     self.set_facing_to_object(guid, player);
                     self.do_script_text(SAY_QUEST_COMPLETE, guid, Some(player), -1);
                     self.do_script_text(EMOTE_WHISPER, guid, Some(player), -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, GALEN_QUEST_GALENS_ESCAPE, pos);
+                    self.group_event_happens(player, GALEN_QUEST_GALENS_ESCAPE, guid);
                 }
                 self.escort_set_run(guid, true);
             }
@@ -5284,8 +5282,7 @@ impl Map {
                     flags | QUESTGIVER,
                 );
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, WILLIX_QUEST_IMPORTER, pos);
+                    self.group_event_happens(player, WILLIX_QUEST_IMPORTER, guid);
                 }
                 self.escort_set_paused(guid, true);
             }

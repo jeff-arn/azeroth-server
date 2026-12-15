@@ -97,6 +97,9 @@ def f16 : F32Input := ⟨1098907648, "16"⟩
 def f36 : F32Input := ⟨1108344832, "36"⟩
 def f28 : F32Input := ⟨1105199104, "28"⟩
 def fInsig60 : F32Input := ⟨1085492741, "5.603274"⟩
+def f389 : F32Input := ⟨1053240066, "0.389"⟩
+def f74_3 : F32Input := ⟨1117034906, "74.3"⟩
+def f75_5 : F32Input := ⟨1117192192, "75.5"⟩
 
 def f32num (x : F32Input) : Rat := f32ToRat x.bits
 
@@ -774,6 +777,13 @@ def stMove (player : Nat) (p : LPos) : StepDef :=
   { action := "move", player := player, pos := p }
 def stMoveSpawn (cidx : Nat) (p : LPos) : StepDef :=
   { action := "move_spawn", cidx := cidx, pos := p }
+/-- Bounding-radius setters for the 74-band pins. The radius
+rides `chance[0]` (the step's float-input list) so no new
+`StepDef` field churns existing goldens. -/
+def stRadius (player : Nat) (r : F32Input) : StepDef :=
+  { action := "set_radius", player := player, chance := [r] }
+def stRadiusSpawn (cidx : Nat) (r : F32Input) : StepDef :=
+  { action := "set_radius_spawn", cidx := cidx, chance := [r] }
 def stGroup (player : Nat) (g : Option Nat) (m t ml : Nat) : StepDef :=
   { action := "set_group", player := player, group := g, method := m,
     threshold := t, master := ml }
@@ -809,6 +819,8 @@ structure FoldState where
   held : List (Nat × List (Nat × Nat))
   ppos : List (Nat × LPos)
   cpos : List (Nat × LPos)
+  prad : List (Nat × F32Input)
+  crad : List (Nat × F32Input)
   rows : List (Nat × PRow)
   skills : List (Nat × List (Nat × Nat))
   qstatus : List (Nat × List (Nat × Nat))
@@ -822,7 +834,8 @@ structure FoldState where
 def foldEmpty : FoldState :=
   { loots := [], taps := [], windows := [], deadlines := [],
     marks := [], goRt := [], money := [], held := [], ppos := [],
-    cpos := [], rows := [], skills := [], qstatus := [], cdead := [],
+    cpos := [], prad := [], crad := [], rows := [], skills := [],
+    qstatus := [], cdead := [],
     cflag := [], bflag := [], looting := [], nowMs := 0,
     nowUnix := 0 }
 
@@ -908,6 +921,11 @@ def foldInit (tr : TraceDef) : FoldState :=
 
 def prowOf (st : FoldState) (idx : Nat) : Option PRow :=
   (LootCore.lookupNat st.rows idx)
+
+/-- Folded bounding radius (unset reads 0, matching traces
+that never set one). -/
+def radOf (l : List (Nat × F32Input)) (idx : Nat) : Rat :=
+  ((LootCore.lookupNat l idx).map f32num).getD 0
 
 def plowOf (tr : TraceDef) (idx : Nat) : Nat :=
   match lookupRow tr.players idx with
@@ -1233,7 +1251,8 @@ def rewardScan (tr : TraceDef) (st : FoldState) (group : Nat)
           | none => false
           | some pp =>
               LootRights.atGroupRewardDistance inst raid crf wb
-                (f32num f74) (mkPosOf pp)
+                (f32num f74) (radOf st.prad p.idx)
+                (radOf st.crad victim) (mkPosOf pp)
                 (mkPosOf vpos))).map
     (fun p => p.low)
 
@@ -1361,6 +1380,14 @@ def applyStep1 (tr : TraceDef) (st : FoldState) (sd : StepDef) :
   | "move_spawn" =>
       ( { st with cpos := upsertNat st.cpos sd.cidx sd.pos },
         [("ok", jBool true)], true)
+  | "set_radius" =>
+      let r := (sd.chance[0]?).getD f0
+      ( { st with prad := upsertNat st.prad sd.player r },
+        [("ok", jBool true)], true)
+  | "set_radius_spawn" =>
+      let r := (sd.chance[0]?).getD f0
+      ( { st with crad := upsertNat st.crad sd.cidx r },
+        [("ok", jBool true)], true)
   | "set_group" =>
       let st1 := match prowOf st sd.player with
         | none => st
@@ -1483,8 +1510,10 @@ def applyStep1 (tr : TraceDef) (st : FoldState) (sd : StepDef) :
         | some m => m.mtype = 2
       let pa := (LootCore.lookupNat st.ppos sd.player).getD homePos
       let pb := (LootCore.lookupNat st.ppos sd.player2).getD homePos
+      let ra := radOf st.prad sd.player
+      let rb := radOf st.prad sd.player2
       let within := LootRights.withinLootXpDist raid (f32num f74)
-        (mkPosOf pa) (mkPosOf pb)
+        ra rb (mkPosOf pa) (mkPosOf pb)
       (st, [("within", jBool within)], true)
   | _ => (st, [("unhandled", jStr sd.action)], false)
 
@@ -1539,10 +1568,10 @@ def doGenCreature (tr : TraceDef) (st : FoldState) (cidx : Nat)
                 loots := upsertWin st2.loots ⟨0, cidx⟩ s }
               (st3, d1, true, flagSet)
 
-def mkAtReward (inst raid : Bool) (rank static1 : Nat) (pp vpos : LPos) :
-    Bool :=
+def mkAtReward (inst raid : Bool) (rank static1 : Nat) (pp vpos : LPos)
+    (ra rb : Rat) : Bool :=
   LootRights.atGroupRewardDistance inst raid (static1 = 1)
-    (rank = 3) (f32num f74) (mkPosOf pp) (mkPosOf vpos)
+    (rank = 3) (f32num f74) ra rb (mkPosOf pp) (mkPosOf vpos)
 
 def mkInstRaid : Option MapRow → Bool × Bool
   | none => (false, false)
@@ -1566,7 +1595,7 @@ def mkVoter (guid : Nat) (inGroup usable allowedItem allowedLooter
 def mkCandOf (tr : TraceDef) (st : FoldState)
     (s1 : LootCore.LootState) (tapGroup : Option Nat) (inst raid : Bool)
     (rank static1 : Nat) (vpos : LPos) (usable : List Bool) (slot : Nat)
-    (pidx plow : Nat) : Option LootRolls.VoterCandidate :=
+    (cidx pidx plow : Nat) : Option LootRolls.VoterCandidate :=
   match prowOf st pidx with
   | none => none
   | some r =>
@@ -1582,6 +1611,7 @@ def mkCandOf (tr : TraceDef) (st : FoldState)
         let atRew := match LootCore.lookupNat st.ppos pidx with
           | none => false
           | some pp => mkAtReward inst raid rank static1 pp vpos
+              (radOf st.prad pidx) (radOf st.crad cidx)
         some (mkVoter plow inGroup usableP allowedItem allowedLooter
           atRew)
 
@@ -1620,7 +1650,7 @@ def doStartRolls (tr : TraceDef) (st : FoldState)
         let (i, r) := mkInstRaid mapRow
         (i, r, sp.rank, sp.static1)
   let candsOf (slot : Nat) : List LootRolls.VoterCandidate :=
-    tr.players.filterMap (fun p => mkCandOf tr st s1 tapGroup inst raid rank static1 vpos usable slot p.idx p.low)
+    tr.players.filterMap (fun p => mkCandOf tr st s1 tapGroup inst raid rank static1 vpos usable slot cidx p.idx p.low)
   let (s2, outs, grants) := starts.foldl
     (fun (acc : LootCore.LootState × List String ×
         List (Nat × Nat × Nat)) slot =>
@@ -2638,6 +2668,7 @@ def doMaster (tr : TraceDef) (st : FoldState) (sd : StepDef) :
                 m.mtype = 3, m.mtype = 2)
           LootRights.atGroupRewardDistance inst raid
             (s1 = 1) (rank = 3) (f32num f74)
+            (radOf st.prad sd.player) (radOf st.crad w.id)
             (mkPosOf gp) (mkPosOf vp)
       let slotEx := sd.slot < s.items.length
       let targetAllowed :=
@@ -2844,6 +2875,9 @@ def mkQuest (id req count : Nat) : QuestRow :=
 def mkPos (x y z : F32Input) : LPos := ⟨x, y, z⟩
 
 def farPos : LPos := ⟨f100, f100, f100⟩
+def originPos : LPos := ⟨f0, f0, f0⟩
+def bandInPos : LPos := ⟨f74_3, f0, f0⟩
+def bandOutPos : LPos := ⟨f75_5, f0, f0⟩
 
 /-! ## Traces, batch 2: taps, kill generation, rights -/
 
@@ -2947,8 +2981,13 @@ def trRightsXpDist : TraceDef :=
     [mkPl 0 101 1 60,
       { mkPl 1 102 1 60 with pos := farPos }]
   let t1 := { t0 with players := ps }
+  -- s5-s11 pin the radii-widened band (JEF-488): both radii
+  -- 0.389, so 74.3 is in (bound 74.778) and 75.5 is out.
   { t1 with steps := [stSync, stXpDist 0 0, stXpDist 0 1,
-    stMove 1 homePos, stXpDist 0 1] }
+    stMove 1 homePos, stXpDist 0 1,
+    stRadius 0 f389, stRadius 1 f389,
+    stMove 0 originPos, stMove 1 bandInPos, stXpDist 0 1,
+    stMove 1 bandOutPos, stXpDist 0 1] }
 
 def trRightsDynflags : TraceDef :=
   let t0 := mkTr "rights_dynflags" 32

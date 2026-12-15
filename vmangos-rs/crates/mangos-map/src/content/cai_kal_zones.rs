@@ -1716,9 +1716,9 @@ impl Map {
     fn mist_do_complete(&mut self, guid: ObjectGuid) {
         self.do_script_text(MIST_EMOTE_AT_HOME, guid, None, -1);
         if let Some(leader) = self.follower_leader(guid)
-            && let Some(pos) = self.unit_position(guid)
+            && self.unit_position(guid).is_some()
         {
-            self.group_event_happens(leader, MIST_QUEST, pos);
+            self.group_event_happens(leader, MIST_QUEST, guid);
         }
         self.follower_set_complete(guid, false);
     }
@@ -1807,9 +1807,9 @@ impl Map {
                 .players
                 .get(&leader)
                 .is_some_and(|e| e.player.quest_status(QUEST_SLEEPER_AWAKENED) == 3)
-                && let Some(pos) = self.unit_position(guid)
+                && self.unit_position(guid).is_some()
             {
-                self.group_event_happens(leader, QUEST_SLEEPER_AWAKENED, pos);
+                self.group_event_happens(leader, QUEST_SLEEPER_AWAKENED, guid);
             }
             // No-target broadcast (`DoScriptText(SAY_KER_END,
             // m_creature)`, `darkshore.cpp:92`).
@@ -2088,9 +2088,9 @@ impl Map {
                 .players
                 .get(&leader)
                 .is_some_and(|e| e.player.quest_status(QUEST_TOOGA) == 3)
-                && let Some(pos) = self.unit_position(guid)
+                && self.unit_position(guid).is_some()
             {
-                self.group_event_happens(leader, QUEST_TOOGA, pos);
+                self.group_event_happens(leader, QUEST_TOOGA, guid);
             }
             let _ = leader;
         }
@@ -2267,9 +2267,9 @@ impl Map {
                 .players
                 .get(&leader)
                 .is_some_and(|e| e.player.quest_status(QUEST_A_LITTLE_HELP) == 3)
-                && let Some(pos) = self.unit_position(guid)
+                && self.unit_position(guid).is_some()
             {
-                self.group_event_happens(leader, QUEST_A_LITTLE_HELP, pos);
+                self.group_event_happens(leader, QUEST_A_LITTLE_HELP, guid);
             }
         }
         if let Some(s) = self.ringo_state_mut(guid) {
@@ -9587,8 +9587,7 @@ impl Map {
                 self.remove_auras_by_caster_spell(guid, RUUL_BEAR_AURA, guid);
                 self.do_script_text(RUUL_SAY_END, guid, None, -1);
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, RUUL_QUEST_FREEDOM, pos);
+                    self.group_event_happens(player, RUUL_QUEST_FREEDOM, guid);
                 }
             }
             _ => {}
@@ -9694,8 +9693,7 @@ impl Map {
             20 => {
                 if let Some(player) = self.escort_player(guid) {
                     self.do_script_text(TOREK_SAY_WIN, guid, Some(player), -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, TOREK_QUEST_ASSAULT, pos);
+                    self.group_event_happens(player, TOREK_QUEST_ASSAULT, guid);
                 }
             }
             21 => {
@@ -9902,8 +9900,7 @@ impl Map {
             }
             30 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, FEERO_QUEST_SUPPLIES, pos);
+                    self.group_event_happens(player, FEERO_QUEST_SUPPLIES, guid);
                 }
             }
             _ => {}
@@ -10099,8 +10096,7 @@ impl Map {
             }
             48 => {
                 self.do_script_text(REM_EMOTE_END, guid, Some(player), -1);
-                let pos = self.unit_position(guid).unwrap_or_default();
-                self.group_event_happens(player, REM_QUEST_ABSENT, pos);
+                self.group_event_happens(player, REM_QUEST_ABSENT, guid);
             }
             _ => {}
         }
@@ -10150,8 +10146,7 @@ impl Map {
         match point {
             17 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, THERYLUNE_QUEST_ESCAPE, pos);
+                    self.group_event_happens(player, THERYLUNE_QUEST_ESCAPE, guid);
                 }
             }
             19 => {
@@ -10320,8 +10315,7 @@ impl Map {
                 );
             }
         } else if point_id == 5 {
-            let pos = self.unit_position(guid).unwrap_or_default();
-            self.group_event_happens(player, VOLCOR_QUEST_STEALTH, pos);
+            self.group_event_happens(player, VOLCOR_QUEST_STEALTH, guid);
             self.disappear_and_die(guid);
         }
     }
@@ -10385,8 +10379,7 @@ impl Map {
             }
             15 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, VOLCOR_QUEST_FORCE, pos);
+                    self.group_event_happens(player, VOLCOR_QUEST_FORCE, guid);
                 }
                 self.escort_set_paused(guid, true);
                 if let Some(s) = self.volcor_state_mut(guid) {
@@ -10742,8 +10735,7 @@ impl Map {
             6 => {
                 if let Some(player) = self.escort_player(guid) {
                     self.do_script_text(MEL_SAY_FINISH, guid, Some(player), -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, MEL_QUEST_GET_ME_OUT, pos);
+                    self.group_event_happens(player, MEL_QUEST_GET_ME_OUT, guid);
                 }
                 if let Some(s) = self.melizza_state_mut(guid) {
                     s.dialogue_ms = 2000;
@@ -10786,8 +10778,7 @@ impl Map {
     pub(crate) fn dalinda_waypoint_reached(&mut self, guid: ObjectGuid, point: u32) {
         if point == 18 {
             if let Some(player) = self.escort_player(guid) {
-                let pos = self.unit_position(guid).unwrap_or_default();
-                self.group_event_happens(player, DALINDA_QUEST_RETURN, pos);
+                self.group_event_happens(player, DALINDA_QUEST_RETURN, guid);
             }
         }
     }
@@ -10874,15 +10865,14 @@ impl Map {
             24 => {
                 if let Some(player) = self.escort_player(guid) {
                     self.do_script_text(STINKY_SAY_END, guid, Some(player), -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
                     if self.kal_player_quest_status(player, STINKY_QUEST_A)
                         == STINKY_QUEST_INCOMPLETE
                     {
-                        self.group_event_happens(player, STINKY_QUEST_A, pos);
+                        self.group_event_happens(player, STINKY_QUEST_A, guid);
                     } else if self.kal_player_quest_status(player, STINKY_QUEST_H)
                         == STINKY_QUEST_INCOMPLETE
                     {
-                        self.group_event_happens(player, STINKY_QUEST_H, pos);
+                        self.group_event_happens(player, STINKY_QUEST_H, guid);
                     }
                 }
             }
@@ -11108,8 +11098,7 @@ impl Map {
             4 => {
                 if let Some(player) = self.escort_player(guid) {
                     self.do_script_text(AREI_SAY_COMPLETE, guid, Some(player), -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, AREI_QUEST_ANCIENT_SPIRIT, pos);
+                    self.group_event_happens(player, AREI_QUEST_ANCIENT_SPIRIT, guid);
                     self.escort_set_paused(guid, false);
                 }
             }
@@ -11432,8 +11421,7 @@ impl Map {
             }
             109 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, ARK_QUEST_RESCUE, pos);
+                    self.group_event_happens(player, ARK_QUEST_RESCUE, guid);
                 }
                 // `SetRun()` (`:240`).
                 self.set_walk(guid, false);
@@ -11887,8 +11875,7 @@ impl Map {
     /// `DoHandleOutro` (`:407-416`): quest credit + outro timer.
     pub(crate) fn remulos_handle_outro(&mut self, guid: ObjectGuid, target: ObjectGuid) {
         if let Some(player) = self.escort_player(guid) {
-            let pos = self.unit_position(target).unwrap_or_default();
-            self.group_event_happens(player, REMU_QUEST_NIGHTMARE, pos);
+            self.group_event_happens(player, REMU_QUEST_NIGHTMARE, target);
         }
         self.object_remove_flag(
             guid,
@@ -12311,9 +12298,8 @@ impl Map {
             if let Some(home) = self.creature(guid).map(|c| c.home_position) {
                 self.teleport_creature_in_map(guid, home);
             }
-            let pos = self.unit_position(guid).unwrap_or_default();
             if self.kal_player_quest_status(player, REMU_QUEST_WAKING) == REMU_QUEST_INCOMPLETE {
-                self.group_event_happens(player, REMU_QUEST_WAKING, pos);
+                self.group_event_happens(player, REMU_QUEST_WAKING, guid);
             }
             self.object_add_flag(
                 guid,
@@ -12610,8 +12596,7 @@ impl Map {
             47 => self.do_script_text(GIL_SAY_SWEET, guid, Some(player), -1),
             53 => {
                 self.do_script_text(GIL_SAY_FREED, guid, Some(player), -1);
-                let pos = self.unit_position(guid).unwrap_or_default();
-                self.group_event_happens(player, GIL_QUEST_FREE, pos);
+                self.group_event_happens(player, GIL_QUEST_FREE, guid);
             }
             _ => {}
         }
@@ -12808,8 +12793,7 @@ impl Map {
             2 => self.do_script_text(WIZ_SAY_END, guid, None, -1),
             _ => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, WIZ_QUEST_ESCAPE, pos);
+                    self.group_event_happens(player, WIZ_QUEST_ESCAPE, guid);
                 }
                 // Literal 0,0,0,0 summon (`:530`).
                 self.summon_creature(
@@ -12900,8 +12884,7 @@ impl Map {
             45 => {
                 if let Some(player) = self.escort_player(guid) {
                     self.do_script_text(LAKOTA_SAY_END, guid, None, -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, LAKOTA_QUEST_FREE_AT_LAST, pos);
+                    self.group_event_happens(player, LAKOTA_QUEST_FREE_AT_LAST, guid);
                 }
             }
             _ => {}
@@ -12965,8 +12948,7 @@ impl Map {
             26 => self.do_script_text(PAOKA_SAY_COMPLETE, guid, None, -1),
             27 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, PAOKA_QUEST_HOMEWARD, pos);
+                    self.group_event_happens(player, PAOKA_QUEST_HOMEWARD, guid);
                 }
             }
             _ => {}
@@ -13015,8 +12997,7 @@ impl Map {
             38 => {
                 if let Some(player) = self.escort_player(guid) {
                     self.do_script_text(AME_SAY_COMPLETE, guid, Some(player), -1);
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, AME_QUEST_CHIP, pos);
+                    self.group_event_happens(player, AME_QUEST_CHIP, guid);
                 }
             }
             _ => {}
@@ -13279,8 +13260,7 @@ impl Map {
     /// farewell keeps the visible behavior.
     fn shay_rockbiter_complete(&mut self, guid: ObjectGuid, rockbiter: ObjectGuid) {
         if let Some(leader) = self.follower_leader(guid) {
-            let pos = self.unit_position(guid).unwrap_or_default();
-            self.group_event_happens(leader, SHAY_QUEST_WANDERING, pos);
+            self.group_event_happens(leader, SHAY_QUEST_WANDERING, guid);
         }
         if let Some(s) = self.shay_state_mut(guid) {
             s.complete = true;

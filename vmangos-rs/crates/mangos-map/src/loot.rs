@@ -746,8 +746,10 @@ impl Map {
 
     /// `IsWithinLootXPDist` between two
     /// players (money split band): raid maps always,
-    /// else 2D distance strictly below
-    /// `GROUP_XP_DISTANCE`.
+    /// else 2D center distance strictly below
+    /// `GROUP_XP_DISTANCE` plus both bounding radii
+    /// (`IsWithinDist` default `SizeFactor::BoundingRadius`,
+    /// `Object.cpp:1613`).
     pub(crate) fn within_loot_xp_dist_players(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
         if let Some(entry) = self.stores.maps.get(self.map_id)
             && entry.is_raid()
@@ -759,7 +761,10 @@ impl Map {
         };
         let dx = pa.x - pb.x;
         let dy = pa.y - pb.y;
-        dx * dx + dy * dy < self.config.max_group_xp_distance * self.config.max_group_xp_distance
+        let bound = self.config.max_group_xp_distance
+            + self.bounding_radius_of(a)
+            + self.bounding_radius_of(b);
+        dx * dx + dy * dy < bound * bound
     }
 
     /// Kill-time body looter resolution: the online original recipient,
@@ -866,7 +871,6 @@ impl Map {
     ) -> LootState {
         let team = self.player_team_id(looter);
         let looter_group = self.players.get(&looter).and_then(|e| e.player.group_id);
-        let victim_pos = self.unit_position(victim).unwrap_or_default();
         let victim_info = self
             .creatures
             .get(&victim)
@@ -881,11 +885,7 @@ impl Map {
                     .players
                     .iter()
                     .filter(|(_, e)| e.player.group_id == Some(g))
-                    .filter(|(guid, _)| {
-                        self.unit_position(**guid).is_some_and(|p| {
-                            self.at_group_reward_distance(p, victim_pos, &victim_info)
-                        })
-                    })
+                    .filter(|(guid, _)| self.at_group_reward_distance(**guid, victim, &victim_info))
                     .map(|(guid, _)| *guid)
                     .collect();
                 (members, false)
@@ -4379,9 +4379,7 @@ impl Map {
                 .get(entry)
                 .cloned()
                 .unwrap_or_default();
-            let creature_pos = self.unit_position(loot_guid).unwrap_or_default();
-            self.unit_position(player)
-                .is_some_and(|p| self.at_group_reward_distance(p, creature_pos, &info))
+            self.at_group_reward_distance(player, loot_guid, &info)
         };
         if !at_reward {
             self.send_loot_error(player, loot_guid, loot_error::TOO_FAR);
@@ -4590,7 +4588,6 @@ impl Map {
             .get(entry_id)
             .cloned()
             .unwrap_or_default();
-        let creature_pos = self.unit_position(creature).unwrap_or_default();
         let proto = self.stores.item_prototypes.get(item.itemid).cloned();
         let mut voters: Vec<ObjectGuid> = Vec::new();
         for (guid, entry) in &self.players {
@@ -4615,9 +4612,7 @@ impl Map {
             if !allowed {
                 continue;
             }
-            let near = self
-                .unit_position(*guid)
-                .is_some_and(|p| self.at_group_reward_distance(p, creature_pos, &info));
+            let near = self.at_group_reward_distance(*guid, creature, &info);
             if near {
                 voters.push(*guid);
             }

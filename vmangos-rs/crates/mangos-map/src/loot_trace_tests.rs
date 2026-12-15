@@ -57,7 +57,7 @@ use crate::map::{Map, MapConfig, MapEvent};
 use crate::stores::WorldStores;
 
 const EXPECTED_TRACES: usize = 112;
-const EXPECTED_STEPS: usize = 602;
+const EXPECTED_STEPS: usize = 609;
 
 // --- Minimal JSON (schema has no floats; f32 travels as bits) ---
 
@@ -2131,6 +2131,65 @@ fn do_move(ctx: &mut Ctx, t: &str, step: usize, inp: &Obj, lean: &Obj) -> Result
     Ok(())
 }
 
+fn do_set_radius(ctx: &mut Ctx, t: &str, step: usize, inp: &Obj, lean: &Obj) -> Result<(), String> {
+    use mangos_protocol::update_field_table::offsets;
+    let p = in_usize(inp, "player").map_err(|m| err(t, step, m))?;
+    let r = f32_list(inp, "chance")
+        .map_err(|m| err(t, step, m))?
+        .first()
+        .copied()
+        .ok_or_else(|| err(t, step, "set_radius missing chance[0]".to_owned()))?;
+    let guid = player_guid(ctx, p, t).map_err(|m| err(t, step, m))?;
+    ctx.map
+        .players
+        .get_mut(&guid)
+        .ok_or_else(|| err(t, step, format!("player {p} offmap on set_radius")))?
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, r);
+    drain_clean(ctx, t, step, "set_radius")?;
+    if !as_bool(get(lean, "ok")?, "ok").map_err(|m| err(t, step, m))? {
+        return Err(err(t, step, "ok false".to_owned()));
+    }
+    pin(ctx, "set_radius");
+    Ok(())
+}
+
+fn do_set_radius_spawn(
+    ctx: &mut Ctx,
+    t: &str,
+    step: usize,
+    inp: &Obj,
+    lean: &Obj,
+) -> Result<(), String> {
+    use mangos_protocol::update_field_table::offsets;
+    let c = in_usize(inp, "cidx").map_err(|m| err(t, step, m))?;
+    let r = f32_list(inp, "chance")
+        .map_err(|m| err(t, step, m))?
+        .first()
+        .copied()
+        .ok_or_else(|| err(t, step, "set_radius_spawn missing chance[0]".to_owned()))?;
+    let guid = creature_guid(ctx, c, t).map_err(|m| err(t, step, m))?;
+    ctx.map
+        .creatures
+        .get_mut(&guid)
+        .ok_or_else(|| err(t, step, format!("creature {c} missing on set_radius_spawn")))?
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, r);
+    drain_clean(ctx, t, step, "set_radius_spawn")?;
+    if !as_bool(get(lean, "ok")?, "ok").map_err(|m| err(t, step, m))? {
+        return Err(err(t, step, "ok false".to_owned()));
+    }
+    pin(ctx, "set_radius_spawn");
+    Ok(())
+}
+
 fn do_kill(ctx: &mut Ctx, t: &str, step: usize, inp: &Obj, lean: &Obj) -> Result<(), String> {
     let c = in_usize(inp, "cidx").map_err(|m| err(t, step, m))?;
     let dead = in_bool(inp, "dead").map_err(|m| err(t, step, m))?;
@@ -2641,6 +2700,8 @@ fn run_step(ctx: &mut Ctx, t: &str, step: usize, inp: &Obj, lean: &Obj) -> Resul
     match action {
         "sync" => return do_sync(ctx, t, lean),
         "move" => do_move(ctx, t, step, inp, lean)?,
+        "set_radius" => do_set_radius(ctx, t, step, inp, lean)?,
+        "set_radius_spawn" => do_set_radius_spawn(ctx, t, step, inp, lean)?,
         "kill" => do_kill(ctx, t, step, inp, lean)?,
         "stand" => do_stand(ctx, t, step, inp, lean)?,
         "skill" => do_skill(ctx, t, step, inp, lean)?,
@@ -2761,6 +2822,7 @@ fn check_stability(failures: &mut Vec<String>, golden_bytes: &[u8]) {
 const REQUIRED_PINS: &[&str] = &[
     "sync",
     "move",
+    "set_radius",
     "kill-dead",
     "stand",
     "skill",

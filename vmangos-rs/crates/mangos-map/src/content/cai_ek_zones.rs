@@ -3952,14 +3952,13 @@ impl Map {
         let Some(player) = self.escort_player(guid) else {
             return;
         };
-        let pos = self.unit_position(guid).unwrap_or_default();
         match point {
             1 => self.do_script_text(RINJI_SAY_FREE, guid, Some(player), -1),
             7 => self.rinji_spawn_ambush(guid, true),
             13 => self.rinji_spawn_ambush(guid, false),
             17 => {
                 self.do_script_text(RINJI_SAY_COMPLETE, guid, Some(player), -1);
-                self.group_event_happens(player, RINJI_QUEST_TRAPPED, pos);
+                self.group_event_happens(player, RINJI_QUEST_TRAPPED, guid);
                 self.escort_set_run(guid, true);
                 if let Some(s) = self.rinji_state_mut(guid) {
                     s.post_event_count = 1;
@@ -4116,8 +4115,7 @@ impl Map {
             23 => {
                 self.do_script_text(MIRAN_SAY_3, guid, None, -1);
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, MIRAN_QUEST_PROTECTING, pos);
+                    self.group_event_happens(player, MIRAN_QUEST_PROTECTING, guid);
                 }
             }
             _ => {}
@@ -4169,8 +4167,7 @@ impl Map {
             53 => {
                 self.do_script_text(KEESHAN_SAY_4, guid, None, -1);
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, KEESHAN_QUEST_MISSING, pos);
+                    self.group_event_happens(player, KEESHAN_QUEST_MISSING, guid);
                 }
             }
             _ => {}
@@ -4271,12 +4268,11 @@ impl Map {
         let Some(player) = self.escort_player(guid) else {
             return;
         };
-        let pos = self.unit_position(guid).unwrap_or_default();
         match point {
             0 => self.do_script_text(ERLAND_SAY_START_2, guid, Some(player), -1),
             13 => {
                 self.do_script_text(ERLAND_SAY_END, guid, Some(player), -1);
-                self.group_event_happens(player, ERLAND_QUEST_ERLAND, pos);
+                self.group_event_happens(player, ERLAND_QUEST_ERLAND, guid);
             }
             14 => {
                 let rane = self
@@ -4319,7 +4315,6 @@ impl Map {
         let Some(player) = self.escort_player(guid) else {
             return;
         };
-        let pos = self.unit_position(guid).unwrap_or_default();
         match point {
             4 => self.do_script_text(PHIZ_SAY_2, guid, Some(player), -1),
             5 => self.do_script_text(PHIZ_SAY_3, guid, Some(player), -1),
@@ -4347,7 +4342,7 @@ impl Map {
             20 => {
                 self.do_script_text(PHIZ_EMOTE_8, guid, None, -1);
                 self.do_script_text(PHIZ_SAY_9, guid, Some(player), -1);
-                self.group_event_happens(player, PHIZ_QUEST_SUNKEN, pos);
+                self.group_event_happens(player, PHIZ_QUEST_SUNKEN, guid);
             }
             _ => {}
         }
@@ -4438,8 +4433,7 @@ impl Map {
     fn shakes_finish_event(&mut self, guid: ObjectGuid, success: bool) {
         if success {
             if let Some(player) = self.escort_player(guid) {
-                let pos = self.unit_position(guid).unwrap_or_default();
-                self.group_event_happens(player, SHAKES_QUEST_DEATH, pos);
+                self.group_event_happens(player, SHAKES_QUEST_DEATH, guid);
             }
             self.escort_stop(guid);
             self.shakes_reset(guid);
@@ -4611,8 +4605,7 @@ impl Map {
             }
             34 => {
                 if let Some(player) = self.escort_player(guid) {
-                    let pos = self.unit_position(guid).unwrap_or_default();
-                    self.group_event_happens(player, KIN_QUEST_HINTS, pos);
+                    self.group_event_happens(player, KIN_QUEST_HINTS, guid);
                 }
             }
             _ => {}
@@ -4862,8 +4855,7 @@ impl Map {
                 }
                 3 => {
                     if let Some(player) = self.escort_player(guid) {
-                        let pos = self.unit_position(guid).unwrap_or_default();
-                        self.group_event_happens(player, TAP_QUEST_MISSING, pos);
+                        self.group_event_happens(player, TAP_QUEST_MISSING, guid);
                     }
                     self.escort_stop(guid);
                     // `ForcedDespawn(1000)` + 2s respawn: the respawn
@@ -5507,8 +5499,7 @@ impl Map {
             }
             self.follower_set_complete(guid, true);
             if let Some(player) = self.follower_leader(guid) {
-                let pos = self.unit_position(guid).unwrap_or_default();
-                self.group_event_happens(player, KERN_QUEST_FINE_MESS, pos);
+                self.group_event_happens(player, KERN_QUEST_FINE_MESS, guid);
             }
             // The commented `MovePoint`/`ForcedDespawn` arms stay dropped.
         }

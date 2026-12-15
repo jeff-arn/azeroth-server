@@ -51,8 +51,12 @@ Centerpieces, per the slice brief:
   every generated scaffold, and decay boundaries (the
   -2500 delta floor, halving, earning monotonicity).
 
-Named exceptions stay named, never closed. Where Rust and
-the C++ oracle diverge (EXC-HON-1..EXC-HON-20), the
+Named exceptions stay named, never closed — except
+EXC-HON-2, which the JEF-488 fix closed (the 74-band adds
+both bounding radii on all six Rust sites now; the loot
+trace DRT pins the widened band). Where Rust and
+the C++ oracle diverge (EXC-HON-1..EXC-HON-20 minus the
+closed -2), the
 theorems pin the modeled Rust side only and say so at the
 theorem: the group-size wrapper split (EXC-HON-3), the
 guarded earning index (EXC-HON-4), one-decimal rounding
@@ -64,7 +68,7 @@ idealization (EXC-HON-20 — every result here is exact
 `Rat` arithmetic; float closeness is the DRT's tolerance
 job). The out-of-model divergences have no definition to
 pin and stay in the spec mapping only: pet honor targets
-(EXC-HON-1), reward-distance radii (EXC-HON-2), battleground
+(EXC-HON-1), battleground
 bonus truncation (EXC-HON-7), weekday derivation and
 auto-restart (EXC-HON-9, EXC-HON-17, next to the game-day
 pins below), HCR report formatting (EXC-HON-12), honor log
