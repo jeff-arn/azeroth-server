@@ -187,7 +187,15 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
 
 - Batch 1 (mandated): 433, 448, 449, 463.
 - Batch 2: 434, 435, 475, 490, 481.
-- Batch 3 (COE seam): 430,431,432,436,437,438,439,440 (+441 gate).
+- Batch 2 LANDED (order 475,434,435,490): 82325643, b4e3fbd1,
+  09c2f75c, fd2410a8 + rider 5c2d5530; pushed. 481 deferred again.
+- Batch 3 PROPOSED (parent approval pending; no triage spawned):
+  481 + 452 (all six arms DRV-5/6/13/14/15/28) + 479
+  (shared root w/ DRV-5, maybe DRV-6/13; triage proves merge-or-split).
+  ~7-8 commits. Behind: 453 (7 arms; DRV-25 closed by 490),
+  454, 455, 456, pairs 478+486 / 485+488, sweep-severe (CBT-6, AUR-23).
+- Later sketch (Phase-0 order, placement TBD): COE seam
+  430,431,432,436,437,438,439,440 (+441 gate).
 - Batch 4 (DRV+REG groups): 450,451,452(+479?),453,454,455,456,464,465,489.
 - Batch 5 (threat+gating): 388-398,487,405-416 (+417 scope report).
 - Batch 6 (transport+misc): 368-373,380-382,341-344,478,479,472-477,
