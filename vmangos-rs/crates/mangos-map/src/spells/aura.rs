@@ -764,7 +764,9 @@ impl Map {
     /// Equip-spell post-refresh (C++
     /// `Player::ApplyItemEquipSpell`,
     /// `Player.cpp:7228-7269`, plus the
-    /// `Player.cpp:6943` call order): the
+    /// `Player.cpp:6943` call order, and C++
+    /// `AddItemsSetItem`, `Item.cpp:32-92`, for the
+    /// threshold half of the desired set): the
     /// entities refresh can only stage minimal
     /// `from_equip` holders — it holds no spell
     /// store and no cast — so the swap-path
@@ -809,9 +811,11 @@ impl Map {
             return;
         };
         let rows = entry.player.deferred.inventory.clone();
+        let skills = entry.player.deferred.skills.clone();
         let desired = mangos_entities::player::equipped_equip_spell_ids(
             &rows,
             Some(&self.stores.item_prototypes),
+            &skills,
         );
         while let Some(index) = self.equip_spell_drop_index(guid, &desired) {
             self.remove_aura_at(guid, index);

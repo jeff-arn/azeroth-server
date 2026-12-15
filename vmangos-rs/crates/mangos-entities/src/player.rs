@@ -40,6 +40,7 @@ use mangos_protocol::update_fields::TypeMask;
 use mangos_spells::defines::effect;
 use mangos_spells::entry::{SkillLineAbilityEntry, SpellStore};
 use mangos_world_data::item_prototype::{ITEM_SPELLTRIGGER_ON_EQUIP, ItemPrototypes};
+use mangos_world_data::item_set::ItemSetEntry;
 use mangos_world_data::player_info::{PlayerInfos, RaceDbc};
 use mangos_world_data::quest_template::{QuestTemplate, QuestTemplates};
 use mangos_world_data::skill_info::{SkillDbc, SkillRange};
@@ -65,6 +66,10 @@ const DEATH_EXPIRE_CLAMP: u64 = 3 * 5 * 60;
 const EXPLORED_ZONES_SIZE: u32 = 64;
 /// Equipment slot count (bag-0 slots 0..19).
 const EQUIPMENT_SLOT_END: u8 = 19;
+/// Equipment + equipped-bag slot count (bag-0 slots
+/// 0..23, C++ `INVENTORY_SLOT_BAG_END`,
+/// `Player.h:509`): the set-count loop range.
+const INVENTORY_SLOT_BAG_END: u8 = 23;
 /// Visible-item words per equipment slot.
 const MAX_VISIBLE_ITEM_OFFSET: u16 = 12;
 /// Inspected enchantment slots read from the row text.
@@ -880,21 +885,88 @@ fn equipped_bonuses_from_rows(
     out
 }
 
-/// The trigger-1 (`ITEM_SPELLTRIGGER_ON_EQUIP`) spell
-/// ids the equipped rows want held (C++
+/// Per-set equipped piece counts, ascending by set id: the C++
+/// `ItemSetEffect.item_count` recomputed from the rows instead of
+/// `Add`/`RemoveItemsSetItem` events (`Item.cpp:32-137`). A row counts
+/// toward its prototype's `item_set` when it is worn (`bag == 0`,
+/// `slot < INVENTORY_SLOT_BAG_END` — the C++
+/// `_ApplyAllItemMods` loop range, `Player.cpp:7566-7589`, which
+/// covers equipped bags too), prototyped, the set row exists
+/// (C++ logs and skips unknown sets, `Item.cpp:39-43`), and the
+/// skill gate passes (`required_skill == 0` or current value >=
+/// rank, `Item.cpp:46-47`, read off the live skill rows;
+/// pure row values — C++ folds perm/temp bonuses, which
+/// Rust does not track).
+/// BROKEN PIECES COUNT: the C++ set path has no broken skip
+/// ("item set bonuses not dependent from item broken state",
+/// `Player.cpp:7509` / `:7580` / `:10274`). Recompute re-reads
+/// the skill on every refresh where C++ only checks the moved
+/// piece, so a later refresh heals stale counts instead of
+/// keeping them — the one deliberate event-vs-recompute split.
+fn equipped_set_counts<'a>(
+    inventory: &[InventoryRow],
+    items: &'a ItemPrototypes,
+    skills: &[SkillRow],
+) -> Vec<(&'a ItemSetEntry, u32)> {
+    let sets = items.item_sets();
+    let mut counts: Vec<(u32, u32)> = Vec::new();
+    for inv in inventory {
+        if inv.bag != 0 || inv.slot >= INVENTORY_SLOT_BAG_END {
+            continue;
+        }
+        let Some(proto) = items.get(inv.item.item_id) else {
+            continue;
+        };
+        if proto.item_set == 0 {
+            continue;
+        }
+        let Some(set) = sets.get(proto.item_set) else {
+            continue;
+        };
+        if set.required_skill != 0 {
+            let value = skills
+                .iter()
+                .find(|row| row.skill == set.required_skill)
+                .map_or(0, |row| row.value);
+            if value < set.required_skill_rank {
+                continue;
+            }
+        }
+        if let Some(slot) = counts.iter_mut().find(|slot| slot.0 == proto.item_set) {
+            slot.1 += 1;
+        } else {
+            counts.push((proto.item_set, 1));
+        }
+    }
+    counts.sort_by_key(|slot| slot.0);
+    counts
+        .into_iter()
+        .filter_map(|(id, count)| sets.get(id).map(|set| (set, count)))
+        .collect()
+}
+
+/// The equip spell ids the equipped rows want held: trigger-1
+/// (`ITEM_SPELLTRIGGER_ON_EQUIP`) prototype spells (C++
 /// `Player::ApplyItemEquipSpell` apply arm,
-/// `Player.cpp:7243-7248`): nonzero spell ids with
-/// trigger 1 from in-range, unbroken, prototyped
-/// rows — the same gating as
-/// [`equipped_bonuses_from_rows`]. Deduped: two rows
-/// naming one spell want one holder. `None` (no
-/// table) wants nothing, like the bonuses default.
-/// Shared with the map post-refresh so both halves
-/// reconcile against one desired set.
+/// `Player.cpp:7243-7248`) plus item-set threshold spells
+/// (C++ `AddItemsSetItem`, `Item.cpp:57-91`: nonzero spells
+/// whose piece threshold the set count meets). Trigger-1
+/// reads in-range, unbroken, prototyped rows — the same
+/// gating as [`equipped_bonuses_from_rows`]; set counts
+/// read the wider bag-inclusive range with no broken skip
+/// (see [`equipped_set_counts`]). Deduped across both arms:
+/// two rows — or a row and a set — naming one spell want
+/// one holder (the C++ cross-set double grant strands
+/// holders on partial unequip; the desired set holds while
+/// any source wants the spell). `None` (no table) wants
+/// nothing, like the bonuses default. Shared with the map
+/// post-refresh so both halves reconcile against one
+/// desired set.
 #[must_use]
 pub fn equipped_equip_spell_ids(
     inventory: &[InventoryRow],
     items: Option<&ItemPrototypes>,
+    skills: &[SkillRow],
 ) -> Vec<u32> {
     let mut out = Vec::new();
     let Some(items) = items else {
@@ -916,6 +988,14 @@ pub fn equipped_equip_spell_ids(
                 && !out.contains(&spell.spell_id)
             {
                 out.push(spell.spell_id);
+            }
+        }
+    }
+    for (set, count) in equipped_set_counts(inventory, items, skills) {
+        for index in 0..8 {
+            let spell = set.spells[index];
+            if spell != 0 && set.thresholds[index] <= count && !out.contains(&spell) {
+                out.push(spell);
             }
         }
     }
@@ -2087,9 +2167,12 @@ impl Player {
         self.reconcile_equipped_spells(items);
     }
 
-    /// Equip-spell dispatch against the desired trigger-1
-    /// set (C++ `Player::ApplyItemEquipSpell`,
-    /// `Player.cpp:7228-7269`, apply half): minimal
+    /// Equip-spell dispatch against the desired set
+    /// (trigger-1 prototype spells plus item-set
+    /// threshold spells; C++
+    /// `Player::ApplyItemEquipSpell`,
+    /// `Player.cpp:7228-7269`, apply half, and C++
+    /// `AddItemsSetItem`, `Item.cpp:32-92`): minimal
     /// `from_equip` holders for wanted-but-unheld
     /// spells, and removal of minimal `from_equip`
     /// holders whose spell left the set (the C++
@@ -2111,7 +2194,8 @@ impl Player {
         &mut self,
         items: Option<&mangos_world_data::item_prototype::ItemPrototypes>,
     ) {
-        let desired = equipped_equip_spell_ids(&self.deferred.inventory, items);
+        let desired =
+            equipped_equip_spell_ids(&self.deferred.inventory, items, &self.deferred.skills);
         self.unit.auras.retain(|holder| {
             !(holder.from_equip
                 && holder.effects.iter().all(Option::is_none)

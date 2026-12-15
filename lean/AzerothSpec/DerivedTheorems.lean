@@ -108,7 +108,8 @@ def gTest : StatModGroup := ⟨3, 3 / 2, 4, 2⟩
 +3 stamina, 10 armor, 4 fire resist, damage 5..9,
 delay 2000). -/
 def rowSword : ItemRow :=
-  { inEquipRange := true, broken := false,
+  { inEquipRange := true, broken := false, setId := 0,
+    inSetRange := true,
     stats := [⟨4, 5⟩, ⟨7, 3⟩], armor := 10, block := 0,
     holyRes := 0, fireRes := 4, natureRes := 0, frostRes := 0,
     shadowRes := 0, arcaneRes := 0, itemClass := 2,
@@ -137,6 +138,57 @@ def rowSingleSpell : ItemRow :=
 /-- Sword carrying a repeat plus a new spell (dedup pin). -/
 def rowRepeatSpells : ItemRow :=
   { rowSword with spells := [⟨9, 1⟩, ⟨10, 1⟩] }
+
+/-- Sword in set 99 (threshold pin piece). -/
+def rowSetPiece : ItemRow :=
+  { rowSword with setId := 99, inSetRange := true }
+
+/-- Broken sword in set 99 (broken pieces count). -/
+def rowSetBroken : ItemRow :=
+  { rowSword with broken := true, setId := 99, inSetRange := true }
+
+/-- Bagged sword in set 99 (out of equip range but
+in set range: the bag-inclusive gate). -/
+def rowSetBagged : ItemRow :=
+  { rowSword with inEquipRange := false, setId := 99, inSetRange := true }
+
+/-- Sword in the skill-gated set 77. -/
+def rowSetSkilled : ItemRow :=
+  { rowSword with setId := 77, inSetRange := true }
+
+/-- Sword in set 100 (cross-set pin piece). -/
+def rowSetPiece100 : ItemRow :=
+  { rowSword with setId := 100, inSetRange := true }
+
+/-- Sword carrying trigger-1 spell 21 (cross-arm
+dedup pin; set-free). -/
+def rowSharedSpell : ItemRow :=
+  { rowSword with spells := [⟨21, 1⟩] }
+
+/-- Two-piece set: spell 21 at 2pc, spell 22 at 4pc. -/
+def setTwoPiece : ItemSetEntry :=
+  { id := 99, spells := [21, 22], thresholds := [2, 4],
+    requiredSkill := 0, requiredSkillRank := 0 }
+
+/-- Skill-gated set: spell 23 at 1pc behind
+skill 171 at 150. -/
+def setSkilled : ItemSetEntry :=
+  { id := 77, spells := [23], thresholds := [1],
+    requiredSkill := 171, requiredSkillRank := 150 }
+
+/-- Second set firing its unique spell 24 first,
+then the shared spell 21 (order + cross-set
+dedup pin). -/
+def setShared : ItemSetEntry :=
+  { id := 100, spells := [24, 21], thresholds := [1, 1],
+    requiredSkill := 0, requiredSkillRank := 0 }
+
+/-- No skills learned. -/
+def skillsEmpty : List SkillValue := []
+
+/-- Skill 171 at 300 (passes the 150 gate). -/
+def skillsSmith : List SkillValue :=
+  [{ skill := 171, value := 300 }]
 
 /-- Test health flat aura (+50, aura 34). -/
 def auraHp : AuraAmount := ⟨34, 0, 50⟩
@@ -173,7 +225,10 @@ macro "drv_eval" : tactic =>
     applyItemRow, equippedBonusesOf, itemSpellTriggerOnEquip,
     addEquipSpell, equipSpellsDesired, formStanceBit,
     stanceVetoes, equipHolderKept, equipSpellHeld,
-    reconcileEquipSpells, playerStatField,
+    reconcileEquipSpells, skillValueOf, rowCountsTowardSet,
+    setPieceCount, insertSetById, sortSetsById,
+    addSetSpell, addSetSpells, equipSpellsDesiredFull,
+    playerStatField,
     composedStatField, playerArmorField,
     playerResistanceField, healthBonusFromStamina,
     manaBonusFromIntellect, playerMaxHealth, createPower,
@@ -213,7 +268,10 @@ macro "drv_eval" : tactic =>
     AzerothSpec.Combat.clampRat, AzerothSpec.Combat.ratTrunc,
     AzerothSpec.Combat.ratFloor, gTest, rowSword,
     rowBroken, rowBrokenSpells, rowRangedSpells, rowMixedSpells,
-    rowSingleSpell, rowRepeatSpells,
+    rowSingleSpell, rowRepeatSpells, rowSetPiece,
+    rowSetBroken, rowSetBagged, rowSetSkilled,
+    rowSetPiece100, rowSharedSpell, setTwoPiece,
+    setSkilled, setShared, skillsEmpty, skillsSmith,
     auraHp, auraHpPct, auraPow])
 
 /-! ## Substrate: floors, truncations, rounding, clamps -/
@@ -1662,6 +1720,88 @@ theorem stanceVetoes_pins :
       stanceVetoes 16 0 = false ∧
         stanceVetoes 8 5 = false := by
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-! ## P-DRV-6: item-set thresholds (EXC-DRV-16d) -/
+
+/-- No rows count toward any set. -/
+theorem setPieceCount_nil (skills : List SkillValue)
+    (set : ItemSetEntry) :
+    setPieceCount [] skills set = 0 := rfl
+
+/-- Two worn pieces count 2. -/
+theorem setPieceCount_two_piece :
+    setPieceCount [rowSetPiece, rowSetPiece] skillsEmpty
+      setTwoPiece = 2 := by drv_eval
+
+/-- Gate pins: broken counts, bagged (out of equip
+range but in set range) counts, wrong-set and
+out-of-set-range rows skip, and the skill gate
+skips the unskilled but admits the skilled. -/
+theorem setPieceCount_gate_pins :
+    setPieceCount [rowSetBroken] skillsEmpty setTwoPiece
+        = 1 ∧
+      setPieceCount [rowSetBagged] skillsEmpty setTwoPiece
+        = 1 ∧
+        setPieceCount [rowSetPiece] skillsEmpty setSkilled
+          = 0 ∧
+          setPieceCount
+              [{ rowSetPiece with inSetRange := false }]
+              skillsEmpty setTwoPiece = 0 ∧
+            setPieceCount [rowSetSkilled] skillsEmpty
+              setSkilled = 0 ∧
+              setPieceCount [rowSetSkilled] skillsSmith
+                setSkilled = 1 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
+
+/-- With no prototype table nothing is wanted,
+whatever rows and sets claim. -/
+theorem equipSpellsDesiredFull_no_table
+    (rows : List ItemRow) (sets : List ItemSetEntry)
+    (skills : List SkillValue) :
+    equipSpellsDesiredFull rows sets skills false
+      = [] := rfl
+
+/-- The set-less sword wants nothing new: the new
+fields default out of every prior pin. -/
+theorem equipSpellsDesiredFull_sword_empty :
+    equipSpellsDesiredFull [rowSword] [setTwoPiece]
+      skillsEmpty true = [] := by drv_eval
+
+/-- Threshold pins: 2pc fires the 2-threshold spell
+only, 1pc fires nothing, and rows naming an
+absent set fire nothing. -/
+theorem equipSpellsDesiredFull_threshold_pins :
+    equipSpellsDesiredFull [rowSetPiece, rowSetPiece]
+          [setTwoPiece] skillsEmpty true = [21] ∧
+      equipSpellsDesiredFull [rowSetPiece] [setTwoPiece]
+        skillsEmpty true = [] ∧
+        equipSpellsDesiredFull [rowSetPiece, rowSetPiece]
+          [setSkilled] skillsEmpty true = [] := by
+  refine ⟨?_, ?_, ?_⟩ <;> drv_eval
+
+/-- Skill pins: the gated set fires only for the
+skilled. -/
+theorem equipSpellsDesiredFull_skill_pins :
+    equipSpellsDesiredFull [rowSetSkilled] [setSkilled]
+          skillsEmpty true = [] ∧
+      equipSpellsDesiredFull [rowSetSkilled] [setSkilled]
+        skillsSmith true = [23] := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Dedup pins: a trigger-1 spell shared with a set
+threshold lands once, and two firing sets dispatch
+in ascending set-id order (24 after 21) however
+the table lists them — with the shared 21 landing
+once across both sets. -/
+theorem equipSpellsDesiredFull_dedup_pins :
+    equipSpellsDesiredFull
+          [rowSharedSpell, rowSetPiece, rowSetPiece]
+          [setTwoPiece] skillsEmpty true = [21] ∧
+      equipSpellsDesiredFull
+        [rowSetPiece, rowSetPiece, rowSetPiece100]
+        [setShared, setTwoPiece] skillsEmpty true
+        = [21, 24] := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-! ## P-DRV-7/8/9: field writes and truncation points -/
 

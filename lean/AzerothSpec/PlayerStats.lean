@@ -178,10 +178,14 @@ the equip-range and broken gates plus every field
 `equipped_bonuses_from_rows` reads, `player.rs:636-731`).
 `damageMin0/damageMax0` are damage row 0 only.
 `spells` is the trigger-1 view the equip-spell
-dispatch reads (EXC-DRV-16b). -/
+dispatch reads (EXC-DRV-16b). `setId` is the
+`item_set` key and `inSetRange` the bag-inclusive
+slot gate the set-count reads (EXC-DRV-16d). -/
 structure ItemRow where
   inEquipRange : Bool
   broken : Bool
+  setId : Nat
+  inSetRange : Bool
   stats : List ItemStat
   armor : Int
   block : Int
@@ -344,10 +348,13 @@ trigger-1 dispatch reads `ItemRow.spells` at
 `equipped_equip_spell_ids` plus the map
 post-refresh, modeled by `equipSpellsDesired` +
 `reconcileEquipSpells`). EXC-DRV-16c (named here):
-the C++ ammo channel has no Rust input. EXC-DRV-16d
-(named here): the C++ item-set channel has no Rust
-input (Rust documents the same gap family at
-`player.rs:1707-1712`).
+the C++ ammo channel has no Rust input.
+EXC-DRV-16d CLOSED by the 16d fix (was: the C++
+item-set channel had no Rust input; now the set
+counts read `ItemRow.setId` at
+`equipped_equip_spell_ids` plus the map
+post-refresh, modeled by `setPieceCount` +
+`equipSpellsDesiredFull`).
 EXC-DRV-17 (named here): only damage row 0 is read and
 no per-row school is kept, where C++ walks every damage
 row (`Player.cpp:7048-7070`). With `hasTable = false`
@@ -463,6 +470,114 @@ def reconcileEquipSpells (holders : List EquipHolder)
           ++ [{ spellId := s, mine := true, fromEquip := true,
                 minimal := false }])
     kept
+
+/-- One item-set threshold row (extraction input; Rust
+`ItemSetEntry`, DBC `ItemSetEntry`): parallel bonus
+spell / piece-threshold lists plus the skill gate.
+Zero spell slots are empty, as in Rust. -/
+structure ItemSetEntry where
+  id : Nat
+  spells : List Nat
+  thresholds : List Nat
+  requiredSkill : Nat
+  requiredSkillRank : Nat
+deriving DecidableEq
+
+/-- One live skill value (extraction input; Rust
+`SkillRow.skill` / `.value`): only the two fields
+the set skill gate reads. `max` is unread. -/
+structure SkillValue where
+  skill : Nat
+  value : Nat
+deriving DecidableEq
+
+/-- Current pure value of a skill, 0 when unknown
+(Rust `equipped_set_counts` lookup). C++ reads
+value + perm/temp bonuses (`GetSkillValue`);
+Rust tracks no skill-bonus state, so the pure
+row value is the whole gate (extraction residual). -/
+def skillValueOf : List SkillValue → Nat → Nat
+  | [], _ => 0
+  | s :: ss, id =>
+    if s.skill == id then s.value else skillValueOf ss id
+
+/-- Whether one row counts toward one set (Rust
+`equipped_set_counts` inner arm): worn in the
+bag-inclusive range with a matching nonzero set
+key and a passing skill gate (ungated sets always
+pass). Broken rows count — the C++ set path has
+no broken skip. P-DRV-6. -/
+def rowCountsTowardSet (r : ItemRow) (set : ItemSetEntry)
+    (skills : List SkillValue) : Bool :=
+  r.inSetRange && r.setId == set.id && !(r.setId == 0)
+    && (set.requiredSkill == 0
+      || decide
+        (set.requiredSkillRank
+          ≤ skillValueOf skills set.requiredSkill))
+
+/-- Equipped pieces toward one set (Rust
+`equipped_set_counts`, one set's count): rows fold
+in order, counting wears. P-DRV-6. -/
+def setPieceCount (rows : List ItemRow)
+    (skills : List SkillValue) (set : ItemSetEntry) : Nat :=
+  rows.foldl
+    (fun acc r =>
+      if rowCountsTowardSet r set skills then acc + 1 else acc)
+    0
+
+/-- Insert one set row into id order (Rust
+`counts.sort_by_key`, stable ascending). -/
+def insertSetById (s : ItemSetEntry) :
+    List ItemSetEntry → List ItemSetEntry
+  | [] => [s]
+  | t :: ts =>
+    if s.id < t.id then s :: t :: ts
+    else t :: insertSetById s ts
+
+/-- Set rows in stable ascending id order, the order
+Rust counts (and dispatches) multi-set wears. -/
+def sortSetsById : List ItemSetEntry → List ItemSetEntry
+  | [] => []
+  | s :: ss => insertSetById s (sortSetsById ss)
+
+/-- One threshold entry's contribution: zero spells
+and unmet thresholds skip, else first-occurrence
+dedup against the accumulator (Rust set arm,
+`equipped_equip_spell_ids`). P-DRV-6. -/
+def addSetSpell (acc : List Nat) (count spell threshold : Nat) :
+    List Nat :=
+  if spell = 0 || threshold > count then acc
+  else if acc.contains spell then acc
+  else acc ++ [spell]
+
+/-- One set's threshold phase over its parallel
+spell / threshold lists (extra entries on either
+side stop the walk, as in Rust). -/
+def addSetSpells (acc : List Nat) (count : Nat) :
+    List Nat → List Nat → List Nat
+  | [], _ => acc
+  | _, [] => acc
+  | spell :: spells, threshold :: thresholds =>
+    addSetSpells (addSetSpell acc count spell threshold)
+      count spells thresholds
+
+/-- Full desired equip-spell set: the 16b trigger-1
+phase, then the set-threshold phase over the
+id-sorted table (Rust `equipped_equip_spell_ids`
+both arms; C++ `AddItemsSetItem`, `Item.cpp:57-91`).
+Dedup spans both phases: a row and a set naming
+one spell want one holder. With `hasTable = false`
+the set is empty, as in Rust. P-DRV-6. -/
+def equipSpellsDesiredFull (rows : List ItemRow)
+    (sets : List ItemSetEntry) (skills : List SkillValue)
+    (hasTable : Bool) : List Nat :=
+  if !hasTable then []
+  else
+    (sortSetsById sets).foldl
+      (fun acc set =>
+        addSetSpells acc (setPieceCount rows skills set)
+          set.spells set.thresholds)
+      (equipSpellsDesired rows hasTable)
 
 /-- P-DRV-7 stat totals write: the composed total
 truncates to the `i32` stat field (Rust

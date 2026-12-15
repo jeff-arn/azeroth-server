@@ -1837,6 +1837,8 @@ struct DbcTables {
     /// overrides; empty when the file is absent — the grid area
     /// flag stands rather than guessed).
     wmo_areas: mangos_world_data::wmo_area::WmoAreaStore,
+    /// `ItemSet.dbc` threshold rows (required table).
+    item_sets: mangos_world_data::item_set::ItemSets,
 }
 
 #[allow(clippy::too_many_lines)] // flat per-store DBC assembly, one block per table
@@ -2129,6 +2131,53 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         );
         mangos_world_data::world_map_area::WorldMapAreas::default()
     };
+    // `ItemSet.dbc` threshold rows. The set id is a `d`
+    // column, which `produce` skips, so this load reads raw
+    // record fields instead of produced rows: 0 id, 27-34
+    // `m_setSpellID[8]`, 35-42 `m_setThreshold[8]`, 43
+    // `m_requiredSkill`, 44 `m_requiredSkillRank`
+    // (`DBCStructure.h:430-442`). Required table: an absent
+    // or unparsable file is a boot error like the rest —
+    // silent sets would drop every tier bonus.
+    let item_sets = {
+        let path = dbc_dir.join(formats::ITEM_SET.file);
+        let bytes = std::fs::read(&path).map_err(|e| {
+            log.out(
+                Level::Error,
+                &format!("cannot read {}: {e}", path.display()),
+            );
+            ExitCode::from(ERROR_EXIT_CODE)
+        })?;
+        let file = DbcFile::parse(&bytes, formats::ITEM_SET.fmt).map_err(|e| {
+            log.out(Level::Error, &format!("{}: {e}", path.display()));
+            ExitCode::from(ERROR_EXIT_CODE)
+        })?;
+        let store = file.produce(formats::ITEM_SET.fmt).map_err(|e| {
+            log.out(Level::Error, &format!("{}: {e}", path.display()));
+            ExitCode::from(ERROR_EXIT_CODE)
+        })?;
+        let mut entries = Vec::with_capacity(store.rows().len());
+        for (index, _) in store.rows().iter().enumerate() {
+            let id = index as u32;
+            let Some(record) = file.record(id) else {
+                continue;
+            };
+            let mut spells = [0u32; 8];
+            let mut thresholds = [0u32; 8];
+            for x in 0..8 {
+                spells[x] = record.u32(27 + x).unwrap_or(0);
+                thresholds[x] = record.u32(35 + x).unwrap_or(0);
+            }
+            entries.push(mangos_world_data::item_set::ItemSetEntry {
+                id: record.u32(0).unwrap_or(0),
+                spells,
+                thresholds,
+                required_skill: record.u32(43).unwrap_or(0),
+                required_skill_rank: record.u32(44).unwrap_or(0),
+            });
+        }
+        mangos_world_data::item_set::ItemSets::from_entries(entries)
+    };
     Ok(DbcTables {
         race_class,
         skills: skill_dbc,
@@ -2137,6 +2186,7 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
         world_map_areas,
         wmo_areas,
         spell_icons,
+        item_sets,
         locks,
         durability,
         bank_bag_slot_prices,
@@ -2668,6 +2718,7 @@ fn load_phase4_stores(
         world_map_areas,
         wmo_areas,
         spell_icons,
+        item_sets,
         locks,
         durability,
         bank_bag_slot_prices,
@@ -2906,6 +2957,7 @@ fn load_phase4_stores(
         Level::Minimal,
         &format!(">> Loaded {} item prototypes.", item_prototypes.len()),
     );
+    item_prototypes.set_item_sets(item_sets);
     // Vendor stock (after prototypes/templates exist).
     let vendor_creature_templates = creature_templates.clone();
     let vendor_protos = item_prototypes.clone();

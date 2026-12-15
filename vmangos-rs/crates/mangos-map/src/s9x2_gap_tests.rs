@@ -2770,12 +2770,15 @@ fn leg_454_enchant_stats_ignored() {
 }
 
 #[test]
-fn leg_454_set_threshold_inert() {
+fn leg_454_set_threshold_dispatches() {
+    const SET_SPELL: u32 = 91_209;
     let mut piece_a = item_proto(B5B_SET_PROTO_A, 4, 1, 5, 1);
     piece_a.item_set = 99;
     let mut piece_b = item_proto(B5B_SET_PROTO_B, 4, 1, 7, 1);
     piece_b.item_set = 99;
-    let Fixture { map, caster, .. } = setup_with(
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with(
         105,
         1,
         vec![
@@ -2785,11 +2788,74 @@ fn leg_454_set_threshold_inert() {
         |stores| {
             stores.item_prototypes.insert_for_tests(piece_a.clone());
             stores.item_prototypes.insert_for_tests(piece_b.clone());
+            stores.item_prototypes.insert_set_for_tests(
+                mangos_world_data::item_set::ItemSetEntry {
+                    id: 99,
+                    spells: [SET_SPELL, 0, 0, 0, 0, 0, 0, 0],
+                    thresholds: [2, 0, 0, 0, 0, 0, 0, 0],
+                    required_skill: 0,
+                    required_skill_rank: 0,
+                },
+            );
+            stores.spells.spells.insert(
+                SET_SPELL,
+                SpellEntry {
+                    id: SET_SPELL,
+                    effects: [
+                        SpellEffectData {
+                            effect: effect::APPLY_AURA,
+                            apply_aura_name: aura_type::MOD_STAT,
+                            misc_value: 0,
+                            base_points: 9,
+                            die_sides: 1,
+                            ..Default::default()
+                        },
+                        SpellEffectData::default(),
+                        SpellEffectData::default(),
+                    ],
+                    ..Default::default()
+                },
+            );
         },
     );
+    // 2pc: materialize stages the threshold holder.
     assert!(
-        map.aura_holders(caster).is_empty(),
-        "GAP PIN (flip at fix): 2pc set grants no threshold aura"
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == SET_SPELL && h.from_equip),
+        "FIX PIN: 2pc set must grant its threshold aura"
+    );
+    // Upgrade the staged minimal through the post-refresh so the drop
+    // below exercises the removal funnel, not the minimal prune.
+    map.reconcile_equipped_spells(caster);
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == SET_SPELL && h.effects.iter().any(Option::is_some)),
+        "FIX PIN: post-refresh must upgrade the threshold holder to real effects"
+    );
+    // 1pc: unequipping a piece drops the threshold aura.
+    let pre = map
+        .players
+        .get(&caster)
+        .expect("caster")
+        .player
+        .deferred
+        .inventory
+        .clone();
+    map.players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .deferred
+        .inventory
+        .retain(|row| row.item.item_id != B5B_SET_PROTO_B);
+    map.sync_inventory(caster, &pre);
+    assert!(
+        !map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == SET_SPELL),
+        "FIX PIN: dropping to 1pc must remove the threshold aura"
     );
 }
 

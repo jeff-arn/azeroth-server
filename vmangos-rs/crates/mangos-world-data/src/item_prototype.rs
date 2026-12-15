@@ -10,6 +10,8 @@ use std::hash::BuildHasher;
 use mangos_db::DbError;
 use mysql::prelude::Queryable;
 
+use crate::item_set::ItemSets;
+
 /// `ItemPrototype` fields for virtual items.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ItemPrototypeLite {
@@ -217,10 +219,16 @@ impl ItemPrototype {
     }
 }
 
-/// Loaded full prototypes by entry.
+/// Loaded full prototypes by entry, plus the item-set threshold table
+/// the same equip path queries (`ItemPrototype.item_set` keys into it).
+/// The two halves load from different sources (DB `item_template` rows
+/// vs `ItemSet.dbc`) but are always consumed together at the equip
+/// refresh, so they travel as one bundle — the same DB+DBC mix as
+/// `PlayerInfos.res_sickness` (`ChrRaces` inside a DB bundle).
 #[derive(Clone, Debug, Default)]
 pub struct ItemPrototypes {
     by_entry: HashMap<u32, ItemPrototype>,
+    sets: ItemSets,
 }
 
 impl ItemPrototypes {
@@ -228,7 +236,10 @@ impl ItemPrototypes {
     /// `PlayerInfos::from_maps_for_tests`).
     #[must_use]
     pub fn from_entries_for_tests(by_entry: HashMap<u32, ItemPrototype>) -> Self {
-        Self { by_entry }
+        Self {
+            by_entry,
+            sets: ItemSets::default(),
+        }
     }
 
     #[must_use]
@@ -236,10 +247,29 @@ impl ItemPrototypes {
         self.by_entry.get(&entry)
     }
 
+    /// Item-set threshold table (empty until the binary fills it from
+    /// `ItemSet.dbc`, or a test inserts rows): the equip refresh keys
+    /// `ItemPrototype.item_set` into it.
+    #[must_use]
+    pub fn item_sets(&self) -> &ItemSets {
+        &self.sets
+    }
+
+    /// Installs the DBC-loaded threshold table after the DB prototype
+    /// load (the two halves load from different sources).
+    pub fn set_item_sets(&mut self, sets: ItemSets) {
+        self.sets = sets;
+    }
+
     /// Test fixture mutation (mirrors
     /// `from_entries_for_tests` for single rows).
     pub fn insert_for_tests(&mut self, proto: ItemPrototype) {
         self.by_entry.insert(proto.item_id, proto);
+    }
+
+    /// Test fixture mutation for single set rows.
+    pub fn insert_set_for_tests(&mut self, entry: crate::item_set::ItemSetEntry) {
+        self.sets.insert_for_tests(entry);
     }
 
     #[must_use]
@@ -428,7 +458,10 @@ pub fn load_item_prototypes<S: BuildHasher>(
         }
         by_entry.insert(entry, proto);
     }
-    Ok(ItemPrototypes { by_entry })
+    Ok(ItemPrototypes {
+        by_entry,
+        sets: ItemSets::default(),
+    })
 }
 
 /// Equipment-slot candidates in order (`None` pads). Starting-item
