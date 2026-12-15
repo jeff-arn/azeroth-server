@@ -4347,6 +4347,28 @@ impl Map {
         } else {
             1.0
         };
+        // Hunter-pet happiness (`Pet::UpdateDamagePhysical`,
+        // `StatSystem.cpp:1078-1096`): HAPPY x1.25 / CONTENT x1 /
+        // UNHAPPY x0.75, applied after the 30% factor. Hunter
+        // pets only; states per `Pet::GetHappinessState`
+        // (`Pet.cpp:846-853`, `HAPPINESS_LEVEL_SIZE` 333000).
+        let happy_mult = if self
+            .pets
+            .get(&guid)
+            .is_some_and(crate::pets::PetState::is_hunter)
+        {
+            let happiness = self.unit_power(guid, mangos_spells::defines::power::HAPPINESS);
+            if happiness >= 666_000 {
+                1.25
+            } else if happiness < 333_000 {
+                0.75
+            } else {
+                1.0
+            }
+        } else {
+            1.0
+        };
+        let factor = factor * happy_mult;
         if let Some(u) = self.unit_base_mut(guid) {
             let v = u.values();
             v.set_f32(offsets::UNIT_FIELD_MINDAMAGE, ranges[0].0 * factor);

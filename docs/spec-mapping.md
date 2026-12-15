@@ -1215,7 +1215,7 @@ JEF-446, gate JEF-447.
 | P-DRV-18 | refresh topology player.rs:2026-2062, inventory.rs:1077-1093, aura.rs:843-851/:959-981/:2191/:2262 | Unit.cpp:7917-7971; Player.cpp:6916-6965 (STRUCTURAL; EXC-DRV-5 CLOSED, EXC-DRV-14 CLOSED) | `playerRefreshOrder` (topology as data) | 2 thms | 1 on no axioms, 1 on [propext] | JEF-446 NOT-diffed: topology as data, no callable unit; seven-phase order (cascade second, spell-crit third) pinned by code pin + theorems |
 | P-DRV-19 | creature create init creature.rs:772-883/:918-962 | Creature.cpp:1669-1735/:542-548 (EXACT non-pet; U-DRV-2/3) | `AzerothSpec.CreatureStats.spawnMaxHealth`/`createHealth`/`spawnMaxMana`/`spawnCurrent`/`weaponRange`/`offhandRange`/`createArmor`/`spawnPowerType` (`lean/AzerothSpec/CreatureStats.lean`) | 27 thms | 21 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 2 on no axioms | JEF-446 NOT-diffed: spawn init over live class-level rows + template multipliers; rounding pinned by theorems; JEF-490 holy force, no golden moves (DRT vectors inject field/aura directly, DRT templates default holy 0) |
 | P-DRV-20 | creature refresh creature.rs:888-915 | StatSystem.cpp:684-718/:766-797 (EXACT; EXC-DRV-7/8/9) | `creatureStatField`, `creatureMaxHealth`, `creatureMaxMana`, `creatureArmorField`, `creatureApAfterRefresh`, `clsAttackPowerField` | 12 thms | 9 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 2 on no axioms | JEF-446 NOT-diffed: refresh over live creature bases + aura state; EXC-DRV-7/8/9 pass-throughs pinned by theorems |
-| P-DRV-21 | creature 30pct rule ai.rs:4319-4343 (0.7+0.3*now/base) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-20/21 both named at the factor, numbering per divergence list) | `creatureApNow`, `creatureApFactor`, `scaledRange` (EXC-DRV-29 at the factor) | 12 thms | 12 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: 30% rule over live creature AP/range fields; factor shape pinned by theorems |
+| P-DRV-21 | creature 30pct rule + pet happiness ai.rs:4335-4382 (0.7+0.3*now/base, then hunter-pet x1.25/x0.75) | StatSystem.cpp:872-947 (MATCH shape; EXC-DRV-20/21 both named at the factor, numbering per divergence list) + :1078-1096 (EXC-DRV-29 CLOSED) | `creatureApNow`, `creatureApFactor`, `scaledRange`, `petHappinessMult` | 17 thms | 17 on [propext, Classical.choice, Quot.sound] | JEF-453 NOT-diffed: 30% rule + happiness over live creature AP/range fields + pet state (golden seam is mitigation-only; no creature DRT); factor shape + 3 happiness arms + threshold edges pinned by theorems + adopted Rust probes (follows-happiness, CONTENT-baseline, SUMMON-control) |
 | P-DRV-22 | armor formula entry.rs:730-737 | SpellCaster.cpp:850-874 (MATCH formula; EXC-DRV-1/2) | `AzerothSpec.Mitigation.armorReducedDamage` + `armorFraction` (`lean/AzerothSpec/Mitigation.lean`) | 31 thms | 31 on [propext, Classical.choice, Quot.sound] | JEF-446 green: 45 `armor_reduced` vs the real entry fn (damage/armor/level sweeps, cap exact ±1 at 1/30/60, min-1 both ways; max rel 2.2e-7; 11/11 branches) |
 | P-DRV-23 | melee armor site ai.rs:2883-2917 (roll->armor(attacker lvl)->dither) | Unit.cpp:1336-1347 (MATCH order; EXC-DRV-2/23) | `meleeArmorStep` | 3 thms | 2 on [propext, Classical.choice, Quot.sound], 1 on no axioms | JEF-446 PARTIAL: formula arm = `armorReducedDamage`, diffed via P-DRV-22 vectors; site order (roll→armor→dither) NOT-diffed (live Map `melee_base_damage`, ai.rs:2883-2917) |
 | P-DRV-24 | spell armor site damage.rs:1191-1198 (NORMAL + direct + >0, caster lvl) | SpellCaster.cpp:951-1010; SpellAuras.cpp:5675-5765 armor-free (MATCH; EXC-DRV-22) | `spellArmorApplies`, `spellArmorStep` | 4 thms | 3 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-446 PARTIAL: armor arm shared with P-DRV-22 at caster level; gate+site NOT-diffed (inline damage.rs:1191, live Map, no callable unit) |
@@ -1378,12 +1378,12 @@ the three still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the two kept
 contrasts (`excDrv3*`, `excDrv25*`) carried as closure
 pins by the 448/490 fixes; no new exception opened.
-Tally check: 406 theorems ==
-406 audit prints (both directions, same source order)
-== audited theorems; 343 on [propext, Classical.choice,
+Tally check: 411 theorems ==
+411 audit prints (both directions, same source order)
+== audited theorems; 348 on [propext, Classical.choice,
 Quot.sound], 27 on [propext, Quot.sound], 21 on [propext],
 15 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 406
+allowlist; per-pin allocations in the table sum to 411
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->

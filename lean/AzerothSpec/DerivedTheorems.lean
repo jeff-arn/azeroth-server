@@ -171,7 +171,7 @@ macro "drv_eval" : tactic =>
     clsAttackPowerField, creatureStatField,
     creatureMaxHealth, creatureMaxMana, creatureArmorField,
     creatureApAfterRefresh, creatureApNow, excDrv21CppApNow,
-    creatureApFactor, scaledRange, fallbackRanges,
+    creatureApFactor, scaledRange, petHappinessMult, fallbackRanges,
     creatureBlockValue, schoolNormal, executeSpellId,
     executeTriggeredId, armorFractionRaw, armorFraction,
     armorReducedDamage, excDrv1CppArmorReducedDamage,
@@ -3228,9 +3228,11 @@ theorem creatureApFactor_of_nonpos {base now : Rat}
   rw [ite_eq_right (by linarith : ¬ (0 : Rat) < base)]
 
 /-- P-DRV-21 live arm: `7/10 + 3/10 * (now/base)`.
-EXC-DRV-20 (no disarm 0.4 input) and EXC-DRV-29 (no
-pet happiness input) ride here: the two AP numbers are
-the factor's entire input surface. -/
+EXC-DRV-20 (no disarm 0.4 input) rides here: the two AP
+numbers are the factor's entire input surface.
+EXC-DRV-29 CLOSED by JEF-453: pet happiness multiplies
+the written ranges after this factor
+(`petHappinessMult`). -/
 theorem creatureApFactor_of_pos {base now : Rat}
     (h : 0 < base) :
     creatureApFactor base now
@@ -3295,6 +3297,47 @@ theorem scaledRange_gap (r : Rat × Rat) (f : Rat) :
 and ranged (1, 2), offhand halved. -/
 theorem fallbackRanges_pin :
     fallbackRanges = ((1, 2), (1 / 2, 1), (1, 2)) := rfl
+
+/-- P-DRV-21 pet happiness: non-hunter pets always take
+x1, whatever the happiness value. -/
+theorem petHappinessMult_nonhunter (h : Nat) :
+    petHappinessMult false h = 1 := rfl
+
+/-- P-DRV-21 pet happiness HAPPY arm: at or above
+666000 the hunter pet takes x5/4. -/
+theorem petHappinessMult_happy {h : Nat} (hh : 666000 ≤ h) :
+    petHappinessMult true h = 5 / 4 := by
+  unfold petHappinessMult
+  simp [hh]
+
+/-- P-DRV-21 pet happiness UNHAPPY arm: below 333000
+the hunter pet takes x3/4. -/
+theorem petHappinessMult_unhappy {h : Nat} (hh : h < 333000) :
+    petHappinessMult true h = 3 / 4 := by
+  unfold petHappinessMult
+  have hge : ¬ 666000 ≤ h := by omega
+  simp [hge, hh]
+
+/-- P-DRV-21 pet happiness CONTENT arm: between the
+levels the hunter pet takes x1. -/
+theorem petHappinessMult_content {h : Nat} (lo : 333000 ≤ h)
+    (hi : h < 666000) :
+    petHappinessMult true h = 1 := by
+  unfold petHappinessMult
+  have hge : ¬ 666000 ≤ h := by omega
+  have hlo : ¬ h < 333000 := by omega
+  simp [hge, hlo]
+
+/-- EXC-DRV-29 fix pins (CLOSED by JEF-453): the
+threshold edges — 666000 takes x5/4, 665999 x1,
+333000 x1, 332999 x3/4 — and the non-hunter x1. -/
+theorem excDrv29_threshold_pins :
+    petHappinessMult true 666000 = 5 / 4 ∧
+      petHappinessMult true 665999 = 1 ∧
+        petHappinessMult true 333000 = 1 ∧
+          petHappinessMult true 332999 = 3 / 4 ∧
+            petHappinessMult false 700000 = 1 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-16 creature block: integer-halved level
 plus the truncated strength twentieth. -/

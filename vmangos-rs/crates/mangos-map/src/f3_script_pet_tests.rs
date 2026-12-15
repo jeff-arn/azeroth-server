@@ -32,6 +32,7 @@ use mangos_world_data::spawns::{CreatureSpawn, SpawnData, WorldLocation};
 
 use crate::WorldRng;
 use crate::map::{Map, MapConfig, MapEvent};
+use crate::pets::PetState;
 use crate::stores::WorldStores;
 
 const HOME: (f32, f32, f32) = (-8_948.0, -130.0, 83.5);
@@ -734,6 +735,111 @@ fn far_teleport_without_pet_just_emits() {
 // Batch-5a red legs (JEF-453, coordinator-written, #[ignore]d for
 // fixer adoption). Each asserts the FIXED behavior and fails on
 // current code; quoted RED values recorded by the coordinator run.
+fn pet_mindamage_of(map: &mut Map, pet: ObjectGuid) -> f32 {
+    map.creatures
+        .get_mut(&pet)
+        .expect("pet creature")
+        .unit
+        .world
+        .object
+        .values()
+        .get_f32(offsets::UNIT_FIELD_MINDAMAGE)
+}
+
+fn set_pet_happiness(map: &mut Map, pet: ObjectGuid, happiness: u32) {
+    map.creatures
+        .get_mut(&pet)
+        .expect("pet creature")
+        .unit
+        .set_power(mangos_spells::defines::power::HAPPINESS as usize, happiness);
+}
+
+// EXC-DRV-29: hunter-pet white-swing damage must scale with happiness
+// (x1.25 HAPPY / x0.75 UNHAPPY, `Pet::UpdateDamagePhysical`,
+// `StatSystem.cpp:1077-1096`).
+#[test]
+fn probe_drv29_pet_melee_follows_happiness() {
+    let (mut fx, pet) = setup_with_pet(PET_TYPE_HUNTER);
+    assert!(
+        fx.map.pets.get(&pet).is_some_and(PetState::is_hunter),
+        "fixture must be a hunter pet"
+    );
+    fx.map
+        .creatures
+        .get_mut(&pet)
+        .expect("pet creature")
+        .unit
+        .set_power(mangos_spells::defines::power::HAPPINESS as usize, 700_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let happy = pet_mindamage_of(&mut fx.map, pet);
+    assert!(happy > 0.0, "fixture must give nonzero pet damage");
+    fx.map
+        .creatures
+        .get_mut(&pet)
+        .expect("pet creature")
+        .unit
+        .set_power(mangos_spells::defines::power::HAPPINESS as usize, 200_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let unhappy = pet_mindamage_of(&mut fx.map, pet);
+    assert!(
+        (happy - unhappy).abs() > 0.001,
+        "HAPPY ({happy}) vs UNHAPPY ({unhappy}) pet damage must differ"
+    );
+}
+
+// EXC-DRV-29 CONTENT baseline: 400000 happiness scales x1.0 —
+// the HAPPY/UNHAPPY legs sit at x1.25/x0.75 against it.
+#[test]
+fn probe_drv29_pet_melee_content_baseline() {
+    let (mut fx, pet) = setup_with_pet(PET_TYPE_HUNTER);
+    assert!(
+        fx.map.pets.get(&pet).is_some_and(PetState::is_hunter),
+        "fixture must be a hunter pet"
+    );
+    set_pet_happiness(&mut fx.map, pet, 400_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let content = pet_mindamage_of(&mut fx.map, pet);
+    assert!(content > 0.0, "fixture must give nonzero pet damage");
+    set_pet_happiness(&mut fx.map, pet, 700_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let happy = pet_mindamage_of(&mut fx.map, pet);
+    set_pet_happiness(&mut fx.map, pet, 200_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let unhappy = pet_mindamage_of(&mut fx.map, pet);
+    assert!(
+        ((happy / content) - 1.25).abs() < 0.000_01,
+        "HAPPY ({happy}) must be x1.25 of CONTENT ({content})"
+    );
+    assert!(
+        ((unhappy / content) - 0.75).abs() < 0.000_01,
+        "UNHAPPY ({unhappy}) must be x0.75 of CONTENT ({content})"
+    );
+}
+
+// EXC-DRV-29 gate proof: a SUMMON pet's melee damage is
+// happiness-invariant (`Pet::UpdateDamagePhysical` gates on
+// `HUNTER_PET`, `StatSystem.cpp:1078`).
+#[test]
+fn probe_drv29_summon_pet_ignores_happiness() {
+    let (mut fx, pet) = setup_with_pet(PET_TYPE_SUMMON);
+    assert!(
+        !fx.map.pets.get(&pet).is_some_and(PetState::is_hunter),
+        "fixture must not be a hunter pet"
+    );
+    set_pet_happiness(&mut fx.map, pet, 700_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let happy = pet_mindamage_of(&mut fx.map, pet);
+    assert!(happy > 0.0, "fixture must give nonzero pet damage");
+    set_pet_happiness(&mut fx.map, pet, 200_000);
+    fx.map.refresh_weapon_damage_fields(pet);
+    let unhappy = pet_mindamage_of(&mut fx.map, pet);
+    assert_eq!(
+        happy.to_bits(),
+        unhappy.to_bits(),
+        "SUMMON pet damage must ignore happiness ({happy} vs {unhappy})"
+    );
+}
+
 // EXC-DRV-30 ARMB: owner level-up must sync pet levels
 // (`Player::GiveLevel`, `Player.cpp:3250-3251`): SUMMON always-levels,
 // HUNTER caps to owner (`Pet::SynchronizeLevelWithOwner`).

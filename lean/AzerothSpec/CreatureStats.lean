@@ -266,12 +266,10 @@ EXC-DRV-20 (divergence-list numbering, named here): the
 C++ disarm arm scales `total_pct` by `0.4`
 (`StatSystem.cpp:906-911`); Rust applies this factor to
 the raw ranges with no disarm input and no modifier
-groups at all. EXC-DRV-29 (named here): the C++ pet
-melee happiness scaling (`StatSystem.cpp:1085-1099`,
-x1.25/x0.75) is absent — Rust happiness touches spell
-Done only (`damage.rs:211-224`), so no happiness input
-exists here. Decimals exact: `0.7 = 7/10`,
-`0.3 = 3/10`. -/
+groups at all. EXC-DRV-29 CLOSED by JEF-453 (pet
+happiness multiplies the written ranges after this
+factor, at `petHappinessMult`). Decimals exact:
+`0.7 = 7/10`, `0.3 = 3/10`. -/
 def creatureApFactor (baseAp apNow : Rat) : Rat :=
   if baseAp > 0 then 7 / 10 + 3 / 10 * (apNow / baseAp)
   else 1
@@ -282,6 +280,23 @@ P-DRV-21. -/
 def scaledRange (range : Rat × Rat) (factor : Rat) :
     Rat × Rat :=
   (range.1 * factor, range.2 * factor)
+
+/-- P-DRV-21 pet melee happiness multiplier (Rust
+`refresh_weapon_damage_fields` creature arm, `ai.rs`;
+C++ `Pet::UpdateDamagePhysical`,
+`StatSystem.cpp:1078-1096`): HUNTER pets scale x5/4
+when happiness reaches twice `HAPPINESS_LEVEL_SIZE`
+(666000), x3/4 below one level (333000), else x1;
+non-hunter pets always take x1. Thresholds per
+`Pet::GetHappinessState` (`Pet.cpp:846-853`) with
+`HAPPINESS_LEVEL_SIZE` 333000 (`Pet.h:130`).
+EXC-DRV-29 CLOSED by JEF-453. -/
+def petHappinessMult (isHunterPet : Bool) (happiness : Nat) :
+    Rat :=
+  if !isHunterPet then 1
+  else if happiness ≥ 666000 then 5 / 4
+  else if happiness < 333000 then 3 / 4
+  else 1
 
 /-- Fallback ranges for a unit with no creature record
 (Rust `ai.rs:4276-4279`): main/ranged `(1, 2)`, offhand
