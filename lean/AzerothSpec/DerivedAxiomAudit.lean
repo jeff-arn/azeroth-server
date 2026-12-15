@@ -217,6 +217,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.combatPercentages_dodge_crit_eq
 #print axioms AzerothSpec.Derived.combatPercentages_nonneg
 #print axioms AzerothSpec.Derived.combatPercentages_block_gate
+#print axioms AzerothSpec.Derived.blockChanceRead_gated
+#print axioms AzerothSpec.Derived.blockChanceRead_ungated_zero
 #print axioms AzerothSpec.Derived.combatPercentages_parry
 #print axioms AzerothSpec.Derived.combatPercentages_ranged_eq
 #print axioms AzerothSpec.Derived.combatPercentages_crit_arms_agree

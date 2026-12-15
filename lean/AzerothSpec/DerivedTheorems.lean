@@ -29,7 +29,7 @@ Centerpieces, per the slice brief:
   damage floor at 1, the `i16` AP halves in
   `[-32768, 32767]`, player/creature maxima at their
   floors (health ≥ 1, mana ≥ 0), the percentage fields
-  non-negative with block exactly 0.
+  non-negative with parry/block gated reads.
 * Modifier order: the 4-register composition is pinned
   register by register (base sum, then base percent, then
   total value, then total percent, zeroed when the total
@@ -2383,6 +2383,22 @@ theorem combatPercentages_block_gate (c : Nat)
         = max (5 + skillDelta df mx + a.block) 0 ∧
       (combatPercentages c lvl agi k false df mx mw rw a).block
         = 0 := ⟨rfl, rfl⟩
+
+/-- EXC-DRV-6 reader close (gated read vs hard-0):
+casting reads `0` under any gates; the latched
+shielded arm reads the produced field. -/
+theorem blockChanceRead_gated (c s : Bool) (f : Rat) :
+    blockChanceRead true c s f = 0 ∧
+      blockChanceRead false true true f = f := ⟨rfl, rfl⟩
+
+/-- EXC-DRV-6 reader close (ungated arms): every
+gate-off combination reads `0` whatever the field
+holds. -/
+theorem blockChanceRead_ungated_zero (f : Rat) :
+    blockChanceRead false false false f = 0 ∧
+      blockChanceRead false false true f = 0 ∧
+        blockChanceRead false true false f = 0 :=
+  ⟨rfl, rfl, rfl⟩
 
 /-- Parry is `5` plus the defense delta plus the aura
 total, floored at 0, exactly when the passive is

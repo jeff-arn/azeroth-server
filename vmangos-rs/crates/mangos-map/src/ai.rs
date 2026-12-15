@@ -41,6 +41,7 @@ use mangos_entities::creature::SpawnRng;
 
 use mangos_spells::defines::proc_ex;
 
+use crate::inventory::SLOT_OFF_HAND;
 use crate::map::Map;
 use crate::motion::{CHASE_MOTION_TYPE, HOME_MOTION_TYPE};
 use crate::spells::{CastOptions, CastOutcome, CastTarget};
@@ -2657,13 +2658,34 @@ impl Map {
         }
     }
 
-    /// Block chance (players 0 until shield
-    /// detection lands with item stats).
+    /// Block chance: players run the gated
+    /// field read (C++ `GetUnitBlockChance`
+    /// player arm, `Unit.cpp:2741-2763`) — the
+    /// `can_block` latch plus a live unbroken
+    /// offhand shield with a Block value, then
+    /// `PLAYER_BLOCK_PERCENTAGE`. No sheath
+    /// model exists in Rust (C++ reads 0 for
+    /// `SHEATH_STATE_UNARMED`, `Unit.cpp:2751`),
+    /// and the feral-form `OFF_ATTACK` arm
+    /// (`SharedDefines.h:1469`) is not sensed,
+    /// so both stay open residuals on the
+    /// closed EXC-DRV-6; creatures keep the
+    /// fixed arm.
     fn unit_block_chance(&self, guid: ObjectGuid) -> f32 {
-        if self.casts.contains_key(&guid) || guid.is_player() {
+        if self.casts.contains_key(&guid) {
             return 0.0;
         }
-        if self
+        if guid.is_player() {
+            let latched = self
+                .players
+                .get(&guid)
+                .is_some_and(|entry| entry.player.can_block);
+            if latched && self.offhand_block_shield(guid) {
+                f32::from_bits(self.unit_value_u32(guid, offsets::PLAYER_BLOCK_PERCENTAGE))
+            } else {
+                0.0
+            }
+        } else if self
             .creatures
             .get(&guid)
             .is_some_and(|c| c.info.creature_type == CREATURE_TYPE_TOTEM)
@@ -2672,6 +2694,35 @@ impl Map {
         } else {
             5.0
         }
+    }
+
+    /// Live offhand-shield gate for the block
+    /// reader (C++ `Unit.cpp:2757-2759`): slot 16
+    /// holds an armor-class shield-subclass item
+    /// with nonzero `Block` and unbroken
+    /// durability. Mirrors the
+    /// `equipped_bonuses` shield detector
+    /// (`player.rs:846`) plus the Block-value
+    /// and broken checks the oracle applies at
+    /// read time (`Item.h:74`).
+    fn offhand_block_shield(&self, guid: ObjectGuid) -> bool {
+        let Some(entry) = self.players.get(&guid) else {
+            return false;
+        };
+        entry.player.deferred.inventory.iter().any(|inv| {
+            inv.bag == 0
+                && inv.slot == SLOT_OFF_HAND
+                && self
+                    .stores
+                    .item_prototypes
+                    .get(inv.item.item_id)
+                    .is_some_and(|proto| {
+                        proto.class == 4
+                            && proto.subclass == 6
+                            && proto.block != 0
+                            && !(proto.max_durability > 0 && inv.item.durability == 0)
+                    })
+        })
     }
 
     /// Shield block value: creature arm (`level/2 +
@@ -3150,8 +3201,8 @@ impl Map {
     /// Skills sit at their level maxima (no skill
     /// system); player parry rides the materialized
     /// percentage (zero without the passive, so the
-    /// band stays shut); player block stays shut (no
-    /// shield detection — recorded on
+    /// band stays shut); player block rides the
+    /// gated field read (see
     /// `unit_block_chance`).
     #[allow(
         clippy::cast_precision_loss,
@@ -3241,7 +3292,7 @@ impl Map {
         } else if victim.is_player() {
             // Player parry rides the materialized field
             // (zero without the parry passive); player
-            // block has no shield detection (see
+            // block rides the gated field read (see
             // `unit_block_chance`).
             if self.unit_parry_chance(victim) <= 0.0 {
                 can_parry = false;
@@ -4307,13 +4358,22 @@ enum MeleeOutcome {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::Arc;
 
+    use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
+    use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
     use mangos_guid::ObjectGuid;
+    use mangos_protocol::update_field_table::offsets;
+    use mangos_spells::defines::{aura as aura_type, effect};
+    use mangos_spells::entry::{SpellEffectData, SpellEntry};
     use mangos_threat::{AddDecision, ThreatHost};
+    use mangos_world_data::item_prototype::ItemPrototype;
+    use mangos_world_data::spawn_support::RespawnTimes;
 
     use super::{AiKind, CreatureAi};
     use crate::WorldRng;
+    use crate::inventory::EQUIPMENT_SLOT_END;
     use crate::map::{Map, MapConfig};
     use crate::stores::WorldStores;
 
@@ -4432,5 +4492,548 @@ mod tests {
         // Unknown guid: silent no-op, nothing inserted.
         map.do_reset_threat(guid(99));
         assert!(!map.ai.contains_key(&guid(99)));
+    }
+
+    // --- JEF-452 red-leg fixture (human warrior L60, stores optional) ---
+
+    fn drv_infos() -> mangos_world_data::player_info::PlayerInfos {
+        use mangos_world_data::player_info::{
+            PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+        };
+        PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        )
+    }
+
+    fn drv_load(guid: u32) -> CharacterLoad {
+        CharacterLoad {
+            row: CharacterRow {
+                guid,
+                account: 42,
+                name: format!("Probe{guid}"),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: -8948.0,
+                position_y: -130.0,
+                position_z: 83.5,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                instance: 0,
+                zone: 0,
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0xFFFF_FFFF,
+                create_time: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        }
+    }
+
+    fn drv_materialize(guid: u32, infos: &mangos_world_data::player_info::PlayerInfos) -> Player {
+        let inputs = MaterializeInputs {
+            infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        Player::materialize(drv_load(guid), &inputs).expect("materialize")
+    }
+
+    fn drv_probe_map(stores: WorldStores) -> (Map, ObjectGuid) {
+        let infos = drv_infos();
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(7),
+        );
+        let respawns = RespawnTimes::default();
+        let p = drv_materialize(11, &infos);
+        let g = p.unit.guid();
+        map.add_player(p, &respawns, 1_800_000_000, 0);
+        (map, g)
+    }
+
+    fn drv_aura_spell(id: u32, aura: u32, base_points: i32, misc_value: i32) -> SpellEntry {
+        SpellEntry {
+            id,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: aura,
+                    misc_value,
+                    base_points,
+                    die_sides: 1,
+                    ..Default::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn drv_assert_equipped(map: &Map, guid: ObjectGuid, item_guid: u32, what: &str) {
+        let equipped = map
+            .players
+            .get(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .iter()
+            .any(|r| r.item.item_guid == item_guid && r.bag == 0 && r.slot < EQUIPMENT_SLOT_END);
+        assert!(equipped, "{what} must equip before the probe asserts");
+    }
+
+    // PARITY-PROBE JEF-452-DRV-6 (adopted): a shield-bearing,
+    // `can_block`-latched player with block field 5.0 must read
+    // nonzero block chance (C++ GetUnitBlockChance reads the
+    // field). The latch runs through the production equip
+    // refresh (`drv6_latch`); the shield row is placed directly
+    // per the JEF-563 bypass noted in the body.
+    const DRV6_SHIELD: u32 = 8021;
+
+    fn drv6_shield_proto() -> ItemPrototype {
+        ItemPrototype {
+            item_id: DRV6_SHIELD,
+            class: 4,
+            subclass: 6, // shield
+            inventory_type: 14,
+            allowable_class: 1, // warrior
+            allowable_race: 1,
+            block: 30,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn probe_drv6_block_reads_field() {
+        let mut stores = WorldStores::empty();
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        // NOTE: the shield row is placed directly because the live
+        // offhand gate wrongly demands dual-wield for shields (filed
+        // as JEF-563); this probe covers the block READER, not the gate.
+        let item_guid = map.stores.generate_item_guid();
+        let shield_row = InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: String::new(),
+                random_property_id: 0,
+                durability: 0,
+                text: 0,
+                item_guid,
+                item_id: DRV6_SHIELD,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 16, // SLOT_OFF_HAND
+        };
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(shield_row);
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        drv6_latch(&mut map, guid);
+        map.unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::PLAYER_BLOCK_PERCENTAGE, 5.0);
+        let chance = map.unit_block_chance(guid);
+        assert!(
+            chance > 0.0,
+            "shield-bearing block field 5.0 must read nonzero, got {chance}"
+        );
+    }
+
+    /// Latches `can_block` through the production
+    /// equip refresh (shield presence ->
+    /// `has_shield` -> latch), as a live equip
+    /// would.
+    fn drv6_latch(map: &mut Map, guid: ObjectGuid) {
+        let stores = map.stores.clone();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    }
+
+    /// Offhand shield row with the given
+    /// durability (JEF-563 bypass: placed
+    /// directly, like the adopted probe).
+    fn drv6_shield_row(item_guid: u32, durability: u16) -> InventoryRow {
+        InventoryRow {
+            item: ItemInstanceRow {
+                creator_guid: 0,
+                gift_creator_guid: 0,
+                count: 1,
+                duration: 0,
+                charges: String::new(),
+                flags: 0,
+                enchantments: String::new(),
+                random_property_id: 0,
+                durability,
+                text: 0,
+                item_guid,
+                item_id: DRV6_SHIELD,
+                generated_loot: 0,
+            },
+            bag: 0,
+            slot: 16, // SLOT_OFF_HAND
+        }
+    }
+
+    /// Shield proto variant (Block value and max
+    /// durability parametrized for the gate arms).
+    fn drv6_shield_proto_variant(block: u32, max_durability: u32) -> ItemPrototype {
+        ItemPrototype {
+            block,
+            max_durability,
+            ..drv6_shield_proto()
+        }
+    }
+
+    /// Pokes the sticky `can_block` latch directly,
+    /// simulating a latch set while a good shield
+    /// was equipped (the oracle latch never
+    /// clears). Isolates the reader's LIVE shield
+    /// checks from the latch.
+    fn drv6_poke_latch(map: &mut Map, guid: ObjectGuid) {
+        map.players.get_mut(&guid).expect("player").player.can_block = true;
+    }
+
+    fn drv6_set_block_field(map: &mut Map, guid: ObjectGuid, value: f32) {
+        map.unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::PLAYER_BLOCK_PERCENTAGE, value);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact 0.0 read is the pin
+    fn drv6_no_shield_reads_zero() {
+        let (mut map, guid) = drv_probe_map(WorldStores::empty());
+        drv6_set_block_field(&mut map, guid, 5.0);
+        assert_eq!(map.unit_block_chance(guid), 0.0);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact 0.0 read is the pin
+    fn drv6_unlatched_shield_reads_zero() {
+        let mut stores = WorldStores::empty();
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv6_shield_row(item_guid, 0));
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        // No latch: the shield is present but the
+        // gate never ran.
+        drv6_set_block_field(&mut map, guid, 5.0);
+        assert_eq!(map.unit_block_chance(guid), 0.0);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // bit-exact field round-trip is the pin
+    fn drv6_latched_shield_reads_field() {
+        let mut stores = WorldStores::empty();
+        stores.item_prototypes.insert_for_tests(drv6_shield_proto());
+        let (mut map, guid) = drv_probe_map(stores);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv6_shield_row(item_guid, 0));
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        drv6_latch(&mut map, guid);
+        drv6_set_block_field(&mut map, guid, 7.5);
+        assert_eq!(map.unit_block_chance(guid), 7.5);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact 0.0 read is the pin
+    fn drv6_broken_shield_reads_zero() {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(drv6_shield_proto_variant(30, 100));
+        let (mut map, guid) = drv_probe_map(stores);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv6_shield_row(item_guid, 0));
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        // Sticky latch from when the shield was
+        // whole; the live broken check must still
+        // shut the read.
+        drv6_poke_latch(&mut map, guid);
+        drv6_set_block_field(&mut map, guid, 5.0);
+        assert_eq!(map.unit_block_chance(guid), 0.0);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // exact 0.0 read is the pin
+    fn drv6_zero_block_value_reads_zero() {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(drv6_shield_proto_variant(0, 0));
+        let (mut map, guid) = drv_probe_map(stores);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv6_shield_row(item_guid, 0));
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        drv6_poke_latch(&mut map, guid);
+        drv6_set_block_field(&mut map, guid, 5.0);
+        assert_eq!(map.unit_block_chance(guid), 0.0);
+    }
+
+    #[test]
+    #[allow(clippy::float_cmp)] // bit-exact field round-trip is the pin
+    fn drv6_worn_shield_reads_field() {
+        let mut stores = WorldStores::empty();
+        stores
+            .item_prototypes
+            .insert_for_tests(drv6_shield_proto_variant(30, 100));
+        let (mut map, guid) = drv_probe_map(stores);
+        let item_guid = map.stores.generate_item_guid();
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .deferred
+            .inventory
+            .push(drv6_shield_row(item_guid, 50));
+        drv_assert_equipped(&map, guid, item_guid, "shield");
+        drv6_latch(&mut map, guid);
+        drv6_set_block_field(&mut map, guid, 5.0);
+        assert_eq!(map.unit_block_chance(guid), 5.0);
+    }
+
+    // PARITY-PROBE JEF-452-DRV-13 (coordinator pre-fix red leg; fixer
+    // adopts): applying a +dodge aura (type 49) then refreshing must
+    // move the dodge field (C++ HandleModDodgeChance). Pre-fix RED:
+    // aura.rs drops 47/49/51/52 and the field is frozen.
+    const DRV13_DODGE_SPELL: u32 = 8031;
+
+    #[test]
+    #[ignore = "JEF-452-DRV-13 red leg: avoidance auras unproduced"]
+    fn probe_drv13_dodge_aura_moves_field() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV13_DODGE_SPELL,
+            drv_aura_spell(DRV13_DODGE_SPELL, aura_type::MOD_DODGE_PERCENT, 500, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        let before = map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .get_f32(offsets::PLAYER_DODGE_PERCENTAGE);
+        map.apply_aura_by_id(guid, DRV13_DODGE_SPELL, guid);
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .refresh_derived_stats();
+        let after = map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .get_f32(offsets::PLAYER_DODGE_PERCENTAGE);
+        assert!(
+            after > before,
+            "dodge field must move after +dodge aura (frozen {before}=={after})"
+        );
+    }
+
+    // PARITY-PROBE JEF-452-DRV-15 (coordinator pre-fix red leg; fixer
+    // adopts): a +block-value-pct aura (type 150,
+    // SPELL_AURA_MOD_SHIELD_BLOCKVALUE_PCT) must multiply the block
+    // value (C++ Player.cpp:5178-5185). Pre-fix RED: flat+str/20-1.
+    const DRV15_PCT_SPELL: u32 = 8032;
+
+    #[test]
+    #[ignore = "JEF-452-DRV-15 red leg: block-value pct absent"]
+    fn probe_drv15_blockvalue_pct_multiplies() {
+        const MOD_SHIELD_BLOCKVALUE_PCT: u32 = 150; // C++ SpellAuraDefines.h:288
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV15_PCT_SPELL,
+            drv_aura_spell(DRV15_PCT_SPELL, MOD_SHIELD_BLOCKVALUE_PCT, 10, 0),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        // Seed the flat input (shield block group) so the pct multiply
+        // has a nonzero base to move: 29 + 0/20 - 1 = 28 pre-fix.
+        map.players
+            .get_mut(&guid)
+            .expect("player")
+            .player
+            .shield_block_flat = 29.0;
+        let before = map.unit_block_value(guid);
+        assert_eq!(before, 29, "flat base must be nonzero for the pct leg");
+        map.apply_aura_by_id(guid, DRV15_PCT_SPELL, guid);
+        let after = map.unit_block_value(guid);
+        assert!(
+            after > before,
+            "block value must grow under +pct aura (flat {before}=={after})"
+        );
+    }
+
+    // PARITY-PROBE JEF-452-DRV-28 (coordinator pre-fix red leg; fixer
+    // adopts): a fire-resist aura must write the fire resist-buff-mod
+    // display fields (C++ SpellAuras.cpp:4415+). Pre-fix RED: all zero.
+    const DRV28_RESIST_SPELL: u32 = 8033;
+
+    #[test]
+    #[ignore = "JEF-452-DRV-28 red leg: resist display never written"]
+    fn probe_drv28_resist_display_written() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            DRV28_RESIST_SPELL,
+            drv_aura_spell(DRV28_RESIST_SPELL, aura_type::MOD_RESISTANCE, 100, 4),
+        );
+        let (mut map, guid) = drv_probe_map(stores);
+        map.apply_aura_by_id(guid, DRV28_RESIST_SPELL, guid);
+        let unit = map.unit_base_mut(guid).expect("unit");
+        let mut total = 0i32;
+        for school in 0..7u16 {
+            total += unit
+                .values()
+                .get_i32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSPOSITIVE + school)
+                + unit
+                    .values()
+                    .get_i32(offsets::PLAYER_FIELD_RESISTANCEBUFFMODSNEGATIVE + school);
+        }
+        assert!(
+            total != 0,
+            "resist display fields must record the resist aura (all zero)"
+        );
     }
 }

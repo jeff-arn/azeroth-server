@@ -8,8 +8,9 @@ over the `AzerothSpec.DerivedCore` registers — equipped
 item accumulation, stat/armor/resistance field writes,
 health/power maxima, attack power from stats and its
 fields, min/max damage, offhand gating, the materialized
-combat percentages, block value, level-up gains, and the
-refresh order. Pins: P-DRV-6..18. Creature production
+combat percentages and their block read, block value,
+level-up gains, and the refresh order. Pins:
+P-DRV-6..18. Creature production
 differs per-kind (armor agility factor, CLS attack
 power, spawn bases, the 30% rule) and lives in
 `AzerothSpec.CreatureStats`; mitigation is a separate
@@ -702,10 +703,15 @@ and refresh `:1978`/`:2024`; C++
 EXC-DRV-5 CLOSED by the cascade fix (was: fields frozen
 after materialize; now every stat/skill/equip/aura
 refresh re-runs the five arms).
-EXC-DRV-6 (named here, writer half landed): block
-production is live and `canBlock`-gated, but the
-outcome-table reader still hard-codes `0`
-(`ai.rs:2663`), so the exception stays open.
+EXC-DRV-6 CLOSED by the reader fix: the `ai.rs`
+outcome-table reader now runs the gated field read
+(`blockChanceRead` below — casting shut, `canBlock`
+latch plus a live unbroken offhand shield with
+`Block` value, then the field). Residuals: the C++
+sheath gate (`SHEATH_STATE_UNARMED` reads `0`,
+`Unit.cpp:2751-2752`) has no Rust readable, and the
+feral-form `OFF_ATTACK` arm
+(`SharedDefines.h:1469-1477`) is not sensed.
 EXC-DRV-13 (named here): the C++ avoidance/crit percent
 aura refreshes (aura ids 47/49/51/52,
 `SpellAuras.cpp:4839-4905`) have production inputs now
@@ -744,6 +750,19 @@ def combatPercentages (classId : Nat) (level agility : Rat)
       + agiInterp agility level (critRate classId)
       + rDelta + auras.critRanged) 0
   ⟨dodge, parry, block, crit, rangedCrit⟩
+
+/-- P-DRV-15 block-chance reader: casting reads `0`;
+otherwise the `canBlock` latch plus a live unbroken
+offhand shield with `Block` value (`shieldOk`) reads
+the produced field, and any missing gate reads `0`
+(Rust `unit_block_chance` + `offhand_block_shield`,
+`ai.rs`; C++ `GetUnitBlockChance`,
+`Unit.cpp:2736-2775`). EXC-DRV-6 CLOSED (residuals:
+sheath state, feral-form `OFF_ATTACK` arm — named at
+`combatPercentages`). -/
+def blockChanceRead (casting canBlock shieldOk : Bool)
+    (field : Rat) : Rat :=
+  if casting then 0 else if canBlock && shieldOk then field else 0
 
 /-- P-DRV-16 player shield block value at pct identity:
 `flat + strength/20 - 1`, floored at `0` by the cast

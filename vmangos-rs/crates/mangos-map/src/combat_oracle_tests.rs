@@ -51,9 +51,10 @@
 //! * `IDEAL-CBT-BLOCK`: the spell-block player arm
 //!   (`(diff * 0.04 * 100.0) as i32` vs `4 * diff`) provably diverges
 //!   at 30/121 diffs — but is UNREACHABLE in Rust (player block chance
-//!   is hardcoded `0`, so `can_block` is false and the width is never
-//!   computed). Strict vectors use agreeing diffs only; no allowlist
-//!   vector can reach the coin.
+//!   is a gated read and DRT victims carry no shield or `can_block`
+//!   latch, so `can_block` is false and the width is never computed).
+//!   Strict vectors use agreeing diffs only; no allowlist vector can
+//!   reach the coin.
 //! * Excluded by predicate (Rust-unrepresentable, the UNDERFLOW-1
 //!   precedent): nonzero penetration (no Rust term, EXC-CBT-6) and
 //!   level-0 casters (U7).
