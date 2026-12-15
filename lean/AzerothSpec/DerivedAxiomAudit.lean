@@ -422,9 +422,11 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.excDrv1_pin
 #print axioms AzerothSpec.Derived.excDrv2_cpp_le_rust
 #print axioms AzerothSpec.Derived.excDrv2_pin
-#print axioms AzerothSpec.Derived.meleeArmorStep_eq
+#print axioms AzerothSpec.Derived.meleeArmorStep_of_applies
+#print axioms AzerothSpec.Derived.meleeArmorStep_of_not
 #print axioms AzerothSpec.Derived.excDrv23CppMeleeArmors_eq
 #print axioms AzerothSpec.Derived.meleeArmorStep_pin
+#print axioms AzerothSpec.Derived.meleeArmorStep_bypass_pin
 #print axioms AzerothSpec.Derived.spellArmorApplies_iff
 #print axioms AzerothSpec.Derived.spellArmorStep_of_applies
 #print axioms AzerothSpec.Derived.spellArmorStep_of_not

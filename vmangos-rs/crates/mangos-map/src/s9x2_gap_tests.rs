@@ -40,6 +40,7 @@ use std::sync::Arc;
 use mangos_db::character_load::{
     CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
 };
+use mangos_entities::PET_TYPE_SUMMON;
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
 use mangos_entities::unit::{STAT_AGILITY, STAT_STRENGTH, UnitBase};
@@ -57,6 +58,7 @@ use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddo
 
 use crate::map::MapEvent;
 use crate::map::TotemState;
+use crate::pets::PetState;
 use crate::spells::CastTarget;
 use crate::stores::WorldStores;
 use crate::{Map, MapConfig, WorldRng};
@@ -4107,7 +4109,6 @@ fn probe_455_ignore_armor_flag_bypasses() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-23 red leg: elemental melee school never bypasses armor"]
 fn probe_455_elemental_melee_bypasses_armor() {
     let run = |damage_school: u32| {
         let Fixture {
@@ -4153,6 +4154,85 @@ fn probe_455_elemental_melee_bypasses_armor() {
     assert!(
         fire > phys,
         "fire-school melee must bypass armor: fire {fire} vs phys {phys}"
+    );
+}
+
+#[test]
+fn probe_455_elemental_pet_still_armors() {
+    // Post-1.9 pets swing NORMAL regardless of template
+    // (`Pet.cpp:1292`): a fire-template pet armors like
+    // physical, unlike a fire-template creature.
+    let run = |damage_school: u32, as_pet: bool| {
+        let Fixture {
+            mut map,
+            caster,
+            victim: attacker,
+        } = setup_with(115, 1, Vec::new(), |stores| {
+            stores.creature_templates =
+                CreatureTemplates::from_entries_for_tests(vec![b5b_creature_info(
+                    damage_school,
+                    60,
+                    50.0,
+                )]);
+        });
+        if as_pet {
+            map.pets.insert(
+                attacker,
+                PetState {
+                    owner: caster,
+                    pet_number: 1,
+                    pet_type: PET_TYPE_SUMMON,
+                    created_by_spell: 0,
+                    react_state: 0,
+                    command_state: 0,
+                    commanded_victim: None,
+                    action_bar: [(0, 0); 10],
+                    spells: Vec::new(),
+                    teach_spells: Vec::new(),
+                    loyalty_points: 0,
+                    training_points: 0,
+                    reset_talents_cost: 0,
+                    reset_talents_time: 0,
+                    enabled: true,
+                },
+            );
+        }
+        let pos = map.unit_position(caster).expect("caster positioned");
+        let victim = map
+            .summon_creature(VICTIM_ENTRY, pos, ObjectGuid::EMPTY, 0, 0)
+            .expect("summon victim");
+        let armor = map.unit_resistance(victim, school::NORMAL);
+        assert!(
+            armor > 500,
+            "precondition: victim must be armored, got {armor}"
+        );
+        // Fixed weapon roll so the comparative leg measures armor only.
+        if let Some(creature) = map.creatures.get_mut(&attacker) {
+            creature
+                .unit
+                .world
+                .object
+                .values_mut()
+                .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 500.0);
+            creature
+                .unit
+                .world
+                .object
+                .values_mut()
+                .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 500.0);
+        }
+        map.melee_base_damage(attacker, victim, false)
+    };
+    let phys = run(0, false);
+    let fire = run(2, false);
+    let pet_fire = run(2, true);
+    assert!(
+        pet_fire < fire,
+        "fire-template pet must armor where a fire creature bypasses: pet {pet_fire} vs fire {fire}"
+    );
+    assert_eq!(
+        pet_fire, phys,
+        "fire-template pet must armor exactly like physical: pet {pet_fire} vs phys {phys}"
     );
 }
 

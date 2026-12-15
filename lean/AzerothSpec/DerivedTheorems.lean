@@ -4748,26 +4748,36 @@ theorem excDrv2_pin :
 
 /-! ## P-DRV-23/24/25: armor sites and reconstitution -/
 
-/-- P-DRV-23: the melee site is the armor formula at
-the attacker level, verbatim. EXC-DRV-23 (modeled
-Rust side pinned, not closed): there is NO school
-input — elemental-school mob melee armors exactly like
-physical melee in the model, where C++ checks the
-NORMAL mask (the contrast gate below is never wired
-in). -/
-theorem meleeArmorStep_eq (rolled : Rat) (armor : Int)
-    (lvl : Nat) :
-    meleeArmorStep rolled armor lvl
+/-- P-DRV-23: on a NORMAL row school the melee site
+is the armor formula at the attacker level, verbatim.
+EXC-DRV-23 CLOSED: the school input reaches this
+gate. -/
+theorem meleeArmorStep_of_applies (rolled : Rat)
+    (armor : Int) (lvl : Nat) :
+    meleeArmorStep rolled true armor lvl
       = armorReducedDamage rolled armor lvl := rfl
 
-/-- The unapplied C++ melee gate is the identity on
-its school flag (contrast shape only). -/
+/-- On an elemental row school the melee site passes
+the roll through untouched. -/
+theorem meleeArmorStep_of_not (rolled : Rat)
+    (armor : Int) (lvl : Nat) :
+    meleeArmorStep rolled false armor lvl
+      = rolled := rfl
+
+/-- The C++ melee gate is the identity on its school
+flag (kept contrast, closure pin). -/
 theorem excDrv23CppMeleeArmors_eq (b : Bool) :
     excDrv23CppMeleeArmors b = b := rfl
 
 /-- Melee site pin at cap armor, attacker level 60. -/
 theorem meleeArmorStep_pin :
-    meleeArmorStep 100 16500 60 = 25 := by drv_eval
+    meleeArmorStep 100 true 16500 60 = 25 := by drv_eval
+
+/-- Melee site bypass pin: elemental school passes the
+roll through at cap armor (EXC-DRV-23 closure pin). -/
+theorem meleeArmorStep_bypass_pin :
+    meleeArmorStep 100 false 16500 60 = 100 := by
+  drv_eval
 
 /-- P-DRV-24 gate, exactly: positive damage, NORMAL
 school, direct only, no ignore-armor flag.

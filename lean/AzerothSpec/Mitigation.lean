@@ -131,26 +131,29 @@ def excDrv2CppArmorReducedU32 (damage : Rat)
       (damage - damage * armorFraction victimArmor attackerLevel)
   if reduced > 1 then reduced else 1
 
-/-- P-DRV-23 melee armor step: the rolled field damage
-armors at the ATTACKER level, after bonuses, before
-the caller's dither (Rust `melee_base_damage`,
-`ai.rs:2832-2866`; C++ `Unit.cpp:1336-1347` — MATCH
-order). EXC-DRV-23 (named here): C++ armors only when
-the damage school mask is exactly NORMAL
-(`Unit.cpp:1343`); Rust armors every melee roll
-including elemental-school mob melee, so this step has
-no school gate (distinct from EXC-CBT-12
-blockability). EXC-DRV-2 rides at
-`armorReducedDamage`. -/
-def meleeArmorStep (rolled : Rat) (victimArmor : Int)
-    (attackerLevel : Nat) : Rat :=
-  armorReducedDamage rolled victimArmor attackerLevel
-
 /-- C++ contrast gate for EXC-DRV-23: armor applies iff
-the school mask is NORMAL. NOT applied in
-`meleeArmorStep`. -/
+the school mask is NORMAL. Wired into
+`meleeArmorStep` (closure pin). -/
 def excDrv23CppMeleeArmors (schoolIsNormal : Bool) : Bool :=
   schoolIsNormal
+
+/-- P-DRV-23 melee armor step: the rolled field damage
+armors at the ATTACKER level when the row school is
+NORMAL, else passes through (Rust
+`melee_row_damages`, `ai.rs:3007-3060`, gate `:3054`;
+C++ `Unit.cpp:1336-1347` — MATCH order, gate `:1341`
+per-row inside the count loop). EXC-DRV-23 CLOSED by
+the DRV-23 fix (was: Rust armored every melee roll
+including elemental-school mob melee; now the
+`schoolIsNormal` extraction input reaches this gate
+through the kept `excDrv23CppMeleeArmors` contrast).
+Distinct from EXC-CBT-12 blockability. EXC-DRV-2 rides
+at `armorReducedDamage`. -/
+def meleeArmorStep (rolled : Rat) (schoolIsNormal : Bool)
+    (victimArmor : Int) (attackerLevel : Nat) : Rat :=
+  if excDrv23CppMeleeArmors schoolIsNormal then
+    armorReducedDamage rolled victimArmor attackerLevel
+  else rolled
 
 /-- P-DRV-24 spell armor gate: positive damage, NORMAL
 school, direct (non-periodic) only, and no

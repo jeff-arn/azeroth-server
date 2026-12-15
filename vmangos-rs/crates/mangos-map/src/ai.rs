@@ -2947,10 +2947,29 @@ impl Map {
         })
     }
 
+    /// Attacker melee school (`GetMeleeDamageSchoolMask`,
+    /// `SpellCaster.cpp:848` + `Creature.h:234`): creatures
+    /// swing their template `damage_school`
+    /// (`Creature.cpp:553`); players here (feral — the only
+    /// non-row-school player arm, `Unit.cpp:1325`) and pets
+    /// (post-1.9 `NORMAL`, `Pet.cpp:1292`) swing `NORMAL`,
+    /// the base-class default. Shared thread for
+    /// the DRV-23 armor gate (`Unit.cpp:1341`) and the
+    /// CBT-12 elemblock gate (`Unit.cpp:2343`, JEF-512).
+    fn melee_damage_school(&self, attacker: ObjectGuid) -> u32 {
+        if attacker.is_player() || self.is_pet(attacker) {
+            return mangos_spells::defines::school::NORMAL;
+        }
+        self.creatures
+            .get(&attacker)
+            .map_or(mangos_spells::defines::school::NORMAL, |c| {
+                c.info.damage_school
+            })
+    }
+
     /// Row schools for a swing (`Unit.cpp:1325`): players
     /// read the stored row schools; creatures and feral
-    /// forms swing `NORMAL` (`GetMeleeDamageSchoolMask`,
-    /// `SpellCaster.cpp:848`).
+    /// forms swing [`Self::melee_damage_school`].
     fn melee_row_schools(&self, attacker: ObjectGuid, offhand: bool, count: usize) -> Vec<u32> {
         let att = usize::from(offhand);
         if attacker.is_player() && !self.unit_is_feral(attacker) {
@@ -2962,7 +2981,7 @@ impl Map {
                     .collect();
             }
         }
-        vec![0; count]
+        vec![self.melee_damage_school(attacker); count]
     }
 
     /// Zero-damage rows with live schools + count for
@@ -2980,10 +2999,10 @@ impl Map {
     /// (`Unit::CalculateMeleeDamage`, `Unit.cpp:1319-1349`):
     /// row 0 rolls the update fields (the `CalculateDamage`
     /// field path, `:2427-2447`); rows 1+ roll the indexed
-    /// calc with its AP term zeroed. Armor reduces every
-    /// row here: the `NORMAL`-only gate (`:1341`) is the
-    /// DRV-23 seam (JEF-455) — the school rides along in
-    /// each row for that slice. Per-row immunity (`:1327`)
+    /// calc with its AP term zeroed. Armor reduces
+    /// `NORMAL`-school rows only (the `:1341` gate, per-row
+    /// inside the count loop — DRV-23 CLOSED); elemental
+    /// rows pass through. Per-row immunity (`:1327`)
     /// stays unmodeled: Rust has no melee immunity check
     /// at all, single-row included.
     pub(crate) fn melee_row_damages(
@@ -3030,7 +3049,14 @@ impl Map {
             let rolled = self
                 .rng
                 .frand(lo.max(0.0), if hi == 0.0 { 5.0 } else { hi });
-            let reduced = mangos_spells::armor_reduced_damage(rolled, victim_armor, attacker_level);
+            // Armor reduces NORMAL-school rows only
+            // (`Unit.cpp:1341`, per-row inside the count
+            // loop); elemental rows pass through.
+            let reduced = if *school == mangos_spells::defines::school::NORMAL {
+                mangos_spells::armor_reduced_damage(rolled, victim_armor, attacker_level)
+            } else {
+                rolled
+            };
             rows.push((*school, mangos_spells::ditheru(reduced, self.spell_rng())));
         }
         rows
@@ -3506,8 +3532,8 @@ impl Map {
         NONE
     }
 
-    /// Attacker-state update (one normal-school
-    /// sub-damage, no absorb/resist).
+    /// Attacker-state update (per-row schools from the
+    /// swing rows, no absorb/resist).
     #[allow(clippy::too_many_arguments)] // flat wire packet, one arg per field
     fn send_attacker_state(
         &mut self,
