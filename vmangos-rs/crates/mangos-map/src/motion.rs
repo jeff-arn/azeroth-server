@@ -681,8 +681,9 @@ impl Map {
     /// have no equivalent at this map-side site (no
     /// water query in the Rust terrain layer; attacker
     /// state is not available). Default penalty is
-    /// log-only. No combat-reach split exists here, so
-    /// `reach_between` carries the reach sum
+    /// log-only. The `:240` site reads raw
+    /// (`GetCombatReach(false)`), so
+    /// `reach_between_raw` carries the reach sum
     /// with its +5 margins kept.
     pub(crate) fn push_unreachable_if_flying(&mut self, owner: ObjectGuid, target: ObjectGuid) {
         let Some(entry) = self.players.get(&target) else {
@@ -705,7 +706,7 @@ impl Map {
         else {
             return;
         };
-        let allowed = self.reach_between(owner, target) + 5.0;
+        let allowed = self.reach_between_raw(owner, target) + 5.0;
         if target_z - allowed - 5.0 > dest_z {
             self.events
                 .push(MapEvent::AnticheatUnreachable { player: target });
@@ -2683,9 +2684,19 @@ impl Map {
         }
     }
 
-    /// `GetCombatReach()` from the values mirror.
+    /// `GetCombatReach()` from the values mirror:
+    /// the RAW 0-arg read (`Unit.h:432`). Melee-range
+    /// composition floors through
+    /// `combat_reach_for_melee` instead.
     pub(crate) fn combat_reach_of(&self, guid: ObjectGuid) -> f32 {
         self.unit_value_f32(guid, offsets::UNIT_FIELD_COMBATREACH)
+    }
+
+    /// `GetCombatReach(true)` (`Unit.h:1037`,
+    /// `Unit.cpp:10418-10422`): the raw mirror value
+    /// floored at 1.5 for melee-range composition.
+    pub(crate) fn combat_reach_for_melee(&self, guid: ObjectGuid) -> f32 {
+        self.combat_reach_of(guid).max(1.5)
     }
 
     /// `GetObjectBoundingRadius()` from the values mirror.
@@ -2703,9 +2714,28 @@ impl Map {
     }
 
     /// `GetCombatReachToTarget(victim, false, 0, true)`
-    /// (no melee leeway): sum of reaches + base offset,
-    /// floored at `ATTACK_DISTANCE`.
+    /// (no melee leeway): sum of FLOORED reaches
+    /// (`GetCombatReach(true)` both endpoints,
+    /// `Unit.cpp:10426-10428`) + base offset, floored
+    /// at `ATTACK_DISTANCE`.
     pub(crate) fn reach_between(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+        let reach = self.combat_reach_for_melee(a)
+            + self.combat_reach_for_melee(b)
+            + BASE_MELEE_RANGE_OFFSET;
+        if reach < ATTACK_DISTANCE {
+            ATTACK_DISTANCE
+        } else {
+            reach
+        }
+    }
+
+    /// Raw-input twin of `reach_between` for the
+    /// fly-hack site
+    /// (`TargetedMovementGenerator.cpp:240` reads
+    /// `GetCombatReach(false)` both endpoints): same
+    /// sum + offset + `ATTACK_DISTANCE` floor,
+    /// byte-identical to pre-floor `reach_between`.
+    fn reach_between_raw(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
         let reach = self.combat_reach_of(a) + self.combat_reach_of(b) + BASE_MELEE_RANGE_OFFSET;
         if reach < ATTACK_DISTANCE {
             ATTACK_DISTANCE

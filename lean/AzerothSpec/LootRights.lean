@@ -347,9 +347,12 @@ def distSq3d (a b : Pos) : Rat :=
   distSq2d a b + (a.z - b.z) * (a.z - b.z)
 
 /-- P-LOT-32 loot range (`within_loot_range`,
-loot.rs:735-745; C++ `Object.cpp:1396-1417` reach +
-`Player.cpp:19787-19803`): center 3D distance strictly
-below the no-leeway combat reach. Missing positions refuse
+loot.rs:735-745; C++ `Player.cpp:15202-15206`
+(`GetMaxLootDistance` → no-leeway
+`GetCombatReachToTarget`) + `Unit.cpp:10418-10435`
+(per-endpoint 1.5 floor + sum + base offset + 5.0
+floor)): center 3D distance strictly below the
+no-leeway combat reach. Missing positions refuse
 in Rust; callers pass that as the surrounding verdict.
 EXC-LOT-9 (ghost-corpse live-pos): both endpoints read the
 live unit world position (`unit_position`), corpses

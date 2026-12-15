@@ -22,12 +22,13 @@ use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestR
 use mangos_entities::unit::UNIT_STATE_FEIGN_DEATH;
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
+use mangos_protocol::update_field_table::offsets;
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::reputations::FactionTemplateEntry;
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons, RespawnTimes};
 
 use crate::WorldRng;
-use crate::map::{Map, MapConfig};
+use crate::map::{Map, MapConfig, MapEvent};
 use crate::stores::WorldStores;
 
 /// Monster template id: hostile to the player template.
@@ -669,6 +670,270 @@ fn attack_distance_uses_detection_range() {
     let got = fx.map.attack_distance(fx.monster, fx.player);
     let want = 25.0 + 2.0 * reach;
     assert!((got - want).abs() <= f32::EPSILON, "got {got}, want {want}");
+}
+
+// PARITY-PROBE JEF-485 (revised two-reader shape): the
+// oracle has TWO readers — raw 0-arg (`Unit.h:432`)
+// and floored `GetCombatReach(true)`
+// (`Unit.cpp:10418-10422`). `combat_reach_of` stays
+// the raw reader; `reach_between` composes floored
+// (`GetCombatReachToTarget` calls `GetCombatReach(true)`
+// both endpoints, `:10426-10428`).
+//
+// (a) Raw-reader characterization: sub-1.5 mirror
+// values read back raw, pre-fix and post-fix.
+#[test]
+fn probe_485_raw_reader_pins_mirror_value() {
+    let mut fx = setup(26, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .creatures
+        .get_mut(&fx.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+    let got = fx.map.combat_reach_of(fx.monster);
+    assert!(
+        (got - 0.5).abs() < f32::EPSILON,
+        "raw reader must return the mirror value, got {got}"
+    );
+}
+
+/// (b) Floored reader: sub-1.5 mirror values floor
+/// at 1.5; at- and above-floor values pass through.
+#[test]
+fn probe_485_floored_reader_floors_at_1_5() {
+    let mut fx = setup(27, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    for (raw, want) in [(0.5, 1.5), (1.5, 1.5), (3.0, 3.0)] {
+        fx.map
+            .creatures
+            .get_mut(&fx.monster)
+            .expect("monster")
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_COMBATREACH, raw);
+        let got = fx.map.combat_reach_for_melee(fx.monster);
+        assert!(
+            (got - want).abs() < f32::EPSILON,
+            "floored reader of {raw} must be {want}, got {got}"
+        );
+    }
+}
+
+/// (c) RED leg: bite pair (0.5/3.0) composes
+/// floored, clearing the 5.0 floor (pre-fix reads
+/// exactly 5.0; C++ reads 5.833).
+#[test]
+fn probe_485_reach_between_bite_pair() {
+    let mut fx = setup(29, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .creatures
+        .get_mut(&fx.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+    fx.map
+        .players
+        .get_mut(&fx.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    let got = fx.map.reach_between(fx.monster, fx.player);
+    let want = 1.5f32 + 3.0 + 1.333_333_4;
+    assert!(want > 5.0, "bite pair must clear the 5.0 floor");
+    assert!(
+        (got - want).abs() < f32::EPSILON,
+        "bite pair must compose floored endpoints, got {got}, want {want}"
+    );
+}
+
+/// (d) Masked pair (both over the floor):
+/// composition is unchanged, pre-fix and post-fix.
+#[test]
+fn probe_485_reach_between_masked_pair() {
+    let mut fx = setup(30, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .creatures
+        .get_mut(&fx.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 2.0);
+    fx.map
+        .players
+        .get_mut(&fx.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    let got = fx.map.reach_between(fx.monster, fx.player);
+    let want = 2.0f32 + 3.0 + 1.333_333_4;
+    assert!(
+        (got - want).abs() < f32::EPSILON,
+        "masked pair must compose identically, got {got}, want {want}"
+    );
+}
+
+/// (e) Anti-regression: Buru combat distance keeps
+/// RAW reaches (`GetCombatDistance` reads 0-arg) —
+/// identical pre-fix and post-fix.
+#[test]
+fn probe_485_buru_combat_distance_keeps_raw() {
+    let mut fx = setup(32, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    fx.map
+        .creatures
+        .get_mut(&fx.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+    fx.map
+        .players
+        .get_mut(&fx.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    let got = fx.map.combat_distance(fx.monster, fx.player);
+    assert!(
+        (got - 6.5).abs() < 1e-5,
+        "combat distance must stay raw (10 - 0.5 - 3.0), got {got}"
+    );
+}
+
+/// (e) Anti-regression: the fly-hack arm keeps its
+/// raw-input allowed (`:240` reads
+/// `GetCombatReach(false)`) — the fire/quiet window
+/// is identical pre-fix and post-fix. Bite-pair
+/// allowed is 5.0 + 5.0 = 10.0 over dest z 0, so z
+/// 16 fires and z 14 stays quiet.
+#[test]
+fn probe_485_anticheat_allowed_keeps_raw() {
+    let mut fire = setup(33, (0.0, 0.0, 0.0), (0.0, 0.0, 16.0));
+    fire.map
+        .creatures
+        .get_mut(&fire.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+    fire.map
+        .players
+        .get_mut(&fire.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    fire.map
+        .push_unreachable_if_flying(fire.monster, fire.player);
+    assert!(
+        fire.map.events.iter().any(|e| matches!(
+            e,
+            MapEvent::AnticheatUnreachable { player } if *player == fire.player
+        )),
+        "z 16 must fire the unreachable event"
+    );
+    let mut quiet = setup(34, (0.0, 0.0, 0.0), (0.0, 0.0, 14.0));
+    quiet
+        .map
+        .creatures
+        .get_mut(&quiet.monster)
+        .expect("monster")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+    quiet
+        .map
+        .players
+        .get_mut(&quiet.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+    quiet
+        .map
+        .push_unreachable_if_flying(quiet.monster, quiet.player);
+    assert!(
+        !quiet.map.events.iter().any(|e| matches!(
+            e,
+            MapEvent::AnticheatUnreachable { player } if *player == quiet.player
+        )),
+        "z 14 must stay quiet"
+    );
+}
+
+// PARITY-PROBE JEF-488 (coordinator pre-fix red leg; fixer adopts/extends):
+// C++ IsWithinDist adds both bounding radii to the band
+// (Object.cpp:1613); Rust tests the raw 74.0 center distance.
+#[test]
+#[ignore = "JEF-488 red leg: 74-band ignores bounding radii"]
+fn probe_488_reward_band_adds_radii() {
+    let infos = test_infos();
+    let stores = Arc::new(tsel_stores());
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(27),
+    );
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    map.add_player(materialize(8, &infos), &respawns, 1_800_000_000, 0);
+    let mut players: Vec<ObjectGuid> = map.players.keys().copied().collect();
+    players.sort_by_key(|g| g.raw());
+    map.relocate_unit(players[0], Position::new(0.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(players[1], Position::new(74.3, 0.0, 0.0, 0.0));
+    for p in &players {
+        map.players
+            .get_mut(p)
+            .expect("player")
+            .player
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.389);
+    }
+    assert!(
+        (map.bounding_radius_of(players[0]) - 0.389).abs() < f32::EPSILON,
+        "fixture radii must be live"
+    );
+    assert!(
+        map.within_loot_xp_dist_players(players[0], players[1]),
+        "74.3 with 0.389 radii must be within the band (74 + 0.778)"
+    );
 }
 
 /// The Burning Adrenaline pool shape (S4b vaelastrasz arm):

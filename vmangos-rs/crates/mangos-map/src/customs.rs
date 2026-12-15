@@ -143,8 +143,11 @@ impl Map {
     }
 
     /// Combat distance: 3D center distance minus both
-    /// combat reaches, floored at 0.
-    fn combat_distance(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+    /// combat reaches, floored at 0. Reads the RAW
+    /// 0-arg reaches (`Unit.h:432`, via
+    /// `SizeFactor::CombatReach`), never the floored
+    /// melee reader.
+    pub(crate) fn combat_distance(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
         let (Some(pa), Some(pb)) = (self.unit_position(a), self.unit_position(b)) else {
             return 0.0;
         };
