@@ -331,30 +331,116 @@ impl Map {
         );
     }
 
-    /// Attack-power-modifier field write subset
-    /// (melee, flat; no pct mods in this subset).
+    /// Attack-power flat-modifier write
+    /// (`HandleAttackPowerModifier`,
+    /// `AP_MOD_POSITIVE_FLAT`/`AP_MOD_NEGATIVE_FLAT`,
+    /// `Unit.cpp:7845-7871`): the holder-sign bucket of
+    /// the melee/ranged register moves by the amount,
+    /// and both halves mirror to the mods field
+    /// (`StatSystem.cpp:334-335`).
     #[allow(clippy::cast_precision_loss)]
-    fn apply_attack_power_mod(unit: &mut UnitBase, positive: bool, amount: i32, apply: bool) {
+    fn apply_attack_power_flat(
+        unit: &mut UnitBase,
+        ranged: bool,
+        positive: bool,
+        amount: i32,
+        apply: bool,
+    ) {
         let bucket = usize::from(!positive);
-        if apply {
-            unit.attack_power_mods[bucket] += amount as f32;
+        let delta = amount as f32;
+        if ranged {
+            if apply {
+                unit.ranged_attack_power_mods[bucket] += delta;
+            } else {
+                unit.ranged_attack_power_mods[bucket] -= delta;
+            }
+        } else if apply {
+            unit.attack_power_mods[bucket] += delta;
         } else {
-            unit.attack_power_mods[bucket] -= amount as f32;
+            unit.attack_power_mods[bucket] -= delta;
         }
+        let field = if ranged {
+            offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS
+        } else {
+            offsets::UNIT_FIELD_ATTACK_POWER_MODS
+        };
         for i in 0..2 {
+            let mods = if ranged {
+                unit.ranged_attack_power_mods[i]
+            } else {
+                unit.attack_power_mods[i]
+            };
             #[allow(clippy::cast_possible_truncation)]
-            let value = unit.attack_power_mods[i] as i16;
+            let value = mods as i16;
             #[allow(clippy::cast_possible_truncation)]
-            unit.values()
-                .set_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, i as u8, value);
+            unit.values().set_i16(field, i as u8, value);
         }
+    }
+
+    /// Attack-power percent-modifier write
+    /// (`HandleAttackPowerModifier`, `AP_MOD_PCT`,
+    /// `Unit.cpp:7845-7871`): the melee/ranged
+    /// multiplier scales by the amount through the
+    /// shared percent-mod helper (exact-−100 clamp
+    /// included), and the mult field takes
+    /// multiplier − 1 (`StatSystem.cpp:337-340`).
+    #[allow(clippy::cast_precision_loss)]
+    fn apply_attack_power_pct(unit: &mut UnitBase, ranged: bool, amount: i32, apply: bool) {
+        let next = {
+            let mult = &mut unit.attack_power_mult[usize::from(ranged)];
+            apply_percent_mod_float_var(mult, amount as f32, apply);
+            *mult
+        };
+        let field = if ranged {
+            offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MULTIPLIER
+        } else {
+            offsets::UNIT_FIELD_ATTACK_POWER_MULTIPLIER
+        };
+        unit.values().set_f32(field, next - 1.0);
+    }
+
+    /// Wand-user gate for the ranged-AP aura arms:
+    /// priests, mages, and warlocks fight with wands,
+    /// so ranged-AP auras never touch their mods
+    /// (`CLASSMASK_WAND_USERS`, `SharedDefines.h:102`;
+    /// `SpellAuras.cpp:5036`, `:5065`). Mask mirrors
+    /// `Unit::GetClassMask` (`Unit.h:532`); classes past
+    /// 32 carry no bit (the C++ shift is undefined
+    /// there, and no reachable class exceeds 11).
+    fn is_wand_user(unit: &UnitBase) -> bool {
+        const CLASSMASK_WAND_USERS: u32 = (1 << (5 - 1)) | (1 << (8 - 1)) | (1 << (9 - 1));
+        let class = unit.class();
+        if class == 0 || class > 32 {
+            return false;
+        }
+        let mask = 1u32 << u32::from(class - 1);
+        mask & CLASSMASK_WAND_USERS != 0
     }
 
     fn aura_effect_apply(unit: &mut UnitBase, holder: &AuraHolder, apply: bool, pct_fit: PctFit) {
         for eff in holder.effects.iter().flatten() {
             match eff.aura_type {
                 aura_type::MOD_ATTACK_POWER => {
-                    Self::apply_attack_power_mod(unit, holder.positive, eff.amount, apply);
+                    Self::apply_attack_power_flat(unit, false, holder.positive, eff.amount, apply);
+                }
+                aura_type::MOD_RANGED_ATTACK_POWER => {
+                    if !Self::is_wand_user(unit) {
+                        Self::apply_attack_power_flat(
+                            unit,
+                            true,
+                            holder.positive,
+                            eff.amount,
+                            apply,
+                        );
+                    }
+                }
+                aura_type::MOD_ATTACK_POWER_PCT => {
+                    Self::apply_attack_power_pct(unit, false, eff.amount, apply);
+                }
+                aura_type::MOD_RANGED_ATTACK_POWER_PCT => {
+                    if !Self::is_wand_user(unit) {
+                        Self::apply_attack_power_pct(unit, true, eff.amount, apply);
+                    }
                 }
                 aura_type::MOD_STAT
                 | aura_type::MOD_PERCENT_STAT
@@ -618,6 +704,21 @@ impl Map {
         } else {
             *total -= amount;
         }
+    }
+
+    /// AP-mod presence for the weapon-damage refresh
+    /// gate: all four attack-power aura arms move AP
+    /// (`SpellAuras.cpp:5022-5078`).
+    fn holder_has_ap_mod(holder: &AuraHolder) -> bool {
+        holder.effects.iter().flatten().any(|e| {
+            matches!(
+                e.aura_type,
+                aura_type::MOD_ATTACK_POWER
+                    | aura_type::MOD_RANGED_ATTACK_POWER
+                    | aura_type::MOD_ATTACK_POWER_PCT
+                    | aura_type::MOD_RANGED_ATTACK_POWER_PCT
+            )
+        })
     }
 
     fn holder_has_stat_mod(holder: &AuraHolder) -> bool {
@@ -1464,11 +1565,7 @@ impl Map {
         let holder_caster_guid = holder.caster;
         let holder_positive = holder.positive;
         let holder_duration_ms = holder.duration_ms;
-        let has_ap = holder
-            .effects
-            .iter()
-            .flatten()
-            .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
+        let has_ap = Self::holder_has_ap_mod(&holder);
         let has_disarm = holder
             .effects
             .iter()
@@ -2844,11 +2941,7 @@ impl Map {
             .unwrap_or_default();
         if let Some(mut holder) = extracted {
             removed_holder = Some((holder.caster, holder.spell_id, holder.script_state));
-            has_ap = holder
-                .effects
-                .iter()
-                .flatten()
-                .any(|e| e.aura_type == aura_type::MOD_ATTACK_POWER);
+            has_ap = Self::holder_has_ap_mod(&holder);
             has_disarm = holder
                 .effects
                 .iter()
@@ -3523,12 +3616,16 @@ impl Map {
             #[allow(clippy::cast_possible_truncation)]
             let mut amount = value as i32;
             // Attack-power aura amounts through the
-            // attack-power spellmod
-            // (`HandleAuraModAttackPower`,
-            // `SpellAuras.cpp:5022`; no drop — same
-            // null-spell rule). Ranged-AP and AP-percent
-            // arms stay unmodeled (subset records).
-            if eff.apply_aura_name == aura_type::MOD_ATTACK_POWER {
+            // attack-power spellmod (all four AP arms
+            // scale on apply, `SpellAuras.cpp:5022-5078`;
+            // no drop — same null-spell rule).
+            if matches!(
+                eff.apply_aura_name,
+                aura_type::MOD_ATTACK_POWER
+                    | aura_type::MOD_RANGED_ATTACK_POWER
+                    | aura_type::MOD_ATTACK_POWER_PCT
+                    | aura_type::MOD_RANGED_ATTACK_POWER_PCT
+            ) {
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_precision_loss,

@@ -242,6 +242,11 @@ pub mod aura {
     pub const PERIODIC_DAMAGE_PERCENT: u32 = 89;
     pub const INTERRUPT_REGEN: u32 = 94;
     pub const MOD_ATTACK_POWER: u32 = 99;
+    /// `SPELL_AURA_MOD_RANGED_ATTACK_POWER`
+    /// (`SpellAuraDefines.h:262`): ranged flat
+    /// attack-power aura (wand-users skip,
+    /// `SpellAuras.cpp:5034-5047`).
+    pub const MOD_RANGED_ATTACK_POWER: u32 = 124;
     /// `SPELL_AURA_MOD_MELEE_ATTACK_POWER_VERSUS`
     /// (`SpellAuraDefines.h:240`): caster-side AP bonus
     /// for melee spells by victim creature type.
@@ -266,6 +271,11 @@ pub mod aura {
     pub const MOD_MANA_REGEN_INTERRUPT: u32 = 134;
     pub const MOD_HEALTH_REGEN_IN_COMBAT: u32 = 161;
     pub const MOD_ATTACK_POWER_PCT: u32 = 166;
+    /// `SPELL_AURA_MOD_RANGED_ATTACK_POWER_PCT`
+    /// (`SpellAuraDefines.h:305`): ranged percent
+    /// attack-power aura (wand-users skip,
+    /// `SpellAuras.cpp:5062-5078`).
+    pub const MOD_RANGED_ATTACK_POWER_PCT: u32 = 167;
     pub const RESIST_PUSHBACK: u32 = 149;
     pub const MOD_INVISIBILITY: u32 = 18;
     pub const MOD_CASTING_SPEED_NOT_STACK: u32 = 65;

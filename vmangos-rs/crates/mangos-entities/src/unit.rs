@@ -350,9 +350,20 @@ pub struct UnitBase {
     pub transform_base_scale: Option<f32>,
     /// Applied aura holders; slot fields are written by the map.
     pub auras: Vec<crate::aura::AuraHolder>,
-    /// Melee attack-power flat pos/neg sums (the multiplier lands
-    /// with percentage auras).
+    /// Melee attack-power flat pos/neg sums (the multiplier
+    /// lives in `attack_power_mult`).
     pub attack_power_mods: [f32; 2],
+    /// Ranged attack-power flat pos/neg sums, the melee
+    /// register's ranged-index twin (C++
+    /// `m_attackPowerMods[RANGED_AP_MODS]`,
+    /// `Unit.h:165-169`).
+    pub ranged_attack_power_mods: [f32; 2],
+    /// Attack-power percent multipliers, melee then
+    /// ranged, identity 1.0; the update fields carry
+    /// multiplier − 1 (`StatSystem.cpp:337-340`).
+    /// Maintained by the AP percent-aura dispatch
+    /// (`SpellAuras.cpp:5049-5078`).
+    pub attack_power_mult: [f32; 2],
     /// Avoidance/crit percent aura totals (47/49/51/52),
     /// maintained by the aura dispatch on players only
     /// (the C++ handlers early-return for non-players,
@@ -504,6 +515,8 @@ impl UnitBase {
             transform_base_scale: None,
             auras: Vec::new(),
             attack_power_mods: [0.0, 0.0],
+            ranged_attack_power_mods: [0.0, 0.0],
+            attack_power_mult: [1.0, 1.0],
             pct_aura_dodge: 0.0,
             pct_aura_parry: 0.0,
             pct_aura_block: 0.0,

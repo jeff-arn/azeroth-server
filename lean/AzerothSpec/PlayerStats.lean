@@ -1,5 +1,6 @@
 import AzerothSpec.DerivedCore
 import AzerothSpec.Combat
+import AzerothSpec.CoeffCore
 
 /-
 Player derived stats — Lean 4 model (JEF-333, slice 2).
@@ -1076,28 +1077,90 @@ deriving DecidableEq
 def apBucketsZero : ApBuckets :=
   ⟨0, 0⟩
 
-/-- P-DRV-12 melee AP bucket write: the holder-sign
-bucket gains/loses the amount, and BOTH buckets rewrite
-their `i16` field halves (Rust `apply_attack_power_mod`,
-`aura.rs:306-320`, melee flat subset; C++
+/-- Full AP modifier state: melee and ranged flat
+buckets plus the two percent multipliers (identity 1;
+C++ `m_attackPowerMods`, `Unit.h:165-169`; Rust
+`attack_power_mods` / `ranged_attack_power_mods` /
+`attack_power_mult`, `unit.rs:353-366`). -/
+structure ApState where
+  melee : ApBuckets
+  ranged : ApBuckets
+  multMelee : Rat
+  multRanged : Rat
+deriving DecidableEq
+
+/-- All-zero AP state: empty buckets, identity mults. -/
+def apStateZero : ApState :=
+  ⟨⟨0, 0⟩, ⟨0, 0⟩, 1, 1⟩
+
+/-- P-DRV-12 AP modifier write, all four aura arms
+(Rust `apply_attack_power_flat` /
+`apply_attack_power_pct`, `aura.rs:334-400`; C++
 `HandleAttackPowerModifier`, `Unit.cpp:7845-7871`).
-EXC-DRV-10 (named here): the C++ ranged-AP and AP-PCT
-aura arms (`SpellAuras.cpp:5034-5080`) are absent — this
-write touches only the melee buckets and the melee mods
-field, so ranged AP never moves under an AP aura.
-EXC-DRV-11 (named here): the C++ `SPELLMOD_ATTACK_POWER`
-scaling on apply (`SpellAuras.cpp:5024-5028`) is absent;
-the amount lands unscaled, and no spellmod input exists
-here that could scale it. -/
-def applyAttackPowerMod (b : ApBuckets) (positive : Bool)
-    (amount : Int) (apply : Bool) : ApBuckets :=
-  let delta : Rat :=
-    if apply then (amount : Rat) else -(amount : Rat)
-  if positive then { b with positive := b.positive + delta }
-  else { b with negative := b.negative + delta }
+Ranged arms no-op for wand-users (priest/mage/warlock
+bit in `wandUser`; `SharedDefines.h:102`,
+`SpellAuras.cpp:5036`, `:5065`). Flat arms move the
+holder-sign bucket of the melee/ranged register; pct
+arms scale that index's multiplier through
+`applyPercentModFloatVar`. The landing amount is the
+`SPELLMOD_ATTACK_POWER`-scaled value
+(`CoeffCore.spellModApply` over the collected flat/pct
+totals, truncated; Rust `spell_mod_apply` at the aura
+calc, `aura.rs:3617-3642`; C++ apply-time scaling,
+`SpellAuras.cpp:5022-5078`). The mod-holder scan stays
+caller-side (the `ModSums` precedent).
+EXC-DRV-10 CLOSED by the DRV-10 fix (was: the C++
+ranged-AP and AP-PCT aura arms were absent — only
+melee buckets existed; now the ranged buckets and
+both multipliers are modeled inputs with the wand
+gate). EXC-DRV-11 CLOSED by the DRV-11(ii)
+correction (was: the amount landed unscaled with no
+spellmod input; now the flat/pct totals scale it).
+Residual: pet/totem-caster mod-owner resolution
+(the apply_spell_mod subject gate) stays open under
+JEF-571. -/
+def applyAttackPowerMod (s : ApState) (ranged pct : Bool)
+    (positive : Bool) (amount flat pctMod : Int)
+    (wandUser apply : Bool) : ApState :=
+  if ranged && wandUser then s
+  else
+    let scaled : Int :=
+      truncRatToInt (AzerothSpec.CoeffCore.spellModApply
+        (amount : Rat) flat pctMod)
+    if pct then
+      let m : Rat :=
+        applyPercentModFloatVar
+          (if ranged then s.multRanged else s.multMelee)
+          (scaled : Rat) apply
+      if ranged then { s with multRanged := m }
+      else { s with multMelee := m }
+    else
+      let delta : Rat :=
+        if apply then (scaled : Rat) else -(scaled : Rat)
+      if ranged then
+        if positive then
+          { s with ranged :=
+            { s.ranged with positive := s.ranged.positive + delta } }
+        else
+          { s with ranged :=
+            { s.ranged with negative := s.ranged.negative + delta } }
+      else
+        if positive then
+          { s with melee :=
+            { s.melee with positive := s.melee.positive + delta } }
+        else
+          { s with melee :=
+            { s.melee with negative := s.melee.negative + delta } }
+
+/-- The mult update field for one multiplier:
+multiplier − 1 (Rust `apply_attack_power_pct`,
+`aura.rs:380-400`; C++ `StatSystem.cpp:337-340`).
+P-DRV-12. -/
+def apMultField (m : Rat) : Rat :=
+  m - 1
 
 /-- The two `i16` AP-mods field halves for a bucket pair
-(Rust `aura.rs:313-319`; C++ field writes
+(Rust mirror loop, `aura.rs:360-377`; C++ field writes
 `StatSystem.cpp:308-351`). P-DRV-12. -/
 def apModFields (b : ApBuckets) : Int × Int :=
   (toI16Saturating b.positive, toI16Saturating b.negative)
@@ -1116,8 +1179,9 @@ EXACT on the active post-1.8.4 multiplier arm). `att`
 selects the field triple in Rust (2 ranged, else
 melee; offhand shares melee); the three field values
 arrive extracted here, so selection is the caller's.
-EXC-DRV-10 rides at `applyAttackPowerMod`: the ranged
-triple's mods halves have no aura writer. -/
+The ranged triple's mods halves gained their aura
+writer with the DRV-10 fix (EXC-DRV-10 CLOSED at
+`applyAttackPowerMod`). -/
 def totalAttackPower (baseField posHalf negHalf : Int)
     (mult : Rat) : Rat :=
   let ap : Int := baseField + posHalf + negHalf

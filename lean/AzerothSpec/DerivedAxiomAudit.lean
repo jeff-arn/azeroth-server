@@ -226,6 +226,15 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.toI16Saturating_mono
 #print axioms AzerothSpec.Derived.applyAttackPowerMod_fields
 #print axioms AzerothSpec.Derived.applyAttackPowerMod_undo
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_ranged_flat
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_wand_gate
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_pct_melee
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_pct_ranged
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_pct_field_pin
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_pct_clamp_pin
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_pct_undo
+#print axioms AzerothSpec.Derived.applyAttackPowerMod_spellmod_scales
+#print axioms AzerothSpec.Derived.apMultField_pins
 #print axioms AzerothSpec.Derived.apModFields_eq
 #print axioms AzerothSpec.Derived.apModFields_bounds_pins
 #print axioms AzerothSpec.Derived.attackPowerField_eq

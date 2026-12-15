@@ -134,6 +134,21 @@ fn test_infos() -> PlayerInfos {
                     display_id_f: 52,
                 },
             ),
+            // Human priest (DRV-10 wand-gate
+            // control).
+            (
+                (1, 5),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            ),
         ]),
         HashMap::from([
             (
@@ -156,10 +171,24 @@ fn test_infos() -> PlayerInfos {
                     60
                 ],
             ),
+            // Priest (DRV-10 wand-gate control).
+            (
+                5,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            ),
         ]),
         HashMap::from([
             ((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60]),
             ((1, 2), vec![PlayerLevelInfo { stats: [20; 5] }; 60]),
+            // Human priest (DRV-10 wand-gate
+            // control).
+            ((1, 5), vec![PlayerLevelInfo { stats: [20; 5] }; 60]),
         ]),
         vec![400; 61],
     )
@@ -2910,6 +2939,8 @@ const B5B_POWER_PCT_SPELL: u32 = 91_309;
 const B5B_SCORPID_STING_SPELL: u32 = 91_310;
 const B5B_OVERRIDE_SCRIPTS_SPELL: u32 = 91_311;
 const B5B_OFFHAND_PROTO: u32 = 91_312;
+const B5B_WAND_GATE_SPELL: u32 = 91_313;
+const B5B_AURA100_PIN_SPELL: u32 = 91_314;
 
 fn b5b_aura_entry(id: u32, aura_name: u32, misc: i32) -> SpellEntry {
     SpellEntry {
@@ -2929,12 +2960,14 @@ fn b5b_aura_entry(id: u32, aura_name: u32, misc: i32) -> SpellEntry {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-10 red leg: ranged-AP aura never lands in ranged mods"]
 fn probe_455_ranged_ap_applies() {
     let Fixture {
         mut map, caster, ..
     } = setup(106, 1, Vec::new());
-    let spell = b5b_aura_entry(B5B_RANGED_AP_SPELL, 100, 0);
+    // Oracle-corrected (JEF-455 ruling): the ranged-AP
+    // aura is 124 (`SpellAuraDefines.h:262`), not the
+    // triage guess 100 (`AURAS_VISIBLE`, visibility-only).
+    let spell = b5b_aura_entry(B5B_RANGED_AP_SPELL, aura_type::MOD_RANGED_ATTACK_POWER, 0);
     map.apply_spell_aura(
         caster,
         &spell,
@@ -2950,7 +2983,10 @@ fn probe_455_ranged_ap_applies() {
             .any(|h| h.spell_id == B5B_RANGED_AP_SPELL),
         "fixture must land the ranged-AP holder"
     );
-    let (neg, pos) = {
+    // Oracle-corrected (JEF-455 ruling): half 0 is the
+    // positive half (`StatSystem.cpp:334-335`), so +50
+    // lands (50, 0).
+    let (pos, neg) = {
         let v = map
             .players
             .get_mut(&caster)
@@ -2964,14 +3000,13 @@ fn probe_455_ranged_ap_applies() {
         )
     };
     assert_eq!(
-        (neg, pos),
-        (0, 50),
+        (pos, neg),
+        (50, 0),
         "ranged-AP +50 must land in the ranged mods halves"
     );
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-10 red leg: AP-PCT aura never writes the mult field"]
 fn probe_455_ap_pct_applies() {
     let Fixture {
         mut map, caster, ..
@@ -3003,6 +3038,109 @@ fn probe_455_ap_pct_applies() {
     assert!(
         (mult - 0.2).abs() < 0.001,
         "AP-PCT +20 must write mult 0.2, got {mult}"
+    );
+}
+
+#[test]
+fn probe_455_ranged_ap_priest_control() {
+    // Wand-gate control (JEF-455 ruling): priests use
+    // wands, so the ranged-AP aura lands its holder but
+    // never moves their ranged mods
+    // (`CLASSMASK_WAND_USERS`, `SharedDefines.h:102`;
+    // `SpellAuras.cpp:5036-5037`). Control, not a RED
+    // leg: zero before and after.
+    let Fixture {
+        mut map, caster, ..
+    } = setup(110, 5, Vec::new());
+    let spell = b5b_aura_entry(B5B_WAND_GATE_SPELL, aura_type::MOD_RANGED_ATTACK_POWER, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(50), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == B5B_WAND_GATE_SPELL),
+        "fixture must land the ranged-AP holder"
+    );
+    let (pos, neg) = {
+        let v = map
+            .players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .unit
+            .values();
+        (
+            v.get_i16(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS, 0),
+            v.get_i16(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS, 1),
+        )
+    };
+    assert_eq!(
+        (pos, neg),
+        (0, 0),
+        "priest ranged mods must stay zero under a ranged-AP aura"
+    );
+}
+
+#[test]
+fn probe_455_aura100_moves_no_ap() {
+    // Wrong-id pin (JEF-455 ruling): aura 100 is
+    // `AURAS_VISIBLE` (visibility-only,
+    // `SpellAuras.cpp:164`), not ranged AP — planting
+    // it must move no AP field. Fails loudly on any
+    // future regression to the triage id.
+    let Fixture {
+        mut map, caster, ..
+    } = setup(111, 1, Vec::new());
+    let spell = b5b_aura_entry(B5B_AURA100_PIN_SPELL, 100, 0);
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(50), None, None],
+        false,
+        false,
+    );
+    assert!(
+        map.aura_holders(caster)
+            .iter()
+            .any(|h| h.spell_id == B5B_AURA100_PIN_SPELL),
+        "fixture must land the aura-100 holder"
+    );
+    let (ranged, melee, mults) = {
+        let v = map
+            .players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .unit
+            .values();
+        (
+            (
+                v.get_i16(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS, 0),
+                v.get_i16(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MODS, 1),
+            ),
+            (
+                v.get_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 0),
+                v.get_i16(offsets::UNIT_FIELD_ATTACK_POWER_MODS, 1),
+            ),
+            (
+                v.get_f32(offsets::UNIT_FIELD_ATTACK_POWER_MULTIPLIER),
+                v.get_f32(offsets::UNIT_FIELD_RANGED_ATTACK_POWER_MULTIPLIER),
+            ),
+        )
+    };
+    assert_eq!((ranged, melee), ((0, 0), (0, 0)));
+    assert!(
+        mults.0.abs() < 0.001 && mults.1.abs() < 0.001,
+        "aura 100 must leave both mult fields at 0, got {mults:?}"
     );
 }
 

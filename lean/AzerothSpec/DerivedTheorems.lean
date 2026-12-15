@@ -4,6 +4,7 @@ import AzerothSpec.PlayerStats
 import AzerothSpec.CreatureStats
 import AzerothSpec.Mitigation
 import AzerothSpec.CombatTheorems
+import AzerothSpec.CoeffTheorems
 
 /-!
 Derived-stats theorems (derived-stats seam JEF-333, slice
@@ -291,7 +292,9 @@ macro "drv_eval" : tactic =>
     playerResistanceField, healthBonusFromStamina,
     manaBonusFromIntellect, playerMaxHealth, createPower,
     playerMaxPower, attackPowerFromStats, toI16Saturating,
-    apBucketsZero, applyAttackPowerMod, apModFields,
+    apBucketsZero, applyAttackPowerMod, apStateZero,
+    apMultField, AzerothSpec.CoeffCore.spellModApply,
+    apModFields,
     attackPowerField, totalAttackPower, weaponRangeOf,
     attackTimeOf, calculateMinMaxDamage, ammoDamageTerm,
     calculateMinMaxDamageAmmo, playerOffhandGate,
@@ -2644,45 +2647,170 @@ theorem toI16Saturating_mono {a b : Rat} (h : a ≤ b) :
   rw [toI16Saturating_eq, toI16Saturating_eq]
   split_ifs <;> omega
 
-/-- P-DRV-12 bucket write: the holder-sign bucket
-moves by exactly the amount (apply adds, remove
-subtracts), the other bucket is untouched.
-EXC-DRV-10 and EXC-DRV-11 (modeled Rust side
-pinned, not closed):
-only these melee buckets exist — no ranged bucket can
-move — and the amount lands UNSCALED, with no
-spellmod input that could scale it. -/
-theorem applyAttackPowerMod_fields (b : ApBuckets)
-    (amt : Int) :
-    (applyAttackPowerMod b true amt true).positive
-        = b.positive + (amt : Rat) ∧
-      (applyAttackPowerMod b true amt false).positive
-        = b.positive + -(amt : Rat) ∧
-      (applyAttackPowerMod b false amt true).negative
-        = b.negative + (amt : Rat) ∧
-      (applyAttackPowerMod b true amt true).negative
-        = b.negative ∧
-      (applyAttackPowerMod b false amt true).positive
-        = b.positive := by
-  obtain ⟨p, n⟩ := b
-  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+/-- P-DRV-12 melee-flat write, unmodded: the
+holder-sign bucket moves by exactly the amount
+(apply adds, remove subtracts); the other melee
+bucket, the ranged buckets, and both multipliers are
+untouched. EXC-DRV-10 and EXC-DRV-11 CLOSED (the
+ranged/pct arms and the spellmod input are modeled;
+see `applyAttackPowerMod_ranged_flat`,
+`applyAttackPowerMod_pct_melee`, and
+`applyAttackPowerMod_spellmod_scales`). -/
+theorem applyAttackPowerMod_fields (s : ApState)
+    (amt : Int) (wand : Bool) :
+    (applyAttackPowerMod s false false true amt 0 0 wand true).melee.positive
+        = s.melee.positive + (amt : Rat) ∧
+      (applyAttackPowerMod s false false true amt 0 0 wand false).melee.positive
+        = s.melee.positive + -(amt : Rat) ∧
+      (applyAttackPowerMod s false false false amt 0 0 wand true).melee.negative
+        = s.melee.negative + (amt : Rat) ∧
+      (applyAttackPowerMod s false false true amt 0 0 wand true).melee.negative
+        = s.melee.negative ∧
+      (applyAttackPowerMod s false false false amt 0 0 wand true).melee.positive
+        = s.melee.positive ∧
+      (applyAttackPowerMod s false false true amt 0 0 wand true).ranged
+        = s.ranged ∧
+      (applyAttackPowerMod s false false true amt 0 0 wand true).multMelee
+        = s.multMelee ∧
+      (applyAttackPowerMod s false false true amt 0 0 wand true).multRanged
+        = s.multRanged := by
+  obtain ⟨⟨mp, mn⟩, ⟨rp, rn⟩, mm, mr⟩ := s
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [applyAttackPowerMod,
+      AzerothSpec.Coeff.spellModApply_zero,
+      truncRatToInt_intCast]
 
-/-- Bucket remove undoes bucket apply exactly. -/
-theorem applyAttackPowerMod_undo (b : ApBuckets)
-    (sign : Bool) (amt : Int) :
+/-- Flat remove undoes flat apply exactly, either
+index (the wand gate makes the gated cases
+identity-on-identity). -/
+theorem applyAttackPowerMod_undo (s : ApState)
+    (ranged : Bool) (sign : Bool) (amt : Int)
+    (wand : Bool) :
     applyAttackPowerMod
-        (applyAttackPowerMod b sign amt true) sign amt false
-      = b := by
-  obtain ⟨p, n⟩ := b
-  cases sign
-  · change (⟨p, n + (amt : Rat) + -(amt : Rat)⟩ : ApBuckets)
-      = ⟨p, n⟩
-    congr 1
-    ring
-  · change (⟨p + (amt : Rat) + -(amt : Rat), n⟩ : ApBuckets)
-      = ⟨p, n⟩
-    congr 1
-    ring
+        (applyAttackPowerMod s ranged false sign amt 0 0 wand true)
+        ranged false sign amt 0 0 wand false
+      = s := by
+  obtain ⟨⟨mp, mn⟩, ⟨rp, rn⟩, mm, mr⟩ := s
+  cases ranged <;> cases sign <;> cases wand <;>
+    simp [applyAttackPowerMod,
+      AzerothSpec.Coeff.spellModApply_zero,
+      truncRatToInt_intCast]
+
+/-- P-DRV-12 ranged-flat write, unmodded and ungated:
+the ranged holder-sign bucket moves; melee buckets
+and both multipliers are untouched. -/
+theorem applyAttackPowerMod_ranged_flat (s : ApState)
+    (amt : Int) :
+    (applyAttackPowerMod s true false true amt 0 0 false true).ranged.positive
+        = s.ranged.positive + (amt : Rat) ∧
+      (applyAttackPowerMod s true false false amt 0 0 false true).ranged.negative
+        = s.ranged.negative + (amt : Rat) ∧
+      (applyAttackPowerMod s true false true amt 0 0 false true).melee
+        = s.melee ∧
+      (applyAttackPowerMod s true false true amt 0 0 false true).multMelee
+        = s.multMelee ∧
+      (applyAttackPowerMod s true false true amt 0 0 false true).multRanged
+        = s.multRanged := by
+  obtain ⟨⟨mp, mn⟩, ⟨rp, rn⟩, mm, mr⟩ := s
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+    simp [applyAttackPowerMod,
+      AzerothSpec.Coeff.spellModApply_zero,
+      truncRatToInt_intCast]
+
+/-- P-DRV-12 wand gate: a ranged arm (flat or pct)
+with the wand bit set is the identity — the holder
+lands but no register moves. -/
+theorem applyAttackPowerMod_wand_gate (s : ApState)
+    (pct positive : Bool) (amt flat pctMod : Int)
+    (apply : Bool) :
+    applyAttackPowerMod s true pct positive amt flat pctMod true apply
+      = s :=
+  rfl
+
+/-- P-DRV-12 melee-pct write, unmodded: the melee
+multiplier scales through `applyPercentModFloatVar`;
+buckets and the ranged multiplier are untouched.
+Holder sign is irrelevant to the pct arm. -/
+theorem applyAttackPowerMod_pct_melee (s : ApState)
+    (positive : Bool) (amt : Int) (wand : Bool) :
+    (applyAttackPowerMod s false true positive amt 0 0 wand true).multMelee
+        = applyPercentModFloatVar s.multMelee (amt : Rat) true ∧
+      (applyAttackPowerMod s false true positive amt 0 0 wand true).melee
+        = s.melee ∧
+      (applyAttackPowerMod s false true positive amt 0 0 wand true).ranged
+        = s.ranged ∧
+      (applyAttackPowerMod s false true positive amt 0 0 wand true).multRanged
+        = s.multRanged := by
+  obtain ⟨⟨mp, mn⟩, ⟨rp, rn⟩, mm, mr⟩ := s
+  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+    simp [applyAttackPowerMod,
+      AzerothSpec.Coeff.spellModApply_zero,
+      truncRatToInt_intCast]
+
+/-- P-DRV-12 ranged-pct write, unmodded and ungated:
+the ranged multiplier scales; everything else is
+untouched. -/
+theorem applyAttackPowerMod_pct_ranged (s : ApState)
+    (positive : Bool) (amt : Int) :
+    (applyAttackPowerMod s true true positive amt 0 0 false true).multRanged
+        = applyPercentModFloatVar s.multRanged (amt : Rat) true ∧
+      (applyAttackPowerMod s true true positive amt 0 0 false true).melee
+        = s.melee ∧
+      (applyAttackPowerMod s true true positive amt 0 0 false true).ranged
+        = s.ranged ∧
+      (applyAttackPowerMod s true true positive amt 0 0 false true).multMelee
+        = s.multMelee := by
+  obtain ⟨⟨mp, mn⟩, ⟨rp, rn⟩, mm, mr⟩ := s
+  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+    simp [applyAttackPowerMod,
+      AzerothSpec.Coeff.spellModApply_zero,
+      truncRatToInt_intCast]
+
+/-- P-DRV-12 pct field pin: +20 on the identity
+multiplier writes mult 6/5, field 1/5 — the Lean end
+of the Rust AP-PCT leg. -/
+theorem applyAttackPowerMod_pct_field_pin :
+    (applyAttackPowerMod apStateZero false true true 20 0 0 false true).multMelee
+        = 6 / 5 ∧
+      apMultField
+          (applyAttackPowerMod apStateZero false true true 20 0 0 false true).multMelee
+        = 1 / 5 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- P-DRV-12 pct clamp pin: −100 rewrites to −99.99,
+so the identity multiplier lands on 1/10000. -/
+theorem applyAttackPowerMod_pct_clamp_pin :
+    (applyAttackPowerMod apStateZero false true true (-100) 0 0 false true).multMelee
+        = 1 / 10000 := by
+  drv_eval
+
+/-- Pct remove undoes pct apply exactly, either
+index (ungated), through the percent-mod undo. -/
+theorem applyAttackPowerMod_pct_undo (s : ApState)
+    (ranged : Bool) (positive : Bool) (amt : Int) :
+    applyAttackPowerMod
+        (applyAttackPowerMod s ranged true positive amt 0 0 false true)
+        ranged true positive amt 0 0 false false
+      = s := by
+  obtain ⟨⟨mp, mn⟩, ⟨rp, rn⟩, mm, mr⟩ := s
+  cases ranged <;>
+    simp [applyAttackPowerMod,
+      AzerothSpec.Coeff.spellModApply_zero,
+      truncRatToInt_intCast,
+      applyPercentModFloatVar_undo]
+
+/-- P-DRV-12 spellmod composition (DRV-11(ii)): raw
+100 + flat 50 lands 150 in the melee positive
+bucket — the Lean end of the Rust 100→150 pin. -/
+theorem applyAttackPowerMod_spellmod_scales :
+    (applyAttackPowerMod apStateZero false false true 100 50 0 false true).melee.positive
+        = 150 := by
+  drv_eval
+
+/-- Mult-field pins: 6/5 shows 1/5, identity shows 0. -/
+theorem apMultField_pins :
+    apMultField (6 / 5) = 1 / 5 ∧ apMultField 1 = 0 := by
+  refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-- The field halves are the saturated buckets. -/
 theorem apModFields_eq (b : ApBuckets) :

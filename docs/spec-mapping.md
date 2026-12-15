@@ -1206,7 +1206,7 @@ JEF-446, gate JEF-447.
 | P-DRV-9 | player resistances player.rs:2131-2139 holy->0 else trunc + display (dispatch arms aura.rs:591-598 + route :356-358 + halves aura.rs:397-408/:425-433 + zeroing player.rs:2121-2126) | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) + SpellAuras.cpp:4415/:4436/:4469 + Player.cpp:3382-3389 (EXACT display; EXC-DRV-28 CLOSED) | `playerResistanceField` + `applyResistBuffMod`, `resistBuffModsZero` (`DerivedCore.lean`) (EXC-DRV-28 CLOSED) | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound] | JEF-446 NOT-diffed: resistance write over live Player fields + display halves over live aura state; read half diffed under P-DRV-26; halves pinned by targeted Rust tests (probe_drv28 adopted + 7 drv28_* arms: pos/neg land, remove clears, materialize zeroes, pct/exclusive record, refresh preserves, roll independence) + theorems |
 | P-DRV-10 | maxima player.rs:552-555/:559-561/:1839-1851/:1856-1869 | StatSystem.cpp:148-191 (EXACT; EXC-DRV-24) | `healthBonusFromStamina`, `manaBonusFromIntellect`, `playerMaxHealth`, `playerMaxPower` over `DerivedCore.healthModifierGroups`/`powerModifierGroups` | 41 thms | 40 on [propext, Classical.choice, Quot.sound], 1 on [propext] | JEF-446 NOT-diffed: maxima over live Player/Unit state + aura sums; floor/saturation pinned by theorems |
 | P-DRV-11 | AP from stats unit.rs:995-1023 every class arm | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19) | `attackPowerFromStats` | 9 thms | 9 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live class/level/stats; every class arm pinned by theorems |
-| P-DRV-12 | AP fields+total aura.rs:306-320; unit.rs:1029-1053 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11) | `applyAttackPowerMod`, `apModFields`, `totalAttackPower` | 16 thms | 12 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems |
+| P-DRV-12 | AP fields+total aura.rs:334-444; unit.rs:353-366/:1215-1239 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11 CLOSED) | `applyAttackPowerMod`, `ApState`, `apMultField`, `apModFields`, `totalAttackPower` | 25 thms | 21 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems. JEF-455: all four AP arms + wand gate + spellmod input landed; aura-100 wrong-id pin + priest control in `s9x2_gap_tests` |
 | P-DRV-13 | min/max damage unit.rs:1060-1072 (AP/14*speed+weapon) | SpellCaster.cpp:1549-1556; StatSystem.cpp:353-437/:448-471 (MATCH at identity; EXC-DRV-18) | `calculateMinMaxDamage` | 7 thms | 7 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live AP/weapon state; identity-group shape pinned by theorems |
 | P-DRV-14 | offhand gating player.rs:1945-1954 + ai.rs:4304 (spell 674) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553 (STRUCTURAL; U-DRV-1, EXC-DRV-32) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSpellId` | 4 thms | 3 on [propext], 1 on no axioms | JEF-446 NOT-diffed: spell-knowledge reads over the live learned list / bot spellbook; gates pinned by theorems |
 | P-DRV-15 | combat pct cascade player.rs:1827-1914 + tables :735-771 (bases, (lvl1,lvl60) lerp /59, 0.04/pt skill deltas, aura totals, parry/block gates; triggers :1022/:1229/:1994/:2046/:2462) + production (dispatch pct arms aura.rs:470-511 + fit aura.rs:562-595 + recompute aura.rs:605-651 + stored totals unit.rs:366-370 + `produced_pct_totals` player.rs:1796-1804) + spell-crit store (update unit.rs:847-909 + `spell_crit_chance` unit.rs:383 + roll damage.rs:2549-2570 + save character_save.rs:279; EXC-DRV-14 CLOSED, CBT-5 inputs kept) + block reader ai.rs:2661-2726 (latch + live shield/Block/broken gates, then the field) | Player.cpp:5187-5273; StatSystem.cpp:505-631; Unit.cpp:2736-2775 (EXACT arms; EXC-DRV-5 CLOSED, EXC-DRV-6 CLOSED w/ sheath + feral-form residuals, EXC-DRV-13 CLOSED w/ crit-weapon residuals (creature half open), U-DRV-1) | `combatPercentages` + `skillDelta`, `CombatPctAuras`, `pctAuraDelta`, `pctAuraAdd`, `blockChanceRead`, `pctClassBase`, `dodgeRate`, `critRate`, `agiInterp`, `spellCritStoreEntry`, `updateSpellCritStore`, `spellCritSaveRead` (EXC-DRV-13 CLOSED, EXC-DRV-14 CLOSED) | 35 thms | 28 on [propext, Classical.choice, Quot.sound], 7 on [propext, Quot.sound] | JEF-446 NOT-diffed, still no golden vectors: live cascade pinned by targeted Rust tests (probe_drv5 adopted + drv5_level_up/agi_equip/defense_gain/aura_totals) + block reader pinned by targeted Rust tests (probe_drv6 adopted + 6 drv6_* gating arms) + production pinned by targeted Rust tests (probe_drv13 adopted + 7 drv13_* arms: parry/block/crit land, restricted fit + crit split, remove clears, refresh preserves) + spell-crit store pinned by targeted Rust tests (save-bytes leg + raw-int roll leg, both RED-before; 8 store/refresh arms; 52-dispatch apply/remove; combat DRT 51 crit vectors replay through the store, goldens byte-identical) + theorems |
@@ -1266,9 +1266,18 @@ init and every refresh under the pet gate,
 current-minus-create class-table delta into the mods
 halves on the pet-gate `None` side,
 `creatureApStatDelta` + `creatureApDeltaHalves`);
--10 ranged-AP + AP-PCT auras absent
-(`applyAttackPowerMod`); -11 SPELLMOD_ATTACK_POWER absent (same
-def); -12 resist slots 83/142/101 + 182 term unmodeled
+-10 CLOSED by the DRV-10 fix
+(was: ranged-AP + AP-PCT auras absent; now 124/166/167
+dispatch arms maintain `ranged_attack_power_mods` +
+`attack_power_mult` under the wand gate, modeled by
+`ApState` + `applyAttackPowerMod` + `apMultField`);
+-11 CLOSED by the DRV-11(ii) correction (was:
+SPELLMOD_ATTACK_POWER absent; now the collected
+flat/pct totals scale the landing amount via
+`CoeffCore.spellModApply`, all four arms; residual:
+pet/totem-caster mod-owner resolution stays open
+under JEF-571); -12 resist slots 83/142/101 + 182
+term unmodeled
 (`playerArmorField`, `playerResistanceField`); -13 CLOSED by the
 production fix (was: pct aura production unmodeled; now 47/49/51/52
 dispatch arms maintain `pct_aura_*`, read via `produced_pct_totals`
@@ -1436,12 +1445,12 @@ the two still-divergent unapplied C++ contrasts
 theorems + numeric divergence pins, and the three kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv25*`) carried
 as closure pins by the 448/490/453 fixes; no new exception opened.
-Tally check: 465 theorems ==
-465 audit prints (both directions, same source order)
-== audited theorems; 391 on [propext, Classical.choice,
+Tally check: 474 theorems ==
+474 audit prints (both directions, same source order)
+== audited theorems; 400 on [propext, Classical.choice,
 Quot.sound], 30 on [propext, Quot.sound], 23 on [propext],
 21 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 465
+allowlist; per-pin allocations in the table sum to 474
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
