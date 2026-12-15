@@ -1337,9 +1337,11 @@ provably independent of victim level; caster-divisor pins
 contrast on every school; witness pin -100 -> 0,
 off-holy passthrough kept). EXC-DRV-1..32 each named
 at their theorem(s),
-the five unapplied C++ contrasts (`excDrv1*`, `excDrv2*`,
-`excDrv3*`, `excDrv21*`, `excDrv25*`) given direction
-theorems + numeric divergence pins; no new exception opened.
+the three still-divergent unapplied C++ contrasts
+(`excDrv1*`, `excDrv2*`, `excDrv21*`) given direction
+theorems + numeric divergence pins, and the two kept
+contrasts (`excDrv3*`, `excDrv25*`) carried as closure
+pins by the 448/490 fixes; no new exception opened.
 Tally check: 368 theorems ==
 368 audit prints (both directions, same source order)
 == audited theorems; 319 on [propext, Classical.choice,

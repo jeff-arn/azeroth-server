@@ -67,9 +67,11 @@ and the C++ oracle diverge (EXC-DRV-1, EXC-DRV-2,
 EXC-DRV-5..EXC-DRV-24, EXC-DRV-26..EXC-DRV-32), the
 theorems pin the modeled Rust side only and say so at
 the theorem; the unapplied C++ contrast definitions
-(`excDrv1*`, `excDrv2*`, `excDrv3*`, `excDrv21*`,
-`excDrv25*`) get contrast pins showing the two sides
-differ on reachable inputs. Both SEVERE divergences are
+(`excDrv1*`, `excDrv2*`, `excDrv21*`) get contrast
+pins showing the two sides differ on reachable
+inputs, while the kept contrasts (`excDrv3*`,
+`excDrv25*`) carry the 448/490 closure pins. Both
+SEVERE divergences are
 now closed fix pins: EXC-DRV-4 (the vulnerability
 divisor is the caster's raw level, so the negative arm
 is provably independent of the victim level; the
