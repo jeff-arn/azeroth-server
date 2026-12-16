@@ -1546,6 +1546,7 @@ inductive LiveOp where
   | execGate (caster victim : Nat) (spell : FlatExecSpell)
   | groupFill (caster : Nat) (roster : List Nat) (radius spellLevel : Nat)
   | effectTaunt (caster victim : Nat) (alreadyOnCaster : Bool)
+  | evadeCheck (creature : Nat)
 
 def liveOpName : LiveOp → String
   | .hostProbe .. => "host_probe"
@@ -1576,6 +1577,7 @@ def liveOpName : LiveOp → String
   | .execGate .. => "exec_gate"
   | .groupFill .. => "group_fill"
   | .effectTaunt .. => "effect_taunt"
+  | .evadeCheck .. => "evade_check"
 
 def jLiveOpParams : LiveOp → List (String × String)
   | .hostProbe o a t s m =>
@@ -1653,6 +1655,7 @@ def jLiveOpParams : LiveOp → List (String × String)
   | .effectTaunt c v already =>
       [ ("caster", toString c), ("victim", toString v)
       , ("already_on_caster", jBool already) ]
+  | .evadeCheck c => [("creature", toString c)]
 
 structure LiveStep where
   fix : LiveFix
@@ -1927,6 +1930,12 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
         effectTauntStep host table v c (fixIsCreature f v)
           (fixAlive f v) (fixPresent f c) already
           (fixRowPresent f v))
+  | .evadeCheck c =>
+      let (m', v) := liveSelectVictim host (resolveManager table c)
+      let held := !(tauntAuraCasters (holderTypes f c)).isEmpty
+      let (m'', evaded) := callerEvadeStep m' v held
+      ( jObj [("victim", jOptNat v), ("evaded", jBool evaded)],
+        updateManager c (fun _ => m'') table)
 
 /-! ## Live traces -/
 
@@ -2627,11 +2636,35 @@ def effectTauntTraces : List LiveTrace :=
         , LS stdFix (LiveOp.effectTaunt 98 10 false) ] }
   ]
 
+/-- Evade-check live traces (P-THR-9, ARM E): the none-arm
+gate. A same-kind-only row selects none
+(`live-select-same-kind` shape); with a `MOD_TAUNT` holder
+the table is kept, without it the table wipes. The third
+trace pins the some-arm: a held taunt with a live victim
+selects and never evades. The harness sets the in-combat
+precondition the AI loop guarantees, then asserts the
+combat/evade flags match the verdict. -/
+def evadeCheckTraces : List LiveTrace :=
+  [ { name := "live-evade-check-held", steps :=
+        [ LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.liveAdd 10 11 (100, 1))
+        , LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.evadeCheck 10) ] }
+  , { name := "live-evade-check-unheld", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 11 (100, 1))
+        , LS stdFix (LiveOp.evadeCheck 10) ] }
+  , { name := "live-evade-check-selected", steps :=
+        [ LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.liveAdd 10 0 (100, 1))
+        , LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.evadeCheck 10) ] }
+  ]
+
 def liveTraces : List LiveTrace :=
   hostAddTraces ++ healAssistTraces ++ damageBonusTraces
     ++ modCritTraces ++ fanoutAuraTraces ++ lifecycleTraces
     ++ liveSelectTraces ++ cthunFlatTraces ++ execGateTraces
-    ++ groupFillTraces ++ effectTauntTraces
+    ++ groupFillTraces ++ effectTauntTraces ++ evadeCheckTraces
 
 /-! ## Live line assembly -/
 

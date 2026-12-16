@@ -107,10 +107,10 @@ use crate::map::{Map, MapConfig, MapEvent};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 223;
+const EXPECTED_LIVE_STEPS: u32 = 229;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 684;
+const EXPECTED_TOTAL_LINES: u32 = 690;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -2544,6 +2544,49 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 ));
             }
         }
+        "evade_check" => {
+            let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            // The AI loop reaches the none-arm only in combat; set
+            // the precondition directly (no `enter_combat`, whose
+            // zero-row add would perturb the golden tables).
+            match state.map.ai.get_mut(&creature) {
+                Some(ai) => {
+                    ai.in_combat = true;
+                    ai.evading = false;
+                }
+                None => return Err(format!("{here}: creature has no ai entry")),
+            }
+            let rust = state
+                .map
+                .get_hostile_target(creature)
+                .and_then(|v| unresolve(state, v));
+            if rust != verdict_nat(step, "victim")? {
+                ctx.fail(format!("{here}: evade_check victim {rust:?} mismatch"));
+            }
+            let held = state
+                .map
+                .unit_has_aura_type(creature, mangos_spells::defines::aura::MOD_TAUNT);
+            let want_evaded = verdict_bool(step, "evaded")?;
+            // Mirror the none-arm (ai.rs:2188-2203) through
+            // production calls: evade on none-selection
+            // without a held taunt.
+            if rust.is_none() && !held {
+                state.map.enter_evade_mode(creature);
+            }
+            let ai = state.map.ai.get(&creature);
+            let evaded = ai.is_some_and(|ai| ai.evading);
+            if evaded != want_evaded {
+                ctx.fail(format!("{here}: evaded {evaded} != verdict {want_evaded}"));
+            }
+            // Combat flags follow the verdict: evade drops
+            // combat, suppression keeps it.
+            let in_combat = ai.is_some_and(|ai| ai.in_combat);
+            if in_combat == want_evaded {
+                ctx.fail(format!(
+                    "{here}: in_combat {in_combat} inconsistent with evaded {want_evaded}"
+                ));
+            }
+        }
         other => return Err(format!("{here}: unknown op '{other}'")),
     }
     Ok(())
@@ -2797,6 +2840,9 @@ const TRACE_PINS: &[&str] = &[
     "live-effect-taunt-player",
     "live-effect-taunt-absent-victim",
     "live-effect-taunt-absent-caster",
+    "live-evade-check-held",
+    "live-evade-check-unheld",
+    "live-evade-check-selected",
 ];
 
 /// Value pins: (trace, op) occurrence plus the named behavior they
@@ -2916,6 +2962,17 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
         "taunt-effect-absent-caster",
         "live-effect-taunt-absent-caster",
         "effect_taunt",
+    ),
+    ("evade-check-held", "live-evade-check-held", "evade_check"),
+    (
+        "evade-check-unheld",
+        "live-evade-check-unheld",
+        "evade_check",
+    ),
+    (
+        "evade-check-selected",
+        "live-evade-check-selected",
+        "evade_check",
     ),
 ];
 
@@ -3653,7 +3710,6 @@ fn b7_evade_after_tick(holder: bool) -> (bool, bool) {
 /// none-selection. RED pre-fix: evades (combat dropped, table wiped). The
 /// holder-less control in the same test must still evade.
 #[test]
-#[ignore = "JEF-390 taunt suppresses evade: red leg"]
 fn probe_390_taunt_suppresses_evade() {
     let (in_combat, kept) = b7_evade_after_tick(true);
     assert!(
@@ -3673,4 +3729,90 @@ fn probe_390_taunt_suppresses_evade() {
         !control_kept,
         "control: holder-less evade must wipe the table"
     );
+}
+
+/// JEF-390 arm E edge: in combat with an empty table and no auras,
+/// a none-selection still evades (the gate is taunt presence, not
+/// none-selection itself).
+#[test]
+fn fix_390_evade_untaunted_empty_table_still_evades() {
+    let (mut map, creature, _p0, _p1) = b7_threat_setup(3911);
+    map.ensure_ai(creature);
+    map.ai.get_mut(&creature).expect("creature ai").in_combat = true;
+    assert_eq!(
+        map.get_hostile_target(creature),
+        None,
+        "precondition: empty table selects none"
+    );
+    map.update_ai(1000);
+    let ai = map.ai.get(&creature).expect("creature ai");
+    assert!(!ai.in_combat, "untaunted none must drop combat");
+    assert!(ai.evading, "untaunted none must evade");
+}
+
+/// JEF-390 arm E edge: the gate lives at the none-arm only — a
+/// direct (scripted/wipe) `enter_evade_mode` on a taunt-held
+/// creature still evades.
+#[test]
+fn fix_390_evade_scripted_evade_unaffected() {
+    let (mut map, creature, p0, _p1) = b7_threat_setup(3912);
+    let d = map
+        .summon_creature(BASIC_ENTRY, Position::new(1.0, 0.0, 0.0, 0.0), p0, 0, 0)
+        .expect("summon second creature");
+    map.enter_combat(creature, d);
+    map.add_threat(creature, d, 100.0);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert!(
+        map.aura_holders(creature)
+            .iter()
+            .any(|h| h.spell_id == spell.id),
+        "precondition: taunt holder installed"
+    );
+    map.enter_evade_mode(creature);
+    let ai = map.ai.get(&creature).expect("creature ai");
+    assert!(
+        !ai.in_combat,
+        "scripted evade must drop combat even when taunted"
+    );
+    assert!(ai.evading, "scripted evade must evade even when taunted");
+    assert!(
+        ai.threat.find_reference(d).is_none(),
+        "scripted evade must wipe the table even when taunted"
+    );
+}
+
+/// JEF-390 arm E edge: a non-taunt aura does NOT suppress evade —
+/// the presence check is taunt-specific (fabricated `MOD_THREAT`
+/// holder, no dispatch side effects).
+#[test]
+fn fix_390_evade_other_aura_still_evades() {
+    let (mut map, creature, p0, _p1) = b7_threat_setup(3913);
+    let d = map
+        .summon_creature(BASIC_ENTRY, Position::new(1.0, 0.0, 0.0, 0.0), p0, 0, 0)
+        .expect("summon second creature");
+    map.enter_combat(creature, d);
+    map.add_threat(creature, d, 100.0);
+    let fabricated = fabricated_holder(
+        70_012,
+        p0,
+        &[LiveEff {
+            aura_type: mangos_spells::defines::aura::MOD_THREAT,
+            misc: 0,
+            amount: 0,
+        }],
+    );
+    map.unit_base_mut(creature)
+        .expect("creature base")
+        .auras
+        .push(fabricated);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        None,
+        "precondition: same-kind row selects none"
+    );
+    map.update_ai(1000);
+    let ai = map.ai.get(&creature).expect("creature ai");
+    assert!(!ai.in_combat, "non-taunt holder must not suppress evade");
+    assert!(ai.evading, "non-taunt holder must still evade");
 }

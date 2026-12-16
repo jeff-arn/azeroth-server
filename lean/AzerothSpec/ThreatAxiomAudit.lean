@@ -272,5 +272,9 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.killUnitThreatStep_pins
 #print axioms AzerothSpec.Threat.liveSelectVictim_eq_exc3
 #print axioms AzerothSpec.Threat.tauntAuraCasters_pin
+#print axioms AzerothSpec.Threat.callerEvadeStep_of_some
+#print axioms AzerothSpec.Threat.callerEvadeStep_none_held
+#print axioms AzerothSpec.Threat.callerEvadeStep_none_unheld
+#print axioms AzerothSpec.Threat.callerEvadeStep_unheld_fresh
 #print axioms AzerothSpec.Threat.cthunTauntHead_basic_pins
 #print axioms AzerothSpec.Threat.cthunTauntHead_skip_zeroes_pins

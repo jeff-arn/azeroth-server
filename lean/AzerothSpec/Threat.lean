@@ -191,9 +191,11 @@ def effectThreat : Nat := 63
 /-- Spell effect id 114, taunt (C++ `SpellEffects.cpp:
 3254-3293` per the inventory). EXC-THR-3, ARM A closed: Rust
 dispatches it (`effect::ATTACK_ME` arm, effects.rs:1527-1578,
-modeled by `effectTauntStep`). The exception stays named for
-the remaining arms: the MOD_TAUNT aura capture, the taunt-first
-selection head, and the evade suppression. -/
+modeled by `effectTauntStep`); ARM E closed: the none-arm
+evade gate (ai.rs:2188-2203, modeled by
+`callerEvadeStep`). The exception stays named for the
+remaining arms: the MOD_TAUNT aura capture and the
+taunt-first selection head. -/
 def excThr3EffectTaunt : Nat := 114
 
 /-- `CLASS_PALADIN` value 2 (Rust heal assist local,
@@ -2021,10 +2023,12 @@ EXC-THR-3 is named here in full: C++ consults the taunt
 target BEFORE the threat list (:7666-7670, list
 maintenance at :7616-7628 and Unit.h:1105-1106 per the
 inventory) and suppresses evade while a taunt aura is
-present (:7692); Rust has neither arm outside the C'Thun
-script, so neither does this definition. EXC-THR-1
-completes the chain the inventory flagged: the abort on
-a dead front row lands in the caller's evade arm. -/
+present (:7692); selection itself still has no taunt arm
+outside the C'Thun script, so neither does this
+definition — but the caller evade gate IS ported
+(`callerEvadeStep`, ARM E). EXC-THR-1 completes the chain
+the inventory flagged: the abort on a dead front row
+lands in the caller's evade arm. -/
 def liveSelectVictim (host : ThreatHost) (m : Manager) :
     Manager × Option Nat :=
   getHostileTarget host m
@@ -2042,6 +2046,24 @@ list Rust has; there is no stored list (EXC-THR-3). -/
 def tauntAuraCasters (holders : List (Nat × List Nat)) : List Nat :=
   holders.reverse.filterMap (fun row =>
     if row.2.contains auraModTaunt then some row.1 else none)
+
+/-- P-THR-9 (ARM E): caller-evade composition. The AI
+loop's none-arm evades exactly when selection yields none
+and no `MOD_TAUNT` aura is held; a held taunt keeps combat
+and the table (Rust ai.rs:2188-2203; C++
+`SelectHostileTarget` tail, Unit.cpp:7691-7714). The
+`GetCharmerGuid` disjunct (:7692) is NOT ported (named
+residual), and the attacker-without-chase keep-out
+(:7699-7706) belongs to the selection arms. `tauntHeld` is
+the `unit_has_aura_type` presence bit; on evade the table
+is the fresh wipe. -/
+def callerEvadeStep (m : Manager) (sel : Option Nat)
+    (tauntHeld : Bool) : Manager × Bool :=
+  match sel with
+  | some _ => (m, false)
+  | none =>
+      if tauntHeld then (m, false)
+      else (evadeThreatWipe m.owner, true)
 
 /-- P-THR-24: the C'Thun taunt head, the one live
 taunt-priority site. Casters are tried newest first; the

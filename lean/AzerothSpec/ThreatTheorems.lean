@@ -3440,6 +3440,33 @@ theorem tauntAuraCasters_pin :
     tauntAuraCasters [] = [] := by
   exact ⟨by decide, by decide⟩
 
+/-- ARM E: a selected victim never evades — the manager
+and the false flag pass through whatever the hold bit. -/
+theorem callerEvadeStep_of_some (m : Manager) (v : Nat)
+    (held : Bool) :
+    callerEvadeStep m (some v) held = (m, false) := by
+  simp [callerEvadeStep]
+
+/-- ARM E: none-selection with a held taunt keeps combat —
+the manager passes through, no evade. -/
+theorem callerEvadeStep_none_held (m : Manager) :
+    callerEvadeStep m none true = (m, false) := by
+  simp [callerEvadeStep]
+
+/-- ARM E: none-selection without a held taunt evades —
+the table is the fresh wipe. -/
+theorem callerEvadeStep_none_unheld (m : Manager) :
+    callerEvadeStep m none false =
+      (evadeThreatWipe m.owner, true) := by
+  simp [callerEvadeStep]
+
+/-- ARM E wipe shape: the evaded table is fresh for the
+same owner (victim none, rows empty, dirty clean). -/
+theorem callerEvadeStep_unheld_fresh (m : Manager) :
+    (callerEvadeStep m none false).1 =
+      newManager m.owner := by
+  simp [callerEvadeStep, evadeThreatWipe]
+
 /-- C'Thun fixate head (P-THR-24): no casters, no pick;
 the first targetable in-reach caster wins with the
 table untouched. -/

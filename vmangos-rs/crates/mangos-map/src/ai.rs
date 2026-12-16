@@ -2186,6 +2186,16 @@ impl Map {
             selected
         };
         let Some(victim) = victim else {
+            // EXC-THR-3 ARM E: a held `MOD_TAUNT` aura suppresses
+            // evade (`SelectHostileTarget`, Unit.cpp:7692) — stay
+            // in combat with the table kept. The
+            // `GetCharmerGuid` disjunct is NOT ported (named
+            // residual). The gate lives at this arm only, never
+            // in `enter_evade_mode`, whose scripted/wipe callers
+            // must still evade.
+            if self.unit_has_aura_type(guid, mangos_spells::defines::aura::MOD_TAUNT) {
+                return;
+            }
             // `OnCombatStop` before the evade unwind.
             self.eventai_process_type(guid, event_type::LEAVE_COMBAT, None);
             self.enter_evade_mode(guid);
