@@ -2061,6 +2061,20 @@ impl Map {
             .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
             .map(|e| (holder.caster, e.amount as f32))
             .collect();
+        // Taunt effects fan out on real adds
+        // (`Aura::HandleModTaunt`,
+        // `SpellAuras.cpp:3829-3857`); captured before the
+        // holder moves into the unit. One entry per
+        // effect: C++ fires the handler per aura, and
+        // the second `TauntApply` no-ops on the live
+        // temp, as does the wrapper.
+        let taunt_apply: Vec<ObjectGuid> = holder
+            .effects
+            .iter()
+            .flatten()
+            .filter(|e| e.aura_type == aura_type::MOD_TAUNT)
+            .map(|_| holder.caster)
+            .collect();
         // Snapshot the (possibly arm-adjusted) script state:
         // the holder moves into the unit below.
         let applied_state = holder.script_state;
@@ -2094,6 +2108,13 @@ impl Map {
             self.vs_dirty.insert(victim);
             for (caster, amount) in total_threat {
                 self.total_threat_aura_fanout(victim, caster, amount, true);
+            }
+            // Threat order with the total-threat loop is
+            // unobservable: a total-threat set overwrites
+            // the stored temp either way, and a live temp
+            // blocks the taunt raise either way.
+            for taunter in taunt_apply {
+                self.taunt_aura_apply(victim, taunter);
             }
         }
         // Visible-slot-limit check (C++ `AddSpellAuraHolder`,
@@ -3401,6 +3422,20 @@ impl Map {
                     .collect()
             })
             .unwrap_or_default();
+        // Taunt effects captured before the holder
+        // moves out of `extracted` below (same
+        // handler, apply=false).
+        let taunt_fade: Vec<ObjectGuid> = extracted
+            .as_ref()
+            .map(|h| {
+                h.effects
+                    .iter()
+                    .flatten()
+                    .filter(|e| e.aura_type == aura_type::MOD_TAUNT)
+                    .map(|_| h.caster)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(mut holder) = extracted {
             removed_holder = Some((holder.caster, holder.spell_id, holder.script_state));
             has_ap = Self::holder_has_ap_mod(&holder);
@@ -3470,6 +3505,15 @@ impl Map {
         // gates as the apply arm).
         for (caster, amount) in total_threat_remove {
             self.total_threat_aura_fanout(victim, caster, amount, false);
+        }
+        // Taunt effects fade on removal: the
+        // melee-still-on-taunter gate and the
+        // empty-list evict live in the wrapper.
+        // Order with the total-threat resets is
+        // unobservable (both clear the same stored
+        // modifier; the first reset wins either way).
+        for taunter in taunt_fade {
+            self.taunt_aura_fade(victim, taunter);
         }
         // Disarm flag before the derived refreshes: the damage
         // arm reads it (the oracle clears the flag, then updates

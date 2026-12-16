@@ -1547,6 +1547,8 @@ inductive LiveOp where
   | groupFill (caster : Nat) (roster : List Nat) (radius spellLevel : Nat)
   | effectTaunt (caster victim : Nat) (alreadyOnCaster : Bool)
   | evadeCheck (creature : Nat)
+  | tauntAuraApply (victim taunter : Nat) (alreadyOnTaunter : Bool)
+  | tauntAuraFade (victim taunter : Nat) (meleeIsTaunter : Bool)
 
 def liveOpName : LiveOp → String
   | .hostProbe .. => "host_probe"
@@ -1578,6 +1580,8 @@ def liveOpName : LiveOp → String
   | .groupFill .. => "group_fill"
   | .effectTaunt .. => "effect_taunt"
   | .evadeCheck .. => "evade_check"
+  | .tauntAuraApply .. => "taunt_aura_apply"
+  | .tauntAuraFade .. => "taunt_aura_fade"
 
 def jLiveOpParams : LiveOp → List (String × String)
   | .hostProbe o a t s m =>
@@ -1656,6 +1660,12 @@ def jLiveOpParams : LiveOp → List (String × String)
       [ ("caster", toString c), ("victim", toString v)
       , ("already_on_caster", jBool already) ]
   | .evadeCheck c => [("creature", toString c)]
+  | .tauntAuraApply v t already =>
+      [ ("victim", toString v), ("taunter", toString t)
+      , ("already_on_taunter", jBool already) ]
+  | .tauntAuraFade v t meleeIs =>
+      [ ("victim", toString v), ("taunter", toString t)
+      , ("melee_is_taunter", jBool meleeIs) ]
 
 structure LiveStep where
   fix : LiveFix
@@ -1936,6 +1946,14 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
       let (m'', evaded) := callerEvadeStep m' v held
       ( jObj [("victim", jOptNat v), ("evaded", jBool evaded)],
         updateManager c (fun _ => m'') table)
+  | .tauntAuraApply v t already =>
+      ("{}",
+        tauntAuraApplyStep host table v t (fixIsCreature f v)
+          (fixAlive f v) (fixAlive f t) already)
+  | .tauntAuraFade v t meleeIs =>
+      let (t', evicted) := tauntAuraFadeStep host table v t
+        (fixIsCreature f v) (fixAlive f v) (fixAlive f t) meleeIs
+      (jObj [("evicted", jBool evicted)], t')
 
 /-! ## Live traces -/
 
@@ -2660,11 +2678,40 @@ def evadeCheckTraces : List LiveTrace :=
             (LiveOp.evadeCheck 10) ] }
   ]
 
+/-- Taunt-aura live traces (P-THR-9, ARM BC): the
+wrapper round-trip and the empty-list evict. The first
+trace raises P0 40 to the live 140 through temp, stacks
++30 intervening, then fades back to 70 with P1
+re-seated and no evict. The second trace raises, wipes
+the table through `deleteList` (melee stays on the
+taunter — the list op never touches it), then fades
+into the evict arm: fresh table, flag set. Both drive
+the wrappers directly (no holders planted); the
+adopted aura probes cover the holder-to-wrapper
+funnel integration. -/
+def tauntAuraTraces : List LiveTrace :=
+  [ { name := "live-taunt-aura-apply-fade", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
+        , LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
+        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.tauntAuraApply 10 0 false)
+        , LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
+        , LS stdFix (LiveOp.tauntAuraFade 10 0 true) ] }
+  , { name := "live-taunt-aura-fade-evict", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
+        , LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
+        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.tauntAuraApply 10 0 false)
+        , LS stdFix (LiveOp.deleteList 10)
+        , LS stdFix (LiveOp.tauntAuraFade 10 0 true) ] }
+  ]
+
 def liveTraces : List LiveTrace :=
   hostAddTraces ++ healAssistTraces ++ damageBonusTraces
     ++ modCritTraces ++ fanoutAuraTraces ++ lifecycleTraces
     ++ liveSelectTraces ++ cthunFlatTraces ++ execGateTraces
     ++ groupFillTraces ++ effectTauntTraces ++ evadeCheckTraces
+    ++ tauntAuraTraces
 
 /-! ## Live line assembly -/
 

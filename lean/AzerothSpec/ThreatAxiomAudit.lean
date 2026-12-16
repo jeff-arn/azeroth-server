@@ -179,6 +179,23 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.effectTauntStep_of_no_victim
 #print axioms AzerothSpec.Threat.effectTauntStep_raises_and_switches_pin
 #print axioms AzerothSpec.Threat.effectTauntStep_rowless_seats_row_pin
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_not_creature
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_dead_victim
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_dead_taunter
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_already
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_no_table
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_raises_pin
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_no_current_noop_pin
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_rowless_noop_pin
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_not_creature
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_dead_victim
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_dead_taunter
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_melee_ne
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_no_table
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_evicts_on_empty
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_evict_wipe_pin
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_fade_reselect_pin
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_fade_after_damage_pin
 
 /-! ## Online/offline moves and removal (P-THR-10, P-THR-11, P-THR-27) -/
 #print axioms AzerothSpec.Threat.setOnlineOffline_going_offline_pins

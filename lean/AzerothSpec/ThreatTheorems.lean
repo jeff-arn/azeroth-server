@@ -1964,6 +1964,242 @@ theorem effectTauntStep_rowless_seats_row_pin :
     idHost, refOf, newHostileRef, emptyContainer,
     schoolMaskNone]
 
+/-- Taunt-aura apply on a non-creature victim is the identity
+(players have no threat list). -/
+theorem tauntAuraApplyStep_of_not_creature (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimAlive taunterAlive alreadyOnTaunter : Bool) :
+    tauntAuraApplyStep host table victim taunter false victimAlive
+        taunterAlive alreadyOnTaunter = table := by
+  simp [tauntAuraApplyStep]
+
+/-- Taunt-aura apply on a dead victim is the identity. -/
+theorem tauntAuraApplyStep_of_dead_victim (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature taunterAlive alreadyOnTaunter : Bool) :
+    tauntAuraApplyStep host table victim taunter victimIsCreature
+        false taunterAlive alreadyOnTaunter = table := by
+  simp [tauntAuraApplyStep]
+
+/-- Taunt-aura apply from a dead taunter is the identity
+(`HandleModTaunt` liveness gate — unlike the effect arm,
+a dead caster applies nothing). -/
+theorem tauntAuraApplyStep_of_dead_taunter (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature victimAlive alreadyOnTaunter : Bool) :
+    tauntAuraApplyStep host table victim taunter victimIsCreature
+        victimAlive false alreadyOnTaunter = table := by
+  simp [tauntAuraApplyStep]
+
+/-- Taunt-aura apply on an already-on-taunter victim is the
+identity (the early-out precedes any temp). -/
+theorem tauntAuraApplyStep_of_already (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature victimAlive taunterAlive : Bool) :
+    tauntAuraApplyStep host table victim taunter victimIsCreature
+        victimAlive taunterAlive true = table := by
+  simp [tauntAuraApplyStep]
+
+/-- Taunt-aura apply with no table for the victim is the
+identity. -/
+theorem tauntAuraApplyStep_of_no_table (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (h : lookupManager table victim = none) :
+    tauntAuraApplyStep host table victim taunter true true true
+        false = table := by
+  simp [tauntAuraApplyStep, h]
+
+/-- Taunt-aura apply raises through temp exactly like the
+crate event: 3 goes 10 to 100 with 90 stored, 2 stays
+100, the current victim stays 2, and the raise dirties. -/
+theorem tauntAuraApplyStep_raises_pin :
+    (lookupManager
+        (tauntAuraApplyStep idHost [(1, tauntMgr)] 1 3
+          true true true false) 1).map
+        (fun m => getThreat m 3 true) = some 100 ∧
+    (lookupManager
+        (tauntAuraApplyStep idHost [(1, tauntMgr)] 1 3
+          true true true false) 1).map
+        (fun m => (findReference m 3).map
+          HostileRef.tempModifier) = some (some 90) ∧
+    (lookupManager
+        (tauntAuraApplyStep idHost [(1, tauntMgr)] 1 3
+          true true true false) 1).map
+        (fun m => getThreat m 2 true) = some 100 ∧
+    (lookupManager
+        (tauntAuraApplyStep idHost [(1, tauntMgr)] 1 3
+          true true true false) 1).map
+        (fun m => m.currentVictim) = some (some 2) ∧
+    (lookupManager
+        (tauntAuraApplyStep idHost [(1, tauntMgr)] 1 3
+          true true true false) 1).map
+        (fun m => isDirty m) = some true := by
+  norm_num [tauntAuraApplyStep, lookupManager, updateManager,
+    tauntApply, setTempThreatOf, entryAddThreat, entryAddCore,
+    getThreat, findReference, referenceByTarget, findRef,
+    updateLocatedRef, updateFirstRef, clampThreat,
+    threatensOrder, hasRef, petOwnerToRegister, setDirty,
+    isDirty, tauntMgr, mgrOf, idHost, refOf, newHostileRef,
+    emptyContainer]
+
+/-- Taunt-aura apply with no remembered current victim is
+the identity (the raise level is missing). -/
+theorem tauntAuraApplyStep_no_current_noop_pin :
+    tauntAuraApplyStep idHost [(1, mgrOf none [refOf 3 10])] 1 3
+        true true true false =
+      [(1, mgrOf none [refOf 3 10])] := by
+  decide
+
+/-- Taunt-aura apply seats no row for a rowless taunter:
+the table is unchanged (C++-true — the oracle never adds
+threat on this path; Rust's fresh-combat zero seat is
+the named residual, unexercised by every trace). -/
+theorem tauntAuraApplyStep_rowless_noop_pin :
+    tauntAuraApplyStep idHost
+        [(1, mgrOf (some 2) [refOf 2 100])] 1 3
+        true true true false =
+      [(1, mgrOf (some 2) [refOf 2 100])] := by
+  decide
+
+/-- Taunt-aura fade on a non-creature victim is the
+identity with the flag clear. -/
+theorem tauntAuraFadeStep_of_not_creature (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimAlive taunterAlive meleeIsTaunter : Bool) :
+    tauntAuraFadeStep host table victim taunter false victimAlive
+        taunterAlive meleeIsTaunter = (table, false) := by
+  simp [tauntAuraFadeStep]
+
+/-- Taunt-aura fade on a dead victim is the identity with
+the flag clear (the death-funnel shape: the strip runs,
+the fade does not). -/
+theorem tauntAuraFadeStep_of_dead_victim (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature taunterAlive meleeIsTaunter : Bool) :
+    tauntAuraFadeStep host table victim taunter victimIsCreature
+        false taunterAlive meleeIsTaunter = (table, false) := by
+  simp [tauntAuraFadeStep]
+
+/-- Taunt-aura fade from a dead taunter is the identity
+with the flag clear. -/
+theorem tauntAuraFadeStep_of_dead_taunter (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature victimAlive meleeIsTaunter : Bool) :
+    tauntAuraFadeStep host table victim taunter victimIsCreature
+        victimAlive false meleeIsTaunter = (table, false) := by
+  simp [tauntAuraFadeStep]
+
+/-- Taunt-aura fade with melee off the taunter is the
+identity with the flag clear (the raised temp survives
+the fade). -/
+theorem tauntAuraFadeStep_of_melee_ne (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature victimAlive taunterAlive : Bool) :
+    tauntAuraFadeStep host table victim taunter victimIsCreature
+        victimAlive taunterAlive false = (table, false) := by
+  simp [tauntAuraFadeStep]
+
+/-- Taunt-aura fade with no table for the victim is the
+identity with the flag clear. -/
+theorem tauntAuraFadeStep_of_no_table (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (h : lookupManager table victim = none) :
+    tauntAuraFadeStep host table victim taunter true true true
+        true = (table, false) := by
+  simp [tauntAuraFadeStep, h]
+
+/-- Taunt-aura fade on an empty online list evicts: the
+victim's manager is the fresh wipe and the flag is set. -/
+theorem tauntAuraFadeStep_evicts_on_empty (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat) (m : Manager)
+    (h : lookupManager table victim = some m)
+    (hempty : m.online.entries = []) :
+    tauntAuraFadeStep host table victim taunter true true true
+        true =
+      (updateManager victim
+        (fun _ => evadeThreatWipe victim) table, true) := by
+  simp [tauntAuraFadeStep, h, hempty]
+
+/-- Taunt-aura fade on an empty list wipes to the fresh
+manager, concretely: victim forgotten, rows gone, flag
+set. -/
+theorem tauntAuraFadeStep_evict_wipe_pin :
+    tauntAuraFadeStep idHost [(1, mgrOf (some 2) [])] 1 3
+        true true true true =
+      ([(1, newManager 1)], true) := by
+  decide
+
+/-- Taunt-aura fade clears the raised temp and re-seats
+the current victim through the selector: 3 drops 100 to
+10 with the modifier cleared, 2 stays 100 and stays
+current, no evict. -/
+theorem tauntAuraFadeStep_fade_reselect_pin :
+    (lookupManager
+        (tauntAuraFadeStep idHost [(1, tauntApply idHost tauntMgr 3)]
+          1 3 true true true true).1 1).map
+        (fun m => getThreat m 3 true) = some 10 ∧
+    (lookupManager
+        (tauntAuraFadeStep idHost [(1, tauntApply idHost tauntMgr 3)]
+          1 3 true true true true).1 1).map
+        (fun m => (findReference m 3).map
+          HostileRef.tempModifier) = some (some 0) ∧
+    (lookupManager
+        (tauntAuraFadeStep idHost [(1, tauntApply idHost tauntMgr 3)]
+          1 3 true true true true).1 1).map
+        (fun m => getThreat m 2 true) = some 100 ∧
+    (lookupManager
+        (tauntAuraFadeStep idHost [(1, tauntApply idHost tauntMgr 3)]
+          1 3 true true true true).1 1).map
+        (fun m => m.currentVictim) = some (some 2) ∧
+    (tauntAuraFadeStep idHost [(1, tauntApply idHost tauntMgr 3)]
+        1 3 true true true true).2 = false := by
+  norm_num [tauntAuraFadeStep, tauntFadeOut, resetTempThreatOf,
+    tauntApply, setTempThreatOf, getHostileTarget,
+    managerUpdate, containerUpdate, sortDescending,
+    insertDescending, selectNextVictim, scanEntries,
+    entryAddThreat, entryAddCore, getThreat, findReference,
+    referenceByTarget, findRef, updateLocatedRef,
+    updateFirstRef, clampThreat, threatensOrder, hasRef,
+    petOwnerToRegister, setDirty, lookupManager,
+    updateManager, tauntMgr, mgrOf, idHost, refOf,
+    newHostileRef, meleeSwitchFactor, rangedSwitchFactor,
+    emptyContainer]
+
+/-- Taunt-aura fade preserves intervening threat: +20
+stacked atop the raised 100 fades back to 30, not to
+10, with the victim re-seated and no evict. -/
+theorem tauntAuraFadeStep_fade_after_damage_pin :
+    (lookupManager
+        (tauntAuraFadeStep idHost
+          [(1, entryAddThreat idHost (tauntApply idHost tauntMgr 3)
+            3 20)] 1 3 true true true true).1 1).map
+        (fun m => getThreat m 3 true) = some 30 ∧
+    (lookupManager
+        (tauntAuraFadeStep idHost
+          [(1, entryAddThreat idHost (tauntApply idHost tauntMgr 3)
+            3 20)] 1 3 true true true true).1 1).map
+        (fun m => (findReference m 3).map
+          HostileRef.tempModifier) = some (some 0) ∧
+    (lookupManager
+        (tauntAuraFadeStep idHost
+          [(1, entryAddThreat idHost (tauntApply idHost tauntMgr 3)
+            3 20)] 1 3 true true true true).1 1).map
+        (fun m => m.currentVictim) = some (some 2) ∧
+    (tauntAuraFadeStep idHost
+        [(1, entryAddThreat idHost (tauntApply idHost tauntMgr 3)
+          3 20)] 1 3 true true true true).2 = false := by
+  norm_num [tauntAuraFadeStep, tauntFadeOut, resetTempThreatOf,
+    tauntApply, setTempThreatOf, getHostileTarget,
+    managerUpdate, containerUpdate, sortDescending,
+    insertDescending, selectNextVictim, scanEntries,
+    entryAddThreat, entryAddCore, getThreat, findReference,
+    referenceByTarget, findRef, updateLocatedRef,
+    updateFirstRef, clampThreat, threatensOrder, hasRef,
+    petOwnerToRegister, setDirty, lookupManager,
+    updateManager, tauntMgr, mgrOf, idHost, refOf,
+    newHostileRef, meleeSwitchFactor, rangedSwitchFactor,
+    emptyContainer]
+
 /-! ## Online/offline moves and removal (P-THR-10, P-THR-11, P-THR-27) -/
 
 /-- Going offline: the row appends to the offline list

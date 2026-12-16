@@ -92,7 +92,7 @@ use mangos_threat::{
 const EXPECTED_CRATE_STEPS: u32 = 461;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 690;
+const EXPECTED_TOTAL_LINES: u32 = 702;
 
 /// GUID base: golden nats map to `BASE + n` (creature-kind space; the
 /// fake host never reads guid kind, only golden lists).

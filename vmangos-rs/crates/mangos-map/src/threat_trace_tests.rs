@@ -107,10 +107,10 @@ use crate::map::{Map, MapConfig, MapEvent};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 229;
+const EXPECTED_LIVE_STEPS: u32 = 241;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 690;
+const EXPECTED_TOTAL_LINES: u32 = 702;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -2544,6 +2544,50 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 ));
             }
         }
+        "taunt_aura_apply" => {
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let taunter = state.resolve(&step.fix, step.nat("taunter")?)?;
+            let already = step.boolean("already_on_taunter")?;
+            // The melee input is cross-checked against the
+            // live victim, never trusted (the
+            // `effect_taunt` precedent): any future melee
+            // side effect trips here instead of silently
+            // redefining the pin. The wrapper runs
+            // directly (the `fanout_total` precedent) —
+            // the adopted aura probes cover the
+            // holder-to-wrapper funnel integration.
+            let real = state.map.current_victim(victim) == Some(taunter);
+            if real != already {
+                return Err(format!(
+                    "{here}: already_on_taunter {already} != live {real}"
+                ));
+            }
+            state.map.taunt_aura_apply(victim, taunter);
+        }
+        "taunt_aura_fade" => {
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let taunter = state.resolve(&step.fix, step.nat("taunter")?)?;
+            let melee_is = step.boolean("melee_is_taunter")?;
+            let real = state.map.current_victim(victim) == Some(taunter);
+            if real != melee_is {
+                return Err(format!(
+                    "{here}: melee_is_taunter {melee_is} != live {real}"
+                ));
+            }
+            state.map.taunt_aura_fade(victim, taunter);
+            // The evict arm lands outside the table
+            // (fresh wipe plus the evade flags), so the
+            // verdict carries it (the `evade_check`
+            // precedent); the fade/reselect victim diffs
+            // through the post-state tables.
+            let evicted = state.map.ai.get(&victim).is_some_and(|ai| ai.evading);
+            let want_evicted = verdict_bool(step, "evicted")?;
+            if evicted != want_evicted {
+                ctx.fail(format!(
+                    "{here}: evicted {evicted} != verdict {want_evicted}"
+                ));
+            }
+        }
         "evade_check" => {
             let creature = state.resolve(&step.fix, step.nat("creature")?)?;
             // The AI loop reaches the none-arm only in combat; set
@@ -2843,6 +2887,8 @@ const TRACE_PINS: &[&str] = &[
     "live-evade-check-held",
     "live-evade-check-unheld",
     "live-evade-check-selected",
+    "live-taunt-aura-apply-fade",
+    "live-taunt-aura-fade-evict",
 ];
 
 /// Value pins: (trace, op) occurrence plus the named behavior they
@@ -2973,6 +3019,21 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
         "evade-check-selected",
         "live-evade-check-selected",
         "evade_check",
+    ),
+    (
+        "taunt-aura-raise",
+        "live-taunt-aura-apply-fade",
+        "taunt_aura_apply",
+    ),
+    (
+        "taunt-aura-fade",
+        "live-taunt-aura-apply-fade",
+        "taunt_aura_fade",
+    ),
+    (
+        "taunt-aura-evict",
+        "live-taunt-aura-fade-evict",
+        "taunt_aura_fade",
     ),
 ];
 
@@ -3555,7 +3616,6 @@ fn fix_390_effect_taunt_dont_report_still_lands_aura() {
 /// through `TauntApply`, raising the taunter's threat to the live victim's
 /// level via temp threat. RED pre-fix: temp stays 0 (P0 threat stays 40).
 #[test]
-#[ignore = "JEF-390 taunt-aura apply (temp raise): red leg"]
 fn probe_390_taunt_aura_raises_temp() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3902);
     b7_prime_p1_top(&mut map, creature, p0, p1);
@@ -3583,7 +3643,6 @@ fn probe_390_taunt_aura_raises_temp() {
 /// pre-fix: no temp ever raised, so the fade delta is 0 (mid-taunt P0 sits
 /// at 40, not 140).
 #[test]
-#[ignore = "JEF-390 taunt-aura fade (temp restore): red leg"]
 fn probe_390_taunt_fade_restores() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3903);
     b7_prime_p1_top(&mut map, creature, p0, p1);
@@ -3635,6 +3694,274 @@ fn probe_390_taunt_fade_restores() {
         during - after,
         100.0,
         "fade must subtract exactly the raised temp; RED pre-fix: delta 0"
+    );
+}
+
+/// JEF-390 arm B/C edge: re-applying the same taunt spell
+/// refreshes in place and never re-fires the add arm — one
+/// holder, no second raise, melee untouched.
+/// Residual (named, NOT pinned here): C++
+/// `Aura::Refresh` unapplies and reapplies Real
+/// (`SpellAuras.cpp:344-350`), so an oracle refresh runs
+/// the fade (temp cleared) and the reapply then early-outs
+/// on the still-taunter melee (`Unit.cpp:7556-59`) — net
+/// temp zero. Rust refresh returns before the funnels
+/// (`apply_spell_aura` refreshed arm), so temp is kept.
+/// This leg pins only the BC-owned property (no add-arm
+/// refire: temp never increases, holder count stable);
+/// the temp-cleared-vs-kept delta belongs to the refresh
+/// owner (532).
+#[test]
+fn fix_390_taunt_refresh_no_refire() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3916);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    let threat_of = |map: &Map, target: ObjectGuid| {
+        map.ai
+            .get(&creature)
+            .and_then(|ai| {
+                ai.threat
+                    .find_reference(target)
+                    .map(|r| (r.threat(), r.temp_modifier()))
+            })
+            .expect("threat reference")
+    };
+    assert_eq!(threat_of(&map, p0), (140.0, 100.0), "precondition: raised");
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.aura_holders(creature).len(),
+        1,
+        "refresh must not stack a second holder"
+    );
+    let (threat, temp) = threat_of(&map, p0);
+    assert!(
+        threat <= 140.0 && temp <= 100.0,
+        "refresh must never re-fire the add arm (raise): got ({threat}, {temp})"
+    );
+    assert_eq!(
+        map.current_victim(creature),
+        Some(p0),
+        "refresh must not move melee"
+    );
+}
+
+/// JEF-390 arm B/C edge: victim death strips the taunt
+/// holder through the removal funnel with the table
+/// already gone (`kill_unit` drops the AI entry before
+/// `remove_all_auras`, damage.rs:2062-73) — the fade arm
+/// runs into the dead gate and no-ops instead of
+/// crashing (C++ runs `RemoveTauntCaster`, then the
+/// `!IsAlive` gate blocks `TauntFadeOut`,
+/// `SpellAuras.cpp:3837-43`).
+#[test]
+fn fix_390_taunt_death_funnel_strips() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3917);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.aura_holders(creature).len(),
+        1,
+        "precondition: taunt holder installed"
+    );
+    map.kill_unit(creature, Some(p1));
+    assert!(
+        map.aura_holders(creature).is_empty(),
+        "death must strip the taunt holder through the funnel"
+    );
+    assert!(
+        !map.ai.contains_key(&creature),
+        "death must drop the threat table"
+    );
+}
+
+/// JEF-390 arm B/C edge: a non-taunt aura passes through
+/// both funnels without touching threat or melee — the
+/// arms key on `MOD_TAUNT` only.
+#[test]
+fn fix_390_taunt_nontaunt_untouched() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3918);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let mut spell = SpellEntry {
+        id: 70_017,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: mangos_spells::defines::aura::DUMMY,
+        ..Default::default()
+    };
+    let threat_of = |map: &Map, target: ObjectGuid| {
+        map.ai
+            .get(&creature)
+            .and_then(|ai| {
+                ai.threat
+                    .find_reference(target)
+                    .map(|r| (r.threat(), r.temp_modifier()))
+            })
+            .expect("threat reference")
+    };
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.aura_holders(creature).len(),
+        1,
+        "precondition: dummy holder installed"
+    );
+    assert_eq!(threat_of(&map, p0), (40.0, 0.0), "add must not raise");
+    assert_eq!(threat_of(&map, p1), (140.0, 0.0), "add must not move P1");
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "add must not switch melee"
+    );
+    map.remove_auras_due_to_spell(creature, spell.id);
+    assert!(
+        map.aura_holders(creature).is_empty(),
+        "precondition: dummy holder removed"
+    );
+    assert_eq!(threat_of(&map, p0), (40.0, 0.0), "remove must not move");
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "remove must not switch melee"
+    );
+}
+
+/// JEF-390 arm C edge: the apply half `AttackStart`s the
+/// taunter — melee switches even though the threat-list
+/// current victim still reads P1 until reselection.
+#[test]
+fn fix_390_taunt_apply_switches_melee() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3919);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "precondition: no melee victim"
+    );
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.current_victim(creature),
+        Some(p0),
+        "apply must AttackStart the taunter"
+    );
+}
+
+/// JEF-390 arm C edge: a held fear blocks the
+/// facing/combat/attack switch but NOT the temp raise —
+/// the raise runs outside the fear gate
+/// (`Unit.cpp:7562-69` vs `:7571`).
+#[test]
+fn fix_390_taunt_apply_fear_blocks_switch() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3920);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let mut fear = SpellEntry {
+        id: 70_016,
+        ..Default::default()
+    };
+    fear.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: mangos_spells::defines::aura::MOD_FEAR,
+        ..Default::default()
+    };
+    map.apply_spell_aura(p1, &fear, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.aura_holders(creature).len(),
+        1,
+        "precondition: fear holder installed"
+    );
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "fear must block the melee switch"
+    );
+    let (threat, temp) = map
+        .ai
+        .get(&creature)
+        .and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        })
+        .expect("P0 reference");
+    assert_eq!(
+        (threat, temp),
+        (140.0, 100.0),
+        "fear must not block the temp raise"
+    );
+}
+
+/// JEF-390 arm C edge: a taunter already on melee takes
+/// the apply early-out (`Unit.cpp:7556-59`) — the holder
+/// still lands (the arm runs post-push) but no temp is
+/// raised.
+#[test]
+fn fix_390_taunt_apply_already_on_noop() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3921);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    map.unit_base_mut(creature)
+        .expect("creature base")
+        .melee_victim = Some(p0);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.aura_holders(creature).len(),
+        1,
+        "holder still lands past the early-out"
+    );
+    let (threat, temp) = map
+        .ai
+        .get(&creature)
+        .and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        })
+        .expect("P0 reference");
+    assert_eq!(
+        (threat, temp),
+        (40.0, 0.0),
+        "already-on-taunter apply must not raise"
+    );
+}
+
+/// JEF-390 arm C edge: the fade melee gate
+/// (`Unit.cpp:7586-89`) — melee moved off the taunter
+/// before the fade keeps the raised temp.
+#[test]
+fn fix_390_taunt_fade_melee_gate() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3922);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.attack_stop(creature);
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "precondition: melee moved off"
+    );
+    map.remove_auras_due_to_spell(creature, spell.id);
+    assert!(
+        map.aura_holders(creature).is_empty(),
+        "precondition: taunt holder removed"
+    );
+    let (threat, temp) = map
+        .ai
+        .get(&creature)
+        .and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        })
+        .expect("P0 reference");
+    assert_eq!(
+        (threat, temp),
+        (140.0, 100.0),
+        "off-melee fade must keep the raised temp"
     );
 }
 

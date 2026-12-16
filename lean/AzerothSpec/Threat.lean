@@ -192,9 +192,12 @@ def effectThreat : Nat := 63
 3254-3293` per the inventory). EXC-THR-3, ARM A closed: Rust
 dispatches it (`effect::ATTACK_ME` arm, effects.rs:1527-1578,
 modeled by `effectTauntStep`); ARM E closed: the none-arm
-evade gate (ai.rs:2188-2203, modeled by
-`callerEvadeStep`). The exception stays named for the
-remaining arms: the MOD_TAUNT aura capture and the
+evade gate (ai.rs:2296-2311, modeled by
+`callerEvadeStep`); ARM BC closed: the MOD_TAUNT aura
+capture (aura.rs add/remove arms driving the ai.rs
+wrappers, modeled by `tauntAuraApplyStep` /
+`tauntAuraFadeStep`; the GM-taunter gates ride 390-D).
+The exception stays named for the remaining arm: the
 taunt-first selection head. -/
 def excThr3EffectTaunt : Nat := 114
 
@@ -1033,13 +1036,14 @@ no temp modifier in use is raised to the current victim's
 level through temp threat; every other shape is a no-op,
 including a second taunt while one is active (Rust
 `taunt_apply`, manager.rs:459-473; C++ `tauntApply`,
-ThreatManager.cpp:458-469). EXC-THR-3 is named here:
-these crate semantics are exact, but production never
-calls them (no `MOD_TAUNT` handler and no taunt effect
-arm in Rust; the only live taunt priority is the C'Thun
-head, P-THR-24). The surrounding C++ unit wrapper
-(Unit.cpp:7546-7572: facing, combat entry, GM gate) is
-likewise absent in Rust and stays out. -/
+ThreatManager.cpp:458-469). EXC-THR-3, ARM BC closed:
+production calls this from the aura add arm
+(aura.rs `taunt_apply` fanout) through the
+`taunt_aura_apply` wrapper (ai.rs, modeled by
+`tauntAuraApplyStep`); the wrapper's GM-taunter gate
+rides 390-D. The only live taunt priority stays the
+C'Thun head (P-THR-24) until the D selection head
+lands. -/
 def tauntApply (host : ThreatHost) (m : Manager) (taunter : Nat) :
     Manager :=
   match referenceByTarget m taunter with
@@ -1056,10 +1060,13 @@ def tauntApply (host : ThreatHost) (m : Manager) (taunter : Nat) :
 /-- P-THR-9: taunt fade EVENT resets the temp threat,
 online rows only (Rust `taunt_fade_out`,
 manager.rs:475-480; C++ `tauntFadeOut`,
-ThreatManager.cpp:473-477). EXC-THR-3 applies as at
-`tauntApply`: the C++ fade wrapper re-selects a victim
-and can leave combat (Unit.cpp:7575-7613); Rust has no
-caller, so the model keeps only the crate reset. -/
+ThreatManager.cpp:473-477). EXC-THR-3, ARM BC closed:
+production calls this from the aura removal arm
+(aura.rs `taunt_fade` fanout) through the
+`taunt_aura_fade` wrapper (ai.rs, modeled by
+`tauntAuraFadeStep`, which adds the reselect and the
+leave-combat arm); the wrapper's GM-taunter gate
+rides 390-D. -/
 def tauntFadeOut (host : ThreatHost) (m : Manager) (taunter : Nat) :
     Manager :=
   if hasRef m.online.entries taunter
@@ -1984,7 +1991,11 @@ stored modifier), and `unitAlive` is the pre-kill
 predicate: the fan-outs see the victim dead, so their
 living-player gate (ai.rs:1731-1780) makes every one a
 no-op. The composition is spelled out so that gating is
-proven, not assumed. The death channel strip
+proven, not assumed. Taunt-effect fades run in the same
+strip and likewise no-op, on the dead-victim gate
+(`tauntAuraFadeStep_of_dead_victim`, input-general over
+the unmodeled melee bit); only the fan-out composition
+is written out here. The death channel strip
 (damage.rs:2043-2060) removes victim-cast holders
 elsewhere through the same funnel with the dead victim
 as caster, so it meets the dead-caster gate and likewise
@@ -2050,7 +2061,7 @@ def tauntAuraCasters (holders : List (Nat × List Nat)) : List Nat :=
 /-- P-THR-9 (ARM E): caller-evade composition. The AI
 loop's none-arm evades exactly when selection yields none
 and no `MOD_TAUNT` aura is held; a held taunt keeps combat
-and the table (Rust ai.rs:2188-2203; C++
+and the table (Rust ai.rs:2296-2311; C++
 `SelectHostileTarget` tail, Unit.cpp:7691-7714). The
 `GetCharmerGuid` disjunct (:7692) is NOT ported (named
 residual), and the attacker-without-chase keep-out
@@ -2064,6 +2075,75 @@ def callerEvadeStep (m : Manager) (sel : Option Nat)
   | none =>
       if tauntHeld then (m, false)
       else (evadeThreatWipe m.owner, true)
+
+/-- P-THR-9 (ARM BC): taunt-aura apply wrapper, table
+effect. Past the gates the victim's manager takes the
+`tauntApply` raise; the row-presence, current-victim,
+and live-temp no-ops inherit from it (Rust
+`taunt_aura_apply`, ai.rs; C++ `Unit::TauntApply`,
+Unit.cpp:7546-7572, reached from `HandleModTaunt`,
+SpellAuras.cpp:3829-3857). Gates, in code order: the
+`CanHaveThreatList` creature-plus-alive shape, a live
+taunter, and the already-on-taunter early-out. The
+GM-taunter gate is NOT ported (rides 390-D, named
+residual). Outside the table model, by design: the
+melee switch, facing, packets, and combat flags (pinned
+by the `fix_390_taunt_` Rust legs), and the
+fear/confuse gate (it guards only those unit effects —
+no table change on a rowed taunter). Residual: with no
+table the step is the identity, C++-true, while Rust
+seats a zero row through `enter_combat` on a fresh
+rowless taunter — the rowed case is exact, and no
+trace exercises the corner. -/
+def tauntAuraApplyStep (host : ThreatHost) (table : ManagerTable)
+    (victim taunter : Nat) (victimIsCreature victimAlive : Bool)
+    (taunterAlive alreadyOnTaunter : Bool) : ManagerTable :=
+  if !victimIsCreature || !victimAlive || !taunterAlive
+      || alreadyOnTaunter then
+    table
+  else match lookupManager table victim with
+    | none => table
+    | some _ =>
+      updateManager victim
+        (fun mm => tauntApply host mm taunter) table
+
+/-- P-THR-9 (ARM BC): taunt-aura fade wrapper, table
+effect plus the evicted bit. Past the gates an empty
+online list leaves combat (the fresh wipe, flag set),
+else the temp clears and the selector re-seats the
+current victim (Rust `taunt_aura_fade`, ai.rs; C++
+`Unit::TauntFadeOut`, Unit.cpp:7576-7612). Gates, in
+code order: the creature-plus-alive shape, a live
+taunter, and melee still on the taunter. The
+GM-taunter gate is NOT ported (rides 390-D, named
+residual). With no table the step is the identity with
+the flag clear: Rust routes there into `enter_evade_mode`
+(C++ always owns a manager, so missing reads as
+empty), whose entry-dependent effects skip and whose
+table outcome is the same absence. The reselect runs
+the current selector — the taunt-first head rides
+390-D. Outside
+the table model, by design: the fear/confuse tail
+gate (facing only, no table change), the leave-combat
+non-table effects, nested fades from the evict aura
+strip (no trace carries sibling holders), and the
+linking event. -/
+def tauntAuraFadeStep (host : ThreatHost) (table : ManagerTable)
+    (victim taunter : Nat) (victimIsCreature victimAlive : Bool)
+    (taunterAlive meleeIsTaunter : Bool) : ManagerTable × Bool :=
+  if !victimIsCreature || !victimAlive || !taunterAlive
+      || !meleeIsTaunter then
+    (table, false)
+  else match lookupManager table victim with
+    | none => (table, false)
+    | some m =>
+      if m.online.entries.isEmpty then
+        (updateManager victim
+          (fun _ => evadeThreatWipe victim) table, true)
+      else
+        let faded := tauntFadeOut host m taunter
+        let (m', _) := getHostileTarget host faded
+        (updateManager victim (fun _ => m') table, false)
 
 /-- P-THR-24: the C'Thun taunt head, the one live
 taunt-priority site. Casters are tried newest first; the
