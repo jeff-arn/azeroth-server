@@ -3743,20 +3743,17 @@ fn probe_390_taunt_fade_restores() {
     );
 }
 
-/// JEF-390 arm B/C edge: re-applying the same taunt spell
-/// refreshes in place and never re-fires the add arm — one
-/// holder, no second raise, melee untouched.
-/// Residual (named, NOT pinned here): C++
+/// JEF-390 arm B/C edge, full recompute value (JEF-532
+/// refresh fix): re-applying the same taunt spell refreshes
+/// in place through the unapply/reapply funnels — one
+/// holder, melee untouched, and the FULL temp value. C++
 /// `Aura::Refresh` unapplies and reapplies Real
 /// (`SpellAuras.cpp:344-350`), so an oracle refresh runs
 /// the fade (temp cleared) and the reapply then early-outs
 /// on the still-taunter melee (`Unit.cpp:7556-59`) — net
-/// temp zero. Rust refresh returns before the funnels
-/// (`apply_spell_aura` refreshed arm), so temp is kept.
-/// This leg pins only the BC-owned property (no add-arm
-/// refire: temp never increases, holder count stable);
-/// the temp-cleared-vs-kept delta belongs to the refresh
-/// owner (532).
+/// temp zero on the unchanged base. The BC commit pinned
+/// only no-refire (never increases); this leg now pins the
+/// recomputed value exactly.
 #[test]
 fn fix_390_taunt_refresh_no_refire() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3916);
@@ -3781,9 +3778,11 @@ fn fix_390_taunt_refresh_no_refire() {
         "refresh must not stack a second holder"
     );
     let (threat, temp) = threat_of(&map, p0);
-    assert!(
-        threat <= 140.0 && temp <= 100.0,
-        "refresh must never re-fire the add arm (raise): got ({threat}, {temp})"
+    assert_eq!(
+        (threat, temp),
+        (40.0, 0.0),
+        "refresh must recompute through the funnels (fade clears temp, \
+         reapply early-outs on still-taunter melee): got ({threat}, {temp})"
     );
     assert_eq!(
         map.current_victim(creature),

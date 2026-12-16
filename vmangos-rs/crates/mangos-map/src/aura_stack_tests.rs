@@ -2666,10 +2666,10 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
         }
         ("apply-refresh", 1) => ctx.pin("EXC-AUR-1", step),
         ("apply-refresh", 3) => ctx.pin("EXC-AUR-1", step),
-        ("apply-refresh-fab", 2) => {
-            ctx.pin("EXC-AUR-1", step);
-            ctx.pin("EXC-AUR-5", step);
-        }
+        // EXC-AUR-5 closed by the JEF-532 refresh fix
+        // (recompute through unapply/reapply): the odd
+        // stack still rides (EXC-AUR-1).
+        ("apply-refresh-fab", 2) => ctx.pin("EXC-AUR-1", step),
         ("apply-refresh-fab", 4) => ctx.pin("EXC-AUR-2", step),
         ("apply-partial", 2) => ctx.pin("EXC-AUR-4", step),
         ("apply-food", 5) => ctx.pin("EXC-AUR-6", step),
@@ -2837,7 +2837,7 @@ fn aura_stacking_trace_diff() {
         "EXC-AUR-2",
         "EXC-AUR-3",
         "EXC-AUR-4",
-        "EXC-AUR-5",
+        // EXC-AUR-5 closed by the JEF-532 refresh fix (recompute).
         "EXC-AUR-6",
         "EXC-AUR-7",
         "EXC-AUR-8",
@@ -3090,9 +3090,10 @@ fn probe_532_refresh_stack_and_charges() {
 /// base points takes the fresh max duration and fresh amounts (the
 /// triage-refuted `JEF-498-keeps-amounts` comment claims otherwise).
 /// SUPP (family 8) with a fabricated +50% DURATION mod from DMOD.
-/// RED pre-fix: max stays 1000 and amounts stay 10.
+/// RED pre-fix: max stays 1000 and amounts stay 10. Adopted
+/// green by the arm-3 fix (refresh recompute through
+/// unapply/reapply).
 #[test]
-#[ignore = "JEF-532 refresh (c) fresh duration+amounts: red leg"]
 fn probe_532_refresh_takes_fresh_values() {
     let mut fix = setup();
     let victim = fix.guids[0];

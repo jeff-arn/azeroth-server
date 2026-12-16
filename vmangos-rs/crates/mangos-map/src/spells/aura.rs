@@ -4107,154 +4107,32 @@ impl Map {
         );
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        clippy::needless_range_loop,
-        clippy::too_many_arguments
-    )]
-    // one apply-aura path; triggered/from_item feed the limit score
-    pub(crate) fn apply_spell_aura(
+    /// Fresh per-effect aura amounts for one `(caster, spell,
+    /// victim, bp)` application: the amount half of holder
+    /// construction, shared by the fresh path below and the
+    /// refresh recompute above so the two can never drift
+    /// (C++ builds one full holder, then either seats it or
+    /// refreshes from it, `Unit.cpp:3320-3356`). Per effect:
+    /// the base-points roll (`effect_value_bp`, `ALL_EFFECTS` +
+    /// speed spellmods), the Done snapshot for non-melee
+    /// periodic damage/leech/funnel/heal, the GDR damage
+    /// override, then the attack-power spellmod. `None`
+    /// where the effect builds no aura (non-APPLY_AURA
+    /// family — Flamestrike's periodic damage rides on the
+    /// persistent effect itself — or `NONE` name).
+    /// Periods, charges, and slots stay with the
+    /// construction path: refresh keeps the held ones
+    /// (timers EXC-TMR-21, stacks/charges EXC-AUR-1/2).
+    fn fresh_aura_amounts(
         &mut self,
-        caster: ObjectGuid,
         spell: &SpellEntry,
+        caster: ObjectGuid,
         victim: ObjectGuid,
-        mut applied_mods: Option<&mut Vec<(u32, u8)>>,
+        caster_level: u32,
         bp: [Option<i32>; 3],
-        triggered: bool,
-        from_item: bool,
-    ) {
-        let raw_duration = spell.calculate_duration_ms(&self.stores.spells.tables);
-        // 0 and -1 are the permanent shapes; only
-        // positive durations take the spellmod.
-        let duration = match raw_duration.cmp(&0) {
-            std::cmp::Ordering::Equal => -1,
-            std::cmp::Ordering::Less => raw_duration,
-            std::cmp::Ordering::Greater => {
-                let modded = self.modded_duration_ms(caster, spell, applied_mods.as_deref_mut());
-                if modded <= 0 {
-                    return;
-                }
-                modded
-            }
-        };
-
-        // Execute-time dead-victim backstop (C++
-        // `EffectApplyAura`, `SpellEffects.cpp:1611`):
-        // a dead victim takes no aura unless the spell
-        // targets the dead or is death-persistent. It
-        // sits after the duration gate and before the
-        // refresh arm, mirroring the oracle order
-        // (diminished-duration suppression at
-        // `DoSpellHitOnUnit` precedes `:1611`, which
-        // precedes the rank check and every add path —
-        // so a re-cast on a dead victim neither
-        // refreshes nor re-applies). The C++ ghost-mode
-        // `PlayerLoading` waiver has no counterpart by
-        // design (LOAD-BYPASS): the load path
-        // (`apply_saved_auras`) builds holders
-        // directly and never enters here, so saved
-        // auras still restore onto dead-at-load
-        // players.
-        if !(self.unit_is_alive(victim)
-            || spell.can_target_dead_target()
-            || spell.is_death_persistent_spell())
-        {
-            return;
-        }
-
-        let refreshed = self.unit_base_mut(victim).and_then(|unit| {
-            unit.auras
-                .iter_mut()
-                .find(|h| h.spell_id == spell.id && h.caster == caster)
-                .map(|h| {
-                    h.duration_ms = h.max_duration_ms;
-                    (h.slot, h.duration_ms)
-                })
-        });
-        if let Some((slot, dur)) = refreshed {
-            self.send_aura_duration(victim, slot, dur);
-            // Refresh resets the holder clock: the recipient's VS
-            // countdown restarts from full (design §7.4 cadence).
-            self.vs_dirty.insert(victim);
-            // Sting refresh re-fires the Scorpid branch:
-            // C++ `Aura::Refresh` unapplies and reapplies
-            // with the new modifiers
-            // (`SpellAuras.cpp:344-350`), so a re-cast
-            // strips 19486 and re-casts it at full
-            // duration (amounts stay held per
-            // JEF-498-keeps-amounts).
-            let sting_refreshed = spell.spell_family_flags & SCORPID_STING_FAMILY_MASK != 0
-                && self.unit_base(victim).is_some_and(|unit| {
-                    unit.auras.iter().any(|holder| {
-                        holder.spell_id == spell.id
-                            && holder.caster == caster
-                            && holder.effects.iter().flatten().any(|eff| {
-                                eff.aura_type == aura_type::MOD_STAT
-                                    && eff.misc_value == STAT_STRENGTH_I32
-                            })
-                    })
-                });
-            if sting_refreshed {
-                self.remove_auras_due_to_spell(victim, SCORPID_STING_STAMINA_SPELL);
-                self.scorpid_sting_trigger(victim, caster, spell);
-            }
-            return;
-        }
-
-        // Same-chain strongest-aura replacement: a held
-        // higher rank blocks the apply; held lower ranks
-        // are removed first.
-        let (higher_held, lower_ids) = self.chain_rank_compare(victim, spell);
-        if higher_held {
-            return;
-        }
-        for id in lower_ids {
-            self.remove_auras_due_to_spell(victim, id);
-        }
-
-        // Same-family exclusivity (seal swapping, rank and
-        // strength replacement): a held aura blocking the
-        // apply aborts it; displaced holders were removed
-        // above.
-        if !self.exclusivity_allows(victim, caster, spell) {
-            return;
-        }
-
-        let positive = spell.is_positive_spell();
-        let cancelable = positive && spell.attributes & ATTR_NO_AURA_CANCEL == 0;
-        let caster_level = self.unit_level(caster);
-        let mut holder = AuraHolder::new(
-            spell.id,
-            caster,
-            caster_level,
-            duration,
-            positive,
-            cancelable,
-        );
-        // Limit-score inputs (C++ `m_spellTriggered` /
-        // `m_castItemGuid`, `Spell.cpp:1848` /
-        // `SpellAuras.cpp:6501`).
-        holder.triggered = triggered;
-        holder.from_item = from_item;
-        // Holder proc charges through the charges
-        // spellmod (`SpellAuras.cpp:6548`; no drop at
-        // aura-apply time — `DropModCharge` returns
-        // early on a null spell).
-        #[allow(
-            clippy::cast_possible_wrap,
-            clippy::cast_possible_truncation,
-            clippy::cast_precision_loss
-        )]
-        {
-            holder.proc_charges = self.apply_spell_mod(
-                caster,
-                spell,
-                spellmod::CHARGES,
-                spell.proc_charges as f32,
-                false,
-                None,
-            ) as i32;
-        }
+        mut applied_mods: Option<&mut Vec<(u32, u8)>>,
+    ) -> [Option<i32>; 3] {
+        let mut out = [None; 3];
         for i in 0..3 {
             let eff = spell.effects[i];
             // Builds an aura for APPLY_AURA-family and
@@ -4356,6 +4234,314 @@ impl Map {
                     ) as i32;
                 }
             }
+            out[i] = Some(amount);
+        }
+        out
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        clippy::needless_range_loop,
+        clippy::too_many_arguments
+    )]
+    // one apply-aura path; triggered/from_item feed the limit score
+    pub(crate) fn apply_spell_aura(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        victim: ObjectGuid,
+        mut applied_mods: Option<&mut Vec<(u32, u8)>>,
+        bp: [Option<i32>; 3],
+        triggered: bool,
+        from_item: bool,
+    ) {
+        let raw_duration = spell.calculate_duration_ms(&self.stores.spells.tables);
+        // 0 and -1 are the permanent shapes; only
+        // positive durations take the spellmod.
+        let duration = match raw_duration.cmp(&0) {
+            std::cmp::Ordering::Equal => -1,
+            std::cmp::Ordering::Less => raw_duration,
+            std::cmp::Ordering::Greater => {
+                let modded = self.modded_duration_ms(caster, spell, applied_mods.as_deref_mut());
+                if modded <= 0 {
+                    return;
+                }
+                modded
+            }
+        };
+
+        // Execute-time dead-victim backstop (C++
+        // `EffectApplyAura`, `SpellEffects.cpp:1611`):
+        // a dead victim takes no aura unless the spell
+        // targets the dead or is death-persistent. It
+        // sits after the duration gate and before the
+        // refresh arm, mirroring the oracle order
+        // (diminished-duration suppression at
+        // `DoSpellHitOnUnit` precedes `:1611`, which
+        // precedes the rank check and every add path —
+        // so a re-cast on a dead victim neither
+        // refreshes nor re-applies). The C++ ghost-mode
+        // `PlayerLoading` waiver has no counterpart by
+        // design (LOAD-BYPASS): the load path
+        // (`apply_saved_auras`) builds holders
+        // directly and never enters here, so saved
+        // auras still restore onto dead-at-load
+        // players.
+        if !(self.unit_is_alive(victim)
+            || spell.can_target_dead_target()
+            || spell.is_death_persistent_spell())
+        {
+            return;
+        }
+
+        let refresh_index = self.unit_base(victim).and_then(|unit| {
+            unit.auras
+                .iter()
+                .position(|h| h.spell_id == spell.id && h.caster == caster)
+        });
+        if let Some(index) = refresh_index {
+            // Same-caster refresh (C++
+            // `SpellAuraHolder::Refresh`,
+            // `SpellAuras.cpp:362-377`): the reapply's
+            // freshly computed duration, max duration, and
+            // per-effect amounts replace the held values
+            // through unapply + reapply (`Aura::Refresh`,
+            // `:308-360`), never a clock-only reset. The
+            // held presence is fixed — only held effects
+            // refresh, and only where the reapply builds
+            // one too (`:310-312`) — and slot, stack,
+            // charges, periods, timers, and script state
+            // ride along (stacks/charges are the EXC-AUR-1/2
+            // remainder; timers the EXC-TMR-21 remainder).
+            let caster_level = self.unit_level(caster);
+            let fresh_amounts =
+                self.fresh_aura_amounts(spell, caster, victim, caster_level, bp, applied_mods);
+            // Unapply the old modifiers (C++
+            // `ApplyModifier(false)`, `:345`): the register
+            // core, then the threat arms (total-threat
+            // reset, taunt fade) in removal-funnel order.
+            let old = self
+                .unit_base(victim)
+                .and_then(|unit| unit.auras.get(index).cloned());
+            let Some(old) = old else {
+                return;
+            };
+            let pct_fit = self.pct_aura_fit(victim, &old);
+            let dmg_fit = self.dmg_aura_fit(victim, &old);
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::aura_effect_apply(unit, &old, false, pct_fit, dmg_fit);
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let old_threat: Vec<f32> = old
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
+                .map(|e| e.amount as f32)
+                .collect();
+            for amount in old_threat {
+                self.total_threat_aura_fanout(victim, caster, amount, false);
+            }
+            let old_taunts = old
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TAUNT)
+                .count();
+            for _ in 0..old_taunts {
+                self.taunt_aura_fade(victim, caster);
+            }
+            // Write the fresh values in place (C++ `:366`
+            // + `:347-349`).
+            let slot = self.unit_base_mut(victim).and_then(|unit| {
+                unit.auras.get_mut(index).map(|holder| {
+                    holder.duration_ms = duration;
+                    holder.max_duration_ms = duration;
+                    for (i, slot_state) in holder.effects.iter_mut().enumerate() {
+                        if let Some(eff_state) = slot_state
+                            && let Some(fresh) = fresh_amounts[i]
+                        {
+                            eff_state.amount = fresh;
+                            eff_state.base_points = fresh;
+                        }
+                    }
+                    holder.slot
+                })
+            });
+            let Some(slot) = slot else {
+                return;
+            };
+            // Reapply the fresh modifiers (C++
+            // `ApplyModifier(true)`, `:350`) in add-funnel
+            // order: a taunt refresh fades (temp cleared)
+            // above and early-outs here on the
+            // still-taunter melee (`Unit.cpp:7556-59`) —
+            // net temp zero, never a second raise.
+            let new = self
+                .unit_base(victim)
+                .and_then(|unit| unit.auras.get(index).cloned());
+            let Some(new) = new else {
+                return;
+            };
+            let pct_fit = self.pct_aura_fit(victim, &new);
+            let dmg_fit = self.dmg_aura_fit(victim, &new);
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::aura_effect_apply(unit, &new, true, pct_fit, dmg_fit);
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let new_threat: Vec<f32> = new
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
+                .map(|e| e.amount as f32)
+                .collect();
+            for amount in new_threat {
+                self.total_threat_aura_fanout(victim, caster, amount, true);
+            }
+            let new_taunts = new
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TAUNT)
+                .count();
+            for _ in 0..new_taunts {
+                self.taunt_aura_apply(victim, caster);
+            }
+            // Funnel tail on the fresh holder (same gates
+            // as the add/remove funnels). No health/power
+            // rescale across the swap (C++ `lockStats`,
+            // `:340-341` + `:353-357`: a stat refresh never
+            // resets then re-increases vitals).
+            let has_ap = Self::holder_has_ap_mod(&new);
+            let has_disarm = new
+                .effects
+                .iter()
+                .flatten()
+                .any(|e| e.aura_type == aura_type::MOD_DISARM);
+            let has_dmg = Self::holder_has_dmg_mod(&new);
+            let has_soc = dmg_fit.soc
+                && new
+                    .effects
+                    .iter()
+                    .flatten()
+                    .any(|e| e.aura_type == aura_type::MOD_ATTACKSPEED);
+            let has_stat = Self::holder_has_stat_mod(&new);
+            let has_health_energy = Self::holder_has_health_energy_mod(&new);
+            let has_pct = Self::holder_has_pct_mod(&new);
+            let has_pred = self.predatory_strikes_amount(&new).is_some();
+            let has_armor = Self::holder_has_resist_armor_mod(&new);
+            self.refresh_disarm_flag(victim);
+            if has_stat || has_health_energy || has_pct || has_pred || has_armor {
+                self.refresh_derived_stats(victim);
+            }
+            if has_disarm {
+                self.recompute_damage_aura_totals(victim);
+            }
+            if has_ap || has_disarm || has_dmg || has_soc {
+                self.refresh_weapon_damage_fields(victim);
+            }
+            self.send_aura_duration(victim, slot, duration);
+            // Refresh resets the holder clock: the recipient's VS
+            // countdown restarts from full (design §7.4 cadence).
+            self.vs_dirty.insert(victim);
+            self.refresh_display(victim);
+            self.refresh_immune_state(victim);
+            self.refresh_attack_speed(victim);
+            self.refresh_skill_bonuses(victim);
+            self.refresh_speed(victim);
+            self.refresh_cc_flags(victim);
+            self.refresh_ghost_flag(victim);
+            // Sting refresh re-fires the Scorpid branch (C++
+            // unapply + reapply, `:344-350`): the re-cast
+            // strips 19486 and re-casts it at full
+            // duration, reading the FRESH strength amount
+            // written above.
+            let sting_refreshed = spell.spell_family_flags & SCORPID_STING_FAMILY_MASK != 0
+                && self.unit_base(victim).is_some_and(|unit| {
+                    unit.auras.iter().any(|holder| {
+                        holder.spell_id == spell.id
+                            && holder.caster == caster
+                            && holder.effects.iter().flatten().any(|eff| {
+                                eff.aura_type == aura_type::MOD_STAT
+                                    && eff.misc_value == STAT_STRENGTH_I32
+                            })
+                    })
+                });
+            if sting_refreshed {
+                self.remove_auras_due_to_spell(victim, SCORPID_STING_STAMINA_SPELL);
+                self.scorpid_sting_trigger(victim, caster, spell);
+            }
+            return;
+        }
+
+        // Same-chain strongest-aura replacement: a held
+        // higher rank blocks the apply; held lower ranks
+        // are removed first.
+        let (higher_held, lower_ids) = self.chain_rank_compare(victim, spell);
+        if higher_held {
+            return;
+        }
+        for id in lower_ids {
+            self.remove_auras_due_to_spell(victim, id);
+        }
+
+        // Same-family exclusivity (seal swapping, rank and
+        // strength replacement): a held aura blocking the
+        // apply aborts it; displaced holders were removed
+        // above.
+        if !self.exclusivity_allows(victim, caster, spell) {
+            return;
+        }
+
+        let positive = spell.is_positive_spell();
+        let cancelable = positive && spell.attributes & ATTR_NO_AURA_CANCEL == 0;
+        let caster_level = self.unit_level(caster);
+        let mut holder = AuraHolder::new(
+            spell.id,
+            caster,
+            caster_level,
+            duration,
+            positive,
+            cancelable,
+        );
+        // Limit-score inputs (C++ `m_spellTriggered` /
+        // `m_castItemGuid`, `Spell.cpp:1848` /
+        // `SpellAuras.cpp:6501`).
+        holder.triggered = triggered;
+        holder.from_item = from_item;
+        // Holder proc charges through the charges
+        // spellmod (`SpellAuras.cpp:6548`; no drop at
+        // aura-apply time — `DropModCharge` returns
+        // early on a null spell).
+        #[allow(
+            clippy::cast_possible_wrap,
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss
+        )]
+        {
+            holder.proc_charges = self.apply_spell_mod(
+                caster,
+                spell,
+                spellmod::CHARGES,
+                spell.proc_charges as f32,
+                false,
+                None,
+            ) as i32;
+        }
+        // Fresh amounts for all three effects (the shared
+        // helper also feeds the refresh recompute above,
+        // so RNG draw order matches slot order here).
+        let fresh_amounts =
+            self.fresh_aura_amounts(spell, caster, victim, caster_level, bp, applied_mods);
+        for i in 0..3 {
+            let eff = spell.effects[i];
+            // Buildability rides the helper (`None` where
+            // no aura builds); periods below still read
+            // `eff` directly.
+            let Some(amount) = fresh_amounts[i] else {
+                continue;
+            };
             // spell_haunting_spirits AuraScript
             // OnBeforeApply: SetPeriodicTimer(5s)
             // (sets isPeriodic + period + timer).

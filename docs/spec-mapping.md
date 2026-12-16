@@ -422,8 +422,11 @@ Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1 no
 stack-on-self/dose (refresh always, stack=1); -2 refresh ignores
 StackAmount/procCharges gates; -3 ALLOW_STACK treated as separate holders;
 -4 same-spell presence narrowed by the JEF-532 fix: held-side scanned,
-new-side APPLY_AURA-only (area family still skips); -5 refresh keeps old
-amounts/max; -6 WellFed omitted from per-target gate; -7 same-caster
+new-side APPLY_AURA-only (area family still skips); -5 CLOSED by the
+JEF-532 refresh fix (same-caster refresh recomputes fresh
+duration/max/amounts through unapply+reapply with temp recompute;
+goldens 0 flips 0 adds, probe-pinned); -6 WellFed omitted from
+per-target gate; -7 same-caster
 non-buff rank chains coexist; -8 chain relation chain-table-only; -9
 same-spell HoT cross-caster coexists; -10 Blessing of Light list absent;
 -11 no IsNoStack branch at all; -12 no spell-group/less-/more-powerful
@@ -443,7 +446,9 @@ Rust test): -1 `apply-refresh` s1/s3 + `apply-refresh-fab` s2, plus a
 fresh-stack-1 assertion on every landed apply; -2
 `apply-refresh-fab` s4; -3 `apply-separate` s4; -4 `apply-partial`
 s2 (now fresh: the effect-less held holder coexists); -5
-`apply-refresh-fab` s2; -6 `apply-food` s5; -7
+CLOSED (`probe_532_refresh_takes_fresh_values` +
+`fix_390_taunt_refresh_no_refire` full value; 0 flips 0 adds); -6
+`apply-food` s5; -7
 `apply-nonbuff-ranks` s2; -8 `apply-blessing` s3; -9
 `apply-hot-samespell` s2; -10 `apply-blessing` s2; -11/-12/-16/-18
 closed-verdict assertions on every apply step (no other outcome

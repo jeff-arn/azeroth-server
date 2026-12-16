@@ -644,7 +644,9 @@ def traces : List TraceDef :=
   , { name := "apply-refresh-fab", victim := VICTIM_PLAYER,
       steps :=
         [ step VICTIM_PLAYER .sync
-        -- EXC-AUR-5: odd max + stack ride through refresh.
+        -- EXC-AUR-5 CLOSED (refresh recompute): the odd
+        -- stack still rides (EXC-AUR-1); max now takes the
+        -- fresh value (equal here, so no flip).
         , fab VICTIM_PLAYER B1 CASTER_B 0 true true 5 500 1000
             [fx1 auraModStat, none, none]
         , ap VICTIM_PLAYER CASTER_B B1 1000

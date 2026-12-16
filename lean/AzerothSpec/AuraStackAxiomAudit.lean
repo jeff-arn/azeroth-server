@@ -101,6 +101,10 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.triggersOf_pin
 #print axioms AzerothSpec.StackGate.hasHot_pins
 #print axioms AzerothSpec.StackGate.held_projections
+#print axioms AzerothSpec.StackGate.refreshEffect_fields
+#print axioms AzerothSpec.StackGate.refreshEffect_absent_pins
+#print axioms AzerothSpec.StackGate.refreshEffect_idem
+#print axioms AzerothSpec.StackGate.refreshEffects_idem
 #print axioms AzerothSpec.StackGate.refreshHeld_fields
 #print axioms AzerothSpec.StackGate.refreshHeld_idem
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_nil

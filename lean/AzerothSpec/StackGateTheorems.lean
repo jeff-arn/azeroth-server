@@ -1052,50 +1052,93 @@ theorem held_projections (h : Held) :
       heldPair h = (h.base.spellId, h.base.caster) :=
   ⟨rfl, rfl, rfl⟩
 
-/-- Refresh restores the holder's own max duration and touches
-nothing else: spell, caster, max, effects, slot, positivity,
-cancelability, and stack all ride along (AU-5 halves in
-`AzerothSpec.Aura`; EXC-AUR-5 the reapply's fresh values are
-discarded). -/
-theorem refreshHeld_fields (h : Held) :
-    (refreshHeld h).base.durationMs = h.base.maxDurationMs ∧
-      (refreshHeld h).base.spellId = h.base.spellId ∧
-      (refreshHeld h).base.caster = h.base.caster ∧
-      (refreshHeld h).base.maxDurationMs = h.base.maxDurationMs ∧
-      (refreshHeld h).base.effects = h.base.effects ∧
-      (refreshHeld h).slot = h.slot ∧
-      (refreshHeld h).positive = h.positive ∧
-      (refreshHeld h).cancelable = h.cancelable ∧
-      (refreshHeld h).stack = h.stack ∧
-      (refreshHeld h).affected = h.affected ∧
-      (refreshHeld h).score = h.score ∧
-      (refreshHeld h).applyTime = h.applyTime :=
+/-- A present pair refreshes field-wise: the fresh modifier
+(aura name, amount, misc) lands on the held timing (period,
+timer, ticks). -/
+theorem refreshEffect_fields (o f : Aura.EffectState) :
+    ∃ r, refreshEffect (some o) (some f) = some r ∧
+      r.auraType = f.auraType ∧ r.amount = f.amount ∧
+      r.miscValue = f.miscValue ∧ r.periodMs = o.periodMs ∧
+      r.periodicTimer = o.periodicTimer ∧
+      r.periodicTicks = o.periodicTicks := by
+  exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Absence on either side keeps the held slot. -/
+theorem refreshEffect_absent_pins (o f : Option Aura.EffectState)
+    (h : o = none ∨ f = none) :
+    refreshEffect o f = o := by
+  rcases h with rfl | rfl
+  · cases f <;> rfl
+  · cases o <;> rfl
+
+/-- One slot refreshed twice is refreshed once. -/
+theorem refreshEffect_idem (o f : Option Aura.EffectState) :
+    refreshEffect (refreshEffect o f) f = refreshEffect o f := by
+  cases o <;> cases f <;> rfl
+
+/-- Slot-wise refresh is idempotent in its fresh list. -/
+theorem refreshEffects_idem (os fs : List (Option Aura.EffectState)) :
+    refreshEffects (refreshEffects os fs) fs =
+      refreshEffects os fs := by
+  induction os generalizing fs with
+  | nil => cases fs <;> rfl
+  | cons o os ih =>
+      cases fs with
+      | nil => simp [refreshEffects, ih]
+      | cons f fs => simp [refreshEffects, refreshEffect_idem, ih]
+
+/-- Refresh takes the reapply's fresh duration (remaining and
+max) and fresh effects, and touches nothing else: spell,
+caster, slot, positivity, cancelability, stack, and
+apply-time all ride along (EXC-AUR-5 closed). -/
+theorem refreshHeld_fields (h : Held) (d : Int)
+    (fx : List (Option Aura.EffectState)) :
+    (refreshHeld h d fx).base.durationMs = d ∧
+      (refreshHeld h d fx).base.maxDurationMs = d ∧
+      (refreshHeld h d fx).base.spellId = h.base.spellId ∧
+      (refreshHeld h d fx).base.caster = h.base.caster ∧
+      (refreshHeld h d fx).base.effects =
+        refreshEffects h.base.effects fx ∧
+      (refreshHeld h d fx).slot = h.slot ∧
+      (refreshHeld h d fx).positive = h.positive ∧
+      (refreshHeld h d fx).cancelable = h.cancelable ∧
+      (refreshHeld h d fx).stack = h.stack ∧
+      (refreshHeld h d fx).affected = h.affected ∧
+      (refreshHeld h d fx).score = h.score ∧
+      (refreshHeld h d fx).applyTime = h.applyTime :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- Refreshing twice is refreshing once. -/
-theorem refreshHeld_idem (h : Held) :
-    refreshHeld (refreshHeld h) = refreshHeld h := by
-  simp [refreshHeld, Aura.refreshHolder_idem]
+/-- Refreshing twice with the same fresh values is
+refreshing once. -/
+theorem refreshHeld_idem (h : Held) (d : Int)
+    (fx : List (Option Aura.EffectState)) :
+    refreshHeld (refreshHeld h d fx) d fx =
+      refreshHeld h d fx := by
+  simp [refreshHeld, refreshEffects_idem]
 
 /-- Refresh on the empty list finds nothing. -/
-theorem refreshFirstHeld_nil (sid caster : Nat) :
-    refreshFirstHeld [] sid caster = none := rfl
+theorem refreshFirstHeld_nil (sid caster : Nat) (d : Int)
+    (fx : List (Option Aura.EffectState)) :
+    refreshFirstHeld [] sid caster d fx = none := rfl
 
 /-- A matching head refreshes in place, tail untouched. -/
 theorem refreshFirstHeld_head_match {h : Held}
-    {rest : List Held} {sid caster : Nat}
+    {rest : List Held} {sid caster : Nat} {d : Int}
+    {fx : List (Option Aura.EffectState)}
     (hs : h.base.spellId = sid) (hc : h.base.caster = caster) :
-    refreshFirstHeld (h :: rest) sid caster =
-      some (refreshHeld h :: rest) := by
+    refreshFirstHeld (h :: rest) sid caster d fx =
+      some (refreshHeld h d fx :: rest) := by
   unfold refreshFirstHeld
   simp [hs, hc]
 
 /-- A non-matching head is kept and the search continues. -/
 theorem refreshFirstHeld_head_no_match {h : Held}
-    {rest : List Held} {sid caster : Nat}
+    {rest : List Held} {sid caster : Nat} {d : Int}
+    {fx : List (Option Aura.EffectState)}
     (hm : ¬ (h.base.spellId = sid ∧ h.base.caster = caster)) :
-    refreshFirstHeld (h :: rest) sid caster =
-      (refreshFirstHeld rest sid caster).map (fun tail => h :: tail) := by
+    refreshFirstHeld (h :: rest) sid caster d fx =
+      (refreshFirstHeld rest sid caster d fx).map
+        (fun tail => h :: tail) := by
   have hcond : ¬ ((decide (h.base.spellId = sid) &&
       decide (h.base.caster = caster)) = true) := by
     simpa using hm
@@ -1104,10 +1147,11 @@ theorem refreshFirstHeld_head_no_match {h : Held}
 /-- If no holder matches the pair, refresh finds nothing — the
 gate continues to the rank compare and the scan. -/
 theorem refreshFirstHeld_none_of_no_match {hs : List Held}
-    {sid caster : Nat}
+    {sid caster : Nat} {d : Int}
+    {fx : List (Option Aura.EffectState)}
     (h : ∀ x ∈ hs,
       ¬ (x.base.spellId = sid ∧ x.base.caster = caster)) :
-    refreshFirstHeld hs sid caster = none := by
+    refreshFirstHeld hs sid caster d fx = none := by
   induction hs with
   | nil => rfl
   | cons y ys ih =>
@@ -1117,7 +1161,9 @@ theorem refreshFirstHeld_none_of_no_match {hs : List Held}
 
 /-- A successful refresh preserves the holder count. -/
 theorem refreshFirstHeld_length {hs out : List Held}
-    {sid caster : Nat} (h : refreshFirstHeld hs sid caster = some out) :
+    {sid caster : Nat} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (h : refreshFirstHeld hs sid caster d fx = some out) :
     out.length = hs.length := by
   induction hs generalizing out with
   | nil => simp [refreshFirstHeld] at h
@@ -1128,7 +1174,7 @@ theorem refreshFirstHeld_length {hs out : List Held}
         subst h
         simp
       · rw [refreshFirstHeld_head_no_match hm] at h
-        cases hrec : refreshFirstHeld ys sid caster with
+        cases hrec : refreshFirstHeld ys sid caster d fx with
         | none => simp [hrec] at h
         | some tail =>
             simp only [hrec, Option.map_some, Option.some.injEq] at h
@@ -1142,8 +1188,11 @@ refreshes (EXC-AUR-1: no dose lands on either — both stacks stay
 theorem refreshFirstHeld_first_only_pin :
     refreshFirstHeld
         [{ mkHeld 42 9 with slot := 1 },
-         { mkHeld 42 9 with slot := 2 }] 42 9 =
-      some [{ refreshHeld (mkHeld 42 9) with slot := 1 },
+         { mkHeld 42 9 with slot := 2 }] 42 9 1000
+        [some ⟨Aura.auraPeriodicDamage, 99, 0, 0, 0, 0⟩] =
+      some [{ refreshHeld (mkHeld 42 9) 1000
+          [some ⟨Aura.auraPeriodicDamage, 99, 0, 0, 0, 0⟩] with
+          slot := 1 },
             { mkHeld 42 9 with slot := 2 }] := by
   decide
 
@@ -1935,13 +1984,14 @@ theorem displaceSpells_removed_mem {hs : List Held}
 /-- If the pair is held, refresh finds it. -/
 theorem refreshFirstHeld_some_of_mem {hs : List Held}
     {sid caster : Nat} {h : Held} (hmem : h ∈ hs)
-    (hId : h.base.spellId = sid) (hCaster : h.base.caster = caster) :
-    ∃ out, refreshFirstHeld hs sid caster = some out := by
+    (hId : h.base.spellId = sid) (hCaster : h.base.caster = caster)
+    {d : Int} {fx : List (Option Aura.EffectState)} :
+    ∃ out, refreshFirstHeld hs sid caster d fx = some out := by
   induction hs with
   | nil => simp at hmem
   | cons y ys ih =>
       by_cases hm : y.base.spellId = sid ∧ y.base.caster = caster
-      · exact ⟨refreshHeld y :: ys,
+      · exact ⟨refreshHeld y d fx :: ys,
           refreshFirstHeld_head_match hm.1 hm.2⟩
       · rw [refreshFirstHeld_head_no_match hm]
         rcases List.mem_cons.mp hmem with rfl | hmem
@@ -1953,28 +2003,31 @@ theorem refreshFirstHeld_some_of_mem {hs : List Held}
 runs. -/
 theorem gateStep_of_refresh {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
-    {new : SpellInfo} {out : List Held}
-    (h : refreshFirstHeld hs new.id caster = some out) :
-    gateStep store chains hs caster new = (.refresh, out) := by
+    {new : SpellInfo} {out : List Held} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (h : refreshFirstHeld hs new.id caster d fx = some out) :
+    gateStep store chains hs caster new d fx = (.refresh, out) := by
   simp [gateStep, h]
 
 /-- A higher held buff rank blocks before any removal: holders
 untouched, nothing removed. -/
 theorem gateStep_of_buff_block {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
-    {new : SpellInfo}
-    (hRef : refreshFirstHeld hs new.id caster = none)
+    {new : SpellInfo} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (hRef : refreshFirstHeld hs new.id caster d fx = none)
     (hCmp : (chainRankCompare store chains hs new).1 = true) :
-    gateStep store chains hs caster new =
+    gateStep store chains hs caster new d fx =
       (.block .buffRank [], hs) := by
   simp [gateStep, hRef, hCmp]
 
 /-- `stackGate` is the verdict projection of `gateStep`. -/
 theorem stackGate_eq (store : List SpellInfo)
     (chains : List ChainNode) (hs : List Held) (caster : Nat)
-    (new : SpellInfo) :
-    stackGate store chains hs caster new =
-      (gateStep store chains hs caster new).1 := rfl
+    (new : SpellInfo) (d : Int)
+    (fx : List (Option Aura.EffectState)) :
+    stackGate store chains hs caster new d fx =
+      (gateStep store chains hs caster new d fx).1 := rfl
 
 /-- The landed shape of a gate step: refresh found nothing, no
 higher buff rank is held, the scan over the chain-lower
@@ -1983,10 +2036,11 @@ displacement of those survivors, and the verdict is fresh or
 displaces exactly the stripped lowers plus the scan pairs. -/
 theorem gateStep_landed_shape {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
-    {new : SpellInfo} {v : Verdict} {out : List Held}
-    (hstep : gateStep store chains hs caster new = (v, out))
+    {new : SpellInfo} {v : Verdict} {out : List Held} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (hstep : gateStep store chains hs caster new d fx = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r) :
-    refreshFirstHeld hs new.id caster = none ∧
+    refreshFirstHeld hs new.id caster d fx = none ∧
     (chainRankCompare store chains hs new).1 = false ∧
     ∃ pairs,
       exclusivityScan store chains caster new
@@ -2005,7 +2059,7 @@ theorem gateStep_landed_shape {store : List SpellInfo}
                 (chainRankCompare store chains hs new).2).1
               pairs).2)) := by
   unfold gateStep at hstep
-  cases hRef : refreshFirstHeld hs new.id caster with
+  cases hRef : refreshFirstHeld hs new.id caster d fx with
   | some out' =>
       rw [hRef] at hstep
       injection hstep with hv' _
@@ -2067,8 +2121,9 @@ the fresh holder appended by `applyAura`, no exclusive group
 same-spell arms of `scanOne`) then contains two holders. -/
 theorem gateStep_landed_no_conflict {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
-    {new : SpellInfo} {v : Verdict} {out : List Held}
-    (hstep : gateStep store chains hs caster new = (v, out))
+    {new : SpellInfo} {v : Verdict} {out : List Held} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (hstep : gateStep store chains hs caster new d fx = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r) :
     ∀ h ∈ out, scanOne store chains caster new h = .allows [] := by
   obtain ⟨_, _, pairs, hScan, hout, _⟩ :=
@@ -2092,8 +2147,9 @@ application's own pair: the pair is held at most by the holder
 about to land. -/
 theorem gateStep_landed_no_same_pair {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
-    {new : SpellInfo} {v : Verdict} {out : List Held}
-    (hstep : gateStep store chains hs caster new = (v, out))
+    {new : SpellInfo} {v : Verdict} {out : List Held} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (hstep : gateStep store chains hs caster new d fx = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r) :
     ∀ h ∈ out,
       ¬ (h.base.spellId = new.id ∧ h.base.caster = caster) := by
@@ -2113,8 +2169,9 @@ before the step. -/
 theorem gateStep_displace_removed_mem {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
     {new : SpellInfo} {removed : List (Nat × Nat)}
-    {out : List Held} {q : Nat × Nat}
-    (hstep : gateStep store chains hs caster new =
+    {out : List Held} {q : Nat × Nat} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (hstep : gateStep store chains hs caster new d fx =
       (.displace removed, out)) (hm : q ∈ removed) :
     ∃ h ∈ hs, heldPair h = q := by
   obtain ⟨_, _, pairs, _, _, hv⟩ :=
@@ -2138,26 +2195,26 @@ higher buff rank held by another caster — refresh runs first),
 buff-rank block, lower-rank displacement, and the empty-target
 fresh landing. -/
 theorem stackGate_pins :
-    stackGate gateStore buffChains [mkHeld 100 7] 7 buffR1 =
+    stackGate gateStore buffChains [mkHeld 100 7] 7 buffR1 1000 [] =
       .refresh ∧
     stackGate gateStore buffChains [mkHeld 100 7, mkHeld 101 8] 7
-        buffR1 = .refresh ∧
-    stackGate gateStore buffChains [mkHeld 101 8] 7 buffR1 =
+        buffR1 1000 [] = .refresh ∧
+    stackGate gateStore buffChains [mkHeld 101 8] 7 buffR1 1000 [] =
       .block .buffRank [] ∧
-    stackGate gateStore buffChains [mkHeld 100 8] 7 buffR2 =
+    stackGate gateStore buffChains [mkHeld 100 8] 7 buffR2 1000 [] =
       .displace [(100, 8)] ∧
-    stackGate [] [] [] 7 buffR1 = .fresh := by
+    stackGate [] [] [] 7 buffR1 1000 [] = .fresh := by
   decide
 
 /-- Strongest-wins pins through the full gate: the weak snare
 blocks against the strong held snare with nothing removed; the
 strong snare displaces the weak. A seal displaces per-target. -/
 theorem stackGate_strongest_wins_pins :
-    stackGate gateStore [] [mkHeld 301 8] 7 snareWeak =
+    stackGate gateStore [] [mkHeld 301 8] 7 snareWeak 1000 [] =
       .block .snareStrength [] ∧
-    stackGate gateStore [] [mkHeld 300 8] 7 snareStrong =
+    stackGate gateStore [] [mkHeld 300 8] 7 snareStrong 1000 [] =
       .displace [(300, 8)] ∧
-    stackGate gateStore [] [mkHeld 410 8] 7 sealSpell2 =
+    stackGate gateStore [] [mkHeld 410 8] 7 sealSpell2 1000 [] =
       .displace [(410, 8)] := by
   decide
 
@@ -2165,10 +2222,11 @@ theorem stackGate_strongest_wins_pins :
 caster's holder of the same spell, and a same-caster higher
 rank of a non-buff chain coexists with the lower rank. -/
 theorem stackGate_coexist_pins :
-    stackGate [dotSpell] [] [mkHeld 200 8] 7 dotSpell = .fresh ∧
+    stackGate [dotSpell] [] [mkHeld 200 8] 7 dotSpell 3000 [] =
+        .fresh ∧
     stackGate [dotSpell, { dotSpell with id := 201 }]
         [⟨200, 200, 1⟩, ⟨201, 200, 2⟩] [mkHeld 200 7] 7
-        ({ dotSpell with id := 201 }) = .fresh := by
+        ({ dotSpell with id := 201 }) 3000 [] = .fresh := by
   decide
 
 /-- Fixture: a caster-target snare, rank 1 (buff-shaped, so its
@@ -2193,7 +2251,7 @@ gone. -/
 theorem gateStep_block_after_strip_pin :
     gateStep [cSnareLow, cSnareNew, cSnareStrong]
         [⟨700, 700, 1⟩, ⟨701, 700, 2⟩]
-        [mkHeld 700 8, mkHeld 702 9] 7 cSnareNew =
+        [mkHeld 700 8, mkHeld 702 9] 7 cSnareNew 1000 [] =
       (.block .snareStrength [(700, 8)], [mkHeld 702 9]) := by
   decide
 
@@ -2301,7 +2359,8 @@ theorem applyAura_of_refresh {store : List SpellInfo}
     {new : SpellInfo} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {now : Nat}
     (htakes : deadVictimTakes new alive = true)
-    (hstep : gateStep store chains hs caster new = (.refresh, out)) :
+    (hstep : gateStep store chains hs caster new d effs =
+      (.refresh, out)) :
     applyAura store chains hs victim caster alive new (some d) effs now =
       some
         { verdict := .refresh
@@ -2319,7 +2378,7 @@ theorem applyAura_of_block {store : List SpellInfo}
     {rem : List (Nat × Nat)} (d : Int)
     (effs : List (Option Aura.EffectState)) {now : Nat}
     (htakes : deadVictimTakes new alive = true)
-    (hstep : gateStep store chains hs caster new =
+    (hstep : gateStep store chains hs caster new d effs =
       (.block r rem, out)) :
     applyAura store chains hs victim caster alive new (some d) effs now =
       some
@@ -2337,7 +2396,7 @@ theorem applyAura_of_landed {store : List SpellInfo}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {held : Held} {now : Nat}
     (htakes : deadVictimTakes new alive = true)
-    (hstep : gateStep store chains hs caster new = (v, out))
+    (hstep : gateStep store chains hs caster new d effs = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
       some held)
@@ -2365,7 +2424,7 @@ theorem applyAura_of_suppressed_build {store : List SpellInfo}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {now : Nat}
     (htakes : deadVictimTakes new alive = true)
-    (hstep : gateStep store chains hs caster new = (v, out))
+    (hstep : gateStep store chains hs caster new d effs = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
       none) :
@@ -2394,7 +2453,8 @@ theorem applyAura_landed_shape {store : List SpellInfo}
     (h : applyAura store chains hs victim caster alive new (some d) effs now =
       some res) (hl : res.landed = true) (he : res.evicted = none) :
     ∃ out held,
-      gateStep store chains hs caster new = (res.verdict, out) ∧
+      gateStep store chains hs caster new d effs =
+        (res.verdict, out) ∧
       (res.verdict = .fresh ∨ ∃ r, res.verdict = .displace r) ∧
       freshHeld out victim caster chains new (some d) effs now =
         some held ∧
@@ -2409,7 +2469,7 @@ theorem applyAura_landed_shape {store : List SpellInfo}
         rw [hnone] at h
         simp at h
   obtain ⟨v, out, hstep⟩ :
-      ∃ v out, gateStep store chains hs caster new = (v, out) :=
+      ∃ v out, gateStep store chains hs caster new d effs = (v, out) :=
     ⟨_, _, rfl⟩
   unfold applyAura at h
   rw [htakes] at h
@@ -2680,7 +2740,7 @@ theorem applyAura_of_newcomer_evicted {store : List SpellInfo}
     {new : SpellInfo} {v : Verdict} {out : List Held} (d : Int)
     (effs : List (Option Aura.EffectState)) {held : Held} {now : Nat}
     (htakes : deadVictimTakes new alive = true)
-    (hstep : gateStep store chains hs caster new = (v, out))
+    (hstep : gateStep store chains hs caster new d effs = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
       some held)
@@ -2709,7 +2769,7 @@ theorem applyAura_of_other_evicted {store : List SpellInfo}
     (effs : List (Option Aura.EffectState)) {held : Held} {now : Nat}
     {q : Nat × Nat}
     (htakes : deadVictimTakes new alive = true)
-    (hstep : gateStep store chains hs caster new = (v, out))
+    (hstep : gateStep store chains hs caster new d effs = (v, out))
     (hv : v = .fresh ∨ ∃ r, v = .displace r)
     (hfresh : freshHeld out victim caster chains new (some d) effs now =
       some held)

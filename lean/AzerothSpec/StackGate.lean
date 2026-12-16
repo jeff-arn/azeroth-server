@@ -982,11 +982,41 @@ def heldCaster (h : Held) : Nat := h.base.caster
 keys on. -/
 def heldPair (h : Held) : Nat × Nat := (h.base.spellId, h.base.caster)
 
-/-- Refresh in place (Rust aura.rs:2448-2463): the remaining
-duration restores to the holder's OWN max duration through
-`Aura.refreshHolder`, and nothing else changes — slot,
-positivity, cancelability, stack, effect amounts, and
-periodic phase all ride along.
+/-- One refreshed effect (C++ `Aura::Refresh` modifier copy,
+`SpellAuras.cpp:347-349`): the fresh modifier (aura name,
+amount, misc) lands on the held timing (period, timer,
+ticks — EXC-TMR-21). Absent on either side keeps the held
+slot: only existing auras refresh (`:310-312`), and the
+reapply builds exactly the spell's effects. Amounts here
+are the model's dummy inputs (`freshInputs`), as on fresh
+holders — real amounts are AU-seam state. -/
+def refreshEffect (old fresh : Option Aura.EffectState) :
+    Option Aura.EffectState :=
+  match old, fresh with
+  | some o, some f =>
+      some { o with
+        auraType := f.auraType
+        amount := f.amount
+        miscValue := f.miscValue }
+  | _, _ => old
+
+/-- Slot-wise refresh over the effect slots; a short fresh
+list keeps the held tail (lengths always agree in the
+fold). -/
+def refreshEffects : List (Option Aura.EffectState) →
+    List (Option Aura.EffectState) →
+    List (Option Aura.EffectState)
+  | [], _ => []
+  | o :: os, [] => o :: refreshEffects os []
+  | o :: os, f :: fs =>
+      refreshEffect o f :: refreshEffects os fs
+
+/-- Refresh in place (Rust `apply_spell_aura` refresh arm):
+the reapply's freshly computed duration becomes BOTH the
+remaining and the max duration, and each held effect takes
+the fresh modifier through `refreshEffects` — spell,
+caster, slot, positivity, cancelability, stack, and
+apply-time all ride along.
 
 EXC-AUR-1 (kept): this is the whole same-caster reapply
 behavior. C++ stack-on-self would instead raise the stack up
@@ -995,27 +1025,33 @@ stack stays 1 (pinned at `freshHeld`) and no DoseStack model
 exists while this stands. EXC-AUR-2 (kept): StackAmount and
 proc-charges gates that C++ checks before stacking are never
 consulted — `SpellInfo.stackAmount` and `procCharges` are
-carried only to keep the omission visible. EXC-AUR-5 (kept):
-the reapply's freshly computed duration, amounts, and max
-duration are discarded; a holder applied under a stronger
-mod keeps its original values. EXC-AUR-14 (kept): passive
+carried only to keep the omission visible. EXC-AUR-5
+(CLOSED by the JEF-532 refresh fix): the reapply's fresh
+duration, max, and amounts land through unapply + reapply;
+nothing is discarded. EXC-AUR-14 (kept): passive
 and persistent spells get no self-stack exception here; they
 refresh like everything else. -/
-def refreshHeld (h : Held) : Held :=
-  { h with base := Aura.refreshHolder h.base }
+def refreshHeld (h : Held) (freshDur : Int)
+    (freshFx : List (Option Aura.EffectState)) : Held :=
+  { h with base :=
+      { h.base with
+        durationMs := freshDur
+        maxDurationMs := freshDur
+        effects := refreshEffects h.base.effects freshFx } }
 
-/-- Refresh routing (Rust `iter_mut().find`, aura.rs:2448):
-refresh the FIRST holder matching `(spell, caster)`. `none`
-means no match — the gate continues. Mirrors
-`Aura.refreshFirst` over the `Held` wrapper. -/
-def refreshFirstHeld (holders : List Held) (spellId caster : Nat) :
+/-- Refresh routing (Rust `iter().position`): refresh the
+FIRST holder matching `(spell, caster)` with the reapply's
+fresh values. `none` means no match — the gate continues. -/
+def refreshFirstHeld (holders : List Held) (spellId caster : Nat)
+    (freshDur : Int)
+    (freshFx : List (Option Aura.EffectState)) :
     Option (List Held) :=
   match holders with
   | [] => none
   | h :: rest =>
     if h.base.spellId = spellId && h.base.caster = caster then
-      some (refreshHeld h :: rest)
-    else (refreshFirstHeld rest spellId caster).map
+      some (refreshHeld h freshDur freshFx :: rest)
+    else (refreshFirstHeld rest spellId caster freshDur freshFx).map
       (fun tail => h :: tail)
 
 /-- P-AUR-14 (ranges): the slot window a holder of this
@@ -1619,7 +1655,8 @@ application that survived it, exactly as Rust reaches the
 refresh test only after normalizing.
 
 Order is load-bearing: refresh first (a same-caster reapply
-never blocks and never displaces), then the buff chain
+never blocks and never displaces, and takes the reapply's
+fresh duration and effects), then the buff chain
 compare (a higher held rank blocks with nothing removed;
 lowers are stripped immediately), then the exclusivity scan
 over what remains (a block there leaves the stripped lowers
@@ -1641,8 +1678,10 @@ logic in Rust is the save-filter heuristic
 (`RemovalFunnel.savableRows`). -/
 def gateStep (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (caster : Nat)
-    (newSpell : SpellInfo) : Verdict × List Held :=
-  match refreshFirstHeld holders newSpell.id caster with
+    (newSpell : SpellInfo) (freshDur : Int)
+    (freshFx : List (Option Aura.EffectState)) :
+    Verdict × List Held :=
+  match refreshFirstHeld holders newSpell.id caster freshDur freshFx with
   | some refreshed => (.refresh, refreshed)
   | none =>
     let cmp := chainRankCompare store chains holders newSpell
@@ -1661,8 +1700,9 @@ def gateStep (store : List SpellInfo) (chains : List ChainNode)
 P-AUR-1..P-AUR-10 decision surface. -/
 def stackGate (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (caster : Nat)
-    (newSpell : SpellInfo) : Verdict :=
-  (gateStep store chains holders caster newSpell).1
+    (newSpell : SpellInfo) (freshDur : Int)
+    (freshFx : List (Option Aura.EffectState)) : Verdict :=
+  (gateStep store chains holders caster newSpell freshDur freshFx).1
 
 /-- Dead-target eligibility (Rust `can_target_dead_target`,
 entry.rs; C++ `CanTargetDeadTarget`, `SpellEntry.h:881`):
@@ -1713,8 +1753,10 @@ deriving DecidableEq
 aura.rs:2425-2710, stacking-relevant spine): `none` is the
 duration suppression (`duration = none`, EXC-TMR-25 in the
 AU seam — Rust returns before even the refresh test);
-otherwise the gate runs and, on displace/fresh, the fresh
-holder is built by `freshHeld` and appended. Past the
+otherwise the gate runs: on refresh the reapply's duration
+and effects land through `refreshHeld` (EXC-AUR-5 closed),
+and on displace/fresh the fresh holder is built by
+`freshHeld` and appended. Past the
 limit the least-important holder is evicted first
 (`limitEvictPair`; possibly the newcomer, which then lands
 nothing) and the newcomer re-allots over the survivors.
@@ -1739,9 +1781,10 @@ def applyAura (store : List SpellInfo) (chains : List ChainNode)
     (now : Nat) : Option ApplyResult :=
   match duration with
   | none => none
-  | some _ =>
+  | some d =>
     if deadVictimTakes newSpell victimAlive then
-      let step := gateStep store chains holders caster newSpell
+      let step :=
+        gateStep store chains holders caster newSpell d freshEffects
       match step.1 with
       | .block _ _ | .refresh =>
         some
