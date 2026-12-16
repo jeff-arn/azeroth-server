@@ -420,7 +420,11 @@ DoseStack only if EXC-AUR-1 is later fixed). R = aura.rs unless noted.
 
 Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1 no
 stack-on-self/dose (refresh always, stack=1); -2 refresh ignores
-StackAmount/procCharges gates; -3 ALLOW_STACK treated as separate holders;
+the StackAmount gate, and the procCharges gate is CLOSED by the
+JEF-532 charges fix (charged-only reapply strips the pair and
+rebuilds fresh, reseeding charges; goldens 0 flips 0 adds,
+probe-pinned; the stack half stays open with EXC-AUR-1 under
+JEF-574); -3 ALLOW_STACK treated as separate holders;
 -4 same-spell presence narrowed by the JEF-532 fix: held-side scanned,
 new-side APPLY_AURA-only (area family still skips); -5 CLOSED by the
 JEF-532 refresh fix (same-caster refresh recomputes fresh
@@ -443,8 +447,11 @@ drops proc/stealth/invis guards.
 
 DRT pins (JEF-348 golden steps; every pin asserted non-empty by the
 Rust test): -1 `apply-refresh` s1/s3 + `apply-refresh-fab` s2, plus a
-fresh-stack-1 assertion on every landed apply; -2
-`apply-refresh-fab` s4; -3 `apply-separate` s4; -4 `apply-partial`
+fresh-stack-1 assertion on every landed apply; -2 narrowed:
+`apply-refresh-fab` s4 still pins the both-shape B3 reapply
+refreshing in place (dose remainder, JEF-574), while the
+charges half is `probe_532_refresh_charges_reseed`
+(0 flips 0 adds); -3 `apply-separate` s4; -4 `apply-partial`
 s2 (now fresh: the effect-less held holder coexists); -5
 CLOSED (`probe_532_refresh_takes_fresh_values` +
 `fix_390_taunt_refresh_no_refire` full value; 0 flips 0 adds); -6

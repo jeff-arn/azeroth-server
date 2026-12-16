@@ -14,8 +14,9 @@ Rust are the following slices.
 
 The gate answers one application: given the victim's live
 holders, does a new `(caster, spell)` application refresh in
-place, get blocked, displace held auras and land, or land fresh
-coexisting with everything held? (`Verdict`.) The pipeline order
+place (or rebuild, for charged-only spells), get blocked,
+displace held auras and land, or land fresh coexisting with
+everything held? (`Verdict`.) The pipeline order
 is Rust's `apply_spell_aura` order: duration suppression
 (`AzerothSpec.Aura.initialDuration`, AU seam) first, then the
 same-caster refresh, then the buff-shaped chain-rank compare,
@@ -83,9 +84,10 @@ Idealizations, uniform across the file:
   and `Aura.newHolder` on the embedded holder verbatim.
 
 DoseStack is deliberately absent: EXC-AUR-1 (no stack-on-self)
-is not fixed, so a same-caster reapply always refreshes and a
-fresh holder always starts at stack 1. If EXC-AUR-1 is ever
-fixed, the dose model is its own slice.
+is not fixed, so a same-caster reapply refreshes in place or
+rebuilds (charged-only) but never doses, and a fresh holder
+always starts at stack 1. If EXC-AUR-1 is ever fixed, the
+dose model is its own slice (JEF-574).
 -/
 
 import AzerothSpec.Aura
@@ -446,9 +448,12 @@ def zeroEffect : EffectInfo where
   triggerSpell := 0
 
 /-- One spell row, gate-relevant fields of Rust `SpellEntry`
-(entry.rs:58-184). `stackAmount` and `procCharges` are carried
-so their omission from the refresh path stays visible
-(EXC-AUR-2 at `refreshHeld`); no gate definition reads them. -/
+(entry.rs:58-184). `procCharges` routes a same-caster reapply
+(`refreshRoute`: nonzero with zero `stackAmount` rebuilds the
+holder instead of refreshing in place — EXC-AUR-2 charges
+half closed); `stackAmount` is still carried only so its
+omission stays visible (the dose branch is unbuilt,
+EXC-AUR-1/JEF-574; EXC-AUR-2 stack half stays open). -/
 structure SpellInfo where
   /-- Spell id. -/
   id : Nat
@@ -467,11 +472,15 @@ structure SpellInfo where
   /-- Aura interrupt flags (food test; strip in
   `RemovalFunnel`). -/
   auraInterruptFlags : Nat
-  /-- Proc charges DBC value (unread by the gate, EXC-AUR-2). -/
+  /-- Proc charges DBC value (read by `refreshRoute`:
+  nonzero with zero `stackAmount` rebuilds the holder;
+  EXC-AUR-2 charges half closed). -/
   procCharges : Nat
   /-- Base level (judgement test reads `≠ 0`). -/
   baseLevel : Nat
-  /-- Stack amount DBC value (unread by the gate, EXC-AUR-2). -/
+  /-- Stack amount DBC value (still unread by the gate:
+  the dose branch is unbuilt, EXC-AUR-1/JEF-574; EXC-AUR-2
+  stack half stays open). -/
   stackAmount : Nat
   /-- Effect slots in slot order (Rust fixed three). -/
   effects : List EffectInfo
@@ -1011,6 +1020,35 @@ def refreshEffects : List (Option Aura.EffectState) →
   | o :: os, f :: fs =>
       refreshEffect o f :: refreshEffects os fs
 
+/-- Where a same-caster reapply goes (C++
+`Unit::AddSpellAuraHolder`, `Unit.cpp:3349-3375`): the held
+`(spell, caster)` pair either refreshes in place, is
+removed and rebuilt fresh, or (stacking spells) doses. -/
+inductive RefreshRoute where
+  /-- Plain spell: `refreshHeld` in place. -/
+  | inPlace
+  /-- Charged-only spell: `rebuildRefresh` — the pair is
+  stripped and the reapply lands fresh (charges reseeded;
+  EXC-AUR-2 charges half closed). -/
+  | rebuild
+  /-- Stacking spell: the C++ dose branch
+  (`ModStackAmount`, `Unit.cpp:3361-3367`) — unbuilt
+  (EXC-AUR-1/JEF-574), so it refreshes in place like
+  `inPlace` until the DoseStack submodel lands. -/
+  | dose
+deriving DecidableEq
+
+/-- Refresh routing (C++ `CanBeRefreshedBy` gates,
+`SpellAuras.cpp:388-391`, plus the dose branch order,
+`Unit.cpp:3361-3375`): a nonzero `stackAmount` takes the
+dose branch first (whatever the charges — C++ doses and
+leaves charges untouched); a charged-only spell rebuilds;
+anything else refreshes in place. -/
+def refreshRoute (spell : SpellInfo) : RefreshRoute :=
+  if spell.stackAmount ≠ 0 then .dose
+  else if spell.procCharges ≠ 0 then .rebuild
+  else .inPlace
+
 /-- Refresh in place (Rust `apply_spell_aura` refresh arm):
 the reapply's freshly computed duration becomes BOTH the
 remaining and the max duration, and each held effect takes
@@ -1018,19 +1056,21 @@ the fresh modifier through `refreshEffects` — spell,
 caster, slot, positivity, cancelability, stack, and
 apply-time all ride along.
 
-EXC-AUR-1 (kept): this is the whole same-caster reapply
-behavior. C++ stack-on-self would instead raise the stack up
-to StackAmount before refreshing; Rust has no dose state, so
-stack stays 1 (pinned at `freshHeld`) and no DoseStack model
-exists while this stands. EXC-AUR-2 (kept): StackAmount and
-proc-charges gates that C++ checks before stacking are never
-consulted — `SpellInfo.stackAmount` and `procCharges` are
-carried only to keep the omission visible. EXC-AUR-5
-(CLOSED by the JEF-532 refresh fix): the reapply's fresh
-duration, max, and amounts land through unapply + reapply;
-nothing is discarded. EXC-AUR-14 (kept): passive
-and persistent spells get no self-stack exception here; they
-refresh like everything else. -/
+EXC-AUR-1 (kept): stacking reapplies still come here. C++
+stack-on-self would instead raise the stack up to
+StackAmount before refreshing; Rust has no dose state, so
+stack stays 1 (pinned at `freshHeld`) and no DoseStack
+model exists while this stands (JEF-574). EXC-AUR-2
+(narrowed by the JEF-532 charges fix): the proc-charges
+gate is now consulted — charged-only reapplies rebuild
+through `rebuildRefresh` instead of coming here (charges
+half closed, probe-pinned); the StackAmount gate is still
+never consulted (stack half stays open with EXC-AUR-1).
+EXC-AUR-5 (CLOSED by the JEF-532 refresh fix): the
+reapply's fresh duration, max, and amounts land through
+unapply + reapply; nothing is discarded. EXC-AUR-14
+(kept): passive and persistent spells get no self-stack
+exception here; they refresh like everything else. -/
 def refreshHeld (h : Held) (freshDur : Int)
     (freshFx : List (Option Aura.EffectState)) : Held :=
   { h with base :=
@@ -1645,6 +1685,48 @@ def displaceSpells (holders : List Held) :
     let tail := displaceSpells step.1 rest
     (tail.1, (step.2.map heldPair) ++ tail.2)
 
+/-- Charged-only rebuild (Rust `apply_spell_aura` charged
+branch into the add path; C++ `Unit.cpp:3373-3375` into the
+fresh add): the first held holder of the `(spell, caster)`
+pair is stripped and rebuilt last (Rust `auras.push`), with
+the reapply's fresh durations and effects, a re-allotted
+slot over the survivors, and stack reset to 1 (a fresh
+`AuraHolder::new` — a charged-only spell never doses, so a
+stack above 1 here could only come from the scripted
+`setStackAmount` write, which the remove discards like
+C++'s fresh construct). Positivity, cancelability, limit
+stamp, and apply-time ride from the held holder: the first
+three recompute to the same values (identical spell-side
+inputs), and the clock is a model residual — Rust restamps
+`apply_time_ms` from the reapply clock while the gate
+threads no `now`, so a future charged-refresh trace with
+nonzero apply clocks could mistie an eviction tiebreak.
+Harmless today: the golden surface never carries
+apply-time, and no trace refreshes a charged-only spell.
+No match leaves the list unchanged (`gateStep` only calls
+this on a match). Charges themselves are reseeded on the
+Rust side and stay out of the model (proc charges never
+enter stacking). -/
+def rebuildRefresh (holders : List Held) (spell : SpellInfo)
+    (caster : Nat) (freshDur : Int)
+    (freshFx : List (Option Aura.EffectState)) : List Held :=
+  match holders.find?
+      (fun h => decide
+        (h.base.spellId = spell.id ∧ h.base.caster = caster)) with
+  | none => holders
+  | some h =>
+    let survivors := removeFirstPair holders (spell.id, caster)
+    survivors ++
+      [{ h with
+        base :=
+          { h.base with
+            durationMs := freshDur
+            maxDurationMs := freshDur
+            effects := refreshEffects h.base.effects freshFx }
+        slot := allocSlot h.positive
+          (survivors.map fun s => s.slot)
+        stack := 1 }]
+
 /-- The full gate step: verdict plus the holder list after
 refresh/displacement, before any fresh holder lands (Rust
 `apply_spell_aura` from the refresh test through the
@@ -1656,7 +1738,11 @@ refresh test only after normalizing.
 
 Order is load-bearing: refresh first (a same-caster reapply
 never blocks and never displaces, and takes the reapply's
-fresh duration and effects), then the buff chain
+fresh duration and effects — the charged-only shape
+rebuilds through `rebuildRefresh` under the same
+`refresh` verdict, since the pair persists with a full
+clock and an empty removed list, which is exactly what
+the DRT inference reads as `refresh`), then the buff chain
 compare (a higher held rank blocks with nothing removed;
 lowers are stripped immediately), then the exclusivity scan
 over what remains (a block there leaves the stripped lowers
@@ -1682,7 +1768,12 @@ def gateStep (store : List SpellInfo) (chains : List ChainNode)
     (freshFx : List (Option Aura.EffectState)) :
     Verdict × List Held :=
   match refreshFirstHeld holders newSpell.id caster freshDur freshFx with
-  | some refreshed => (.refresh, refreshed)
+  | some refreshed =>
+    match refreshRoute newSpell with
+    | .rebuild =>
+      (.refresh,
+        rebuildRefresh holders newSpell caster freshDur freshFx)
+    | _ => (.refresh, refreshed)
   | none =>
     let cmp := chainRankCompare store chains holders newSpell
     if cmp.1 then (.block .buffRank [], holders)
@@ -1755,8 +1846,10 @@ duration suppression (`duration = none`, EXC-TMR-25 in the
 AU seam — Rust returns before even the refresh test);
 otherwise the gate runs: on refresh the reapply's duration
 and effects land through `refreshHeld` (EXC-AUR-5 closed),
-and on displace/fresh the fresh holder is built by
-`freshHeld` and appended. Past the
+or through `rebuildRefresh` for the charged-only shape
+(EXC-AUR-2 charges half closed — same `refresh` verdict,
+rebuilt holder), and on displace/fresh the fresh holder is
+built by `freshHeld` and appended. Past the
 limit the least-important holder is evicted first
 (`limitEvictPair`; possibly the newcomer, which then lands
 nothing) and the newcomer re-allots over the survivors.

@@ -89,7 +89,9 @@ open AzerothSpec.Gen
 /-- Buff rank chain. -/
 def B1 : Nat := 9301
 def B2 : Nat := 9302
-/-- Buff carrying nonzero StackAmount/procCharges (EXC-AUR-2). -/
+/-- Buff carrying nonzero StackAmount/procCharges (EXC-AUR-2
+stack half: the both-shape reapply still refreshes in place
+via the unbuilt dose branch; the charges half is closed). -/
 def B3 : Nat := 9303
 /-- Damage DoT chain (EXC-AUR-7 same-caster coexist). -/
 def D1 : Nat := 9310
@@ -650,7 +652,9 @@ def traces : List TraceDef :=
         , fab VICTIM_PLAYER B1 CASTER_B 0 true true 5 500 1000
             [fx1 auraModStat, none, none]
         , ap VICTIM_PLAYER CASTER_B B1 1000
-        -- EXC-AUR-2: nonzero StackAmount/procCharges refresh alike.
+        -- EXC-AUR-2 stack half: the both-shape B3 reapply
+        -- still refreshes in place (dose branch unbuilt,
+        -- JEF-574); charged-only would rebuild.
         , fab VICTIM_PLAYER B3 CASTER_C 1 true true 1 500 1000
             [fx1 auraModStat, none, none]
         , ap VICTIM_PLAYER CASTER_C B3 1000 ] }

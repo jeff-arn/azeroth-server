@@ -1196,6 +1196,59 @@ theorem refreshFirstHeld_first_only_pin :
             { mkHeld 42 9 with slot := 2 }] := by
   decide
 
+/-- Routing: a nonzero stack amount takes the dose branch,
+whatever the charges. -/
+theorem refreshRoute_eq_dose (s : SpellInfo) :
+    refreshRoute s = .dose ↔ s.stackAmount ≠ 0 := by
+  unfold refreshRoute
+  by_cases h1 : s.stackAmount = 0 <;>
+    by_cases h2 : s.procCharges = 0 <;> simp [ne_eq, h1, h2]
+
+/-- Routing: charged-only spells rebuild. -/
+theorem refreshRoute_eq_rebuild (s : SpellInfo) :
+    refreshRoute s = .rebuild ↔
+      s.stackAmount = 0 ∧ s.procCharges ≠ 0 := by
+  unfold refreshRoute
+  by_cases h1 : s.stackAmount = 0 <;>
+    by_cases h2 : s.procCharges = 0 <;> simp [ne_eq, h1, h2]
+
+/-- Routing: spells with neither shape refresh in place. -/
+theorem refreshRoute_eq_inPlace (s : SpellInfo) :
+    refreshRoute s = .inPlace ↔
+      s.stackAmount = 0 ∧ s.procCharges = 0 := by
+  unfold refreshRoute
+  by_cases h1 : s.stackAmount = 0 <;>
+    by_cases h2 : s.procCharges = 0 <;> simp [ne_eq, h1, h2]
+
+/-- Rebuild pin: a lone charged holder is stripped and
+rebuilt with the fresh durations and effects, a re-allotted
+slot, and stack reset to 1 (the scripted stack 5 does not
+survive the remove, like C++'s fresh construct). -/
+theorem rebuildRefresh_pin :
+    rebuildRefresh [{ mkHeld 42 9 with slot := 3, stack := 5 }]
+        { buffR1 with id := 42 } 9 1000
+        [some ⟨Aura.auraPeriodicDamage, 99, 0, 0, 0, 0⟩] =
+      [{ mkHeld 42 9 with
+        base := ⟨42, 9, 1000, 1000,
+          [some ⟨Aura.auraPeriodicDamage, 99, 0, 100, 100, 0⟩]⟩,
+        slot := 0, stack := 1 }] := by
+  decide
+
+/-- Rebuild pin: the first match is stripped and rebuilt
+last (Rust `auras.push`), with the slot re-allotted over
+the survivors (slot 0 is free once the head leaves). -/
+theorem rebuildRefresh_first_last_pin :
+    rebuildRefresh [{ mkHeld 42 9 with slot := 0 },
+          { mkHeld 43 9 with slot := 5 }]
+        { buffR1 with id := 42 } 9 1000
+        [some ⟨Aura.auraPeriodicDamage, 99, 0, 0, 0, 0⟩] =
+      [{ mkHeld 43 9 with slot := 5 },
+        { mkHeld 42 9 with
+          base := ⟨42, 9, 1000, 1000,
+            [some ⟨Aura.auraPeriodicDamage, 99, 0, 100, 100, 0⟩]⟩,
+          slot := 0, stack := 1 }] := by
+  decide
+
 /-- A suppressed duration builds no fresh holder. -/
 theorem freshHeld_of_none_duration (hs : List Held) (v c : Nat)
     (ch : List ChainNode) (s : SpellInfo)
@@ -2000,14 +2053,29 @@ theorem refreshFirstHeld_some_of_mem {hs : List Held}
           exact ⟨y :: out, by simp [hout]⟩
 
 /-- Refresh precedence: a held pair refreshes and nothing else
-runs. -/
+runs — except the charged-only shape, which rebuilds
+(`gateStep_of_charged_rebuild`). -/
 theorem gateStep_of_refresh {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
     {new : SpellInfo} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
-    (h : refreshFirstHeld hs new.id caster d fx = some out) :
+    (h : refreshFirstHeld hs new.id caster d fx = some out)
+    (hRoute : refreshRoute new ≠ .rebuild) :
     gateStep store chains hs caster new d fx = (.refresh, out) := by
   simp [gateStep, h]
+
+/-- Charged-only precedence: a held pair of a charged-only
+spell rebuilds through `rebuildRefresh` under the same
+`refresh` verdict. -/
+theorem gateStep_of_charged_rebuild {store : List SpellInfo}
+    {chains : List ChainNode} {hs : List Held} {caster : Nat}
+    {new : SpellInfo} {out : List Held} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (h : refreshFirstHeld hs new.id caster d fx = some out)
+    (hRoute : refreshRoute new = .rebuild) :
+    gateStep store chains hs caster new d fx =
+      (.refresh, rebuildRefresh hs new caster d fx) := by
+  simp [gateStep, h, hRoute]
 
 /-- A higher held buff rank blocks before any removal: holders
 untouched, nothing removed. -/
@@ -2062,9 +2130,9 @@ theorem gateStep_landed_shape {store : List SpellInfo}
   cases hRef : refreshFirstHeld hs new.id caster d fx with
   | some out' =>
       rw [hRef] at hstep
-      injection hstep with hv' _
-      rw [← hv'] at hv
-      rcases hv with h | ⟨r, h⟩ <;> cases h
+      cases hr : refreshRoute new <;> rw [hr] at hstep <;>
+        injection hstep with hv' _ <;> rw [← hv'] at hv <;>
+        (rcases hv with h | ⟨r, h⟩ <;> cases h)
   | none =>
       rw [hRef] at hstep
       dsimp only at hstep

@@ -4294,11 +4294,33 @@ impl Map {
             return;
         }
 
-        let refresh_index = self.unit_base(victim).and_then(|unit| {
+        let mut refresh_index = self.unit_base(victim).and_then(|unit| {
             unit.auras
                 .iter()
                 .position(|h| h.spell_id == spell.id && h.caster == caster)
         });
+        // Charged-only reapply (C++
+        // `Unit::AddSpellAuraHolder`,
+        // `Unit.cpp:3373-3375`):
+        // `CanBeRefreshedBy` refuses charged
+        // holders (`SpellAuras.cpp:390`), and
+        // with no StackAmount the dose branch
+        // (`Unit.cpp:3361-3367`) doesn't fire
+        // either — so C++ removes the held
+        // holder and the reapply lands fresh,
+        // reseeding charges at the construct
+        // below (proto value through the
+        // charges spellmod). Strip the pair
+        // and fall through to the add path.
+        // Stacking spells keep the in-place
+        // refresh (the EXC-AUR-1 dose path is
+        // JEF-574's; the allow-set is
+        // JEF-575's — neither is touched
+        // here).
+        if refresh_index.is_some() && spell.proc_charges != 0 && spell.stack_amount == 0 {
+            self.remove_aura_by_caster_spell(victim, spell.id, caster);
+            refresh_index = None;
+        }
         if let Some(index) = refresh_index {
             // Same-caster refresh (C++
             // `SpellAuraHolder::Refresh`,
@@ -4310,9 +4332,13 @@ impl Map {
             // held presence is fixed — only held effects
             // refresh, and only where the reapply builds
             // one too (`:310-312`) — and slot, stack,
-            // charges, periods, timers, and script state
-            // ride along (stacks/charges are the EXC-AUR-1/2
-            // remainder; timers the EXC-TMR-21 remainder).
+            // periods, timers, and script state ride along
+            // (stacks are the EXC-AUR-1 remainder, JEF-574;
+            // timers the EXC-TMR-21 remainder).
+            // Charged-only spells never reach here: the
+            // branch above strips the pair so the reapply
+            // rebuilds fresh (EXC-AUR-2 charges half
+            // closed).
             let caster_level = self.unit_level(caster);
             let fresh_amounts =
                 self.fresh_aura_amounts(spell, caster, victim, caster_level, bp, applied_mods);

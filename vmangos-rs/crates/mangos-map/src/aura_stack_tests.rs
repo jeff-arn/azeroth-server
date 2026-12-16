@@ -3023,23 +3023,35 @@ fn fix_463_mod_regen_is_periodic() {
 }
 
 // ===== Batch-7 runtime RED legs: JEF-532 aura refresh (coordinator-triaged,
-// #[ignore]d for fixer adoption). All assert FIXED behavior and FAIL on
-// current code: the same-caster refresh arm is clock-only
-// (`aura.rs` refresh block), so stacks never dose, spent charges never
-// reseed, and max duration plus amounts never take fresh values. =====
+// #[ignore]d for fixer adoption). Leg (a) SPLIT by parent ruling 5:
+// the CHARGES half (`probe_532_refresh_charges_reseed`, adopted green
+// by the arm-1 fix) pins the charged-only remove+re-add; the STACK half
+// (`probe_532_refresh_stack_doses`, still ignored+RED under JEF-574)
+// pins the unbuilt dose path. The split is oracle-shaped, not just
+// organizational: C++ routes a both-shape reapply (B3) down the dose
+// branch (`Unit.cpp:3361-3367`), where charges ride along untouched
+// (`SetStackAmount` never writes `m_procCharges`), so reseeding is
+// only asserted on the charged-only shape. =====
 
-/// JEF-532 refresh (a): reapplying a stacking spell from the same caster
-/// doses the stack, and recasting a charged spell reseeds spent charges.
-/// B3 carries both shapes (`stack_amount` 5, `proc_charges` 3). RED
-/// pre-fix: stack stays 1 and charges stay 0 (clock-only refresh).
+/// JEF-532 refresh (a/charges): recasting a charged-only spell from the
+/// same caster reseeds spent charges. C++ refuses charged holders at
+/// `CanBeRefreshedBy` (`SpellAuras.cpp:390`) and, with no
+/// `StackAmount` for the dose branch, removes the held holder and
+/// lands the reapply fresh (`Unit.cpp:3373-3375`) — the construct
+/// seeds charges from the proto value through the charges spellmod
+/// (`SpellAuras.cpp:6524` and `:6548`). The charged-only shape is a
+/// local B3 clone with the stack shape zeroed (the apply path reads
+/// shape from the passed entry; no new fixture row, so the golden
+/// sync table is untouched). Adopted green by the arm-1 fix. RED
+/// pre-fix: charges stay 0.
 #[test]
-#[ignore = "JEF-532 refresh (a) stack+charges: red leg"]
-fn probe_532_refresh_stack_and_charges() {
+fn probe_532_refresh_charges_reseed() {
     let mut fix = setup();
     let victim = fix.guids[0];
     let caster = fix.guids[2];
-    let spell = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
-    assert_eq!(spell.stack_amount, 5, "precondition: B3 stacks");
+    let mut spell = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
+    spell.stack_amount = 0;
+    assert_eq!(spell.stack_amount, 0, "precondition: charged-only shape");
     assert_eq!(spell.proc_charges, 3, "precondition: B3 charged");
     fix.map.apply_spell_aura(
         caster,
@@ -3077,12 +3089,62 @@ fn probe_532_refresh_stack_and_charges() {
     let holders = fix.map.aura_holders(victim);
     assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
     assert_eq!(
-        holders[0].stack, 2,
-        "reapply of a stacking spell must dose to 2; RED pre-fix: stays 1"
+        holders[0].stack, 1,
+        "charged-only reapply rebuilds at stack 1 (no dose shape)"
     );
     assert_eq!(
         holders[0].proc_charges, 3,
         "recast must reseed spent charges; RED pre-fix: stays 0"
+    );
+}
+
+/// JEF-532 refresh (a/stack): reapplying a stacking spell from the same
+/// caster doses the stack (C++ `ModStackAmount`, `Unit.cpp:3361-3367`).
+/// B3 carries both shapes (`stack_amount` 5, `proc_charges` 3); only
+/// the dose is asserted here — charges ride along on the dose path by
+/// oracle design (`SetStackAmount` never touches `m_procCharges`), and
+/// reseeding is pinned by the charges leg above. Still ignored+RED:
+/// the dose path is the deferred `DoseStack` submodel (JEF-574).
+#[test]
+#[ignore = "JEF-574 refresh dose: red leg (stack half of 532-a)"]
+fn probe_532_refresh_stack_doses() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let spell = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
+    assert_eq!(spell.stack_amount, 5, "precondition: B3 stacks");
+    assert_eq!(spell.proc_charges, 3, "precondition: B3 charged");
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    {
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(holders.len(), 1, "precondition: one holder lands");
+        assert_eq!(
+            holders[0].stack, 1,
+            "precondition: first apply seats stack 1"
+        );
+    }
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
+    assert_eq!(
+        holders[0].stack, 2,
+        "reapply of a stacking spell must dose to 2; RED until JEF-574"
     );
 }
 

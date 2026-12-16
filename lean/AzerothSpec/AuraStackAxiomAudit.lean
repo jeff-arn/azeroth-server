@@ -113,6 +113,11 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_none_of_no_match
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_length
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_first_only_pin
+#print axioms AzerothSpec.StackGate.refreshRoute_eq_dose
+#print axioms AzerothSpec.StackGate.refreshRoute_eq_rebuild
+#print axioms AzerothSpec.StackGate.refreshRoute_eq_inPlace
+#print axioms AzerothSpec.StackGate.rebuildRefresh_pin
+#print axioms AzerothSpec.StackGate.rebuildRefresh_first_last_pin
 #print axioms AzerothSpec.StackGate.freshHeld_of_none_duration
 #print axioms AzerothSpec.StackGate.freshHeld_of_all_absent
 #print axioms AzerothSpec.StackGate.freshHeld_fields
@@ -179,6 +184,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.displaceSpells_removed_mem
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_some_of_mem
 #print axioms AzerothSpec.StackGate.gateStep_of_refresh
+#print axioms AzerothSpec.StackGate.gateStep_of_charged_rebuild
 #print axioms AzerothSpec.StackGate.gateStep_of_buff_block
 #print axioms AzerothSpec.StackGate.stackGate_eq
 #print axioms AzerothSpec.StackGate.gateStep_landed_shape
