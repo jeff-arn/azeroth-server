@@ -1811,7 +1811,8 @@ shorthand: `inventory.rs` = `mangos-map/src/`.
 ## PvE fly-hack arm (JEF-566)
 
 Motion (fixer slice): 1 pin P-ACH-1, 0 divergences
-(:240-cadence call rides JEF-568, not a numbered
+(:240-cadence call LANDED by JEF-568 (set-target arm +
+timing probe), not a numbered
 exception; :10426 zeroing LANDED by JEF-565
 (`reach_between` victim-absent 0.0 + `reachBetween`
 + 2 pins, P-LOT-32); :332-335
@@ -1826,7 +1827,7 @@ check is pinned by the flipped Rust probe,
 shorthand: `motion.rs` = `mangos-map/src/`.
 
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
-| P-ACH-1 | fly-hack allowed pure :240 shape motion.rs:712 (`combat_reach_of` + `combat_reach_of` + 5.0, MATCH; `reach_between_raw` deleted) | TargetedMovementGenerator.cpp:240 (raw+raw+5.0, `GetCombatReach(false)` both endpoints Unit.cpp:10418-10422; :242 `player_z - allowed - 5.0 > dest.z`) | `flyHackAllowed`, `flyHackFires` (`lean/AzerothSpec/Anticheat.lean`; no melee offset, no `ATTACK_DISTANCE` floor; cadence/placement/exemption/transport residuals named at the file) | `flyHackAllowed_bite_pair` (= 17/2), `flyHackFires_iff` (:242 inequality), `flyHackFires_far`/`edge` (z 16/14 true), `flyHackFires_quiet` (z 12 false) (`AnticheatTheorems.lean`) | clean (`AnticheatAxiomAudit.lean`) | NOT-diffed (no fly-hack-trace generator): 1 Rust probe green (`probe_485_anticheat_allowed_keeps_raw` RED z-14-quiet vs must-fire then green with z-12-quiet leg), 0 golden flips (no anticheat goldens exist) |
+| P-ACH-1 | fly-hack allowed pure :240 shape motion.rs:712 (`combat_reach_of` + `combat_reach_of` + 5.0, MATCH; `reach_between_raw` deleted) + set-target arm motion.rs:2108 (`push_unreachable_if_flying` post-launch in `chase_set_target_location`, MATCH :237-244; no :235 timer reset in Rust — named, not ported) | TargetedMovementGenerator.cpp:240 (raw+raw+5.0, `GetCombatReach(false)` both endpoints Unit.cpp:10418-10422; :242 `player_z - allowed - 5.0 > dest.z`) | `flyHackAllowed`, `flyHackFires` (`lean/AzerothSpec/Anticheat.lean`; no melee offset, no `ATTACK_DISTANCE` floor; cadence counterpart landed, timing itself unmodeled; placement/exemption/transport residuals named at the file) | `flyHackAllowed_bite_pair` (= 17/2), `flyHackFires_iff` (:242 inequality), `flyHackFires_far`/`edge` (z 16/14 true), `flyHackFires_quiet` (z 12 false) (`AnticheatTheorems.lean`) | clean (`AnticheatAxiomAudit.lean`) | NOT-diffed (no fly-hack-trace generator): 2 Rust probes green (`probe_485_anticheat_allowed_keeps_raw` RED z-14-quiet vs must-fire then green with z-12-quiet leg; `probe_568_set_target_checks_flyhack` RED absent-with-zero-ticks then green), 0 golden flips (no anticheat goldens exist) |
 
 ## Named exceptions
 

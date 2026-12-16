@@ -2099,6 +2099,13 @@ impl Generator {
                 ..SplineLaunch::default()
             },
         );
+        // PvE fly-hack arm (`TargetedMovementGenerator.cpp:237-244`):
+        // the spline is live after launch, so the
+        // destination-z read sees the fresh path. The
+        // `:235` distance-timer reset has no Rust
+        // counterpart (the check timer keeps its own
+        // cadence in `chase_update`).
+        map.push_unreachable_if_flying(guid, target);
     }
 
     fn chase_update(&mut self, map: &mut Map, guid: ObjectGuid, diff: u32) -> bool {
@@ -3520,8 +3527,13 @@ mod chase_los_tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
+    use mangos_assets::gridmap::GridMap;
+    use mangos_db::character_load::{CharacterLoad, CharacterRow};
+    use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
     use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
-    use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+    use mangos_world_data::spawn_support::{
+        CreatureDisplayInfoAddon, DisplayInfoAddons, RespawnTimes,
+    };
 
     use super::*;
     use crate::WorldRng;
@@ -3761,6 +3773,252 @@ mod chase_los_tests {
         assert!(
             !map.unit_base(owner).expect("owner").spline.finalized(),
             "blocked LOS launches the attack-point spline"
+        );
+    }
+
+    // Batch-6 red leg (JEF-568, coordinator-written, #[ignore]d for fixer
+    // adoption): bite-pair owner (reach 0.5) at z 0 + player target (reach
+    // 3.0) at z 16, no vmaps (fail-open LOS).
+    // Long fixture builder; the 568 fix may split it at adoption.
+    #[allow(clippy::too_many_lines)]
+    fn anticheat_568_pair() -> (Map, ObjectGuid, ObjectGuid) {
+        use mangos_world_data::player_info::{
+            PlayerClassLevelInfo, PlayerCreateInfo, PlayerInfos, PlayerLevelInfo,
+        };
+        let infos = PlayerInfos::from_maps_for_tests(
+            60,
+            HashMap::from([(
+                (1, 1),
+                PlayerCreateInfo {
+                    map_id: 0,
+                    area_id: 14,
+                    position_x: -8948.0,
+                    position_y: -130.0,
+                    position_z: 83.5,
+                    orientation: 0.0,
+                    display_id_m: 51,
+                    display_id_f: 52,
+                },
+            )]),
+            HashMap::from([(
+                1,
+                vec![
+                    PlayerClassLevelInfo {
+                        basehealth: 100,
+                        basemana: 100
+                    };
+                    60
+                ],
+            )]),
+            HashMap::from([((1, 1), vec![PlayerLevelInfo { stats: [20; 5] }; 60])]),
+            vec![400; 61],
+        );
+        let load = CharacterLoad {
+            row: CharacterRow {
+                guid: 7,
+                account: 42,
+                name: "Anticheat568".to_string(),
+                race: 1,
+                class: 1,
+                gender: 0,
+                level: 60,
+                xp: 0,
+                money: 0,
+                skin: 1,
+                face: 2,
+                hair_style: 3,
+                hair_color: 4,
+                facial_hair: 5,
+                bank_bag_slots: 0,
+                character_flags: 0,
+                position_x: 0.0,
+                position_y: 0.0,
+                position_z: 16.0,
+                map: 0,
+                orientation: 0.0,
+                known_taxi_mask: String::new(),
+                played_time_total: 60,
+                played_time_level: 60,
+                rest_bonus: 0.0,
+                logout_time: 0,
+                reset_talents_multiplier: 0,
+                reset_talents_time: 0,
+                transport_guid: 0,
+                transport_x: 0.0,
+                transport_y: 0.0,
+                transport_z: 0.0,
+                transport_o: 0.0,
+                extra_flags: 0,
+                stable_slots: 0,
+                death_expire_time: 0,
+                current_taxi_path: String::new(),
+                instance: 0,
+                zone: 0,
+                honor_rank_points: 0.0,
+                honor_highest_rank: 0,
+                honor_standing: 0,
+                honor_last_week_hk: 0,
+                honor_last_week_cp: 0.0,
+                honor_stored_hk: 0,
+                honor_stored_dk: 0,
+                watched_faction: -1,
+                drunk: 0,
+                health: 100,
+                power1: 100,
+                power2: 0,
+                power3: 0,
+                power4: 0,
+                power5: 0,
+                explored_zones: String::new(),
+                ammo_id: 0,
+                action_bars: 0,
+                world_phase_mask: 0xFFFF_FFFF,
+                create_time: 0,
+            },
+            group_id: None,
+            bound_instances: vec![],
+            auras: vec![],
+            spells: vec![],
+            quest_status: vec![],
+            honor_cp: vec![],
+            reputation: vec![],
+            inventory: vec![],
+            item_loot: vec![],
+            actions: vec![],
+            social: vec![],
+            homebind: None,
+            spell_cooldowns: vec![],
+            guild: None,
+            bg_data: None,
+            account_data: vec![],
+            skills: vec![],
+            mails: vec![],
+            mailed_items: vec![],
+            forgotten_skills: vec![],
+            pets: Vec::new(),
+        };
+        let inputs = MaterializeInputs {
+            infos: &infos,
+            race: None,
+            power_type: 1,
+            display_scale: 1.0,
+            model: None,
+            saved_map_known: true,
+            saved_map_is_instance: false,
+            max_money: MAX_MONEY_AMOUNT,
+            now_unix: 1_800_000_000,
+            rest_rates: RestRates::default(),
+            skills: None,
+            item_prototypes: None,
+            quest_templates: None,
+            taxi: None,
+        };
+        let player = Player::materialize(load, &inputs).expect("materialize");
+        let target = player.unit.guid();
+        let stores = Arc::new(chase_stores());
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(568),
+        );
+        let owner = map
+            .summon_creature(
+                CHASE_ENTRY,
+                Position::new(0.0, 0.0, 0.0, 0.0),
+                ObjectGuid::EMPTY,
+                0,
+                0,
+            )
+            .expect("summon owner");
+        map.add_player(player, &RespawnTimes::default(), 1_800_000_000, 0);
+        map.relocate_unit(target, Position::new(0.0, 0.0, 16.0, 0.0));
+        map.creatures
+            .get_mut(&owner)
+            .expect("owner")
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_COMBATREACH, 0.5);
+        map.players
+            .get_mut(&target)
+            .expect("target")
+            .player
+            .unit
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_COMBATREACH, 3.0);
+        let _ = map.drain_events();
+        (map, owner, target)
+    }
+
+    /// Flat-0 `.map` tile: header + `MHGT` with the no-data flag, so
+    /// `height()` reads `grid_height` (0.0) everywhere. Lets the
+    /// tile-less shortcut ground the chase destination like production
+    /// terrain instead of echoing the z-hint.
+    fn flat_zero_grid() -> GridMap {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"MAPSz1.4");
+        for w in [0u32, 0, 40, 16, 0, 0, 0, 0] {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        bytes.extend_from_slice(b"MHGT");
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        GridMap::parse(&bytes).expect("flat zero grid parses")
+    }
+
+    // PARITY-PROBE JEF-568 (adopted): the PvE fly-hack arm
+    // runs in `chase_set_target_location` (oracle
+    // `_setTargetLocation` tail), not only on the 100ms
+    // chase tick. Bite pair (0.5/3.0, dest z 0, player z
+    // 16): the direct call fires with zero ticks.
+    #[test]
+    fn probe_568_set_target_checks_flyhack() {
+        let (mut map, owner, target) = anticheat_568_pair();
+        // Production-shaped ground: without a tile the shortcut
+        // grounds dest to the z-hint (16) and the fire inequality can
+        // never hold; a flat-0 tile grounds it to 0.
+        for (x, y) in [(0.0f32, 0.0f32), (6.0f32, 0.0f32)] {
+            map.heights
+                .grids
+                .insert(Heights::tile_pair(x, y), Some(flat_zero_grid()));
+        }
+        assert!(
+            (map.ground_z(5.0, 0.0, 16.0) - 0.0).abs() < f32::EPSILON,
+            "precondition: planted tile grounds to 0"
+        );
+        let last = map.unit_position(target).expect("target pos");
+        let mut chaser = chase_gen(target, last);
+        chaser.chase_set_target_location(&mut map, owner);
+        let dest_z = map
+            .unit_base(owner)
+            .expect("owner")
+            .spline
+            .final_destination()
+            .z;
+        let direct_fired = map
+            .events
+            .iter()
+            .any(|e| matches!(e, MapEvent::AnticheatUnreachable { player } if *player == target));
+        // Gap-shape pin (it needs the post-set-target spline state):
+        // the 100ms tick arm still fires on the shared path.
+        chaser.chase_update(&mut map, owner, 100);
+        let tick_fired = map
+            .events
+            .iter()
+            .any(|e| matches!(e, MapEvent::AnticheatUnreachable { player } if *player == target));
+        assert!(
+            tick_fired,
+            "gap-shape pin: first 100ms tick fires (dest_z {dest_z}, direct {direct_fired})"
+        );
+        assert!(
+            direct_fired,
+            "set-target must fire the flyhack event (dest_z {dest_z})"
         );
     }
 }

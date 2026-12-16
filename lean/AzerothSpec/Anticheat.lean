@@ -16,8 +16,9 @@ named at the exact definition it touches; nothing is
 smoothed toward either side.
 
 Out of model (named, not smoothed): the `:240`-cadence
-call into `chase_set_target_location` (JEF-568 owns it;
-no Rust counterpart exists), the `:332-335` placement
+call into `chase_set_target_location` (Rust counterpart
+landed by JEF-568; cadence itself is not modeled), the
+`:332-335` placement
 site (a different formula, `GetMaxChaseDistance`), the
 water-level, knockback, and charmer exemptions (no
 equivalent at the map-side site), and the transport
