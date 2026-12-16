@@ -2162,9 +2162,17 @@ impl Map {
     /// reconstitution divisor (Sweeping Strikes /
     /// Blade Flurry).
     fn armor_reduced_100(&self, owner: ObjectGuid, victim: ObjectGuid) -> f32 {
+        // Owner armor penetration (live 123 NORMAL-mask
+        // sum, `SpellCaster.cpp:856-858`).
+        let penetration = self.total_aura_modifier(
+            owner,
+            aura_type::MOD_TARGET_RESISTANCE,
+            Some(1 << school::NORMAL),
+        );
         mangos_spells::armor_reduced_damage(
             100.0,
             self.unit_resistance(victim, school::NORMAL),
+            penetration,
             self.unit_level(owner),
         )
     }

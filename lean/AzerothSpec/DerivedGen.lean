@@ -6,7 +6,7 @@ Golden-vector generator over the derived-stats mitigation model
 stdout. Each line pins one mitigation-formula input to the model's
 output:
 
-  {"id":0,"side":"spells","fn":"armor_reduced","in":{"dmg":{...},"armor":5000,"level":60},"lean":{"num":"...","den":"..."}}
+  {"id":0,"side":"spells","fn":"armor_reduced","in":{"dmg":{...},"armor":5000,"pen":0,"level":60},"lean":{"num":"...","den":"..."}}
 
 Schema notes (the Rust DRTs parse exactly this shape; keep them in
 sync):
@@ -39,11 +39,11 @@ What each family pins (see also `docs/spec-mapping.md` P-DRV-22..27
 DRT cells):
 
 * `armor_reduced`: `Mitigation.armorReducedDamage` vs the public
-  `mangos_spells::armor_reduced_damage` (`entry.rs:730-737`),
+  `mangos_spells::armor_reduced_damage` (`entry.rs:734-746`),
   relative tolerance `2e-6` (the XP precedent bound; the chain
-  holds ~7 `f32` ops). Armor inputs are `f32`-exact integers (the
-  test asserts the `i32 as f32` round-trip); damage inputs are
-  exact-valued bits or honest inexact bits.
+  holds ~8 `f32` ops). Armor and pen inputs are `f32`-exact
+  integers (the test asserts the `i32 as f32` round-trip);
+  damage inputs are exact-valued bits or honest inexact bits.
 * `resist_chance`: `Mitigation.rustResistChance` (CBT-8 BY
   REFERENCE plus the DRV extraction wiring: clamped read,
   penetration `0`, raw victim skill-max, raw innate level diff)
@@ -87,7 +87,9 @@ from integer rolls on both sides.
 
 Branch intent: the enumerations below hit every feasible branch
 of the diffed surface — armor floor/cap-crossings at levels
-1/30/60 (`armorForCap`, exact-±1) and the min-1 rule both ways;
+1/30/60 (`armorForCap`, exact-±1), the pen neg/zero/pos arms
+with the effective-zero and effective-negative floor joints,
+and the min-1 rule both ways;
 the CBT-8 arms reachable under DRV extraction (vuln slope/floor,
 caster `max 1`, innate on/off/player, skill-floor bind/loose,
 positive clamp zero/mid/hi, the dead pen-zeroing arm excluded);
@@ -102,7 +104,7 @@ Stateful/out-of-vector scope (honest NOT-diffed, named in
 armor site (inline at `damage.rs:1191`, live Map), the
 reconstitution divisor/amounts and Execute gate (live map + rng,
 `procs.rs`), the partial-resist gate (inline at
-`damage.rs:1211-1232`, live Map), the `resistedProduct`
+`damage.rs:1220-1241`, live Map), the `resistedProduct`
 single-expression inline, the P-DRV-27 cap-inventory data
 (`armorForCap`/`resistForCap`/`skillFloor`, no Rust fn —
 characterized by theorems), and all of P-DRV-1..21 (production
@@ -160,57 +162,74 @@ def d123_45 : F32Input := ⟨1123477094, "123.45"⟩
 
 /-! ## Spells-side vectors -/
 
-/-- One `armor_reduced` case: damage bits, armor, attacker level. -/
+/-- One `armor_reduced` case: damage bits, armor,
+penetration, attacker level. -/
 structure ArmorCase where
   dmg : F32Input
   armor : Int
+  pen : Int
   level : Nat
 
 def armorPayload (c : ArmorCase) : (String × String × String × String) :=
   let out :=
-    armorReducedDamage (f32ToRat c.dmg.bits) c.armor c.level
+    armorReducedDamage (f32ToRat c.dmg.bits) c.armor c.pen
+      c.level
   ("spells", "armor_reduced",
     jObj [("dmg", jFloat c.dmg), ("armor", toString c.armor),
-      ("level", toString c.level)],
+      ("pen", toString c.pen), ("level", toString c.level)],
     jRat out)
 
 /-- Damage sweep off the `(5000, 60)` base: zero, the min-1
 boundary pair, small/large magnitudes, negative, exact
-fractions, and honest-inexact decimals. -/
+fractions, and honest-inexact decimals. All at pen `0`
+(zero-pen identity: pre-fix outputs preserved). -/
 def armorDamages : List ArmorCase :=
   [f0_0, f1_0, f2_0, d100, d1000, d100000, dneg5, f0_5, f0_1,
-    f2_5, d123_45].map fun d => ⟨d, 5000, 60⟩
+    f2_5, d123_45].map fun d => ⟨d, 5000, 0, 60⟩
 
 /-- Armor sweep off the `(100.0, 60)` base: the floor (negative
 armor zeroes), small values, and the level-60 cap `16500`
-exact ± 1 plus a way-above-cap value. -/
+exact ± 1 plus a way-above-cap value. All at pen `0`. -/
 def armorArmors : List ArmorCase :=
   ([-100, -1, 0, 1, 100, 1000, 10000, 16499, 16500, 16501,
-    30000] : List Int).map fun a => ⟨d100, a, 60⟩
+    30000] : List Int).map fun a => ⟨d100, a, 0, 60⟩
 
 /-- Attacker-level sweep off the `(100.0, 5000)` base: level 0
 (no `max 1` in this formula — the `+40` carries it), low /
-mid / 60-boundary / above-60 / `u8`-edge levels. -/
+mid / 60-boundary / above-60 / `u8`-edge levels. All at
+pen `0`. -/
 def armorLevels : List ArmorCase :=
   [0, 1, 5, 10, 30, 59, 61, 70, 80, 255].map fun l =>
-    ⟨d100, 5000, l⟩
+    ⟨d100, 5000, 0, l⟩
 
 /-- Cap crossings: `armorForCap L ∓ 1, =` at levels 1, 30, 60
-(`1455`, `8850`, `16500`). -/
+(`1455`, `8850`, `16500`). All at pen `0`. -/
 def armorCaps : List ArmorCase :=
   [1, 30, 60].flatMap fun l =>
     let cap : Int := (armorForCap l : Int)
-    [cap - 1, cap, cap + 1].map fun a => ⟨d100, a, l⟩
+    [cap - 1, cap, cap + 1].map fun a => ⟨d100, a, 0, l⟩
 
 /-- Joints: min-1 take/keep boundaries, cap at a low level, and
-cap armor from one level applied at another. -/
+cap armor from one level applied at another. All at pen
+`0`. -/
 def armorJoints : List ArmorCase :=
-  [⟨f1_0, 0, 60⟩, ⟨f2_0, 30000, 60⟩, ⟨d100000, 30000, 1⟩,
-    ⟨d100, 16500, 59⟩]
+  [⟨f1_0, 0, 0, 60⟩, ⟨f2_0, 30000, 0, 60⟩,
+    ⟨d100000, 30000, 0, 1⟩, ⟨d100, 16500, 0, 59⟩]
+
+/-- Penetration sweep (EXC-DRV-1 fix, all at level 60):
+the probe shape (`5000 - 2000`), the exact-zero joint,
+the over-penetration floor, a positive pen (effective
+armor grows), the floor from zero armor, and the
+cap-wipe pin (`16500 - 16500`, the `excDrv1_pin`
+shape). -/
+def armorPens : List ArmorCase :=
+  [⟨d100, 5000, -2000, 60⟩, ⟨d100, 5000, -5000, 60⟩,
+    ⟨d100, 5000, -6000, 60⟩, ⟨d100, 5000, 1000, 60⟩,
+    ⟨d100, 0, -100, 60⟩, ⟨d100, 16500, -16500, 60⟩]
 
 def armorPayloads : List (String × String × String × String) :=
   (armorDamages ++ armorArmors ++ armorLevels ++ armorCaps
-    ++ armorJoints).map armorPayload
+    ++ armorJoints ++ armorPens).map armorPayload
 
 /-! ## Map-side vectors: resist chance -/
 

@@ -4772,22 +4772,25 @@ theorem armorForCap_pins :
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-22 damage as a max: the min-1 test is
-exactly `max reduced 1`. -/
-theorem armorReducedDamage_eq_max (d : Rat) (armor : Int)
-    (lvl : Nat) :
-    armorReducedDamage d armor lvl
-      = max (d - d * armorFraction armor lvl) 1 := by
-  change (if d - d * armorFraction armor lvl > 1
-      then d - d * armorFraction armor lvl else 1)
-    = max (d - d * armorFraction armor lvl) 1
+exactly `max reduced 1`, at the effective armor
+(`armor + pen`). -/
+theorem armorReducedDamage_eq_max (d : Rat)
+    (armor pen : Int) (lvl : Nat) :
+    armorReducedDamage d armor pen lvl
+      = max (d - d * armorFraction (armor + pen) lvl)
+          1 := by
+  change (if d - d * armorFraction (armor + pen) lvl > 1
+      then d - d * armorFraction (armor + pen) lvl else 1)
+    = max (d - d * armorFraction (armor + pen) lvl) 1
   split_ifs with h
   · exact (max_eq_left (le_of_lt h)).symm
   · exact (max_eq_right (by linarith)).symm
 
 /-- Armor-reduced damage is at least 1, always (the
 P-DRV-27 min-1 inventory entry). -/
-theorem armorReducedDamage_ge_one (d : Rat) (armor : Int)
-    (lvl : Nat) : 1 ≤ armorReducedDamage d armor lvl := by
+theorem armorReducedDamage_ge_one (d : Rat)
+    (armor pen : Int) (lvl : Nat) :
+    1 ≤ armorReducedDamage d armor pen lvl := by
   rw [armorReducedDamage_eq_max]
   exact le_max_right _ _
 
@@ -4796,17 +4799,19 @@ quarter of the damage (at the cap) and the damage
 itself, lifted to at least the damage-or-1 envelope:
 `d/4 ≤ result ≤ max d 1`. -/
 theorem armorReducedDamage_bounds {d : Rat} (hd : 0 ≤ d)
-    (armor : Int) (lvl : Nat) :
-    d / 4 ≤ armorReducedDamage d armor lvl ∧
-      armorReducedDamage d armor lvl ≤ max d 1 := by
-  have hf := armorFraction_bounds armor lvl
-  have hred_lo : d / 4 ≤ d - d * armorFraction armor lvl := by
+    (armor pen : Int) (lvl : Nat) :
+    d / 4 ≤ armorReducedDamage d armor pen lvl ∧
+      armorReducedDamage d armor pen lvl ≤ max d 1 := by
+  have hf := armorFraction_bounds (armor + pen) lvl
+  have hred_lo :
+      d / 4 ≤ d - d * armorFraction (armor + pen) lvl := by
     have hm : d * (1 / 4 : Rat)
-        ≤ d * (1 - armorFraction armor lvl) :=
+        ≤ d * (1 - armorFraction (armor + pen) lvl) :=
       mul_le_mul_of_nonneg_left (by linarith [hf.2]) hd
     linarith
-  have hred_hi : d - d * armorFraction armor lvl ≤ d := by
-    have hnn : 0 ≤ d * armorFraction armor lvl :=
+  have hred_hi :
+      d - d * armorFraction (armor + pen) lvl ≤ d := by
+    have hnn : 0 ≤ d * armorFraction (armor + pen) lvl :=
       mul_nonneg hd hf.1
     linarith
   rw [armorReducedDamage_eq_max]
@@ -4815,95 +4820,111 @@ theorem armorReducedDamage_bounds {d : Rat} (hd : 0 ≤ d)
       (le_max_right _ _)⟩
 
 /-- Reduced damage is monotone in the incoming damage
-and antitone in armor (for non-negative damage). -/
+and antitone in EFFECTIVE armor (for non-negative
+damage). -/
 theorem armorReducedDamage_mono_antitone {d1 d2 : Rat}
-    (hd : d1 ≤ d2) (lvl : Nat) {a1 a2 : Int}
-    (ha : a1 ≤ a2) (hd1 : 0 ≤ d1) :
-    armorReducedDamage d1 a2 lvl
-      ≤ armorReducedDamage d2 a1 lvl := by
-  have hf1 := armorFraction_bounds a1 lvl
-  have hf2 := armorFraction_bounds a2 lvl
-  have hfm : armorFraction a1 lvl ≤ armorFraction a2 lvl :=
-    armorFraction_mono a1 ha le_rfl
+    (hd : d1 ≤ d2) (lvl : Nat) {a1 a2 p1 p2 : Int}
+    (ha : a1 + p1 ≤ a2 + p2) (hd1 : 0 ≤ d1) :
+    armorReducedDamage d1 a2 p2 lvl
+      ≤ armorReducedDamage d2 a1 p1 lvl := by
+  have hf1 := armorFraction_bounds (a1 + p1) lvl
+  have hf2 := armorFraction_bounds (a2 + p2) lvl
+  have hfm : armorFraction (a1 + p1) lvl
+      ≤ armorFraction (a2 + p2) lvl :=
+    armorFraction_mono _ ha le_rfl
   have hd2 : 0 ≤ d2 := le_trans hd1 hd
-  have hred : d1 - d1 * armorFraction a2 lvl
-      ≤ d2 - d2 * armorFraction a1 lvl := by
-    have k1 : d1 * (1 - armorFraction a2 lvl)
-        ≤ d2 * (1 - armorFraction a2 lvl) :=
+  have hred : d1 - d1 * armorFraction (a2 + p2) lvl
+      ≤ d2 - d2 * armorFraction (a1 + p1) lvl := by
+    have k1 : d1 * (1 - armorFraction (a2 + p2) lvl)
+        ≤ d2 * (1 - armorFraction (a2 + p2) lvl) :=
       mul_le_mul_of_nonneg_right hd (by linarith [hf2.2])
-    have k2 : d2 * (1 - armorFraction a2 lvl)
-        ≤ d2 * (1 - armorFraction a1 lvl) :=
+    have k2 : d2 * (1 - armorFraction (a2 + p2) lvl)
+        ≤ d2 * (1 - armorFraction (a1 + p1) lvl) :=
       mul_le_mul_of_nonneg_left (by linarith [hfm]) hd2
     linarith [k1, k2]
   rw [armorReducedDamage_eq_max, armorReducedDamage_eq_max]
   exact max_le_max hred le_rfl
 
-/-- At non-positive armor the reduction is the plain
-min-1 envelope of the damage. -/
+/-- At non-positive EFFECTIVE armor the reduction is
+the plain min-1 envelope of the damage. -/
 theorem armorReducedDamage_of_nonpos_armor (d : Rat)
-    {armor : Int} (h : armor ≤ 0) (lvl : Nat) :
-    armorReducedDamage d armor lvl = max d 1 := by
-  have hf : armorFraction armor lvl = 0 := by
+    {armor pen : Int} (h : armor + pen ≤ 0) (lvl : Nat) :
+    armorReducedDamage d armor pen lvl = max d 1 := by
+  have hf : armorFraction (armor + pen) lvl = 0 := by
     unfold armorFraction
     rw [armorFractionRaw_of_nonpos h]
     exact clampRat_of_mem le_rfl (by norm_num)
   rw [armorReducedDamage_eq_max, hf]
   simp
 
-/-- At cap armor the reduction is exactly
+/-- At cap armor (pen `0`) the reduction is exactly
 `max (d/4) 1` — the 75% cap as a damage statement. -/
 theorem armorReducedDamage_at_cap (d : Rat) (L : Nat) :
-    armorReducedDamage d (armorForCap L : Int) L
+    armorReducedDamage d (armorForCap L : Int) 0 L
       = max (d / 4) 1 := by
-  rw [armorReducedDamage_eq_max,
-    (armorFraction_eq_cap_iff (armorForCap L) L).mpr le_rfl]
+  have hcap : armorFraction
+      ((armorForCap L : Int) + 0) L = 3 / 4 := by
+    rw [add_zero]
+    exact (armorFraction_eq_cap_iff (armorForCap L) L).mpr
+      le_rfl
+  rw [armorReducedDamage_eq_max, hcap]
   have e : d - d * (3 / 4 : Rat) = d / 4 := by ring
   rw [e]
 
-/-- Reduced-damage pins: cap quarters 100 to 25, no
-armor passes damage through, sub-1 damage floors to 1. -/
+/-- Reduced-damage pins at pen `0` (zero-pen identity:
+the pre-fix values preserved): cap quarters 100 to
+25, no armor passes damage through, sub-1 damage
+floors to 1. -/
 theorem armorReducedDamage_pins :
-    armorReducedDamage 100 16500 60 = 25 ∧
-      armorReducedDamage 50 0 60 = 50 ∧
-        armorReducedDamage (1 / 2) 0 60 = 1 ∧
-          armorReducedDamage 100 5500 60 = 50 := by
+    armorReducedDamage 100 16500 0 60 = 25 ∧
+      armorReducedDamage 50 0 0 60 = 50 ∧
+        armorReducedDamage (1 / 2) 0 0 60 = 1 ∧
+          armorReducedDamage 100 5500 0 60 = 50 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
-/-- EXC-DRV-1 (C++ contrast NOT applied, not closed):
-the contrast is the same formula at armor plus
-penetration. -/
+/-- EXC-DRV-1 (CLOSED): the kept contrast unfolds to
+the sum-then-formula-at-`0` shape. -/
 theorem excDrv1CppArmorReducedDamage_eq (d : Rat)
     (armor pen : Int) (lvl : Nat) :
     excDrv1CppArmorReducedDamage d armor pen lvl
-      = armorReducedDamage d (armor + pen) lvl := rfl
+      = armorReducedDamage d (armor + pen) 0 lvl := rfl
 
-/-- EXC-DRV-1 direction: a non-positive penetration
-can only raise the C++-side damage over the modeled
-Rust value (less effective armor), never lower it. -/
-theorem excDrv1_cpp_ge_rust {d : Rat} (hd : 0 ≤ d)
+/-- EXC-DRV-1 closure: the penetration input equals
+the kept C++ contrast — the fix implements the
+sum-then-formula shape. -/
+theorem excDrv1_closure (d : Rat) (armor pen : Int)
+    (lvl : Nat) :
+    armorReducedDamage d armor pen lvl
+      = excDrv1CppArmorReducedDamage d armor pen lvl := by
+  rw [excDrv1CppArmorReducedDamage_eq,
+    armorReducedDamage_eq_max, armorReducedDamage_eq_max,
+    add_zero]
+
+/-- EXC-DRV-1 closure direction: a non-positive
+penetration can only raise damage over the unpenetrated
+value (less effective armor), never lower it. -/
+theorem excDrv1_pen_ge_zero {d : Rat} (hd : 0 ≤ d)
     (armor pen : Int) (hpen : pen ≤ 0) (lvl : Nat) :
-    armorReducedDamage d armor lvl
-      ≤ excDrv1CppArmorReducedDamage d armor pen lvl := by
-  rw [excDrv1CppArmorReducedDamage_eq]
-  exact armorReducedDamage_mono_antitone le_rfl lvl
+    armorReducedDamage d armor 0 lvl
+      ≤ armorReducedDamage d armor pen lvl :=
+  armorReducedDamage_mono_antitone le_rfl lvl
     (by omega) hd
 
-/-- EXC-DRV-1 numeric divergence: penetrating away
-exactly cap armor restores full damage in the
-contrast (100) where the modeled Rust value is 25. -/
+/-- EXC-DRV-1 fix pin: penetrating away exactly cap
+armor restores full damage (100) where the unpenetrated
+value is 25 — both through the same definition. -/
 theorem excDrv1_pin :
-    excDrv1CppArmorReducedDamage 100 16500 (-16500) 60
-        = 100 ∧
-      armorReducedDamage 100 16500 60 = 25 := by
+    armorReducedDamage 100 16500 (-16500) 60 = 100 ∧
+      armorReducedDamage 100 16500 0 60 = 25 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-- EXC-DRV-2 direction (contrast NOT applied, not
 closed): the truncating C++ value never exceeds the
-modeled Rust float value. -/
+modeled Rust float value (compared at pen `0`). -/
 theorem excDrv2_cpp_le_rust {d : Rat} (hd : 0 ≤ d)
     (armor : Int) (lvl : Nat) :
     (excDrv2CppArmorReducedU32 d armor lvl : Rat)
-      ≤ armorReducedDamage d armor lvl := by
+      ≤ armorReducedDamage d armor 0 lvl := by
   have hf := armorFraction_bounds armor lvl
   have hred : 0 ≤ d - d * armorFraction armor lvl := by
     have hm : d * (1 / 4 : Rat)
@@ -4914,12 +4935,12 @@ theorem excDrv2_cpp_le_rust {d : Rat} (hd : 0 ≤ d)
         > 1
       then truncRatToNat (d - d * armorFraction armor lvl)
       else 1 : Nat) : Rat)
-    ≤ armorReducedDamage d armor lvl
+    ≤ armorReducedDamage d armor 0 lvl
   split_ifs with h
-  · rw [armorReducedDamage_eq_max]
+  · rw [armorReducedDamage_eq_max, add_zero]
     exact le_trans (truncRatToNat_cast_le hred)
       (le_max_left _ _)
-  · exact armorReducedDamage_ge_one d armor lvl
+  · exact armorReducedDamage_ge_one d armor 0 lvl
 
 /-- EXC-DRV-2 numeric divergence at the truncation
 point: damage 3/2 with no armor stays 3/2 in the Rust
@@ -4927,7 +4948,7 @@ float pipeline, but the C++ u32 truncation makes it 1
 (and 1 is not > 1, so the floor writes 1 again). -/
 theorem excDrv2_pin :
     excDrv2CppArmorReducedU32 (3 / 2) 0 60 = 1 ∧
-      armorReducedDamage (3 / 2) 0 60 = 3 / 2 := by
+      armorReducedDamage (3 / 2) 0 0 60 = 3 / 2 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
 
 /-! ## P-DRV-23/24/25: armor sites and reconstitution -/
@@ -4937,15 +4958,15 @@ is the armor formula at the attacker level, verbatim.
 EXC-DRV-23 CLOSED: the school input reaches this
 gate. -/
 theorem meleeArmorStep_of_applies (rolled : Rat)
-    (armor : Int) (lvl : Nat) :
-    meleeArmorStep rolled true armor lvl
-      = armorReducedDamage rolled armor lvl := rfl
+    (armor pen : Int) (lvl : Nat) :
+    meleeArmorStep rolled true armor pen lvl
+      = armorReducedDamage rolled armor pen lvl := rfl
 
 /-- On an elemental row school the melee site passes
 the roll through untouched. -/
 theorem meleeArmorStep_of_not (rolled : Rat)
-    (armor : Int) (lvl : Nat) :
-    meleeArmorStep rolled false armor lvl
+    (armor pen : Int) (lvl : Nat) :
+    meleeArmorStep rolled false armor pen lvl
       = rolled := rfl
 
 /-- The C++ melee gate is the identity on its school
@@ -4953,14 +4974,17 @@ flag (kept contrast, closure pin). -/
 theorem excDrv23CppMeleeArmors_eq (b : Bool) :
     excDrv23CppMeleeArmors b = b := rfl
 
-/-- Melee site pin at cap armor, attacker level 60. -/
+/-- Melee site pin at cap armor, attacker level 60,
+pen `0`. -/
 theorem meleeArmorStep_pin :
-    meleeArmorStep 100 true 16500 60 = 25 := by drv_eval
+    meleeArmorStep 100 true 16500 0 60 = 25 := by drv_eval
 
 /-- Melee site bypass pin: elemental school passes the
-roll through at cap armor (EXC-DRV-23 closure pin). -/
+roll through at cap armor even under full penetration
+(EXC-DRV-23 closure pin; bypass ignores pen). -/
 theorem meleeArmorStep_bypass_pin :
-    meleeArmorStep 100 false 16500 60 = 100 := by
+    meleeArmorStep 100 false 16500 (-16500) 60
+      = 100 := by
   drv_eval
 
 /-- P-DRV-24 gate, exactly: positive damage, NORMAL
@@ -4978,9 +5002,9 @@ CASTER level. -/
 theorem spellArmorStep_of_applies (d : Rat)
     {n dot ign : Bool}
     (h : spellArmorApplies d n dot ign = true)
-    (armor : Int) (lvl : Nat) :
-    spellArmorStep d n dot ign armor lvl
-      = armorReducedDamage d armor lvl := by
+    (armor pen : Int) (lvl : Nat) :
+    spellArmorStep d n dot ign armor pen lvl
+      = armorReducedDamage d armor pen lvl := by
   unfold spellArmorStep
   rw [ite_eq_left h]
 
@@ -4989,22 +5013,22 @@ untouched (periodic damage stays armor-free). -/
 theorem spellArmorStep_of_not (d : Rat)
     {n dot ign : Bool}
     (h : spellArmorApplies d n dot ign = false)
-    (armor : Int) (lvl : Nat) :
-    spellArmorStep d n dot ign armor lvl = d := by
+    (armor pen : Int) (lvl : Nat) :
+    spellArmorStep d n dot ign armor pen lvl = d := by
   unfold spellArmorStep
   rw [ite_eq_right (by simp [h])]
 
-/-- Spell site pins: direct NORMAL at cap quarters,
-the DoT and off-school arms bypass, zero damage
-bypasses (all unflagged). -/
+/-- Spell site pins at pen `0`: direct NORMAL at cap
+quarters, the DoT and off-school arms bypass, zero
+damage bypasses (all unflagged). -/
 theorem spellArmorStep_pins :
-    spellArmorStep 100 true false false 16500 60
+    spellArmorStep 100 true false false 16500 0 60
         = 25 ∧
-      spellArmorStep 100 true true false 16500 60
+      spellArmorStep 100 true true false 16500 0 60
         = 100 ∧
-        spellArmorStep 100 false false false 16500 60
+        spellArmorStep 100 false false false 16500 0 60
           = 100 ∧
-          spellArmorStep 0 true false false 16500 60
+          spellArmorStep 0 true false false 16500 0 60
             = 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
@@ -5012,7 +5036,7 @@ theorem spellArmorStep_pins :
 direct NORMAL bypasses armor at cap (EXC-DRV-22
 closure pin). -/
 theorem spellArmorStep_ignoreArmor_pin :
-    spellArmorStep 100 true false true 16500 60
+    spellArmorStep 100 true false true 16500 0 60
       = 100 := by
   drv_eval
 
@@ -5020,23 +5044,25 @@ theorem spellArmorStep_ignoreArmor_pin :
 [1, 100] — positive (the reconstitution division
 never divides by zero on reachable inputs) and at
 most 100. -/
-theorem armorReduced100_bounds (armor : Int) (lvl : Nat) :
-    1 ≤ armorReduced100 armor lvl ∧
-      armorReduced100 armor lvl ≤ 100 := by
+theorem armorReduced100_bounds (armor pen : Int)
+    (lvl : Nat) :
+    1 ≤ armorReduced100 armor pen lvl ∧
+      armorReduced100 armor pen lvl ≤ 100 := by
   unfold armorReduced100
-  refine ⟨armorReducedDamage_ge_one 100 armor lvl, ?_⟩
+  refine ⟨armorReducedDamage_ge_one 100 armor pen lvl, ?_⟩
   have h := (armorReducedDamage_bounds (by norm_num :
-    (0 : Rat) ≤ 100) armor lvl).2
+    (0 : Rat) ≤ 100) armor pen lvl).2
   rwa [max_eq_left (by norm_num : (1 : Rat) ≤ 100)] at h
 
 /-- At no armor the divisor is the full 100; at cap
-armor it is 25. -/
+armor it is 25 (both pen `0`). -/
 theorem armorReduced100_pins (lvl : Nat) :
-    armorReduced100 0 lvl = 100 ∧
-      armorReduced100 16500 60 = 25 := by
+    armorReduced100 0 0 lvl = 100 ∧
+      armorReduced100 16500 0 60 = 25 := by
   refine ⟨?_, ?_⟩
   · unfold armorReduced100
-    rw [armorReducedDamage_of_nonpos_armor 100 le_rfl]
+    rw [armorReducedDamage_of_nonpos_armor 100
+      (by omega : (0 : Int) + 0 ≤ 0)]
     exact max_eq_left (by norm_num)
   · drv_eval
 
@@ -5048,20 +5074,20 @@ theorem reconstitutedAmount_eq (amt red : Rat) :
 amount: dividing by at most 100 after scaling by 100
 only undoes armor. -/
 theorem reconstitutedAmount_ge {amt : Rat} (h : 0 ≤ amt)
-    (armor : Int) (lvl : Nat) :
+    (armor pen : Int) (lvl : Nat) :
     amt ≤ reconstitutedAmount amt
-      (armorReduced100 armor lvl) := by
-  have hb := armorReduced100_bounds armor lvl
+      (armorReduced100 armor pen lvl) := by
+  have hb := armorReduced100_bounds armor pen lvl
   unfold reconstitutedAmount
   rw [le_div_iff₀ (by linarith : (0 : Rat)
-    < armorReduced100 armor lvl)]
+    < armorReduced100 armor pen lvl)]
   exact mul_le_mul_of_nonneg_left hb.2 h
 
 /-- Against an unarmored original victim the
 reconstitution is exact: amount back unchanged. -/
 theorem reconstitutedAmount_no_armor (amt : Rat)
     (lvl : Nat) :
-    reconstitutedAmount amt (armorReduced100 0 lvl)
+    reconstitutedAmount amt (armorReduced100 0 0 lvl)
       = amt := by
   rw [(armorReduced100_pins lvl).1]
   unfold reconstitutedAmount
@@ -5070,7 +5096,7 @@ theorem reconstitutedAmount_no_armor (amt : Rat)
 /-- At cap armor the reconstitution exactly inverts
 the quartering: 25 dealt recounts to 100. -/
 theorem reconstitutedAmount_cap_pin :
-    reconstitutedAmount 25 (armorReduced100 16500 60)
+    reconstitutedAmount 25 (armorReduced100 16500 0 60)
       = 100 := by drv_eval
 
 /-- Execute ids: proc 20647, triggered 26654, NORMAL

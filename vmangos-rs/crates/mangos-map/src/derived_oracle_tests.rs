@@ -75,7 +75,7 @@ const EXPECTED_MAP_VECTORS: u32 = 227;
 
 /// Expected total golden lines (both sides). Pins the checked-in file
 /// against truncation/hand-edits when the emitter is absent.
-const EXPECTED_TOTAL_VECTORS: u32 = 272;
+const EXPECTED_TOTAL_VECTORS: u32 = 278;
 
 /// Relative tolerance for folded averages (one `/100` rounding plus
 /// at most two more `f32` ops; worst-case rounding stays two orders

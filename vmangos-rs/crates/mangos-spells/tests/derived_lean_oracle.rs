@@ -17,18 +17,19 @@
 //!   integer reconstruction, and re-parses the label (a wrong
 //!   constant fails loudly, never silently). Non-finite bits are
 //!   rejected outright.
-//! * Armor inputs are raw integers asserted `f32`-exact by
-//!   round-trip (every golden armor is far below `2^24`).
+//! * Armor and penetration inputs are raw integers asserted
+//!   `f32`-exact by round-trip (every golden value is far below
+//!   `2^24`).
 //! * The real output compares with relative tolerance `2e-6` (the
-//!   XP precedent bound; the chain holds ~7 `f32` ops whose
+//!   XP precedent bound; the chain holds ~8 `f32` ops whose
 //!   worst-case rounding stays an order of magnitude below the
 //!   gate). Outputs are `>= 1` by the min-1 rule on both sides.
 //!
 //! Branch coverage: every feasible branch of `armor_reduced_damage`
-//! (`entry.rs:730-737`) is inventoried with its source pin and must
+//! (`entry.rs:734-746`) is inventoried with its source pin and must
 //! be hit by at least one golden vector (gate: `>= 95%` of
 //! feasible). Excluded as infeasible: the clamp low arm (`tmp >= 0`
-//! always) and the pen-zeroing arm (no penetration input).
+//! always).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/derived.jsonl` beside the workspace root, located
@@ -47,11 +48,11 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected `side = spells` vector count. Bump together with the generator.
-const EXPECTED_SPELLS_VECTORS: u32 = 45;
+const EXPECTED_SPELLS_VECTORS: u32 = 51;
 
 /// Expected total golden lines (both sides). Pins the checked-in file
 /// against truncation/hand-edits when the emitter is absent.
-const EXPECTED_TOTAL_VECTORS: u32 = 272;
+const EXPECTED_TOTAL_VECTORS: u32 = 278;
 
 /// Relative tolerance for the `f32`-returning function (see module
 /// docs for the rounding-count justification).
@@ -437,6 +438,14 @@ fn check_armor(
         Ok(v) => v,
         Err(err) => return ctx.fail(format!("armor_reduced id {id}: {err}")),
     };
+    let pen_raw = match get(inputs, "pen").and_then(|v| as_int(v, "pen")) {
+        Ok(v) => v,
+        Err(err) => return ctx.fail(format!("armor_reduced id {id}: {err}")),
+    };
+    let pen = match assert_i32_f32_exact(pen_raw, "pen") {
+        Ok(v) => v,
+        Err(err) => return ctx.fail(format!("armor_reduced id {id}: {err}")),
+    };
     let level = match get(inputs, "level").and_then(|v| as_u32(v, "level")) {
         Ok(v) => v,
         Err(err) => return ctx.fail(format!("armor_reduced id {id}: {err}")),
@@ -446,14 +455,22 @@ fn check_armor(
         Err(err) => return ctx.fail(format!("armor_reduced id {id}: {err}")),
     };
     // Coverage on exact integers (classification only; verification
-    // is the tolerance check below). The cap boundary is the proven
+    // is the tolerance check below). Floor/clamp/cap classify on the
+    // EFFECTIVE armor (`armor + pen`), which is what the formula
+    // floors and caps. The cap boundary is the proven
     // `armorFraction_eq_cap_iff`: exact raw hits `3/4` exactly at
-    // `armor = 255 * level + 1200`, and `f32` agrees away from the
-    // boundary by far more than the ±1000 margins here.
-    if armor_raw < 0 {
+    // `effective = 255 * level + 1200`, and `f32` agrees away from
+    // the boundary by far more than the ±1000 margins here.
+    let effective = armor_raw + pen_raw;
+    if effective < 0 {
         ctx.hit("armor.floor.neg");
     } else {
         ctx.hit("armor.floor.nonneg");
+    }
+    match pen_raw.cmp(&0) {
+        Ordering::Less => ctx.hit("armor.pen.neg"),
+        Ordering::Equal => ctx.hit("armor.pen.zero"),
+        Ordering::Greater => ctx.hit("armor.pen.pos"),
     }
     if level == 0 {
         ctx.hit("armor.level.zero");
@@ -461,19 +478,19 @@ fn check_armor(
         ctx.hit("armor.level.pos");
     }
     let cap: i128 = 255 * i128::from(level) + 1200;
-    if armor_raw >= cap + 1000 {
+    if effective >= cap + 1000 {
         ctx.hit("armor.clamp.hi");
-    } else if armor_raw <= cap - 1000 {
+    } else if effective <= cap - 1000 {
         ctx.hit("armor.clamp.mid");
     }
-    if armor_raw == cap - 1 {
+    if effective == cap - 1 {
         ctx.hit("armor.cap.below");
-    } else if armor_raw == cap {
+    } else if effective == cap {
         ctx.hit("armor.cap.exact");
-    } else if armor_raw == cap + 1 {
+    } else if effective == cap + 1 {
         ctx.hit("armor.cap.above");
     }
-    let rust = armor_reduced_damage(dmg, armor, level);
+    let rust = armor_reduced_damage(dmg, armor, pen, level);
     if rust == 1.0 {
         ctx.hit("armor.min1.take");
     } else if rust > 1.0 {
@@ -524,20 +541,22 @@ fn check_vector(ctx: &mut Ctx, id: u32, val: &Json) {
 
 /// Audited branch inventory: (id, source pin). Predicates live in
 /// `check_armor`. Excluded as infeasible: the clamp low arm
-/// (`tmp >= 0` always, `:735`) and any penetration arm (the entry
-/// point takes raw armor, EXC-DRV-1).
+/// (`tmp >= 0` always, `:743`).
 const BRANCHES: &[(&str, &str)] = &[
-    ("armor.floor.neg", "armor max 0, neg (:731)"),
-    ("armor.floor.nonneg", "armor max 0, nonneg (:731)"),
-    ("armor.level.zero", "level 0, denom 40 (:732)"),
-    ("armor.level.pos", "level >= 1 (:732)"),
-    ("armor.clamp.hi", "clamp takes 0.75 (:735)"),
-    ("armor.clamp.mid", "clamp keeps raw (:735)"),
-    ("armor.cap.below", "armor = cap-1 (P-DRV-27)"),
-    ("armor.cap.exact", "armor = cap (P-DRV-27)"),
-    ("armor.cap.above", "armor = cap+1 (P-DRV-27)"),
-    ("armor.min1.take", "reduced <= 1 -> 1 (:737)"),
-    ("armor.min1.keep", "reduced > 1 kept (:737)"),
+    ("armor.floor.neg", "effective max 0, neg (:740)"),
+    ("armor.floor.nonneg", "effective max 0, nonneg (:740)"),
+    ("armor.pen.neg", "pen < 0 (EXC-DRV-1 fix)"),
+    ("armor.pen.zero", "pen = 0 (identity)"),
+    ("armor.pen.pos", "pen > 0 (increases)"),
+    ("armor.level.zero", "level 0, denom 40 (:741)"),
+    ("armor.level.pos", "level >= 1 (:741)"),
+    ("armor.clamp.hi", "clamp takes 0.75 (:743)"),
+    ("armor.clamp.mid", "clamp keeps raw (:743)"),
+    ("armor.cap.below", "effective = cap-1 (P-DRV-27)"),
+    ("armor.cap.exact", "effective = cap (P-DRV-27)"),
+    ("armor.cap.above", "effective = cap+1 (P-DRV-27)"),
+    ("armor.min1.take", "reduced <= 1 -> 1 (:745)"),
+    ("armor.min1.keep", "reduced > 1 kept (:745)"),
 ];
 
 fn print_report(ctx: &Ctx, count: u32, skipped: u32) {

@@ -445,7 +445,8 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.armorReducedDamage_at_cap
 #print axioms AzerothSpec.Derived.armorReducedDamage_pins
 #print axioms AzerothSpec.Derived.excDrv1CppArmorReducedDamage_eq
-#print axioms AzerothSpec.Derived.excDrv1_cpp_ge_rust
+#print axioms AzerothSpec.Derived.excDrv1_closure
+#print axioms AzerothSpec.Derived.excDrv1_pen_ge_zero
 #print axioms AzerothSpec.Derived.excDrv1_pin
 #print axioms AzerothSpec.Derived.excDrv2_cpp_le_rust
 #print axioms AzerothSpec.Derived.excDrv2_pin

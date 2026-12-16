@@ -723,12 +723,21 @@ pub fn dither(v: f32, rng: &mut dyn SpellRng) -> i32 {
     if v < 0.0 { -m } else { m }
 }
 
-/// Armor-reduced damage without target-resistance auras. `damage`
-/// is the already-truncated value; minimum 1.
+/// Armor-reduced damage with attacker penetration.
+/// `penetration` is the attacker's live
+/// `MOD_TARGET_RESISTANCE` NORMAL-mask sum (usually
+/// negative), added to armor before the floor
+/// (`SpellCaster.cpp:856-861`). `damage` is the
+/// already-truncated value; minimum 1.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub fn armor_reduced_damage(damage: f32, victim_armor: i32, attacker_level: u32) -> f32 {
-    let armor = (victim_armor as f32).max(0.0);
+pub fn armor_reduced_damage(
+    damage: f32,
+    victim_armor: i32,
+    penetration: i32,
+    attacker_level: u32,
+) -> f32 {
+    let armor = (victim_armor as f32 + penetration as f32).max(0.0);
     let mut tmp = 0.1 * armor / (8.5 * attacker_level as f32 + 40.0);
     tmp /= 1.0 + tmp;
     tmp = tmp.clamp(0.0, 0.75);

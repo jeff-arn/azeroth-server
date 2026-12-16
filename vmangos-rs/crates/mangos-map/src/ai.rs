@@ -3025,6 +3025,14 @@ impl Map {
         };
         let victim_armor = self.unit_resistance(victim, 0);
         let attacker_level = self.unit_level(attacker);
+        // Attacker armor penetration (live 123 NORMAL-mask
+        // sum, `SpellCaster.cpp:856-858`), hoisted above
+        // the rng borrows.
+        let penetration = self.total_aura_modifier(
+            attacker,
+            mangos_spells::defines::aura::MOD_TARGET_RESISTANCE,
+            Some(1 << mangos_spells::defines::school::NORMAL),
+        );
         let mut rows = Vec::with_capacity(count);
         for (i, school) in schools.iter().enumerate() {
             let (min_dmg, max_dmg) = if i == 0 {
@@ -3053,7 +3061,12 @@ impl Map {
             // (`Unit.cpp:1341`, per-row inside the count
             // loop); elemental rows pass through.
             let reduced = if *school == mangos_spells::defines::school::NORMAL {
-                mangos_spells::armor_reduced_damage(rolled, victim_armor, attacker_level)
+                mangos_spells::armor_reduced_damage(
+                    rolled,
+                    victim_armor,
+                    penetration,
+                    attacker_level,
+                )
             } else {
                 rolled
             };

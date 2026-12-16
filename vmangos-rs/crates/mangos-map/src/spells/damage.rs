@@ -1199,9 +1199,18 @@ impl Map {
             && spell.custom & CUSTOM_IGNORE_ARMOR == 0
         {
             let victim_armor = self.unit_resistance(victim, school::NORMAL);
+            // Caster armor penetration (live 123
+            // NORMAL-mask sum, `SpellCaster.cpp:856-858`),
+            // hoisted above the rng borrows.
+            let penetration = self.total_aura_modifier(
+                caster,
+                aura_type::MOD_TARGET_RESISTANCE,
+                Some(1 << school::NORMAL),
+            );
             damage_f = mangos_spells::armor_reduced_damage(
                 damage_f,
                 victim_armor,
+                penetration,
                 self.unit_level(caster),
             );
         }
@@ -3178,6 +3187,343 @@ mod damage_log_tests {
         assert!(
             chance.abs() < 1e-6,
             "holy victim must take normal damage (chance 0), got {chance}"
+        );
+    }
+
+    // PARITY-PROBE JEF-450 (adopted): attacker-held
+    // penetration aura 123 (NORMAL mask, -2000) must reduce
+    // the victim armor 5000 -> 3000 through the melee armor caller, so a
+    // pinned 100 roll reads ~64.71 instead of the unpenetrated ~52.38.
+    #[test]
+    fn probe_450_armor_pen_reduces_armor() {
+        let run = |penetration: bool| {
+            let (mut map, attacker, victim) = probe_map();
+            set_level(&mut map, attacker, 60);
+            set_level(&mut map, victim, 60);
+            map.unit_base_mut(victim)
+                .expect("victim base")
+                .values()
+                .set_u32(
+                    offsets::UNIT_FIELD_RESISTANCES + school::NORMAL as u16,
+                    5000,
+                );
+            map.unit_base_mut(attacker)
+                .expect("attacker base")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 100.0);
+            map.unit_base_mut(attacker)
+                .expect("attacker base")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 100.0);
+            if penetration {
+                let mut holder = AuraHolder::new(99903, attacker, 60, 60000, false, true);
+                holder.effects[0] = Some(AuraEffectState {
+                    aura_type: aura_type::MOD_TARGET_RESISTANCE,
+                    amount: -2000,
+                    base_points: 0,
+                    period_ms: 0,
+                    periodic_timer: 0,
+                    periodic_ticks: 0,
+                    misc_value: 1i32 << school::NORMAL,
+                    mod_charges: 0,
+                });
+                map.unit_base_mut(attacker)
+                    .expect("attacker base")
+                    .auras
+                    .push(holder);
+            }
+            assert_eq!(
+                map.unit_resistance(victim, school::NORMAL),
+                5000,
+                "precondition: victim armor"
+            );
+            let rows = map.melee_row_damages(attacker, victim, false);
+            assert_eq!(rows.len(), 1, "precondition: single row");
+            assert_eq!(rows[0].0, school::NORMAL, "precondition: NORMAL row");
+            rows[0].1
+        };
+        let control = run(false);
+        assert!(
+            (52..=53).contains(&control),
+            "control (no 123) must dither ~52.38, got {control}"
+        );
+        let penned = run(true);
+        assert!(
+            (64..=65).contains(&penned),
+            "123 -2000 must penetrate to ~64.71, got {penned} (control {control})"
+        );
+    }
+
+    // JEF-450 masked-misc pin: a 123 held with a
+    // non-NORMAL bit (FIRE mask, -2000) must NOT
+    // penetrate — the melee armor caller filters by
+    // `1 << NORMAL`, so the roll stays at the control
+    // ~52.38.
+    #[test]
+    fn armor_pen_masked_misc_ignores() {
+        let (mut map, attacker, victim) = probe_map();
+        set_level(&mut map, attacker, 60);
+        set_level(&mut map, victim, 60);
+        map.unit_base_mut(victim)
+            .expect("victim base")
+            .values()
+            .set_u32(
+                offsets::UNIT_FIELD_RESISTANCES + school::NORMAL as u16,
+                5000,
+            );
+        map.unit_base_mut(attacker)
+            .expect("attacker base")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 100.0);
+        map.unit_base_mut(attacker)
+            .expect("attacker base")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 100.0);
+        let mut holder = AuraHolder::new(99904, attacker, 60, 60000, false, true);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::MOD_TARGET_RESISTANCE,
+            amount: -2000,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 1i32 << school::FIRE,
+            mod_charges: 0,
+        });
+        map.unit_base_mut(attacker)
+            .expect("attacker base")
+            .auras
+            .push(holder);
+        let rows = map.melee_row_damages(attacker, victim, false);
+        assert_eq!(rows.len(), 1, "precondition: single row");
+        assert!(
+            (52..=53).contains(&rows[0].1),
+            "FIRE-masked 123 must not penetrate (control ~52.38), got {}",
+            rows[0].1
+        );
+    }
+
+    // JEF-450 zero-pen identity: a NORMAL-masked 123
+    // with amount 0 must read the control exactly (no
+    // shift from the penetration plumbing itself).
+    #[test]
+    fn armor_pen_zero_identity() {
+        let run = |amount: i32| {
+            let (mut map, attacker, victim) = probe_map();
+            set_level(&mut map, attacker, 60);
+            set_level(&mut map, victim, 60);
+            map.unit_base_mut(victim)
+                .expect("victim base")
+                .values()
+                .set_u32(
+                    offsets::UNIT_FIELD_RESISTANCES + school::NORMAL as u16,
+                    5000,
+                );
+            map.unit_base_mut(attacker)
+                .expect("attacker base")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 100.0);
+            map.unit_base_mut(attacker)
+                .expect("attacker base")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 100.0);
+            let mut holder = AuraHolder::new(99905, attacker, 60, 60000, false, true);
+            holder.effects[0] = Some(AuraEffectState {
+                aura_type: aura_type::MOD_TARGET_RESISTANCE,
+                amount,
+                base_points: 0,
+                period_ms: 0,
+                periodic_timer: 0,
+                periodic_ticks: 0,
+                misc_value: 1i32 << school::NORMAL,
+                mod_charges: 0,
+            });
+            map.unit_base_mut(attacker)
+                .expect("attacker base")
+                .auras
+                .push(holder);
+            let rows = map.melee_row_damages(attacker, victim, false);
+            assert_eq!(rows.len(), 1, "precondition: single row");
+            rows[0].1
+        };
+        let zero = run(0);
+        assert!(
+            (52..=53).contains(&zero),
+            "zero 123 must read control ~52.38, got {zero}"
+        );
+        // Entry-level identity: pen 0 is the old raw-armor
+        // shape through the new signature.
+        let direct = mangos_spells::armor_reduced_damage(100.0, 5000, 0, 60);
+        assert!(
+            (direct - 52.380_95).abs() < 0.01,
+            "pen-0 entry must read ~52.38, got {direct}"
+        );
+    }
+
+    // JEF-450 negative-pen floor parity: victim armor
+    // 1000 with NORMAL-masked -2000 sums to -1000,
+    // floored to 0 (`SpellCaster.cpp:860-861`), so the
+    // pinned 100 roll lands whole.
+    #[test]
+    fn armor_pen_negative_floors() {
+        let (mut map, attacker, victim) = probe_map();
+        set_level(&mut map, attacker, 60);
+        set_level(&mut map, victim, 60);
+        map.unit_base_mut(victim)
+            .expect("victim base")
+            .values()
+            .set_u32(
+                offsets::UNIT_FIELD_RESISTANCES + school::NORMAL as u16,
+                1000,
+            );
+        map.unit_base_mut(attacker)
+            .expect("attacker base")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 100.0);
+        map.unit_base_mut(attacker)
+            .expect("attacker base")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 100.0);
+        let mut holder = AuraHolder::new(99906, attacker, 60, 60000, false, true);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::MOD_TARGET_RESISTANCE,
+            amount: -2000,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 1i32 << school::NORMAL,
+            mod_charges: 0,
+        });
+        map.unit_base_mut(attacker)
+            .expect("attacker base")
+            .auras
+            .push(holder);
+        let rows = map.melee_row_damages(attacker, victim, false);
+        assert_eq!(rows.len(), 1, "precondition: single row");
+        assert_eq!(
+            rows[0].1, 100,
+            "over-penetrated armor must floor to 0 (full 100)"
+        );
+    }
+
+    // PARITY-PROBE JEF-389 (coordinator pre-fix red leg; fixer adopts/extends):
+    // killing the top-threat player must drop their row from the survivor
+    // creature's threat list, leaving the live second as hostile target.
+    #[test]
+    #[ignore = "JEF-389 red leg, adopted by the 389 fix"]
+    fn probe_389_kill_clears_survivor_threat() {
+        let (mut map, p1, p2) = probe_map();
+        set_level(&mut map, p1, 60);
+        set_level(&mut map, p2, 60);
+        let creature = spawn_holy_victim();
+        let c = creature.unit.guid();
+        map.creatures.insert(c, creature);
+        map.add_threat(c, p1, 100.0);
+        map.add_threat(c, p2, 50.0);
+        assert_eq!(
+            map.get_hostile_target(c),
+            Some(p1),
+            "precondition: P1 top threat"
+        );
+        map.kill_unit(p1, Some(c));
+        assert!(!map.unit_is_alive(p1), "precondition: P1 dead");
+        assert!(
+            map.ai
+                .get(&c)
+                .expect("ai")
+                .threat
+                .reference_by_target(p1)
+                .is_none(),
+            "dead P1 row must clear from C threat (lingers at {})",
+            map.threat_on(c, p1)
+        );
+        assert_eq!(
+            map.get_hostile_target(c),
+            Some(p2),
+            "C must retarget live P2"
+        );
+    }
+
+    // PARITY-PROBE JEF-517 (coordinator pre-fix red leg; fixer adopts/extends):
+    // C++ forces holy resistance to 0 at every refresh
+    // (`Player::UpdateResistances`, `StatSystem.cpp:116-125`), so a +50
+    // holy-mask aura-22 must read 0 while the fire-mask twin still folds
+    // (control, passes pre-fix).
+    #[test]
+    #[ignore = "JEF-517 red leg, adopted by the 517 fix"]
+    fn probe_517_holy_aura_reads_zero() {
+        let (mut map, caster, victim) = probe_map();
+        for school_id in [school::HOLY, school::FIRE] {
+            map.unit_base_mut(victim)
+                .expect("victim base")
+                .values()
+                .set_u32(offsets::UNIT_FIELD_RESISTANCES + school_id as u16, 0);
+        }
+        for (spell_id, mask) in [(99911, 1i32 << school::HOLY), (99912, 1i32 << school::FIRE)] {
+            let mut holder = AuraHolder::new(spell_id, caster, 60, 60000, false, true);
+            holder.effects[0] = Some(AuraEffectState {
+                aura_type: aura_type::MOD_RESISTANCE,
+                amount: 50,
+                base_points: 0,
+                period_ms: 0,
+                periodic_timer: 0,
+                periodic_ticks: 0,
+                misc_value: mask,
+                mod_charges: 0,
+            });
+            map.unit_base_mut(victim)
+                .expect("victim base")
+                .auras
+                .push(holder);
+        }
+        assert_eq!(
+            map.unit_resistance(victim, school::FIRE),
+            50,
+            "control: fire twin must fold"
+        );
+        assert_eq!(
+            map.unit_resistance(victim, school::HOLY),
+            0,
+            "holy must read 0 (CBT-17 force)"
+        );
+    }
+
+    // PARITY-PROBE JEF-517 creature leg: the holy force covers creatures
+    // too (`Creature::UpdateResistances`, same file).
+    #[test]
+    #[ignore = "JEF-517 red leg, adopted by the 517 fix"]
+    fn probe_517_holy_creature_reads_zero() {
+        let (mut map, caster, _) = probe_map();
+        let victim_creature = spawn_holy_victim();
+        let victim = victim_creature.unit.guid();
+        map.creatures.insert(victim, victim_creature);
+        let mut holder = AuraHolder::new(99913, caster, 60, 60000, false, true);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::MOD_RESISTANCE,
+            amount: 50,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 1i32 << school::HOLY,
+            mod_charges: 0,
+        });
+        map.creatures
+            .get_mut(&victim)
+            .expect("victim")
+            .unit
+            .auras
+            .push(holder);
+        assert_eq!(
+            map.unit_resistance(victim, school::FIRE),
+            100,
+            "control: template fire read live"
+        );
+        assert_eq!(
+            map.unit_resistance(victim, school::HOLY),
+            0,
+            "creature holy must read 0"
         );
     }
 }
