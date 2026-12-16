@@ -2246,6 +2246,64 @@ theorem checkExplicitUnit_next_swing_pin :
         casterFacingVictim := false, rangeExceeded := true,
         distBelowMin := true } fxOpts 6 = none := by decide
 
+/-! ## Range geometry pins (EXC-GAT-22/23 close) -/
+
+/-- Strict bonus: player casters read +1.25. -/
+theorem strictRangeBonus_player :
+    strictRangeBonus true = 5 / 4 := by
+  norm_num [strictRangeBonus]
+
+/-- Strict bonus: creature casters read +0. -/
+theorem strictRangeBonus_creature :
+    strictRangeBonus false = 0 := by
+  norm_num [strictRangeBonus]
+
+/-- 3D combat distance: Z-only separation counts (the
+22-Z shape: center 50 reads 47 past 1.5 + 1.5
+reaches). -/
+theorem combatDist_z_separation_pin :
+    combatDist 50 (3 / 2) (3 / 2) = 47 := by
+  norm_num [combatDist]
+
+/-- 3D combat distance: overlap floors at 0. -/
+theorem combatDist_overlap_floor_pin :
+    combatDist 1 (3 / 2) (3 / 2) = 0 := by
+  norm_num [combatDist]
+
+/-- Generic max: the +1.25 bonus covers the 22-bonus
+edge (combat 30.6 vs max 30). -/
+theorem unitRangeExceeded_bonus_edge_pin :
+    unitRangeExceeded (153 / 5) 30 (5 / 4) 0 = false := by
+  norm_num [unitRangeExceeded]
+
+/-- Generic max: without the bonus the same edge fails
+(the bonus is load-bearing). -/
+theorem unitRangeExceeded_no_bonus_pin :
+    unitRangeExceeded (153 / 5) 30 0 0 = true := by
+  norm_num [unitRangeExceeded]
+
+/-- Generic min: RAW, no radii (combat 3 vs min 5). -/
+theorem unitTooClose_raw_min_pin :
+    unitTooClose 3 5 = true := by
+  norm_num [unitTooClose]
+
+/-- Generic min: strict at the boundary. -/
+theorem unitTooClose_at_min_pin :
+    unitTooClose 5 5 = false := by
+  norm_num [unitTooClose]
+
+/-- Combat reach: flat 1.0 lands pre-floor (the 23
+shape: 1.5 + 5 + 1.0 + 4/3 = 53/6, stationary). -/
+theorem meleeSpellReach_flat_pin :
+    meleeSpellReach (3 / 2) 5 1 true true 0 0 = 53 / 6 := by
+  norm_num [meleeSpellReach, AzerothSpec.LootRights.flooredReach,
+    AzerothSpec.LootRights.leewayBonusAbility]
+
+/-- Combat verdict: 2D 7.0 below the 23 reach starts. -/
+theorem meleeSpellInReach_23_pin :
+    meleeSpellInReach ⟨0, 0, 10⟩ ⟨7, 0, 10⟩ (53 / 6) = true := by
+  norm_num [meleeSpellInReach, AzerothSpec.LootRights.distSq2d]
+
 /-! ## Whole target validation (dispatch arms) -/
 
 /-- Loot-started short-circuits the target check to pass. -/

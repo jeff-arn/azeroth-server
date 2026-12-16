@@ -368,6 +368,18 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_custom_face_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_next_swing_pin
 
+/-! ## Range geometry pins (EXC-GAT-22/23 close) -/
+#print axioms AzerothSpec.Gate.strictRangeBonus_player
+#print axioms AzerothSpec.Gate.strictRangeBonus_creature
+#print axioms AzerothSpec.Gate.combatDist_z_separation_pin
+#print axioms AzerothSpec.Gate.combatDist_overlap_floor_pin
+#print axioms AzerothSpec.Gate.unitRangeExceeded_bonus_edge_pin
+#print axioms AzerothSpec.Gate.unitRangeExceeded_no_bonus_pin
+#print axioms AzerothSpec.Gate.unitTooClose_raw_min_pin
+#print axioms AzerothSpec.Gate.unitTooClose_at_min_pin
+#print axioms AzerothSpec.Gate.meleeSpellReach_flat_pin
+#print axioms AzerothSpec.Gate.meleeSpellInReach_23_pin
+
 /-! ## Whole target validation (dispatch arms) -/
 #print axioms AzerothSpec.Gate.checkTarget_loot_started_pin
 #print axioms AzerothSpec.Gate.checkTarget_loot_failed_pin

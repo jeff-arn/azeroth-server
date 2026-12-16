@@ -1436,3 +1436,285 @@ fn probe_572_combat_range_speed_gated() {
         "creature-pair control: combat must deny without a player involved"
     );
 }
+
+// ===== Batch-8a runtime RED legs: JEF-409 range/destination predicates
+// (coordinator-triaged, #[ignore]d for fixer adoption). 572 pattern:
+// planted spell/range rows in a store copy, fresh map per leg,
+// live-read radii (triage :1300-1302), radii plants via direct value
+// writes (488 precedent). Each asserts FIXED behavior; RED pre-fix
+// matches the briefed buggy observation. Fully-qualified spell/cast
+// paths: this file has no cast imports and stays header-untouched. =====
+
+/// Batch-8a helper: `setup()` over caller-built stores (the 409 probes
+/// plant spell + range rows; the shared `tsel_stores` stays untouched).
+fn setup_with_stores(
+    stores: WorldStores,
+    seed: u64,
+    monster_at: (f32, f32, f32),
+    player_at: (f32, f32, f32),
+) -> Fixture {
+    let infos = test_infos();
+    let stores = Arc::new(stores);
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(seed),
+    );
+    let monster = map
+        .summon_creature(
+            MONSTER_ENTRY,
+            Position::new(monster_at.0, monster_at.1, monster_at.2, 0.0),
+            ObjectGuid::EMPTY,
+            0,
+            0,
+        )
+        .expect("summon monster");
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 1_800_000_000, 0);
+    let player = map.players.keys().next().copied().expect("player added");
+    map.relocate_unit(
+        player,
+        Position::new(player_at.0, player_at.1, player_at.2, 0.0),
+    );
+    set_tpl(&mut map, player, PLAYER_TPL);
+    Fixture {
+        map,
+        monster,
+        player,
+    }
+}
+
+/// Batch-8a helper: the 409 planted rows (spell ids 61xxx + the 8613
+/// skinning row; range rows mirror the gate DRT: STD min0/max30, MIN5
+/// min5/max30, COMBAT min0/max5, SKIN min0/max5 per the coordinator
+/// DBC read of 8613/rangeIndex 12).
+fn range409_stores() -> WorldStores {
+    use mangos_spells::entry::{RangeEntry, SpellEffectData, SpellEntry};
+    let mut stores = tsel_stores();
+    stores.spells.tables.ranges.insert(
+        77,
+        RangeEntry {
+            min: 0.0,
+            max: 30.0,
+        },
+    );
+    stores.spells.tables.ranges.insert(
+        78,
+        RangeEntry {
+            min: 5.0,
+            max: 30.0,
+        },
+    );
+    stores
+        .spells
+        .tables
+        .ranges
+        .insert(2, RangeEntry { min: 0.0, max: 5.0 });
+    stores
+        .spells
+        .tables
+        .ranges
+        .insert(12, RangeEntry { min: 0.0, max: 5.0 });
+    let mut unit_std = SpellEntry {
+        id: 61_001,
+        range_index: 77,
+        ..Default::default()
+    };
+    unit_std.effects[0] = SpellEffectData {
+        effect: 2,             // SCHOOL_DAMAGE (non-aura: no downrank/rank gates)
+        implicit_target_a: 25, // UNIT (generic: no hostile-pair gate)
+        ..Default::default()
+    };
+    stores.spells.spells.insert(unit_std.id, unit_std);
+    let mut melee = SpellEntry {
+        id: 61_002,
+        range_index: 2,
+        ..Default::default()
+    };
+    melee.effects[0] = SpellEffectData {
+        effect: 2,
+        implicit_target_a: 25,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(melee.id, melee);
+    let mut dest_min = SpellEntry {
+        id: 61_003,
+        range_index: 78,
+        ..Default::default()
+    };
+    dest_min.effects[0] = SpellEffectData {
+        effect: 2,
+        implicit_target_a: 31, // FRIEND_AOE_AT_DEST (dest arm)
+        ..Default::default()
+    };
+    stores.spells.spells.insert(dest_min.id, dest_min);
+    let mut dest_std = SpellEntry {
+        id: 61_004,
+        range_index: 77,
+        ..Default::default()
+    };
+    dest_std.effects[0] = SpellEffectData {
+        effect: 2,
+        implicit_target_a: 31,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(dest_std.id, dest_std);
+    let mut resurrect = SpellEntry {
+        id: 61_005,
+        range_index: 77,
+        ..Default::default()
+    };
+    resurrect.effects[0] = SpellEffectData {
+        effect: 18, // RESURRECT (corpse arm)
+        implicit_target_a: 25,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(resurrect.id, resurrect);
+    let mut skin = SpellEntry {
+        id: 8613,
+        range_index: 12,
+        ..Default::default()
+    };
+    skin.effects[0] = SpellEffectData {
+        effect: 95, // SKINNING (skin arm, range-first)
+        implicit_target_a: 25,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(skin.id, skin);
+    stores
+}
+
+/// Batch-8a helper: add a second player (victim/corpse-owner) to a 409
+/// map (572's materialize pattern).
+fn add_second_player(map: &mut Map, guid: u32) -> ObjectGuid {
+    let infos = test_infos();
+    let guid_out = materialize(guid, &infos).unit.guid();
+    let respawns = RespawnTimes::default();
+    map.add_player(materialize(guid, &infos), &respawns, 1_800_000_000, 0);
+    set_tpl(map, guid_out, PLAYER_TPL);
+    guid_out
+}
+
+/// JEF-409 pin 22-Z: same-XY Dz=50 vs STD max30 fails `OUT_OF_RANGE`
+/// (89). Oracle `CheckRange` uses 3D combat distance minus reaches
+/// (`Spell.cpp:7005-7009`: 50 >> 30 + 1.25).
+#[test]
+fn probe_409_22z_vertical_std_fails() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4091,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    let victim = add_second_player(&mut fix.map, 8);
+    fix.map
+        .relocate_unit(victim, Position::new(0.0, 0.0, 60.0, 0.0));
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_001,
+        crate::spells::CastTarget::Unit(victim),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 22-Z: same-XY Dz=50 max30 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(
+            mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE
+        ),
+        "same-XY Dz=50 vs max30 must fail 89 (3D combat distance)"
+    );
+}
+
+/// JEF-409 pin 22-bonus: d = max + bounds + 0.6 with a player caster
+/// STARTS. Oracle adds the +1.25 player bonus over 3D combat
+/// distance minus reaches (`Spell.cpp:6982`), which covers the 0.6
+/// overhang (reaches exceed bounds).
+#[test]
+fn probe_409_22bonus_bounds_edge_starts() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4092,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    let victim = add_second_player(&mut fix.map, 8);
+    let bounds = fix.map.bounding_radius_of(fix.player) + fix.map.bounding_radius_of(victim);
+    let d = 30.0 + bounds + 0.6;
+    fix.map
+        .relocate_unit(victim, Position::new(d, 0.0, 10.0, 0.0));
+    eprintln!("409 22-bonus: bounds_sum={bounds} d={d}");
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_001,
+        crate::spells::CastTarget::Unit(victim),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 22-bonus: d=max+bounds+0.6 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "d=max+bounds+0.6 must start (+1.25 bonus covers it)"
+    );
+}
+
+/// JEF-409 pin 23: combat-range (idx2) spell at d2D=7.0 vs a planted
+/// victim reach 5 STARTS. Oracle routes idx2 to
+/// `CanReachWithMeleeSpellAttack` (reach-based, `Spell.cpp:6951-6973`).
+#[test]
+fn probe_409_23_melee_reach_starts() {
+    let mut fix = setup_with_stores(range409_stores(), 4093, (7.0, 0.0, 10.0), (0.0, 0.0, 10.0));
+    // Planted victim reach 5 (488-style direct value write).
+    fix.map
+        .relocate_unit(fix.player, Position::new(0.0, 0.0, 10.0, 0.0));
+    fix.map
+        .creatures
+        .get_mut(&fix.monster)
+        .expect("victim")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_COMBATREACH, 5.0);
+    // Planted 0.389 radii (488 value): fixture defaults sum to 3.0,
+    // which would pass 7.0 pre-fix vacuously (5 + 3 > 7). The fix is
+    // reach-based, so the radii plant cannot vacate the RED.
+    for guid in [fix.player, fix.monster] {
+        fix.map
+            .unit_base_mut(guid)
+            .expect("endpoint")
+            .world
+            .object
+            .values_mut()
+            .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.389);
+    }
+    let bounds = fix.map.bounding_radius_of(fix.player) + fix.map.bounding_radius_of(fix.monster);
+    assert!(
+        bounds < 2.0,
+        "precondition: bounds_sum {bounds} < 2.0 (else 7.0 passes pre-fix vacuously)"
+    );
+    let reach = fix.map.reach_between(fix.player, fix.monster);
+    eprintln!("409 23: bounds_sum={bounds} reach_between={reach}");
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_002,
+        crate::spells::CastTarget::Unit(fix.monster),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 23: idx2 d2D=7.0 reach5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "idx2 at d2D=7.0 vs reach 5 must start (melee reach)"
+    );
+}

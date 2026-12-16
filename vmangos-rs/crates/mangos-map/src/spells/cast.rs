@@ -6,6 +6,13 @@ use super::*;
 /// `SPELL_RANGE_IDX_COMBAT` (`SpellDefines.h:205`,
 /// melee combat range): drives the facing gate.
 const SPELL_RANGE_IDX_COMBAT: u32 = 2;
+/// `ATTACK_DISTANCE` (`ObjectDefines.h:25`): base for
+/// the combat-range spellmod diff.
+const ATTACK_DISTANCE: f32 = 5.0;
+/// Strict cast-time range bonus for player casters
+/// (`CheckRange(true)`, `Spell.cpp:6982-6983`):
+/// +1.25; creature casters get +0.
+const STRICT_PLAYER_RANGE_BONUS: f32 = 1.25;
 /// `SPELL_CUSTOM_FACE_TARGET` (`SpellDefines.h:955`):
 /// the custom-bit half of the facing gate.
 const SPELL_CUSTOM_FACE_TARGET: u32 = 0x080;
@@ -807,9 +814,9 @@ impl Map {
                 let CastTarget::Unit(victim) = target else {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_IMPLICIT_TARGETS);
                 };
-                let Some(vpos) = self.unit_position(victim) else {
+                if self.unit_position(victim).is_none() {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
-                };
+                }
                 let alive = self
                     .creatures
                     .get(&victim)
@@ -910,7 +917,6 @@ impl Map {
                 {
                     return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
                 }
-                let cpos = self.unit_position(caster).unwrap_or_default();
                 // Next-swing spells skip the range/facing
                 // tail (`Spell.cpp:6957`, D5).
                 let next_swing = spell.attributes
@@ -942,36 +948,71 @@ impl Map {
                 {
                     return CastOutcome::Failed(cast_result::FAILED_UNIT_NOT_INFRONT);
                 }
-                // Range mod (range checks never drop charges).
+                // Range tail (`CheckRange`,
+                // `Spell.cpp:6936-7026`, strict cast-time
+                // arm — range checks never drop charges).
+                // Combat-range spells route to the melee
+                // reach check; all others use the generic
+                // max/min arms. The GO arm (`:6997-7002`)
+                // is excluded: `CastTarget` has no GO
+                // variant (named residual).
                 if !next_swing {
-                    let range = self.apply_spell_mod(
-                        caster,
-                        spell,
-                        spellmod::RANGE,
-                        spell.range_max(&self.stores.spells.tables),
-                        false,
-                        Some(applied_mods),
-                    ) + self.bounding_radius_of(caster)
-                        + self.bounding_radius_of(victim);
-                    let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
-                    if dist > range {
-                        return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
-                    }
-                    // Minimum range (`CheckRange`,
-                    // `Spell.cpp:7010-7011`): max, then
-                    // min, then the facing gate below —
-                    // the raw DBC min plus both bounding
-                    // radii (the combat-distance mirror
-                    // of the max arm), skipped for self
-                    // casts (`target != m_caster`).
-                    let raw_min = spell.range_min(&self.stores.spells.tables);
-                    if victim != caster
-                        && raw_min > 0.0
-                        && dist
-                            < raw_min + self.bounding_radius_of(caster)
-                                + self.bounding_radius_of(victim)
-                    {
-                        return CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE);
+                    if spell.range_index == SPELL_RANGE_IDX_COMBAT {
+                        // Combat-range arm (`:6953-6976`;
+                        // facing already checked above,
+                        // D4): self casts pass (`:6957`),
+                        // otherwise the strict-2D melee
+                        // reach check with flat 1.0 +
+                        // the `SPELLMOD_RANGE` diff at
+                        // base 5.0 (`:6970-6971`;
+                        // `ApplySpellMod` returns the
+                        // diff, `Player.cpp:22196-22198`,
+                        // so the Rust modded base minus
+                        // 5.0 recovers it).
+                        if victim != caster {
+                            let modded = self.apply_spell_mod(
+                                caster,
+                                spell,
+                                spellmod::RANGE,
+                                ATTACK_DISTANCE,
+                                false,
+                                Some(applied_mods),
+                            );
+                            let flat_mod = 1.0 + (modded - ATTACK_DISTANCE);
+                            if !self.can_reach_melee_spell_with_flat(caster, victim, flat_mod) {
+                                return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+                            }
+                        }
+                    } else {
+                        // Generic arm (`:6982-7014`):
+                        // modded max + the strict bonus
+                        // (+1.25 player, +0 creature) +
+                        // the ability leeway, against the
+                        // 3D combat distance; then the RAW
+                        // DBC min, skipped for self casts
+                        // (`target != m_caster`).
+                        let strict_bonus = if caster.is_player() {
+                            STRICT_PLAYER_RANGE_BONUS
+                        } else {
+                            0.0
+                        };
+                        let max_range = self.apply_spell_mod(
+                            caster,
+                            spell,
+                            spellmod::RANGE,
+                            spell.range_max(&self.stores.spells.tables),
+                            false,
+                            Some(applied_mods),
+                        ) + strict_bonus
+                            + self.leeway_bonus_range_ability(caster, victim);
+                        let dist = self.combat_distance(caster, victim);
+                        if dist > max_range {
+                            return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+                        }
+                        let raw_min = spell.range_min(&self.stores.spells.tables);
+                        if victim != caster && raw_min > 0.0 && dist < raw_min {
+                            return CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE);
+                        }
                     }
                 }
                 if !next_swing

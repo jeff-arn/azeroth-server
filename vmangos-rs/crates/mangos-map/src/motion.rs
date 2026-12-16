@@ -2286,6 +2286,15 @@ fn dist3d(a: Position, b: Position) -> f32 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
+/// Strict 2D-XY center distance below a reach
+/// (`CanReachWithMeleeSpellAttack`,
+/// `Object.cpp:1745-1749`; melee spells ignore Z).
+fn xy_within_reach(a: Position, b: Position, reach: f32) -> bool {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    dx * dx + dy * dy < reach * reach
+}
+
 /// `PointMovementGenerator::Initialize` shared body.
 fn point_initialize(
     map: &mut Map,
@@ -2741,12 +2750,25 @@ impl Map {
     /// endpoints, so the zeroing arm is
     /// defensive-dead (an oracle-shape match).
     pub(crate) fn reach_between(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+        self.reach_between_flat(a, b, 0.0)
+    }
+
+    /// `a.GetCombatReachToTarget(b, false, flat, true)`
+    /// (flat-carrying, no melee leeway,
+    /// `Unit.cpp:10424-10432`): floored owner reach +
+    /// victim term + `flat_mod` + base offset, floored
+    /// at `ATTACK_DISTANCE`. The flat goes in BEFORE
+    /// the 5.0 floor (`:10428-10432`); leeway (either
+    /// arm) adds after. `reach_between` is the flat-0
+    /// case; only the cast-time combat-range check
+    /// passes nonzero flat.
+    fn reach_between_flat(&self, a: ObjectGuid, b: ObjectGuid, flat_mod: f32) -> f32 {
         let victim = if self.unit_base(b).is_some() {
             self.combat_reach_for_melee(b)
         } else {
             0.0
         };
-        let reach = self.combat_reach_for_melee(a) + victim + BASE_MELEE_RANGE_OFFSET;
+        let reach = self.combat_reach_for_melee(a) + victim + flat_mod + BASE_MELEE_RANGE_OFFSET;
         if reach < ATTACK_DISTANCE {
             ATTACK_DISTANCE
         } else {
@@ -2818,8 +2840,10 @@ impl Map {
     /// endpoints' XZ-flag speeds strictly exceed
     /// 4.97 (`LEEWAY_MIN_MOVE_SPEED`).
     /// Creature-vs-creature pairs and
-    /// slow/stationary endpoints read 0.
-    fn leeway_bonus_range_ability(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+    /// slow/stationary endpoints read 0. The cast-time
+    /// generic range arm reads this too
+    /// (`Spell.cpp:6983`).
+    pub(crate) fn leeway_bonus_range_ability(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
         if !a.is_player() && !b.is_player() {
             return 0.0;
         }
@@ -2873,6 +2897,21 @@ impl Map {
         self.reach_between(a, b) + self.leeway_bonus_range_ability(a, b)
     }
 
+    /// `a.GetCombatReachToTarget(b, true, flat, false)`
+    /// (flat-carrying ability-leeway arm,
+    /// `Unit.cpp:10424-10440`): the flat-carrying
+    /// no-leeway composition plus the speed-gated
+    /// ability bonus, added after the 5.0 floor. Only
+    /// `can_reach_melee_spell_with_flat` reads this.
+    fn reach_between_with_leeway_ability_flat(
+        &self,
+        a: ObjectGuid,
+        b: ObjectGuid,
+        flat_mod: f32,
+    ) -> f32 {
+        self.reach_between_flat(a, b, flat_mod) + self.leeway_bonus_range_ability(a, b)
+    }
+
     /// `CanReachWithMeleeSpellAttack(victim)`
     /// (`Object.cpp:1737-1750`): strict 2D-XY
     /// center distance below the ability-leeway
@@ -2886,16 +2925,34 @@ impl Map {
     /// here. `flat_mod` is 0: the pre-check has no
     /// spellmod context. The cast-time `:6976`
     /// `range_mod` (1.0 + `SPELLMOD_RANGE`) belongs
-    /// to the cast-time combat check (GAT-22/23
-    /// scope), not this pre-check.
+    /// to `can_reach_melee_spell_with_flat` (the
+    /// cast-time combat check), not this pre-check.
     pub(crate) fn can_reach_melee_spell(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
         let (Some(pa), Some(pb)) = (self.unit_position(a), self.unit_position(b)) else {
             return false;
         };
         let reach = self.reach_between_with_leeway_ability(a, b);
-        let dx = pa.x - pb.x;
-        let dy = pa.y - pb.y;
-        dx * dx + dy * dy < reach * reach
+        xy_within_reach(pa, pb, reach)
+    }
+
+    /// `CanReachWithMeleeSpellAttack(victim, flat)`
+    /// (`Object.cpp:1737-1750`, cast-time flat from
+    /// `Spell.cpp:6964-6976`): strict 2D-XY center
+    /// distance below the flat-carrying
+    /// ability-leeway reach. Same readers and
+    /// comparison as `can_reach_melee_spell`; only
+    /// the flat differs.
+    pub(crate) fn can_reach_melee_spell_with_flat(
+        &self,
+        a: ObjectGuid,
+        b: ObjectGuid,
+        flat_mod: f32,
+    ) -> bool {
+        let (Some(pa), Some(pb)) = (self.unit_position(a), self.unit_position(b)) else {
+            return false;
+        };
+        let reach = self.reach_between_with_leeway_ability_flat(a, b, flat_mod);
+        xy_within_reach(pa, pb, reach)
     }
 
     /// `MotionMaster::MoveChase` (creature arm: interrupt

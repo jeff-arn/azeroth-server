@@ -19,8 +19,9 @@
 //! triggered/self/ignore-attribute casts skip the unit gate;
 //! creature dest casts skip the player-only gate; inside-min
 //! victims fail `TOO_CLOSE` (max, then min, then face; self
-//! casts exempt; bounding radii widen the min); `AoE` fills
-//! drop LOS-blocked candidates unless the spell ignores LOS.
+//! casts exempt; raw min over the 3D combat distance);
+//! `AoE` fills drop LOS-blocked candidates unless the spell
+//! ignores LOS.
 //! No DB, no extracted client data (fixture stores only).
 
 use std::collections::HashMap;
@@ -1029,10 +1030,13 @@ fn facing_combat_range_behind_fails() {
     );
 }
 
-/// Combat-range spell facing the victim starts.
+/// Combat-range spell facing the victim starts (victim
+/// inside melee reach, so facing decides).
 #[test]
 fn facing_combat_range_front_starts() {
     let mut fx = setup_pair(23);
+    fx.map
+        .relocate_unit(fx.victim, Position::new(4.0, 0.0, 10.0, 0.0));
     let outcome = check(
         &mut fx.map,
         &fx.stores,
@@ -1046,7 +1050,8 @@ fn facing_combat_range_front_starts() {
 
 /// Triggered combat-range casts skip the facing gate
 /// (`CheckRange` runs only when `!m_IsTriggeredSpell`,
-/// `Spell.cpp:5833`).
+/// `Spell.cpp:5833`; victim inside melee reach, so the
+/// facing skip decides).
 #[test]
 fn facing_triggered_skips() {
     let mut fx = setup_pair(27);
@@ -1054,6 +1059,8 @@ fn facing_triggered_skips() {
         fx.caster,
         Position::new(0.0, 0.0, 10.0, std::f32::consts::PI),
     );
+    fx.map
+        .relocate_unit(fx.victim, Position::new(4.0, 0.0, 10.0, 0.0));
     let outcome = check(
         &mut fx.map,
         &fx.stores,
@@ -1435,46 +1442,44 @@ fn min_range_fails_before_face() {
     assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE));
 }
 
-/// Bounding radii widen the min gate (the
-/// combat-distance mirror of the max arm): at 6 yards
-/// with 2-yard radii the raw 5-yard min still fails;
-/// with zero radii the same geometry starts.
+/// The min gate compares the RAW DBC min against the
+/// 3D combat distance (`Spell.cpp:7010`): bounding radii
+/// don't move it. Inside-min fails 118 at any radii;
+/// outside-min starts.
 #[test]
-fn min_range_counts_bounding_radii() {
+fn min_range_is_raw_combat_distance() {
     let mut fx = setup_pair(46);
-    fx.map
-        .relocate_unit(fx.victim, Position::new(6.0, 0.0, 10.0, 0.0));
-    for guid in [fx.caster, fx.victim] {
-        fx.map
-            .creatures
-            .get_mut(&guid)
-            .expect("creature")
-            .unit
-            .world
-            .object
-            .values_mut()
-            .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 2.0);
-    }
-    let outcome = check(
-        &mut fx.map,
-        &fx.stores,
-        LOS_MIN_SPELL,
-        fx.caster,
-        CastTarget::Unit(fx.victim),
-        false,
+    let reaches = fx.map.combat_reach_of(fx.caster) + fx.map.combat_reach_of(fx.victim);
+    fx.map.relocate_unit(
+        fx.victim,
+        Position::new(reaches + 5.0 - 1.0, 0.0, 10.0, 0.0),
     );
-    assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE));
-    for guid in [fx.caster, fx.victim] {
-        fx.map
-            .creatures
-            .get_mut(&guid)
-            .expect("creature")
-            .unit
-            .world
-            .object
-            .values_mut()
-            .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.0);
+    for radius in [2.0, 0.0] {
+        for guid in [fx.caster, fx.victim] {
+            fx.map
+                .creatures
+                .get_mut(&guid)
+                .expect("creature")
+                .unit
+                .world
+                .object
+                .values_mut()
+                .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, radius);
+        }
+        let outcome = check(
+            &mut fx.map,
+            &fx.stores,
+            LOS_MIN_SPELL,
+            fx.caster,
+            CastTarget::Unit(fx.victim),
+            false,
+        );
+        assert_eq!(outcome, CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE));
     }
+    fx.map.relocate_unit(
+        fx.victim,
+        Position::new(reaches + 5.0 + 1.0, 0.0, 10.0, 0.0),
+    );
     let outcome = check(
         &mut fx.map,
         &fx.stores,

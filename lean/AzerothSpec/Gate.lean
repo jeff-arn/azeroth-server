@@ -31,10 +31,12 @@ P-GAT-1/4/5; packet bytes stay OUT except code values
 
 Geometry boundary (brief): distances, line-of-sight
 computation, facing angles, and arcs are EXPLICIT predicate
-inputs, read only for their trigger conditions. The predicates
-themselves are never modeled here, because the two
-implementations measure them differently (GAT-22/23/24). The
-same extraction style carries the other map reads the chain
+inputs, read only for their trigger conditions. The unit
+range measurement behind `rangeExceeded`/`distBelowMin` is
+modeled as exact-`Rat` defs below (EXC-GAT-22/23 CLOSED);
+facing, LOS, and dest predicates stay inputs (GAT-24 still
+diverges). The same extraction style carries the other map
+reads the chain
 performs (known-spell, immunity votes, chain-rank vote, item
 counts, script verdict): the holder/DB scans behind them stay
 caller-side, as in `AzerothSpec.Cooldown` and
@@ -130,6 +132,8 @@ verified by counting under 1.12.1 flags, see GAT-29).
 
 import AzerothSpec.Cooldown
 import AzerothSpec.Cast
+import AzerothSpec.LootCore
+import AzerothSpec.LootRights
 
 namespace AzerothSpec.Gate
 
@@ -712,10 +716,11 @@ def casterAlive (c : CasterInfo) : Bool :=
 :230-272, :810-978). Geometry votes are predicates only:
 `inArcCaster` is `has_in_arc(victim, caster, PI)`,
 `casterFacingVictim` is `is_facing_target(caster, victim)`,
-`rangeExceeded` is `dist > moddedRange + bounds`,
-`distBelowMin` is `dist < rawMin + bounds`. The distance
-measurement itself diverges (GAT-22) and is never computed
-here. -/
+`rangeExceeded` is `dist > moddedMax + bonus + leeway`,
+`distBelowMin` is `dist < rawMin`. The distance
+measurement behind them is the exact-`Rat` model below
+(EXC-GAT-22/23 CLOSED); the pipeline keeps the votes as
+inputs (facing/LOS precedent). -/
 structure UnitTargetInfo where
   /-- `unit_position(victim)` resolves. -/
   positioned : Bool
@@ -765,11 +770,11 @@ structure UnitTargetInfo where
   /-- `is_facing_target(caster, victim)` predicate input
   (spell_scripts.rs:48-58). -/
   casterFacingVictim : Bool
-  /-- `dist > range` on the generic unit arm predicate
-  input (cast.rs:949-952; GAT-22). -/
+  /-- `dist > max` on the generic unit arm predicate
+  input (cast.rs:994-1010; EXC-GAT-22 CLOSED). -/
   rangeExceeded : Bool
-  /-- `dist < rawMin + bounds` predicate input
-  (cast.rs:962-966; GAT-22). -/
+  /-- `dist < rawMin` predicate input
+  (cast.rs:1012-1015; EXC-GAT-22 CLOSED). -/
   distBelowMin : Bool
 deriving DecidableEq
 
@@ -1733,6 +1738,82 @@ def gateDest (ctx : GateContext) (caster : CasterInfo)
       else none
   | _ => none
 
+/-! ## Range geometry (EXC-GAT-22/23 close)
+
+The unit range measurement behind `rangeExceeded` /
+`distBelowMin` (Rust `combat_distance`, customs.rs, and
+`can_reach_melee_spell_with_flat`, motion.rs; C++
+`CheckRange`, Spell.cpp:6936-7026), exact `Rat` (the
+`f32`-as-`Rat` convention; binary rounding is not
+modeled). The verdict pipeline keeps the votes as
+inputs; these defs pin the measurement. Melee-reach
+and leeway readers compose `AzerothSpec.LootRights`
+verbatim (P-LOT-32/33). -/
+
+/-- Strict cast-time range bonus (`CheckRange(true)`,
+`Spell.cpp:6982-6983`; Rust
+`STRICT_PLAYER_RANGE_BONUS`, cast.rs:15): +1.25 for
+player casters, +0 for creatures. The non-strict
+landing values (6.25/2.25) are GAT-33, out of this
+seam. -/
+def strictRangeBonus (casterIsPlayer : Bool) : Rat :=
+  if casterIsPlayer then 5 / 4 else 0
+
+/-- 3D combat distance (`combat_distance`,
+customs.rs:150; C++ `GetCombatDistance`,
+`Object.cpp:1524-1532`): the 3D center distance minus
+both RAW 0-arg combat reaches (`Unit.h:432`), floored
+at 0. No 1.5 floor on this path (unlike
+`GetCombatReachToTarget`), and no victim-absent
+zeroing. The center distance enters as a plain input
+(the root is not modeled). -/
+def combatDist (centerDist casterRaw victimRaw : Rat) : Rat :=
+  let d := centerDist - casterRaw - victimRaw
+  if d < 0 then 0 else d
+
+/-- Generic max verdict (`Spell.cpp:7008`; Rust the
+generic arm, cast.rs:994-1010): the combat distance
+clears the modded max plus the strict bonus plus the
+ability leeway. -/
+def unitRangeExceeded (combatD moddedMax bonus leeway : Rat) : Bool :=
+  combatD > moddedMax + bonus + leeway
+
+/-- Generic min verdict (`Spell.cpp:7010`; Rust the
+generic arm, cast.rs:1012-1015): the RAW DBC min, no
+radii, no bonus, no leeway. -/
+def unitTooClose (combatD rawMin : Rat) : Bool :=
+  rawMin > 0 && combatD < rawMin
+
+/-- Flat-carrying ability-leeway reach
+(`reach_between_with_leeway_ability_flat`,
+motion.rs:2924; C++
+`GetCombatReachToTarget(ability=true)`,
+`Unit.cpp:10424-10440`): floored owner reach + victim
+term + flat + base offset (`4/3`, the `f32`-as-`Rat`
+convention), floored at 5.0, plus the speed-gated
+ability bonus (`LootRights.leewayBonusAbility`)
+after the floor. -/
+def meleeSpellReach (ownerRaw victimRaw flat : Rat)
+    (victimPresent playerInvolved : Bool)
+    (aSpeed bSpeed : Rat) : Rat :=
+  let victim := if victimPresent
+    then AzerothSpec.LootRights.flooredReach victimRaw else 0
+  let reach := AzerothSpec.LootRights.flooredReach ownerRaw
+    + victim + flat + 4 / 3
+  (if reach < 5 then 5 else reach)
+    + AzerothSpec.LootRights.leewayBonusAbility
+        playerInvolved aSpeed bSpeed
+
+/-- Combat-range verdict
+(`CanReachWithMeleeSpellAttack`,
+`Object.cpp:1737-1750`): strict 2D-XY center distance
+below the reach (melee spells ignore Z). -/
+def meleeSpellInReach
+    (casterPos victimPos : AzerothSpec.LootCore.Pos)
+    (reach : Rat) : Bool :=
+  AzerothSpec.LootRights.distSq2d casterPos victimPos
+    < reach * reach
+
 /-- Explicit-unit arm (cast.rs:801-980; C++ target block
 Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the
 P-GAT-14 dispatch tail. Order verbatim:
@@ -1765,13 +1846,14 @@ Divergences kept, each at its arm:
   powerful list (SpellMgr.cpp:620-659 via :5581-5582),
   triggered skipped here with no C++ exemption, and the
   shapeshift/mount interrupt arms (:5585-5590) absent.
-* EXC-GAT-22: range predicates stay inputs (2D-center
-  plus bounding radii against 3D combat distance minus
-  combat reaches, Object.cpp:1524-1532, missing the +1.25
-  strict player bonus and leeway, Spell.cpp:6983).
-* EXC-GAT-23: combat-range spells take the generic max arm
-  here, not `CanReachWithMeleeSpellAttack` with the RANGE
-  mod as flat on `ATTACK_DISTANCE` (:6970-6976).
+* EXC-GAT-22 CLOSED: the generic arm reads modded max
+  + the strict bonus + ability leeway against the 3D
+  combat distance, min RAW (cast.rs:994-1015); the
+  measurement is modeled above, the votes stay inputs.
+* EXC-GAT-23 CLOSED: combat-range spells route to
+  `CanReachWithMeleeSpellAttack` with flat 1.0 + the
+  RANGE-mod diff at base 5.0 (cast.rs:960-985);
+  `meleeSpellReach`/`meleeSpellInReach` above.
 The facing trigger conditions themselves (combat index any
 caster, custom bit player-only, non-triggered per :5833)
 and the next-swing skip (:6957-6958) MATCH. -/
