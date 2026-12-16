@@ -810,14 +810,15 @@ impl Map {
             // `HandleAuraModResistanceExclusive`
             // (`:4372-4418`, display `:4412-4415`). The
             // flat arm is oracle-exact for every current
-            // Rust input (no pct/base resist production
-            // exists, so the written `change` equals the
-            // amount); the pct/exclusive arms record the
-            // stated magnitude until EXC-CBT-17 maintains
-            // totals (pct) and race tracking (exclusive)
-            // to diff. One body: all three handlers route
-            // the half by `m_amount > 0` and net `field +=
-            // change`.
+            // Rust input; the pct/exclusive arms record
+            // the stated magnitude. The 83/142/101/143
+            // slots compose at the `unit_resistance` read
+            // (EXC-DRV-12 closed the EXC-CBT-17 slot
+            // half), so no maintained group totals exist
+            // to diff against — read-folding stays the
+            // accepted EXC-CBT-17 remainder. One body: all
+            // three handlers route the half by `m_amount
+            // > 0` and net `field += change`.
             aura_type::MOD_RESISTANCE
             | aura_type::MOD_RESISTANCE_PCT
             | aura_type::MOD_RESISTANCE_EXCLUSIVE => {

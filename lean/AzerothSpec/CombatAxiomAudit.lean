@@ -161,6 +161,7 @@ so `lake build` prints the full audit on every build.
 
 /-! ## CBT-10 resistance read -/
 #print axioms AzerothSpec.Combat.unitResistance_eq
+#print axioms AzerothSpec.Combat.unitResistance_holy
 #print axioms AzerothSpec.Combat.unitResistance_zero_aura
 
 /-! ## CBT-8 spell resist factor -/

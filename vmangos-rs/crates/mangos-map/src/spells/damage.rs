@@ -2289,6 +2289,22 @@ impl Map {
     }
 
     pub(crate) fn unit_resistance(&self, guid: ObjectGuid, school_id: u32) -> i32 {
+        // Holy-at-read (JEF-517): C++ forces the holy
+        // resistance to 0 at every refresh for players AND
+        // creatures (`Player::UpdateResistances`,
+        // `StatSystem.cpp:116-125 :120` ternary;
+        // `Creature::UpdateResistances`, `:744-753 :748`
+        // identical ternary; pets route through Creature,
+        // `Pet::UpdateResistances`, `:995-1001`), bypassing
+        // `GetTotalResistanceValue` entirely — composition
+        // plus clamp never run for holy. The gate precedes
+        // both here too, for every victim kind (totems
+        // included: their no-op refresh, `Totem.h:51`,
+        // leaves the same forced 0 all other creatures
+        // spawn). No holy vulnerability arm can exist.
+        if school_id == school::HOLY {
+            return 0;
+        }
         let index = offsets::UNIT_FIELD_RESISTANCES + school_id as u16;
         // Resist auras fold in at read (the client
         // resistance field is not refreshed with them
@@ -3451,7 +3467,6 @@ mod damage_log_tests {
     // holy-mask aura-22 must read 0 while the fire-mask twin still folds
     // (control, passes pre-fix).
     #[test]
-    #[ignore = "JEF-517 red leg, adopted by the 517 fix"]
     fn probe_517_holy_aura_reads_zero() {
         let (mut map, caster, victim) = probe_map();
         for school_id in [school::HOLY, school::FIRE] {
@@ -3489,10 +3504,66 @@ mod damage_log_tests {
         );
     }
 
+    // PARITY-PROBE JEF-517 pct leg (fixer-added): the holy
+    // force precedes composition, so a holy-mask percent arm
+    // (101) folds for fire but reads 0 for holy even stacked
+    // over a holy-mask flat arm (22).
+    #[test]
+    fn probe_517_holy_pct_reads_zero() {
+        let (mut map, caster, victim) = probe_map();
+        for school_id in [school::HOLY, school::FIRE] {
+            map.unit_base_mut(victim)
+                .expect("victim base")
+                .values()
+                .set_u32(offsets::UNIT_FIELD_RESISTANCES + school_id as u16, 0);
+        }
+        for (spell_id, aura, amount, mask) in [
+            (99914, aura_type::MOD_RESISTANCE, 50, 1i32 << school::HOLY),
+            (
+                99915,
+                aura_type::MOD_RESISTANCE_PCT,
+                50,
+                1i32 << school::HOLY,
+            ),
+            (99916, aura_type::MOD_RESISTANCE, 50, 1i32 << school::FIRE),
+            (
+                99917,
+                aura_type::MOD_RESISTANCE_PCT,
+                50,
+                1i32 << school::FIRE,
+            ),
+        ] {
+            let mut holder = AuraHolder::new(spell_id, caster, 60, 60000, false, true);
+            holder.effects[0] = Some(AuraEffectState {
+                aura_type: aura,
+                amount,
+                base_points: 0,
+                period_ms: 0,
+                periodic_timer: 0,
+                periodic_ticks: 0,
+                misc_value: mask,
+                mod_charges: 0,
+            });
+            map.unit_base_mut(victim)
+                .expect("victim base")
+                .auras
+                .push(holder);
+        }
+        assert_eq!(
+            map.unit_resistance(victim, school::FIRE),
+            75,
+            "control: fire flat+pct must compose (50 * 1.5)"
+        );
+        assert_eq!(
+            map.unit_resistance(victim, school::HOLY),
+            0,
+            "holy flat+pct must read 0 (gate precedes composition)"
+        );
+    }
+
     // PARITY-PROBE JEF-517 creature leg: the holy force covers creatures
     // too (`Creature::UpdateResistances`, same file).
     #[test]
-    #[ignore = "JEF-517 red leg, adopted by the 517 fix"]
     fn probe_517_holy_creature_reads_zero() {
         let (mut map, caster, _) = probe_map();
         let victim_creature = spawn_holy_victim();

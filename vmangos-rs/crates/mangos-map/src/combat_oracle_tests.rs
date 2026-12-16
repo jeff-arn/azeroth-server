@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 731;
+const EXPECTED_VECTORS: u32 = 734;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -5561,6 +5561,9 @@ fn check_pins(ctx: &mut Ctx) {
         "res-negative",
         "res-armor",
         "res-decoy",
+        "res-holy-masked",
+        "res-holy-field",
+        "res-holy-unmasked",
         "miss-even",
         "miss-player-arm",
         "miss-uphill",

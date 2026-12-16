@@ -229,9 +229,11 @@ def executeTakesTriggered (procSpellId : Nat)
 /-- Rust resistance read, by reference to CBT-10:
 stored field plus the aura-22 school sum, with the
 patch-1.9 floor (Rust `unit_resistance`,
-`damage.rs:2272-2281` =
+`damage.rs` =
 `AzerothSpec.Combat.unitResistance`, which inherits the
-clamp from `clamp_resistance_read`, `damage.rs:2267-2270`).
+clamp from `clamp_resistance_read`). Holy reads `0` for
+every victim kind before the sum ever runs (the C++
+`:120`/`:748` force, ported as the Rust early return).
 EXC-DRV-3 is CLOSED (was SEVERE, named here): C++ clamps
 the stored field so auras cannot push it below `0` unless
 the create value was already vulnerable (patch-1.9 floor,
@@ -242,10 +244,11 @@ read, so curse-style negative aura sums now zero here
 instead of reaching the vulnerability arm of
 `rustResistChance` and AMPLIFYING damage. A negative
 field (innate vulnerability) still passes through, as in
-C++. See `excDrv3CppClampedResistance` for the C++
+C++ — except at holy, where the gate fires first. See
+`excDrv3CppClampedResistance` for the C++
 group-composition contrast. -/
-def rustResistanceRead (fieldValue aura22Sum : Int) : Int :=
-  AzerothSpec.Combat.unitResistance fieldValue aura22Sum
+def rustResistanceRead (school : Nat) (fieldValue aura22Sum : Int) : Int :=
+  AzerothSpec.Combat.unitResistance school fieldValue aura22Sum
 
 /-- C++ contrast for EXC-DRV-3: the composed resistance
 field with the 1.9 floor — a negative composed value
@@ -289,7 +292,10 @@ def exclusiveResistMax (amounts : List Int) : Int :=
 `GetTotalResistanceValue` composition over the stored
 field plus the four aura slots (Rust `unit_resistance`,
 `damage.rs`; C++ `Unit.cpp:8006-8033` — EXC-DRV-12
-CLOSED). `((field + base83) * basePct + total22 +
+CLOSED). Holy reads `0` before composition ever runs
+(the C++ `:120`/`:748` force precedes
+`GetTotalResistanceValue`, ported as the Rust early
+return). `((field + base83) * basePct + total22 +
 excl143) * totalPct`, truncated, with the `TOTAL_PCT ≤
 0 → 0` floor (`:8010-8011`) before the patch-1.9 clamp
 (JEF-448: raw `< 0` zeroes unless the field — standing
@@ -302,10 +308,11 @@ per-effect amounts are extraction inputs (holder scan +
 school-bit gate); `Rat` is exact where Rust folds in
 `f32` (same float-idealization class as the armor
 term). -/
-def composedResistRead (field base83 : Int)
+def composedResistRead (school : Nat) (field base83 : Int)
     (basePct142 totalPct101 : List Int) (total22 : Int)
     (excl143 : List Int) : Int :=
-  if resistPctProduct totalPct101 ≤ 0 then 0
+  if school = 1 then 0
+  else if resistPctProduct totalPct101 ≤ 0 then 0
   else
     let raw :=
       truncRatToInt
@@ -343,20 +350,22 @@ derived extraction still fixes `0` — no pen input on
 derived vectors, residual), raw caster skill-max
 (EXC-DRV-4 closed by JEF-449; boss-caster remainder by
 reference), raw innate level difference (EXC-CBT-2 by
-reference). The victim level stays an
+reference). The school rides through to the read, so a
+holy chance wires base `0` (the `:120`/`:748` force).
+The victim level stays an
 extraction input (it drives the DRT spawn and the
 `level_diff` consistency check) but provably does not
 reach the divisor (`excDrv4_victim_irrelevant`). The
 formula itself stays pinned in the combat seam (Rust
-`spell_resist_chance`, `damage.rs:2225-2254`; C++
+`spell_resist_chance`, `damage.rs`; C++
 `GetSpellResistChance`, `SpellCaster.cpp:603-646`).
 DRV adds only the expectation operator and caps below. -/
-def rustResistChance (fieldValue aura22Sum : Int)
+def rustResistChance (school : Nat) (fieldValue aura22Sum : Int)
     (_victimLevel casterLevel : Nat)
     (innateResists victimIsPlayer : Bool)
     (innateLevelDiff : Int) : Rat :=
   AzerothSpec.Combat.spellResistChance
-    (rustResistanceRead fieldValue aura22Sum) 0
+    (rustResistanceRead school fieldValue aura22Sum) 0
     (rustCasterSkillMax casterLevel) casterLevel
     innateResists victimIsPlayer innateLevelDiff
 

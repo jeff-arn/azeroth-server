@@ -246,8 +246,12 @@ structure ChanceCase where
 
 def chancePayload (c : ChanceCase) : (String × String × String × String) :=
   let diff : Int := (c.victimLvl : Int) - (c.casterLvl : Int)
+  -- The derived seam is school-less: every `resist_chance`
+  -- vector evaluates the read at fire, the representative
+  -- non-holy school (no holy vectors here; holy reads `0`
+  -- by the gate, pinned in the combat seam instead).
   let out :=
-    rustResistChance c.field c.aura22 c.victimLvl c.casterLvl
+    rustResistChance 2 c.field c.aura22 c.victimLvl c.casterLvl
       c.innate c.victimPlayer diff
   ("map", "resist_chance",
     jObj [("field", toString c.field), ("aura22", toString c.aura22),

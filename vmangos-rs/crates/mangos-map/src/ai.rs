@@ -5916,10 +5916,11 @@ mod tests {
         assert_eq!(pos, 100.0, "equip refresh must preserve halves");
     }
 
-    // DRV-28 boundary: the combat roll reads the resist
-    // field plus the type-22 fold (`unit_resistance`,
-    // EXC-CBT-17 owned) — clobbering every display half
-    // must not move it. Display writes change bytes only.
+    // DRV-28 boundary: the combat roll reads the composed
+    // resist (`unit_resistance` over the field plus the
+    // 83/142/22/143 slots, EXC-DRV-12; holy gated to 0) —
+    // clobbering every display half must not move it.
+    // Display writes change bytes only.
     #[test]
     #[allow(clippy::float_cmp)] // exact half pins are the point
     fn drv28_combat_roll_independent_of_display() {

@@ -400,7 +400,7 @@ def resistReadPayload (c : ResistReadCase)
     jObj [("school", toString c.school), ("field", toString c.field),
       ("holders", jHolders c.holders)],
     jObj [("aura_sum", toString sum),
-      ("res", toString (unitResistance c.field sum))],
+      ("res", toString (unitResistance c.school c.field sum))],
     c.pins)
 
 def resistReadCases : List ResistReadCase :=
@@ -410,7 +410,13 @@ def resistReadCases : List ResistReadCase :=
     ⟨2, 0, [⟨72001, 22, 30, 4⟩, ⟨72001, 22, -10, 5⟩],
       ["res-multi", "res-negative"]⟩,
     ⟨0, 20, [⟨72001, 22, 5, 1⟩], ["res-armor"]⟩,
-    ⟨2, 60, [⟨72001, 55, 99, 4⟩], ["res-decoy"]⟩]
+    ⟨2, 60, [⟨72001, 55, 99, 4⟩], ["res-decoy"]⟩,
+    -- Holy force (JEF-517): a holy-mask aura sum reads `0`
+    -- through the gate, even over a nonzero field; an
+    -- off-mask holder sums `0` and reads `0` too.
+    ⟨1, 0, [⟨72001, 22, 50, 2⟩], ["res-holy-masked"]⟩,
+    ⟨1, 100, [⟨72001, 22, 50, 2⟩], ["res-holy-field"]⟩,
+    ⟨1, 0, [⟨72001, 22, 50, 4⟩], ["res-holy-unmasked"]⟩]
 
 def resistReadPayloads : List (String × String × String × List String) :=
   resistReadCases.map resistReadPayload

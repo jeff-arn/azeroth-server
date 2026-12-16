@@ -1228,21 +1228,29 @@ theorem spellIsBinary_pins :
 
 /-- CBT-10: the read is the raw field-plus-aura sum with the
 patch-1.9 floor — a negative raw sum reads `0` unless the
-field itself is negative (EXC-CBT-17 records the oracle's
-field-refresh and holy rules; no holy zeroing happens in
-this definition). -/
-theorem unitResistance_eq (f a : Int) :
-    unitResistance f a
-      = if f + a < 0 && f ≥ 0 then 0 else f + a := rfl
+field itself is negative — except at holy, which reads `0`
+before the sum ever runs (EXC-CBT-17 records the oracle's
+field-refresh rule; the holy force is modeled here). -/
+theorem unitResistance_eq (s : Nat) (f a : Int) :
+    unitResistance s f a
+      = if s = 1 then 0
+        else if f + a < 0 && f ≥ 0 then 0 else f + a := rfl
 
-/-- With no aura sum the read is the bare field (the floor
-never fires: `f < 0` and `f ≥ 0` cannot both hold). -/
-theorem unitResistance_zero_aura (f : Int) : unitResistance f 0 = f := by
+/-- Holy always reads `0`, whatever the field and aura sum
+(the C++ `:120`/`:748` ternaries, ported as the Rust early
+return). -/
+theorem unitResistance_holy (f a : Int) :
+    unitResistance 1 f a = 0 := rfl
+
+/-- With no aura sum a non-holy read is the bare field (the
+floor never fires: `f < 0` and `f ≥ 0` cannot both hold). -/
+theorem unitResistance_zero_aura (s : Nat) (hs : s ≠ 1)
+    (f : Int) : unitResistance s f 0 = f := by
   by_cases h1 : f + 0 < 0
   · by_cases h2 : f ≥ 0
     · omega
-    · simp [unitResistance, h2]
-  · simp [unitResistance]
+    · simp [unitResistance, hs, h2]
+  · simp [unitResistance, hs]
 
 /-! ## CBT-8 spell resist factor -/
 

@@ -5128,12 +5128,14 @@ theorem executeTakesTriggered_pins :
 /-- The Rust read is the raw field-plus-aura-22
 sum with the patch-1.9 floor (CBT-10 by reference):
 a negative raw sum reads `0` unless the field
-itself is negative. -/
-theorem rustResistanceRead_eq (f a : Int) :
-    rustResistanceRead f a
-      = if f + a < 0 && f ≥ 0 then 0 else f + a := by
+itself is negative — except at holy, which reads
+`0` before the sum ever runs. -/
+theorem rustResistanceRead_eq (s : Nat) (f a : Int) :
+    rustResistanceRead s f a
+      = if s = 1 then 0
+        else if f + a < 0 && f ≥ 0 then 0 else f + a := by
   unfold rustResistanceRead
-  exact AzerothSpec.Combat.unitResistance_eq _ _
+  exact AzerothSpec.Combat.unitResistance_eq _ _ _
 
 /-- Empty slot, identity product. -/
 theorem resistPctProduct_nil :
@@ -5162,9 +5164,9 @@ theorem exclusiveResistMax_pins :
 
 /-- DRV-12 probe pin (EXC-DRV-12 CLOSED):
 `((100 + 30) * 1.1 + 20) * 1.5` truncates to 244 (the
-adopted Rust probe's numbers). -/
+adopted Rust probe's numbers, at fire). -/
 theorem composedResistRead_probe_pin :
-    composedResistRead 100 30 [10] [50] 20 [] = 244 := by
+    composedResistRead 2 100 30 [10] [50] 20 [] = 244 := by
   unfold composedResistRead resistPctProduct exclusiveResistMax
   drv_eval
 
@@ -5175,21 +5177,34 @@ vulnerable (negative-field) victim floors at 0 via
 and the 1.9 clamp passes negatives through on a
 vulnerable field, so only the floor gives 0. -/
 theorem composedResistRead_floor_pins :
-    composedResistRead 100 0 [] [-100] 0 [] = 0 ∧
-      composedResistRead (-50) 0 [] [-150] 0 [] = 0 := by
+    composedResistRead 2 100 0 [] [-100] 0 [] = 0 ∧
+      composedResistRead 2 (-50) 0 [] [-150] 0 [] = 0 := by
   refine ⟨?_, ?_⟩ <;> unfold composedResistRead resistPctProduct
     exclusiveResistMax <;> drv_eval
 
+/-- Holy force pin (JEF-517): at holy the composed read
+is `0` whatever the field and slots hold — the gate
+precedes composition (the Rust early return). -/
+theorem composedResistRead_holy :
+    composedResistRead 1 100 30 [10] [50] 20 [5] = 0 := by
+  unfold composedResistRead
+  drv_eval
+
 /-- At identity slots the composed read agrees with the
-legacy 22-only read (so the golden vectors, which plant
-identity slots, are unaffected). -/
-theorem composedResistRead_identity (f a : Int) :
-    composedResistRead f 0 [] [] a []
-      = rustResistanceRead f a := by
-  have h1 : ¬ ((1 : Rat) ≤ 0) := by norm_num
-  simp only [rustResistanceRead_eq, composedResistRead,
-    resistPctProduct_nil, exclusiveResistMax_nil, h1, ite_false,
-    Int.add_zero, mul_one, ← Int.cast_add, truncRatToInt_intCast]
+legacy 22-only read at every school (holy: both sides
+`0` through the gate) — so the golden vectors, which
+plant identity slots, are unaffected. -/
+theorem composedResistRead_identity (s : Nat) (f a : Int) :
+    composedResistRead s f 0 [] [] a []
+      = rustResistanceRead s f a := by
+  by_cases hs : s = 1
+  · simp [composedResistRead, rustResistanceRead,
+      AzerothSpec.Combat.unitResistance, hs]
+  · have h1 : ¬ ((1 : Rat) ≤ 0) := by norm_num
+    simp only [rustResistanceRead_eq, composedResistRead,
+      resistPctProduct_nil, exclusiveResistMax_nil, h1, hs,
+      ite_false, Int.add_zero, mul_one, ← Int.cast_add,
+      truncRatToInt_intCast]
 
 /-- The Rust vulnerability divisor input is the
 caster's raw level times 5 (EXC-DRV-4 closed by
@@ -5212,10 +5227,10 @@ theorem skillFloor_pins :
 /-- P-DRV-26/27 chance bounds, by reference to CBT-8:
 the Rust-wired chance stays in [-3/4, 3/4] (the cap
 and the vulnerability floor). -/
-theorem rustResistChance_bounds (f a : Int) (vl cl : Nat)
+theorem rustResistChance_bounds (s : Nat) (f a : Int) (vl cl : Nat)
     (ir vp : Bool) (diff : Int) :
-    -3 / 4 ≤ rustResistChance f a vl cl ir vp diff ∧
-      rustResistChance f a vl cl ir vp diff ≤ 3 / 4 :=
+    -3 / 4 ≤ rustResistChance s f a vl cl ir vp diff ∧
+      rustResistChance s f a vl cl ir vp diff ≤ 3 / 4 :=
   AzerothSpec.Combat.spellResistChance_bounds _ _ _ _ _ _ _
 
 /-- EXC-DRV-3 fix pin (CLOSED by JEF-448): a -35
@@ -5223,7 +5238,7 @@ curse sum on a 10 field now reads 0 through the
 patch-1.9 floor — it no longer reaches the read as
 -25. -/
 theorem excDrv3_read_pin :
-    rustResistanceRead 10 (-35) = 0 := by drv_eval
+    rustResistanceRead 2 10 (-35) = 0 := by drv_eval
 
 /-- EXC-DRV-3 fix pin (CLOSED by JEF-448): the
 zeroed read gives chance 0, not the old -1/4
@@ -5231,7 +5246,7 @@ amplification (which dealt 25% MORE damage on
 average at the outcome stage). The C++ field clamp
 below still zeroes the same numbers. -/
 theorem excDrv3_amplify_pin :
-    rustResistChance 10 (-35) 20 60 false false 0
+    rustResistChance 2 10 (-35) 20 60 false false 0
       = 0 := by drv_eval
 
 /-- The unapplied C++ field clamp at the same numbers:
@@ -5263,15 +5278,15 @@ negative arm the Rust chance is provably INDEPENDENT
 of the VICTIM level — the divisor is built from the
 caster's raw level alone, matching C++ up to the named
 world-boss caster remainder. -/
-theorem excDrv4_victim_irrelevant {f a : Int}
+theorem excDrv4_victim_irrelevant {s : Nat} {f a : Int}
     {v1 v2 : Nat} (cl : Nat) (ir vp : Bool) (diff : Int)
-    (h : rustResistanceRead f a < 0) :
-    rustResistChance f a v1 cl ir vp diff
-      = rustResistChance f a v2 cl ir vp diff := by
-  have hr : ((rustResistanceRead f a : Int) : Rat) < 0 := by
+    (h : rustResistanceRead s f a < 0) :
+    rustResistChance s f a v1 cl ir vp diff
+      = rustResistChance s f a v2 cl ir vp diff := by
+  have hr : ((rustResistanceRead s f a : Int) : Rat) < 0 := by
     exact_mod_cast h
   unfold rustResistChance AzerothSpec.Combat.spellResistChance
-  simp [hr, show ¬((rustResistanceRead f a : Rat) ≥ 0) by
+  simp [hr, show ¬((rustResistanceRead s f a : Rat) ≥ 0) by
     linarith]
 
 /-- EXC-DRV-4 divisor actually varies with the
@@ -5279,9 +5294,9 @@ CASTER: at fixed victim 60, a -50 read gives -1/2
 against a level-10 caster (divisor floored to 100) but
 -1/6 against a level-60 caster (divisor 300). -/
 theorem excDrv4_caster_divisor_pins :
-    rustResistChance (-50) 0 60 10 false false 0
+    rustResistChance 2 (-50) 0 60 10 false false 0
         = -1 / 2 ∧
-      rustResistChance (-50) 0 60 60 false false 0
+      rustResistChance 2 (-50) 0 60 60 false false 0
         = -1 / 6 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
 
@@ -5879,8 +5894,9 @@ caster (300 vs 60), the wired Rust chance is the cap
 3/4 — the last row of the CBT-9 table, reached through
 CBT-8 by reference. -/
 theorem rustResistChance_at_resistForCap {L vl : Nat}
-    (hL : 1 ≤ L) (vp : Bool) (diff : Int) :
-    rustResistChance ((resistForCap L : Nat) : Int) 0 vl L
+    (hL : 1 ≤ L) (s : Nat) (hs : s ≠ 1)
+    (vp : Bool) (diff : Int) :
+    rustResistChance s ((resistForCap L : Nat) : Int) 0 vl L
       false vp diff = 3 / 4 := by
   have hLr : (1 : Rat) ≤ (L : Rat) := by
     exact_mod_cast hL
@@ -5889,10 +5905,10 @@ theorem rustResistChance_at_resistForCap {L vl : Nat}
   -- (CBT-10 by reference), so reduce the read before
   -- the formula unfolds. Universally quantified so the
   -- rule matches regardless of normal form.
-  have hzero : ∀ f : Int, rustResistanceRead f 0 = f := by
+  have hzero : ∀ f : Int, rustResistanceRead s f 0 = f := by
     intro f
     unfold rustResistanceRead
-    exact AzerothSpec.Combat.unitResistance_zero_aura _
+    exact AzerothSpec.Combat.unitResistance_zero_aura _ hs _
   norm_num [hzero, rustResistChance,
     rustCasterSkillMax, resistForCap,
     AzerothSpec.Combat.spellResistChance,
@@ -5911,11 +5927,11 @@ theorem rustResistChance_at_resistForCap {L vl : Nat}
 below it the chance is the unclamped product (250
 resistance vs level 60 gives 5/8, not the cap). -/
 theorem rustResistChance_cap_pins :
-    rustResistChance 600 0 60 60 false false 0 = 3 / 4 ∧
-      rustResistChance 300 0 60 60 false false 0 = 3 / 4 ∧
-        rustResistChance 250 0 60 60 false false 0
+    rustResistChance 2 600 0 60 60 false false 0 = 3 / 4 ∧
+      rustResistChance 2 300 0 60 60 false false 0 = 3 / 4 ∧
+        rustResistChance 2 250 0 60 60 false false 0
           = 5 / 8 ∧
-          rustResistChance 0 0 60 60 false false 0
+          rustResistChance 2 0 0 60 60 false false 0
             = 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 

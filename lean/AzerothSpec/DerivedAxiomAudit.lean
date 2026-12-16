@@ -476,6 +476,7 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.exclusiveResistMax_pins
 #print axioms AzerothSpec.Derived.composedResistRead_probe_pin
 #print axioms AzerothSpec.Derived.composedResistRead_floor_pins
+#print axioms AzerothSpec.Derived.composedResistRead_holy
 #print axioms AzerothSpec.Derived.composedResistRead_identity
 #print axioms AzerothSpec.Derived.rustCasterSkillMax_eq
 #print axioms AzerothSpec.Derived.skillFloor_bounds

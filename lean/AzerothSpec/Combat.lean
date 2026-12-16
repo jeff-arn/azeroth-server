@@ -899,7 +899,7 @@ def spellIsBinary (dmgClass : DmgClass) (school spellId : Nat)
 
 /-- CBT-10 resistance read: stored field plus the
 `MOD_RESISTANCE` (22) aura sum for the school (Rust
-`unit_resistance`, `damage.rs:2263-2272`, school bit
+`unit_resistance`, `damage.rs`, school bit
 `1 << school`), with the patch-1.9 floor: a negative raw sum
 reads `0` unless the field itself is negative (C++
 `GetTotalResistanceValue`, `Unit.cpp:8029-8030` — JEF-448
@@ -907,17 +907,31 @@ closed EXC-DRV-3 by porting the `!vulnerability` guard with
 the Rust field standing in for create). A negative field is
 innate template vulnerability and passes through to amplify
 (`SpellCaster.cpp:619-628`); this is NOT a naive `max 0`.
-EXC-CBT-17: C++ `GetResistance` reads the field
-only (`Objects/Unit.h:393`); the aura reaches the field when
-stats refresh, with player holy forced to `0` and separate
-base/percent aura slots (`StatSystem.cpp:116-125`) — Rust folds
-the flat sum at read with no holy rule, so holy resistance can
-be nonzero here. U5/U6 cover field maintenance and which auras
-the DBC actually feeds. School `0` is armor; this read backs
-both, but only the magic schools reach the resist factor. -/
-def unitResistance (fieldValue auraSum : Int) : Int :=
-  let raw := fieldValue + auraSum
-  if raw < 0 && fieldValue ≥ 0 then 0 else raw
+Holy reads `0` for every victim kind before the sum and the
+floor ever run (Rust early return; C++ forces holy `0` at
+every refresh for players AND creatures — the `:120` and
+`:748` ternaries of `StatSystem.cpp` bypass
+`GetTotalResistanceValue` entirely — so no holy
+vulnerability arm can exist). EXC-CBT-17: C++
+`GetResistance` reads the field only
+(`Objects/Unit.h:393`); the aura reaches the field when
+stats refresh (Rust composes at read instead — accepted
+variance, no rework scheduled), and the separate
+base/percent aura slots (`StatSystem.cpp:116-125`) now
+compose at the Rust read too (slot half superseded by
+EXC-DRV-12, closed). U5/U6 cover field maintenance and
+which auras the DBC actually feeds. School `0` is armor;
+this read backs both, but only the magic schools reach the
+resist factor. -/
+def unitResistance (school : Nat) (fieldValue auraSum : Int) : Int :=
+  -- Holy is school `1` (no named const: the `drv_eval`
+  -- unfold list is at Lean's recursion-depth limit, so the
+  -- gate compares the literal both here and in
+  -- `Mitigation.composedResistRead`).
+  if school = 1 then 0
+  else
+    let raw := fieldValue + auraSum
+    if raw < 0 && fieldValue ≥ 0 then 0 else raw
 
 /-- CBT-8 spell resist factor: the fraction resisted (negative
 means vulnerability) behind binary spells and partial resists
