@@ -192,6 +192,8 @@ def fxCtx : GateContext where
   corpseDistExceeds := false
   destDistExceeds := false
   destLosClear := true
+  destCoordsSet := true
+  destDistBelowMin := false
   scriptRowsEmpty := true
   skinVictimIsCreature := true
   skinIsSkinnableBy := true
@@ -2073,9 +2075,8 @@ theorem gateDest_los_pin :
     gateDest { fxCtx with destLosClear := false } fxCaster
       fxSpell (.dest 0 0 0) = some failedLineOfSight := by decide
 
-/-- EXC-GAT-24 (named at `gateDest`): the LOS arm is
-player-only — creature casters pass blocked destinations,
-and no dest-min test exists to fail. -/
+/-- P-GAT-18: the LOS arm is player-only —
+creature casters pass blocked destinations. -/
 theorem gateDest_creature_los_pin :
     gateDest { fxCtx with destLosClear := false }
       { fxCaster with isPlayerGuid := false } fxSpell
@@ -2086,6 +2087,79 @@ theorem gateDest_ignore_los_pin :
     gateDest { fxCtx with destLosClear := false } fxCaster
       { fxSpell with attributesEx2 := 0x0000_0004 }
       (.dest 0 0 0) = none := by decide
+
+/-- P-GAT-18 (EXC-GAT-24 close): unset dests skip every
+arm — out-of-range AND blocked votes still pass. -/
+theorem gateDest_unset_skip_pin :
+    gateDest { fxCtx with destCoordsSet := false, destDistExceeds := true, destLosClear := false }
+      fxCaster fxSpell (.dest 0 0 0) = none := by decide
+
+/-- P-GAT-18 (EXC-GAT-24 close): below-min dests fail
+`TOO_CLOSE`. -/
+theorem gateDest_min_pin :
+    gateDest { fxCtx with destDistBelowMin := true }
+      fxCaster fxSpell (.dest 0 0 0)
+      = some failedTooClose := by decide
+
+/-- P-GAT-18 (EXC-GAT-24 close): max beats min
+(`:7019` precedes `:7021`). -/
+theorem gateDest_max_before_min_pin :
+    gateDest { fxCtx with destDistExceeds := true, destDistBelowMin := true } fxCaster fxSpell
+      (.dest 0 0 0) = some failedOutOfRange := by decide
+
+/-- P-GAT-18 (EXC-GAT-24 close): unset dests skip the
+LOS arm (`:5797` nonzero condition). -/
+theorem gateDest_unset_los_skip_pin :
+    gateDest { fxCtx with destCoordsSet := false, destLosClear := false } fxCaster fxSpell
+      (.dest 0 0 0) = none := by decide
+
+/-! ## Dest geometry pins (EXC-GAT-24 close) -/
+
+/-- Unset verdict: all-nonzero coords are set. -/
+theorem destCoordsSet_set_pin :
+    destCoordsSet 2 1 10 = true := by
+  norm_num [destCoordsSet]
+
+/-- Unset verdict: a zero in ANY slot is unset (the
+y=0-only shape skips). -/
+theorem destCoordsSet_unset_pin :
+    destCoordsSet 2 0 10 = false := by
+  norm_num [destCoordsSet]
+
+/-- Dest max: strict-`<` fails equality (1024 = 32²
+with max 30 + bonus 5/4 + radius 3/4). -/
+theorem destRangeExceeded_boundary_pin :
+    destRangeExceeded 1024 30 (5 / 4) (3 / 4) = true := by
+  norm_num [destRangeExceeded]
+
+/-- Dest max: just inside passes. -/
+theorem destRangeExceeded_inside_pin :
+    destRangeExceeded 1023 30 (5 / 4) (3 / 4) = false := by
+  norm_num [destRangeExceeded]
+
+/-- Dest min: inside min+radius fails (dist²=4 vs
+(5+1/2)²). -/
+theorem destTooClose_fires_pin :
+    destTooClose 4 5 (1 / 2) = true := by
+  norm_num [destTooClose]
+
+/-- Dest min: equality passes ((5+1/2)² is not
+below-min). -/
+theorem destTooClose_at_min_pin :
+    destTooClose (121 / 4) 5 (1 / 2) = false := by
+  norm_num [destTooClose]
+
+/-- Dest min: min 0 never fires. -/
+theorem destTooClose_min_zero_pin :
+    destTooClose 0 0 (1 / 2) = false := by
+  norm_num [destTooClose]
+
+/-- Dest min: the (min, min+radius) window fails
+(dist²=27 vs (5+1/2)² — the literal `IsWithinDist3d`
+reading). -/
+theorem destTooClose_radius_window_pin :
+    destTooClose 27 5 (1 / 2) = true := by
+  norm_num [destTooClose]
 
 /-! ## P-GAT-14 explicit-unit arm (written order) -/
 

@@ -764,6 +764,8 @@ def baseCtx : GateContext where
   corpseDistExceeds := false
   destDistExceeds := false
   destLosClear := true
+  destCoordsSet := true
+  destDistBelowMin := false
   scriptRowsEmpty := true
   skinVictimIsCreature := true
   skinIsSkinnableBy := true
@@ -1066,6 +1068,8 @@ def jCtx (c : GateContext) (lookups : List Nat) : String :=
     ("corpsedist", jBool c.corpseDistExceeds),
     ("destdist", jBool c.destDistExceeds),
     ("destlos", jBool c.destLosClear),
+    ("destset", jBool c.destCoordsSet),
+    ("destbelowmin", jBool c.destDistBelowMin),
     ("scriptrows", jBool c.scriptRowsEmpty),
     ("skinvictim", jBool c.skinVictimIsCreature),
     ("skinnableby", jBool c.skinIsSkinnableBy),
@@ -1494,19 +1498,23 @@ def petSteps : List StepDef :=
   , { quietStep with reqId := 91070, opts := { baseOpts with triggered := true } }
   ]
 
-/-- Batch C, destination arm: range, LOS, the no-min-gate
-absence (EXC-GAT-24), non-dest shape, triggered/creature
-rules. -/
+/-- Batch C, destination arm (EXC-GAT-24 CLOSED):
+all stances are y=0-only, hence oracle-unset
+(`Spell.cpp:7017`) — range/LOS votes planted but
+skipped, verdicts allow; non-dest shape, second mode,
+triggered/creature rules. The min gate is pinned by
+Rust probes (no dest+MIN5 spell row exists in the
+shared driver stores). -/
 def destSteps : List StepDef :=
-  [ { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (5, 0, 10) } }
-  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (35, 0, 10) }, ctx := { baseCtx with destDistExceeds := true, destLosClear := false } }
-  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false } }
-  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (1, 0, 10) } }
+  [ { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (5, 0, 10) }, ctx := { baseCtx with destCoordsSet := false } }
+  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (35, 0, 10) }, ctx := { baseCtx with destDistExceeds := true, destLosClear := false, destCoordsSet := false } }
+  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false, destCoordsSet := false } }
+  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (1, 0, 10) }, ctx := { baseCtx with destCoordsSet := false } }
   , { quietStep with reqId := 91014, victimIdx := 2, victim := baseVictim }
-  , { quietStep with reqId := 91015, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (5, 0, 10) } }
-  , { quietStep with reqId := 91015, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (35, 0, 10) }, ctx := { baseCtx with destDistExceeds := true, destLosClear := false } }
-  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false }, opts := { baseOpts with triggered := true } }
-  , { quietStep with reqId := 91014, casterIdx := 1, caster := { baseCaster with guid := symBeast, isPlayerGuid := false, hasPlayerRecord := false }, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false } }
+  , { quietStep with reqId := 91015, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (5, 0, 10) }, ctx := { baseCtx with destCoordsSet := false } }
+  , { quietStep with reqId := 91015, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (35, 0, 10) }, ctx := { baseCtx with destDistExceeds := true, destLosClear := false, destCoordsSet := false } }
+  , { quietStep with reqId := 91014, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false, destCoordsSet := false }, opts := { baseOpts with triggered := true } }
+  , { quietStep with reqId := 91014, casterIdx := 1, caster := { baseCaster with guid := symBeast, isPlayerGuid := false, hasPlayerRecord := false }, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false, destCoordsSet := false } }
   ]
 
 /-- Batch C, aura bounce: no-holder pass, higher-held fire

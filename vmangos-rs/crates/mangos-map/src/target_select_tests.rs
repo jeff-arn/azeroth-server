@@ -1718,3 +1718,295 @@ fn probe_409_23_melee_reach_starts() {
         "idx2 at d2D=7.0 vs reach 5 must start (melee reach)"
     );
 }
+
+/// JEF-409 leg 24-min: destination at 3D-dist²=5 (√5≈2.24) vs min 5
+/// must fail `TOO_CLOSE` (118). Oracle dest arm enforces min in 3D
+/// (`Spell.cpp:7021-7022`). CORRECTION (434-class, supersedes the staged
+/// runtime-leg text): the staged `Dest(2.0, 0.0, 10.0)` is oracle-UNSET
+/// (`Spell.cpp:7017` requires ALL THREE coords nonzero; y=0 skips the
+/// arm), so it can never yield 118 — restaged to nonzero `(2.0, 1.0,
+/// 10.0)` keeping the inside-min shape. RED pre-fix: Started (no dest
+/// min gate). GREEN post-fix.
+#[test]
+fn probe_409_24min_dest_too_close() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4094,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_003,
+        crate::spells::CastTarget::Dest(Position::new(2.0, 1.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-min: dest(2,1,10) 3D-dist²=5 min5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TOO_CLOSE),
+        "dest(2,1,10) at 3D-dist²=5 vs min5 must fail 118"
+    );
+}
+
+/// JEF-409 leg 24-unset: unset Dest(0,0,0) must START (the range/LOS
+/// arms are skipped). Oracle skips dest checks unless all three coords
+/// are nonzero (`Spell.cpp:7017`). RED pre-fix: Failed-89 (2D far).
+/// Staging note: the brief's LOS-blocked half is unstaged (replicating
+/// the gate wall mesh is ~150 lines); it is outcome-irrelevant on both
+/// sides — current code returns at range before LOS, fixed code skips
+/// the arm — so the leg stages far + clear.
+#[test]
+fn probe_409_24unset_dest_skips() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4095,
+        (200.0, 0.0, 10.0),
+        (100.0, 0.0, 10.0),
+    );
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_004,
+        crate::spells::CastTarget::Dest(Position::new(0.0, 0.0, 0.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-unset: Dest(0,0,0) far => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "unset Dest(0,0,0) must start (arm skipped); RED pre-fix: Failed-89"
+    );
+}
+
+/// JEF-409 pin 24-partial: the SUPERSEDED 24-min coords `Dest(2.0, 0.0,
+/// 10.0)` (y=0 only) must START — a zero in ANY slot is oracle-unset
+/// (`Spell.cpp:7017` all-nonzero), even inside min 5. Pins the 434-class
+/// restage correction above.
+#[test]
+fn probe_409_24partial_y0_only_skips() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4099,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_003,
+        crate::spells::CastTarget::Dest(Position::new(2.0, 0.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-partial: Dest(2,0,10) y=0-only min5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "y=0-only dest is unset per :7017 and must start (arm skipped)"
+    );
+}
+
+/// JEF-409 pin 24-pointblank: nonzero point-blank `Dest(1.0, 1.0, 10.0)`
+/// (3D-dist²=2) vs min 5 must fail `TOO_CLOSE` (118) — the min gate on a
+/// SET dest.
+#[test]
+fn probe_409_24pointblank_nonzero_min_fails() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4100,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_003,
+        crate::spells::CastTarget::Dest(Position::new(1.0, 1.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-pointblank: Dest(1,1,10) dist²=2 min5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TOO_CLOSE),
+        "nonzero point-blank dest inside min5 must fail 118"
+    );
+}
+
+/// JEF-409 pin 24-rangemod: dest at 2D/3D ≈30.52 vs max 30 must START —
+/// the shared `:6995` strict +1.25 player bonus widens dest-max (radius
+/// planted 0.389: 931.25 < 31.639²). Without the bonus this fails 89.
+#[test]
+fn probe_409_24max_range_mod_started() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4101,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    fix.map
+        .players
+        .get_mut(&fix.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.389);
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_004,
+        crate::spells::CastTarget::Dest(Position::new(30.5, 1.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-rangemod: dest(30.5,1,10) max30+bonus => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "dest at 30.52 vs max30 must start via the +1.25 strict bonus"
+    );
+}
+
+/// JEF-409 pin 24-maxeq: dest at EXACTLY max+bonus+radius must fail 89 —
+/// oracle strict-`<` fails equality (`IsWithinDist3d`,
+/// `Object.cpp:1586`). Bitwise-exact: the test rebuilds the arm's own
+/// sum, so both squares are identical floats.
+#[test]
+fn probe_409_24max_boundary_equality_fails() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4102,
+        (200.0, 0.0, 10.0),
+        (0.0, 1.0, 10.0),
+    );
+    let radius = fix.map.bounding_radius_of(fix.player);
+    let edge = 30.0 + 1.25 + radius;
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_004,
+        crate::spells::CastTarget::Dest(Position::new(edge, 1.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-maxeq: dest at max+bonus+r={edge} => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(
+            mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE
+        ),
+        "dest at exactly max+bonus+radius must fail 89 (strict-< boundary)"
+    );
+}
+
+/// JEF-409 pin 24-mineq: dest at EXACTLY min+radius must START — the min
+/// side passes equality (strict-`<`: `distsq < mindist²` is false).
+#[test]
+fn probe_409_24min_boundary_equality_passes() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4103,
+        (200.0, 0.0, 10.0),
+        (0.0, 1.0, 10.0),
+    );
+    let radius = fix.map.bounding_radius_of(fix.player);
+    let edge = 5.0 + radius;
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_003,
+        crate::spells::CastTarget::Dest(Position::new(edge, 1.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-mineq: dest at min+r={edge} => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "dest at exactly min+radius must start (min-side equality passes)"
+    );
+}
+
+/// JEF-409 pin 24-3d: same-column dest with Dz=35 (2D dist 1.0) must fail
+/// 89 — the dest arm measures 3D (`IsWithinDist3d`, `Spell.cpp:7019`),
+/// not 2D. All coords nonzero so the arm runs.
+#[test]
+fn probe_409_24vertical_3d_exceeds() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4104,
+        (200.0, 0.0, 10.0),
+        (0.0, 1.0, 10.0),
+    );
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_004,
+        crate::spells::CastTarget::Dest(Position::new(1.0, 1.0, 45.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-3d: dest(1,1,45) Dz=35 max30 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(
+            mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE
+        ),
+        "same-column Dz=35 dest must fail 89 (3D, not 2D)"
+    );
+}
+
+/// JEF-409 pin 24-minradius: dest strictly between min and min+radius
+/// (5 < 5.25 < 5.5, radius planted 0.5) must fail 118 — the dest-min
+/// gate is the literal `IsWithinDist3d` (caster radius included,
+/// `Spell.cpp:7021` + `Object.cpp:1585`; the `:7016` TODO is kept as
+/// behavior per ruling).
+#[test]
+fn probe_409_24min_radius_window_fails() {
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4105,
+        (200.0, 0.0, 10.0),
+        (0.0, 1.0, 10.0),
+    );
+    fix.map
+        .players
+        .get_mut(&fix.player)
+        .expect("player")
+        .player
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_f32(offsets::UNIT_FIELD_BOUNDINGRADIUS, 0.5);
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_003,
+        crate::spells::CastTarget::Dest(Position::new(5.25, 1.0, 10.0, 0.0)),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 24-minradius: dest 5.25 in (5, 5.5) => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TOO_CLOSE),
+        "dest in the (min, min+radius) window must fail 118 (literal IsWithinDist3d)"
+    );
+}

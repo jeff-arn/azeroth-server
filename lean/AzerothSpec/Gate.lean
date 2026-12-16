@@ -818,10 +818,16 @@ structure GateContext where
   (cast.rs:621-623; GAT-22 class). -/
   corpseDistExceeds : Bool
   /-- `dist > range` to the destination predicate input
-  (cast.rs:753-755; GAT-24). -/
+  (cast.rs dest arm; GAT-24). -/
   destDistExceeds : Bool
   /-- `point_los_clear(caster, dest + 2)` input. -/
   destLosClear : Bool
+  /-- Dest coords all nonzero (`Spell.cpp:7017`); unset
+  dests skip the arm. -/
+  destCoordsSet : Bool
+  /-- `IsWithinDist3d(dest, min)` verdict input
+  (`Spell.cpp:7021`). -/
+  destDistBelowMin : Bool
   /-- `spell_script_targets.get(spell.id).is_empty()`. -/
   scriptRowsEmpty : Bool
   /-- Victim is a creature guid with a creature record
@@ -1716,22 +1722,20 @@ def isScriptNearMode (mode : Nat) : Bool :=
   mode = tgtLocationScriptNearCaster
   || mode = tgtGameobjectScriptNearCaster
 
-/-- P-GAT-18 destination arm (cast.rs:741-776; C++
-`CheckRange` :7017-7023 + dest LOS :5794-5800). PARTIAL:
-dest range and the player-only LOS shape MATCH.
-
-Divergences kept:
-* EXC-GAT-24: no dest-min gate (:7021), no unset-dest skip
-  (D6; the Rust `Dest` always carries coords, admitted
-  cast.rs:762-768), the distance predicate is 2D where
-  C++ is `IsWithinDist3d` (:7019) — it stays an input —
-  and the dest LOS arm omits the C++ nonzero-dest
-  condition (:5797). -/
+/-- P-GAT-18 destination arm (cast.rs dest arm; C++
+`CheckRange` :7017-7023 + dest LOS :5794-5800).
+EXC-GAT-24 CLOSED by the 409-24 fix: unset-dest skip
+(:7017 all-nonzero), dest-min gate (:7021-7022), 3D
+`IsWithinDist3d` measurement (:7019), dest LOS nonzero
+condition (:5797), shared `:6995` max bonus, strict-`<`
+boundary. Order verbatim: skip, max, min, LOS. -/
 def gateDest (ctx : GateContext) (caster : CasterInfo)
     (s : SpellInfo) (target : CastTarget) : Option Nat :=
   match target with
   | .dest _ _ _ =>
-      if ctx.destDistExceeds then some failedOutOfRange
+      if !ctx.destCoordsSet then none
+      else if ctx.destDistExceeds then some failedOutOfRange
+      else if ctx.destDistBelowMin then some failedTooClose
       else if caster.isPlayerGuid && !ignoreLineOfSight s
           && !ctx.destLosClear then
         some failedLineOfSight
@@ -1813,6 +1817,40 @@ def meleeSpellInReach
     (reach : Rat) : Bool :=
   AzerothSpec.LootRights.distSq2d casterPos victimPos
     < reach * reach
+
+/-! ## Dest geometry (EXC-GAT-24 close)
+
+The destination measurement behind `destDistExceeds` /
+`destDistBelowMin` / `destCoordsSet` (Rust the cast.rs
+dest arm; C++ `CheckRange`, Spell.cpp:7017-7023, and
+`IsWithinDist3d`, Object.cpp:1578-1587), exact `Rat`
+(the `f32`-as-`Rat` convention; binary rounding is not
+modeled). The verdict pipeline keeps the votes as
+inputs; these defs pin the measurement. Distances enter
+as squared 3D center distances (no root is modeled —
+the oracle compares squares verbatim). -/
+
+/-- Unset-dest verdict (`Spell.cpp:7017`): the arm runs
+only when ALL THREE dest coords are nonzero. -/
+def destCoordsSet (x y z : Rat) : Bool :=
+  x != 0 && y != 0 && z != 0
+
+/-- Dest max verdict (`Spell.cpp:7019`; Rust the dest
+arm): the squared 3D center distance clears the modded
+max plus the shared `:6995` strict bonus (leeway reads 0
+with no unit target) plus the caster bounding radius.
+Strict-`<` fails equality. -/
+def destRangeExceeded (distSq moddedMax bonus radius : Rat) : Bool :=
+  distSq >= (moddedMax + bonus + radius)
+    * (moddedMax + bonus + radius)
+
+/-- Dest min verdict (`Spell.cpp:7021`; Rust the dest
+arm): the literal `IsWithinDist3d` — inside min plus
+the caster bounding radius fails (the `:7016` TODO is
+kept as behavior). Equality passes (strict-`<`). -/
+def destTooClose (distSq rawMin radius : Rat) : Bool :=
+  rawMin > 0 && distSq < (rawMin + radius)
+    * (rawMin + radius)
 
 /-- Explicit-unit arm (cast.rs:801-980; C++ target block
 Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the

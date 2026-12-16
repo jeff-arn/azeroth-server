@@ -885,7 +885,9 @@ fn unit_los_self_cast_skips() {
 }
 
 /// Ground destination through the wall fails for a
-/// player caster.
+/// player caster. Nonzero dest (409-24 restage: y=0-only is
+/// oracle-unset per `Spell.cpp:7017` and skips); the x=10 wall
+/// spans y ±5 so (20,1,10) stays blocked.
 #[test]
 fn dest_los_wall_blocks_player() {
     let (mut map, stores, caster, _) = setup_player_caster(17, 71, 0.0);
@@ -896,7 +898,7 @@ fn dest_los_wall_blocks_player() {
     let outcome = map.check_target(
         caster,
         &spell,
-        CastTarget::Dest(Position::new(20.0, 0.0, 10.0, 0.0)),
+        CastTarget::Dest(Position::new(20.0, 1.0, 10.0, 0.0)),
         &mut applied_mods,
         false,
         false,
@@ -908,7 +910,9 @@ fn dest_los_wall_blocks_player() {
 }
 
 /// Ground destination skips the gate for creature
-/// casters (oracle `m_caster->IsPlayer()`).
+/// casters (oracle `m_caster->IsPlayer()`). Nonzero dest
+/// (409-24 restage: keeps the creature-skip — not the
+/// unset-skip — as the exercised path).
 #[test]
 fn dest_los_creature_caster_skips() {
     let mut fx = setup_pair(18);
@@ -924,7 +928,7 @@ fn dest_los_creature_caster_skips() {
     let outcome = fx.map.check_target(
         fx.caster,
         &spell,
-        CastTarget::Dest(Position::new(20.0, 0.0, 10.0, 0.0)),
+        CastTarget::Dest(Position::new(20.0, 1.0, 10.0, 0.0)),
         &mut applied_mods,
         false,
         false,

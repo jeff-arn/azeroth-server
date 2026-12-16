@@ -746,38 +746,87 @@ impl Map {
             | tgt::LOCATION_DATABASE
             | tgt::LOCATION_CASTER_FISHING_SPOT => {
                 if let CastTarget::Dest(pos) = target {
-                    let range = self.apply_spell_mod(
-                        caster,
-                        spell,
-                        spellmod::RANGE,
-                        spell.range_max(&self.stores.spells.tables),
-                        false,
-                        Some(applied_mods),
-                    ) + self.bounding_radius_of(caster);
-                    let Some(cpos) = self.unit_position(caster) else {
-                        return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
-                    };
-                    let dist = ((cpos.x - pos.x).powi(2) + (cpos.y - pos.y).powi(2)).sqrt();
-                    if dist > range {
-                        return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
-                    }
-                    // Ground-destination LOS
-                    // (`Spell.cpp:5797`): player casts
-                    // check the destination unless the
-                    // spell ignores LOS. Applies to
-                    // triggered casts too, as in the
-                    // oracle. D6: the oracle skips the
-                    // dest range arm for unset (0,0,0)
-                    // dests (`Spell.cpp:7017`); the Rust
-                    // `Dest` always carries client
-                    // coords (no unset shape), so the
-                    // guard has no counterpart —
-                    // recorded permanent deviation.
-                    if caster.is_player()
-                        && !spell.ignore_line_of_sight()
-                        && !self.point_los_clear(caster, pos.x, pos.y, pos.z + 2.0)
-                    {
-                        return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+                    // Unset-dest skip (`CheckRange`,
+                    // `Spell.cpp:7017`): the dest arm
+                    // runs only when ALL THREE dest
+                    // coords are nonzero. A zero in any
+                    // slot (incl. the all-zero shape)
+                    // skips range AND the `:5797` LOS
+                    // check, which carries the same
+                    // nonzero condition — the cast
+                    // starts. (Retires the D6 note: a
+                    // `Dest` target CAN carry zero
+                    // coords.)
+                    if pos.x != 0.0 && pos.y != 0.0 && pos.z != 0.0 {
+                        // Dest range arm (`:7017-7023`,
+                        // strict cast-time shape): the
+                        // modded max plus the shared
+                        // `:6995` range bonus (strict
+                        // +1.25 player / +0 creature;
+                        // the leeway term reads 0 with
+                        // no unit target,
+                        // `Object.cpp:1761-1771`),
+                        // against the 3D center distance
+                        // widened by the caster bounding
+                        // radius (`IsWithinDist3d`,
+                        // `Object.cpp:1578-1587`).
+                        // Compared as squares, verbatim:
+                        // strict-`<` fails equality on
+                        // the max side.
+                        let strict_bonus = if caster.is_player() {
+                            STRICT_PLAYER_RANGE_BONUS
+                        } else {
+                            0.0
+                        };
+                        let radius = self.bounding_radius_of(caster);
+                        let max_range = self.apply_spell_mod(
+                            caster,
+                            spell,
+                            spellmod::RANGE,
+                            spell.range_max(&self.stores.spells.tables),
+                            false,
+                            Some(applied_mods),
+                        ) + strict_bonus
+                            + radius;
+                        let Some(cpos) = self.unit_position(caster) else {
+                            return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                        };
+                        let dx = cpos.x - pos.x;
+                        let dy = cpos.y - pos.y;
+                        let dz = cpos.z - pos.z;
+                        let dist_sq = dx * dx + dy * dy + dz * dz;
+                        if dist_sq >= max_range * max_range {
+                            return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
+                        }
+                        // Dest min gate (`:7021-7022`):
+                        // inside the DBC min fails
+                        // `TOO_CLOSE`, measured by the
+                        // same `IsWithinDist3d` (caster
+                        // radius included; the `:7016`
+                        // TODO questions it, behavior
+                        // kept). Equality passes
+                        // (strict-`<`).
+                        let raw_min = spell.range_min(&self.stores.spells.tables);
+                        if raw_min > 0.0 {
+                            let min_dist = raw_min + radius;
+                            if dist_sq < min_dist * min_dist {
+                                return CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE);
+                            }
+                        }
+                        // Ground-destination LOS
+                        // (`Spell.cpp:5797`): player
+                        // casts check the destination
+                        // unless the spell ignores LOS.
+                        // The nonzero-dest condition is
+                        // the arm guard above. Applies to
+                        // triggered casts too, as in the
+                        // oracle.
+                        if caster.is_player()
+                            && !spell.ignore_line_of_sight()
+                            && !self.point_los_clear(caster, pos.x, pos.y, pos.z + 2.0)
+                        {
+                            return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+                        }
                     }
                 }
                 CastOutcome::Started

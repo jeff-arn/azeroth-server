@@ -3841,8 +3841,8 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-23", step);
     }
-    // EXC-GAT-24: no dest-min gate (point-blank dest starts)
-    // and non-dest targets skip the arm.
+    // EXC-GAT-24 CLOSED (409-24): unset point-blank dest
+    // starts via the :7017 skip; non-dest targets skip the arm.
     if step.trace == "dest" && (step.idx == 3 || step.idx == 4) {
         if step.gate != "allow" {
             ctx.fail(format!("{here}: EXC-GAT-24: gate {}", step.gate));
@@ -4065,14 +4065,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("pet-arms", step);
     }
-    // Dest matrix: pass, range, LOS, no-min, non-dest shape,
-    // second mode, triggered, creature pass.
+    // Dest matrix (409-24: every stance is y=0-only, hence
+    // oracle-unset per Spell.cpp:7017 — all verdicts allow).
     if step.trace == "dest" {
-        let want = match step.idx {
-            1 | 6 => "deny:89",
-            2 | 7 => "deny:42",
-            _ => "allow",
-        };
+        let want = "allow";
         if step.gate != want {
             ctx.fail(format!("{here}: dest-arms: gate {}", step.gate));
         }

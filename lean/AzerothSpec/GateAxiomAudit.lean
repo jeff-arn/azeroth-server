@@ -343,6 +343,20 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateDest_los_pin
 #print axioms AzerothSpec.Gate.gateDest_creature_los_pin
 #print axioms AzerothSpec.Gate.gateDest_ignore_los_pin
+#print axioms AzerothSpec.Gate.gateDest_unset_skip_pin
+#print axioms AzerothSpec.Gate.gateDest_min_pin
+#print axioms AzerothSpec.Gate.gateDest_max_before_min_pin
+#print axioms AzerothSpec.Gate.gateDest_unset_los_skip_pin
+
+/-! ## Dest geometry pins (EXC-GAT-24 close) -/
+#print axioms AzerothSpec.Gate.destCoordsSet_set_pin
+#print axioms AzerothSpec.Gate.destCoordsSet_unset_pin
+#print axioms AzerothSpec.Gate.destRangeExceeded_boundary_pin
+#print axioms AzerothSpec.Gate.destRangeExceeded_inside_pin
+#print axioms AzerothSpec.Gate.destTooClose_fires_pin
+#print axioms AzerothSpec.Gate.destTooClose_at_min_pin
+#print axioms AzerothSpec.Gate.destTooClose_min_zero_pin
+#print axioms AzerothSpec.Gate.destTooClose_radius_window_pin
 
 /-! ## P-GAT-14 explicit-unit arm (written order) -/
 #print axioms AzerothSpec.Gate.checkExplicitUnit_pass_pin
