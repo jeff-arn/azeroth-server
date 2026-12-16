@@ -1539,16 +1539,18 @@ inductive LiveOp where
   | kill (victim : Nat) (killer : Option Nat)
   | evade (creature : Nat)
   | deleteList (creature : Nat)
-  | selectLive (creature : Nat)
+  | selectLive (creature : Nat) (targetable : List Nat)
   | tauntCasters (unit : Nat)
   | cthun (boss : Nat) (targetable : List Nat) (melee : List Nat)
   | flatEffect (caster victim : Nat) (spell : FlatSpell)
   | execGate (caster victim : Nat) (spell : FlatExecSpell)
   | groupFill (caster : Nat) (roster : List Nat) (radius spellLevel : Nat)
   | effectTaunt (caster victim : Nat) (alreadyOnCaster : Bool)
-  | evadeCheck (creature : Nat)
+  | evadeCheck (creature : Nat) (targetable : List Nat)
   | tauntAuraApply (victim taunter : Nat) (alreadyOnTaunter : Bool)
+    (taunterGM : Bool)
   | tauntAuraFade (victim taunter : Nat) (meleeIsTaunter : Bool)
+    (taunterGM : Bool)
 
 def liveOpName : LiveOp → String
   | .hostProbe .. => "host_probe"
@@ -1640,7 +1642,9 @@ def jLiveOpParams : LiveOp → List (String × String)
   | .kill v k => [("victim", toString v), ("killer", jOptNat k)]
   | .evade c => [("creature", toString c)]
   | .deleteList c => [("creature", toString c)]
-  | .selectLive c => [("creature", toString c)]
+  | .selectLive c t =>
+      [ ("creature", toString c)
+      , ("targetable", jArr (t.map toString)) ]
   | .tauntCasters u => [("unit", toString u)]
   | .cthun b t m =>
       [ ("boss", toString b)
@@ -1659,13 +1663,17 @@ def jLiveOpParams : LiveOp → List (String × String)
   | .effectTaunt c v already =>
       [ ("caster", toString c), ("victim", toString v)
       , ("already_on_caster", jBool already) ]
-  | .evadeCheck c => [("creature", toString c)]
-  | .tauntAuraApply v t already =>
+  | .evadeCheck c t =>
+      [ ("creature", toString c)
+      , ("targetable", jArr (t.map toString)) ]
+  | .tauntAuraApply v t already gm =>
       [ ("victim", toString v), ("taunter", toString t)
-      , ("already_on_taunter", jBool already) ]
-  | .tauntAuraFade v t meleeIs =>
+      , ("already_on_taunter", jBool already)
+      , ("gm", jBool gm) ]
+  | .tauntAuraFade v t meleeIs gm =>
       [ ("victim", toString v), ("taunter", toString t)
-      , ("melee_is_taunter", jBool meleeIs) ]
+      , ("melee_is_taunter", jBool meleeIs)
+      , ("gm", jBool gm) ]
 
 structure LiveStep where
   fix : LiveFix
@@ -1903,8 +1911,11 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
       ("{}", updateManager c (fun _ => evadeThreatWipe c) table)
   | .deleteList c =>
       ("{}", updateManager c clearReferences table)
-  | .selectLive c =>
-      let (m', v) := liveSelectVictim host (resolveManager table c)
+  | .selectLive c targetable =>
+      let casters := tauntAuraCasters (holderTypes f c)
+      let isTarg := fun u => u ∈ targetable
+      let (m', v) :=
+        liveSelectVictim host (resolveManager table c) isTarg casters
       ( jObj [("victim", jOptNat v)],
         updateManager c (fun _ => m') table)
   | .tauntCasters u =>
@@ -1940,19 +1951,23 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
         effectTauntStep host table v c (fixIsCreature f v)
           (fixAlive f v) (fixPresent f c) already
           (fixRowPresent f v))
-  | .evadeCheck c =>
-      let (m', v) := liveSelectVictim host (resolveManager table c)
-      let held := !(tauntAuraCasters (holderTypes f c)).isEmpty
+  | .evadeCheck c targetable =>
+      let casters := tauntAuraCasters (holderTypes f c)
+      let isTarg := fun u => u ∈ targetable
+      let (m', v) :=
+        liveSelectVictim host (resolveManager table c) isTarg casters
+      let held := !casters.isEmpty
       let (m'', evaded) := callerEvadeStep m' v held
       ( jObj [("victim", jOptNat v), ("evaded", jBool evaded)],
         updateManager c (fun _ => m'') table)
-  | .tauntAuraApply v t already =>
+  | .tauntAuraApply v t already gm =>
       ("{}",
         tauntAuraApplyStep host table v t (fixIsCreature f v)
-          (fixAlive f v) (fixAlive f t) already)
-  | .tauntAuraFade v t meleeIs =>
+          (fixAlive f v) (fixAlive f t) already gm)
+  | .tauntAuraFade v t meleeIs gm =>
       let (t', evicted) := tauntAuraFadeStep host table v t
-        (fixIsCreature f v) (fixAlive f v) (fixAlive f t) meleeIs
+        (fixIsCreature f v) (fixAlive f v) (fixAlive f t)
+        meleeIs gm
       (jObj [("evicted", jBool evicted)], t')
 
 /-! ## Live traces -/
@@ -2444,12 +2459,12 @@ def lifecycleTraces : List LiveTrace :=
   , { name := "live-evade", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
         , LS stdFix (LiveOp.liveAdd 10 1 (20, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         -- Evade replaces the whole table (dirty resets too).
         , LS stdFix (LiveOp.evade 10) ] }
   , { name := "live-delete-list", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         -- Delete clears rows and victim but PRESERVES dirty.
         , LS stdFix (LiveOp.deleteList 10) ] }
   ]
@@ -2458,51 +2473,65 @@ def liveSelectTraces : List LiveTrace :=
   [ { name := "live-select-basic", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (100, 1))
         , LS stdFix (LiveOp.liveAdd 10 1 (90, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         , LS stdFix (LiveOp.liveAdd 10 1 (50, 1))
-        , LS stdFix (LiveOp.selectLive 10) ] }
+        , LS stdFix (LiveOp.selectLive 10 []) ] }
   , { name := "live-select-dead-front", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (100, 1))
         , LS stdFix (LiveOp.liveAdd 10 1 (90, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         , LS stdFix (LiveOp.kill 0 none)
         -- Post-JEF-389 the kill clears P0's row, so select
         -- picks live P1: this step now pins post-kill
         -- retarget, and the EXC-THR-1 dead-front abort arm
         -- is no longer exercised here (still pinned
         -- crate-side by `live_dead_front_aborts_exc1`).
-        , LS (withDead stdFix 0) (LiveOp.selectLive 10) ] }
+        , LS (withDead stdFix 0) (LiveOp.selectLive 10 []) ] }
   , { name := "live-select-same-kind", steps :=
         [ -- Creature-vs-creature: invalid (EXC-THR-12), so none.
           LS stdFix (LiveOp.liveAdd 10 11 (100, 1))
-        , LS stdFix (LiveOp.selectLive 10) ] }
-  , { name := "live-select-taunt-ignored", steps :=
+        , LS stdFix (LiveOp.selectLive 10 []) ] }
+  , { name := "live-select-taunt-preferred", steps :=
         [ LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
             (LiveOp.liveAdd 10 0 (100, 1))
         , LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
             (LiveOp.liveAdd 10 1 (140, 1))
-        -- EXC-THR-3: P0's taunt aura changes nothing; P1 wins on
-        -- threat alone.
+        -- ARM D: P0's taunt aura wins the head over P1's higher
+        -- threat; the table itself is untouched.
         , LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
-            (LiveOp.selectLive 10) ] }
+            (LiveOp.selectLive 10 [0]) ] }
+  , { name := "live-select-taunt-no-table", steps :=
+        [ -- ARM D: the head consults holders with no table gate —
+          -- the taunter wins and no table is created.
+          LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.selectLive 10 [0]) ] }
+  , { name := "live-select-taunt-dead", steps :=
+        [ LS (withHolders (withDead stdFix 0)
+            [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.liveAdd 10 1 (140, 1))
+        -- ARM D: dead P0 is untargetable, so the head skips to
+        -- the threat fallthrough (P1).
+        , LS (withHolders (withDead stdFix 0)
+            [LH 10 0 9040 [LE 11 0 0]])
+            (LiveOp.selectLive 10 []) ] }
   , { name := "live-select-far-130", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (100, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         -- P3 is far: exactly 130 keeps P0 ...
         , LS stdFix (LiveOp.liveAdd 10 3 (130, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         -- ... and 131 switches to P3.
         , LS stdFix (LiveOp.liveAdd 10 3 (1, 1))
-        , LS stdFix (LiveOp.selectLive 10) ] }
+        , LS stdFix (LiveOp.selectLive 10 []) ] }
   , { name := "live-select-melee-111", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (100, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         -- P1 is near: 111 switches through the melee arm.
         , LS stdFix (LiveOp.liveAdd 10 1 (111, 1))
-        , LS stdFix (LiveOp.selectLive 10) ] }
+        , LS stdFix (LiveOp.selectLive 10 []) ] }
   , { name := "live-select-missing", steps :=
         [ -- No table: none, and none created.
-          LS stdFix (LiveOp.selectLive 12) ] }
+          LS stdFix (LiveOp.selectLive 12 []) ] }
   , { name := "live-taunt-casters", steps :=
         [ LS (withHolders stdFix
             [ LH 10 0 9040 [LE 11 0 0]
@@ -2634,11 +2663,11 @@ def effectTauntTraces : List LiveTrace :=
   [ { name := "live-effect-taunt-raise", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
         , LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         , LS stdFix (LiveOp.effectTaunt 0 10 false) ] }
   , { name := "live-effect-taunt-rowless", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         , LS stdFix (LiveOp.effectTaunt 0 10 false) ] }
   , { name := "live-effect-taunt-no-current", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
@@ -2650,32 +2679,33 @@ def effectTauntTraces : List LiveTrace :=
         [ LS stdFix (LiveOp.effectTaunt 0 98 false) ] }
   , { name := "live-effect-taunt-absent-caster", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
-        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.selectLive 10 [])
         , LS stdFix (LiveOp.effectTaunt 98 10 false) ] }
   ]
 
-/-- Evade-check live traces (P-THR-9, ARM E): the none-arm
-gate. A same-kind-only row selects none
-(`live-select-same-kind` shape); with a `MOD_TAUNT` holder
-the table is kept, without it the table wipes. The third
-trace pins the some-arm: a held taunt with a live victim
-selects and never evades. The harness sets the in-combat
-precondition the AI loop guarantees, then asserts the
-combat/evade flags match the verdict. -/
+/-- Evade-check live traces (P-THR-9, ARM E over the ARM D
+head). A same-kind-only row selects none
+(`live-select-same-kind` shape) — but with a `MOD_TAUNT`
+holder the head selects the taunter first, so the table is
+kept via the some-arm; without a holder the none-arm
+wipes. The third trace pins the some-arm with a live
+threat row behind the holder. The harness sets the
+in-combat precondition the AI loop guarantees, then
+asserts the combat/evade flags match the verdict. -/
 def evadeCheckTraces : List LiveTrace :=
   [ { name := "live-evade-check-held", steps :=
         [ LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
             (LiveOp.liveAdd 10 11 (100, 1))
         , LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
-            (LiveOp.evadeCheck 10) ] }
+            (LiveOp.evadeCheck 10 [0]) ] }
   , { name := "live-evade-check-unheld", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 11 (100, 1))
-        , LS stdFix (LiveOp.evadeCheck 10) ] }
+        , LS stdFix (LiveOp.evadeCheck 10 []) ] }
   , { name := "live-evade-check-selected", steps :=
         [ LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
             (LiveOp.liveAdd 10 0 (100, 1))
         , LS (withHolders stdFix [LH 10 0 9040 [LE 11 0 0]])
-            (LiveOp.evadeCheck 10) ] }
+            (LiveOp.evadeCheck 10 [0]) ] }
   ]
 
 /-- Taunt-aura live traces (P-THR-9, ARM BC): the
@@ -2693,17 +2723,17 @@ def tauntAuraTraces : List LiveTrace :=
   [ { name := "live-taunt-aura-apply-fade", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
         , LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
-        , LS stdFix (LiveOp.selectLive 10)
-        , LS stdFix (LiveOp.tauntAuraApply 10 0 false)
+        , LS stdFix (LiveOp.selectLive 10 [])
+        , LS stdFix (LiveOp.tauntAuraApply 10 0 false false)
         , LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
-        , LS stdFix (LiveOp.tauntAuraFade 10 0 true) ] }
+        , LS stdFix (LiveOp.tauntAuraFade 10 0 true false) ] }
   , { name := "live-taunt-aura-fade-evict", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
         , LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
-        , LS stdFix (LiveOp.selectLive 10)
-        , LS stdFix (LiveOp.tauntAuraApply 10 0 false)
+        , LS stdFix (LiveOp.selectLive 10 [])
+        , LS stdFix (LiveOp.tauntAuraApply 10 0 false false)
         , LS stdFix (LiveOp.deleteList 10)
-        , LS stdFix (LiveOp.tauntAuraFade 10 0 true) ] }
+        , LS stdFix (LiveOp.tauntAuraFade 10 0 true false) ] }
   ]
 
 def liveTraces : List LiveTrace :=

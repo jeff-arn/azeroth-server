@@ -253,6 +253,24 @@ impl Map {
             .collect()
     }
 
+    /// Taunt-first selection head (`Unit::SelectHostileTarget`,
+    /// `Unit.cpp:7666` over `GetTauntTarget`, `:7632-45`): the newest
+    /// taunt-aura caster first; the first targetable one wins. The
+    /// filter is `unit_targetable_by` (the C'Thun precedent,
+    /// `boss_cthun.cpp:406`), NOT `IsValidAttackTarget` (deliberate:
+    /// sidesteps the EXC-THR-12 reaction/faction/`PvP` arms — the
+    /// delta between `Object.cpp:3570` and `Unit.cpp:6275`); the alive
+    /// arm doubles as the dead-taunter skip (a live taunter preempts
+    /// the dead-front abort by consult order, dead taunters never
+    /// win). No table gate (the oracle consults holders regardless of
+    /// threat-table presence); GM taunters skip via the existing GM
+    /// screen (`player_is_game_master`).
+    pub(crate) fn select_taunt_target(&self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        self.taunt_aura_casters(guid)
+            .into_iter()
+            .find(|caster| self.unit_targetable_by(*caster, guid))
+    }
+
     /// Power type id carried by the unit (`GetPowerType`;
     /// `POWER_MANA` is 0). Powers the Heigan mana-user scan
     /// (`boss_heigan.cpp:393`).

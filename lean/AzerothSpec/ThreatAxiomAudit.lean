@@ -183,6 +183,7 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_dead_victim
 #print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_dead_taunter
 #print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_already
+#print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_gm
 #print axioms AzerothSpec.Threat.tauntAuraApplyStep_of_no_table
 #print axioms AzerothSpec.Threat.tauntAuraApplyStep_raises_pin
 #print axioms AzerothSpec.Threat.tauntAuraApplyStep_no_current_noop_pin
@@ -191,6 +192,7 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_dead_victim
 #print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_dead_taunter
 #print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_melee_ne
+#print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_gm
 #print axioms AzerothSpec.Threat.tauntAuraFadeStep_of_no_table
 #print axioms AzerothSpec.Threat.tauntAuraFadeStep_evicts_on_empty
 #print axioms AzerothSpec.Threat.tauntAuraFadeStep_evict_wipe_pin
@@ -287,7 +289,10 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.dropManager_of_missing
 #print axioms AzerothSpec.Threat.killUnitThreatStep_eq_drop_purge
 #print axioms AzerothSpec.Threat.killUnitThreatStep_pins
-#print axioms AzerothSpec.Threat.liveSelectVictim_eq_exc3
+#print axioms AzerothSpec.Threat.liveSelectVictim_of_no_casters
+#print axioms AzerothSpec.Threat.liveSelectVictim_head_pins
+#print axioms AzerothSpec.Threat.liveSelectVictim_skip_pin
+#print axioms AzerothSpec.Threat.liveSelectVictim_preempts_abort
 #print axioms AzerothSpec.Threat.tauntAuraCasters_pin
 #print axioms AzerothSpec.Threat.callerEvadeStep_of_some
 #print axioms AzerothSpec.Threat.callerEvadeStep_none_held

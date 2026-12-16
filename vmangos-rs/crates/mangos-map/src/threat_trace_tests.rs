@@ -64,8 +64,9 @@
 //! owner-table drop (EXC-THR-2); evade wipe vs delete-list dirty
 //! preservation; live
 //! selection incl. the dead-front abort (EXC-THR-1), same-kind
-//! invalidity (EXC-THR-12), ignored taunt auras (EXC-THR-3), and the
-//! exact 130/131 far and 111 near crossings; taunt-caster order; the
+//! invalidity (EXC-THR-12), the taunt-first head (preferred, no-table,
+//! dead-skip; EXC-THR-3 closed by ARM D), and the exact 130/131 far
+//! and 111 near crossings; taunt-caster order; the
 //! C'Thun newest-first head (outright win, far skip, dead skip);
 //! flat effect routing and creature-only gating; execute-gate
 //! deny steps (JEF-564: dead-victim/dead-caster flat arms plus
@@ -107,10 +108,10 @@ use crate::map::{Map, MapConfig, MapEvent};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 241;
+const EXPECTED_LIVE_STEPS: u32 = 244;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 702;
+const EXPECTED_TOTAL_LINES: u32 = 705;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -2225,12 +2226,25 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
         }
         "select_live" => {
             let creature = state.resolve(&step.fix, step.nat("creature")?)?;
+            // ARM D: the head's `targetable` input is cross-checked
+            // per caster (the `cthun` precedent) — dead, flagged, and
+            // GM casters must read false exactly where the golden says
+            // so.
+            let targetable = step.nat_list("targetable")?;
+            for caster in state.map.taunt_aura_casters(creature) {
+                let idx = unresolve(state, caster);
+                let want_t = idx.is_some_and(|i| targetable.contains(&i));
+                if state.map.unit_targetable_by(caster, creature) != want_t {
+                    ctx.fail(format!("{here}: targetable mismatch for {idx:?}"));
+                }
+            }
             let rust = state
                 .map
                 .get_hostile_target(creature)
                 .and_then(|v| unresolve(state, v));
             // A missing table selects none without creating one (the
-            // state diff proves no table appears).
+            // state diff proves no table appears) — unless a live
+            // taunter wins the head, which likewise creates none.
             if rust != verdict_nat(step, "victim")? {
                 ctx.fail(format!("{here}: select_live {rust:?} mismatch"));
             }
@@ -2562,6 +2576,13 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                     "{here}: already_on_taunter {already} != live {real}"
                 ));
             }
+            // ARM D (GM): the GM input is cross-checked against the
+            // live GM bit, never trusted.
+            let gm = step.boolean("gm")?;
+            let real_gm = taunter.is_player() && state.map.player_is_game_master(taunter);
+            if real_gm != gm {
+                return Err(format!("{here}: gm {gm} != live {real_gm}"));
+            }
             state.map.taunt_aura_apply(victim, taunter);
         }
         "taunt_aura_fade" => {
@@ -2573,6 +2594,13 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 return Err(format!(
                     "{here}: melee_is_taunter {melee_is} != live {real}"
                 ));
+            }
+            // ARM D (GM): the GM input is cross-checked against the
+            // live GM bit, never trusted.
+            let gm = step.boolean("gm")?;
+            let real_gm = taunter.is_player() && state.map.player_is_game_master(taunter);
+            if real_gm != gm {
+                return Err(format!("{here}: gm {gm} != live {real_gm}"));
             }
             state.map.taunt_aura_fade(victim, taunter);
             // The evict arm lands outside the table
@@ -2599,6 +2627,16 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                     ai.evading = false;
                 }
                 None => return Err(format!("{here}: creature has no ai entry")),
+            }
+            // ARM D: cross-check the head's `targetable` input per
+            // caster, as in the `select_live` arm.
+            let targetable = step.nat_list("targetable")?;
+            for caster in state.map.taunt_aura_casters(creature) {
+                let idx = unresolve(state, caster);
+                let want_t = idx.is_some_and(|i| targetable.contains(&i));
+                if state.map.unit_targetable_by(caster, creature) != want_t {
+                    ctx.fail(format!("{here}: targetable mismatch for {idx:?}"));
+                }
             }
             let rust = state
                 .map
@@ -2858,7 +2896,9 @@ const TRACE_PINS: &[&str] = &[
     "live-select-basic",
     "live-select-dead-front",
     "live-select-same-kind",
-    "live-select-taunt-ignored",
+    "live-select-taunt-preferred",
+    "live-select-taunt-no-table",
+    "live-select-taunt-dead",
     "live-select-far-130",
     "live-select-melee-111",
     "live-select-missing",
@@ -2956,10 +2996,16 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
     ),
     ("select-same-kind", "live-select-same-kind", "select_live"),
     (
-        "select-taunt-ignored",
-        "live-select-taunt-ignored",
+        "select-taunt-preferred",
+        "live-select-taunt-preferred",
         "select_live",
     ),
+    (
+        "select-taunt-no-table",
+        "live-select-taunt-no-table",
+        "select_live",
+    ),
+    ("select-taunt-dead", "live-select-taunt-dead", "select_live"),
     ("select-far-130-keep", "live-select-far-130", "select_live"),
     ("select-melee-111", "live-select-melee-111", "select_live"),
     ("select-missing", "live-select-missing", "select_live"),
@@ -3965,13 +4011,76 @@ fn fix_390_taunt_fade_melee_gate() {
     );
 }
 
+/// JEF-390 ARM D (GM): a GM-player taunter's aura apply returns before any
+/// temp or melee effect (`Unit.cpp:7550`) — P0 stays (`40`, `0`) with melee
+/// unmoved. The live-apply BC probe is the control (same funnel raises).
+#[test]
+fn fix_390_taunt_gm_apply_noop() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3918);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    if let Some(entry) = map.players.get_mut(&p0) {
+        entry.player.extra_flags |= 0x1;
+    }
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    let (threat, temp) = map
+        .ai
+        .get(&creature)
+        .and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        })
+        .expect("P0 reference");
+    assert_eq!((threat, temp), (40.0, 0.0), "GM apply must raise nothing");
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "GM apply must not move melee"
+    );
+}
+
+/// JEF-390 ARM D (GM): fading a GM-player taunter's aura no-ops
+/// (`Unit.cpp:7580`) — the raised temp is kept and melee stays. The
+/// live-fade BC probe is the control (same funnel clears).
+#[test]
+fn fix_390_taunt_gm_fade_noop() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3919);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.current_victim(creature),
+        Some(p0),
+        "precondition: live apply switches melee"
+    );
+    if let Some(entry) = map.players.get_mut(&p0) {
+        entry.player.extra_flags |= 0x1;
+    }
+    map.remove_auras_due_to_spell(creature, spell.id);
+    let (threat, temp) = map
+        .ai
+        .get(&creature)
+        .and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        })
+        .expect("P0 reference");
+    assert_eq!((threat, temp), (140.0, 100.0), "GM fade must clear nothing");
+    assert_eq!(
+        map.current_victim(creature),
+        Some(p0),
+        "GM fade must leave melee on the taunter"
+    );
+}
+
 /// JEF-390 taunt-first live selection: `SelectHostileTarget`
 /// (`Unit.cpp:7647`) consults `GetTauntTarget` before the threat list, so
 /// the taunter wins even at lower threat. P1 sits strictly above the 130%
 /// far boundary (140 > 1.3 * 100), so without the head the live selection
 /// keeps P1. RED pre-fix: picks P1 (taunt ignored).
 #[test]
-#[ignore = "JEF-390 taunt-first live selection: red leg"]
 fn probe_390_live_select_prefers_taunter() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3904);
     map.add_threat(creature, p0, 100.0);
@@ -3988,6 +4097,206 @@ fn probe_390_live_select_prefers_taunter() {
         Some(p0),
         "live selection must prefer the taunt holder over higher threat; \
          RED pre-fix: picks P1"
+    );
+}
+
+/// JEF-390 ARM D: a dead taunt holder's caster never wins the head — the
+/// alive arm of `unit_targetable_by` skips it and selection falls through
+/// to threat (P1@140 over P0@100). The holder persists after the caster's
+/// death (death strips the victim's own auras, not auras it cast).
+#[test]
+fn fix_390_select_dead_taunter_skipped() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3911);
+    map.add_threat(creature, p0, 100.0);
+    map.add_threat(creature, p1, 140.0);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.kill_unit(p0, None);
+    assert!(
+        map.aura_holders(creature)
+            .iter()
+            .any(|h| h.spell_id == spell.id),
+        "precondition: holder survives caster death"
+    );
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "dead taunter must be skipped, falling through to P1"
+    );
+}
+
+/// JEF-390 ARM D: a dead taunter must not resurrect targeting — with the
+/// only threat row purged by the kill, the surviving holder selects none.
+#[test]
+fn fix_390_select_dead_taunter_no_resurrect() {
+    let (mut map, creature, p0, _p1) = b7_threat_setup(3912);
+    map.add_threat(creature, p0, 100.0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p0),
+        "precondition: P0 selects alone"
+    );
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.kill_unit(p0, None);
+    assert!(
+        map.aura_holders(creature)
+            .iter()
+            .any(|h| h.spell_id == spell.id),
+        "precondition: holder survives caster death"
+    );
+    assert_eq!(
+        map.get_hostile_target(creature),
+        None,
+        "dead taunter must not resurrect targeting on an empty table"
+    );
+}
+
+/// JEF-390 ARM D: an untargetable taunter is skipped like a dead one.
+/// `UNIT_FLAG_NOT_SELECTABLE` (`0x0200_0000`) bars, clearing restores.
+#[test]
+fn fix_390_select_untargetable_skipped() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3913);
+    map.add_threat(creature, p0, 100.0);
+    map.add_threat(creature, p1, 140.0);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p0),
+        "precondition: live taunter wins"
+    );
+    map.object_set_field(p0, u32::from(offsets::UNIT_FIELD_FLAGS), 0x0200_0000);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "unselectable taunter must be skipped, falling through to P1"
+    );
+    map.object_set_field(p0, u32::from(offsets::UNIT_FIELD_FLAGS), 0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p0),
+        "control: clearing the flag restores the taunter"
+    );
+}
+
+/// JEF-390 ARM D: without any taunt holder selection is unchanged — P1@140
+/// over P0@100, remembered as the live victim.
+#[test]
+fn fix_390_select_no_taunt_unchanged() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3914);
+    map.add_threat(creature, p0, 100.0);
+    map.add_threat(creature, p1, 140.0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "holder-less selection must still pick top threat"
+    );
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p1),
+        "holder-less selection must still remember the victim"
+    );
+}
+
+/// JEF-390 ARM D: a GM taunter skips via the existing GM screen
+/// (`player_is_game_master`; `PLAYER_EXTRA_GM_ON` is 0x1). Clearing the
+/// bit restores the taunter, proving the GM arm specifically.
+#[test]
+fn fix_390_select_gm_skipped() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3915);
+    map.add_threat(creature, p0, 100.0);
+    map.add_threat(creature, p1, 140.0);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    if let Some(entry) = map.players.get_mut(&p0) {
+        entry.player.extra_flags |= 0x1;
+    }
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "GM taunter must be skipped, falling through to P1"
+    );
+    if let Some(entry) = map.players.get_mut(&p0) {
+        entry.player.extra_flags &= !0x1;
+    }
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p0),
+        "control: clearing the GM bit restores the taunter"
+    );
+}
+
+/// JEF-390 ARM D: with two live taunt holders the newest caster wins even
+/// at lower threat (P1@100 over top-threat P0@140). Distinct spell ids so
+/// the second apply stacks a holder instead of refreshing.
+#[test]
+fn fix_390_select_newest_wins() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3916);
+    map.add_threat(creature, p0, 140.0);
+    map.add_threat(creature, p1, 100.0);
+    let spell0 = b7_taunt_aura_spell();
+    let mut spell1 = b7_taunt_aura_spell();
+    spell1.id = 70_012;
+    map.apply_spell_aura(
+        p0,
+        &spell0,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    map.apply_spell_aura(
+        p1,
+        &spell1,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        map.taunt_aura_casters(creature),
+        vec![p1, p0],
+        "precondition: two holders, newest first"
+    );
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "newest live taunter must win over top threat"
+    );
+}
+
+/// JEF-390 ARM D: the combat loop's inlined selection runs the head too —
+/// a tick with melee moved off reselects the taunter (threat rules alone
+/// would keep P1: P0 sits at or below the remembered 200).
+#[test]
+fn fix_390_select_live_loop_prefers_taunter() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3917);
+    map.enter_combat(creature, p1);
+    map.add_threat(creature, p0, 100.0);
+    map.add_threat(creature, p1, 200.0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "precondition: P1 is the remembered victim"
+    );
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.attack_stop(creature);
+    assert_eq!(
+        map.current_victim(creature),
+        None,
+        "precondition: melee moved off"
+    );
+    map.update_ai(1000);
+    assert_eq!(
+        map.current_victim(creature),
+        Some(p0),
+        "live loop must reselect the taunter on the next tick"
     );
 }
 

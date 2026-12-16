@@ -1461,6 +1461,13 @@ impl Map {
     /// AIs).
     #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn get_hostile_target(&mut self, guid: ObjectGuid) -> Option<ObjectGuid> {
+        // ARM D: taunt-first head (`Unit.cpp:7666`) before the threat
+        // list, with no table gate — a winning taunter returns without
+        // touching the manager (the oracle taunt path never calls
+        // `getHostileTarget`, so no current-victim write lands here).
+        if let Some(taunter) = self.select_taunt_target(guid) {
+            return Some(taunter);
+        }
         let mut ai = self.ai.remove(&guid)?;
         let selected = {
             let host = MapThreatHost { map: self };
@@ -1800,24 +1807,31 @@ impl Map {
     /// `Unit.cpp:7546-7572`, reached from `HandleModTaunt`,
     /// `SpellAuras.cpp:3829-3857`): the fear/confuse-gated
     /// facing plus combat entry and `AttackStart`, then the
-    /// temp raise. Gates in oracle order: the
+    /// temp raise. Gates in oracle order: the GM-taunter
+    /// early-out (`:7550`, ARM D) first, then the
     /// `CanHaveThreatList` creature-plus-alive shape (the
     /// `MANGOS_ASSERT(IsCreature)` plus the list gate;
     /// totem/pet/charm refinements unmodeled, the
     /// `ATTACK_ME` precedent), live caster
     /// (`HandleModTaunt` `:3845-48`), and the
     /// already-on-taunter early-out (`:7556-59`, before
-    /// any temp). The GM-taunter gate (`:7550`) is NOT
-    /// ported here — it rides 390-D (named residual).
-    /// `attack_start` covers `OnEnterCombat` plus
-    /// `AttackStart` (fresh combat routes through
-    /// `enter_combat`); the temp raise runs outside the
-    /// fear gate, as at `:7571`. Residual: on a fresh
-    /// rowless taunter `enter_combat` seats a zero row
+    /// any temp). The `:7550` `!taunter` null arm is
+    /// unreachable (the sole C++ caller pre-gates liveness;
+    /// Rust guids are non-null and the live-caster gate
+    /// subsumes absence). `attack_start` covers
+    /// `OnEnterCombat` plus `AttackStart` (fresh combat
+    /// routes through `enter_combat`); the temp raise runs
+    /// outside the fear gate, as at `:7571`. Residual: on a
+    /// fresh rowless taunter `enter_combat` seats a zero row
     /// where C++ seats none (C++ never adds threat on
     /// this path) — the rowed case is exact.
     pub(crate) fn taunt_aura_apply(&mut self, target: ObjectGuid, taunter: ObjectGuid) {
         use mangos_spells::defines::aura::{MOD_CONFUSE, MOD_FEAR};
+        // ARM D (GM): a GM-player taunter returns before any
+        // temp or melee effect (`Unit.cpp:7550`).
+        if taunter.is_player() && self.player_is_game_master(taunter) {
+            return;
+        }
         if !target.is_creature() || !self.unit_is_alive(target) {
             return;
         }
@@ -1848,30 +1862,34 @@ impl Map {
     }
 
     /// Taunt-aura fade wrapper (`Unit::TauntFadeOut`,
-    /// `Unit.cpp:7576-7612`): the melee-still-on-taunter
+    /// `Unit.cpp:7576-7612`): the GM-taunter early-out
+    /// (`:7580`, ARM D) first, then the melee-still-on-taunter
     /// gate, the empty-list leave-combat arm, else the
-    /// temp clear plus reselect. The GM-taunter gate
-    /// (`:7580`) rides 390-D (named residual, as on the
-    /// apply half). The charmed no-evade carve-out
-    /// (`:7592-93`) is substrate-absent: no charm exists
-    /// in the Rust runtime, so no charmed creature can
-    /// reach this arm. A missing table reads as empty (C++
-    /// always owns a manager; production always seats
-    /// the entry before melee lands). The reselect runs
-    /// the current selector — the taunt-first head rides
-    /// 390-D — and the fear/confuse-gated tail sets
-    /// facing only: C++ never `AttackStart`s there
-    /// (`:7607-11`), so `enter_combat` (which would
-    /// switch melee) stays out; the `OnEnterCombat`
-    /// attacked-by/group notify has no counterpart on
-    /// this path. The leave-combat arm routes through
-    /// `enter_evade_mode` (C++ `OnLeaveCombat` reaches
-    /// `EnterEvadeMode`, `Creature.cpp:3466-79`), whose
-    /// aura strip mirrors `RemoveAurasAtReset`
+    /// temp clear plus reselect. The `:7580` `!taunter` null
+    /// arm is unreachable, as on the apply half. The charmed
+    /// no-evade carve-out (`:7592-93`) is substrate-absent:
+    /// no charm exists in the Rust runtime, so no charmed
+    /// creature can reach this arm. A missing table reads as
+    /// empty (C++ always owns a manager; production always
+    /// seats the entry before melee lands). The reselect runs
+    /// the current selector (ARM D head) and the
+    /// fear/confuse-gated tail sets facing only: C++ never
+    /// `AttackStart`s there (`:7607-11`), so `enter_combat`
+    /// (which would switch melee) stays out; the
+    /// `OnEnterCombat` attacked-by/group notify has no
+    /// counterpart on this path. The leave-combat arm routes
+    /// through `enter_evade_mode` (C++ `OnLeaveCombat`
+    /// reaches `EnterEvadeMode`, `Creature.cpp:3466-79`),
+    /// whose aura strip mirrors `RemoveAurasAtReset`
     /// (`Creature.cpp:3446-64`) from this site; the
     /// linking event (`:7597-98`) is unmodeled.
     pub(crate) fn taunt_aura_fade(&mut self, target: ObjectGuid, taunter: ObjectGuid) {
         use mangos_spells::defines::aura::{MOD_CONFUSE, MOD_FEAR};
+        // ARM D (GM): a GM-player taunter returns before any
+        // fade effect (`Unit.cpp:7580`).
+        if taunter.is_player() && self.player_is_game_master(taunter) {
+            return;
+        }
         if !target.is_creature() || !self.unit_is_alive(target) {
             return;
         }
@@ -2285,7 +2303,11 @@ impl Map {
             return;
         }
 
-        let victim = {
+        // ARM D: taunt-first head (same order as the oracle, `:7666`
+        // before `:7669`) ahead of the inlined threat selection.
+        let victim = if let Some(taunter) = self.select_taunt_target(guid) {
+            Some(taunter)
+        } else {
             let Some(mut ai) = self.ai.remove(&guid) else {
                 return;
             };
