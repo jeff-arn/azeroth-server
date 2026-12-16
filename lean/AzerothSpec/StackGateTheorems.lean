@@ -1053,6 +1053,61 @@ theorem sameSpellReplaces_ex3_default_pin :
       heldAllPresent = true := by
   decide
 
+/-- EXC-AUR-4 CLOSED (JEF-576): a PARTY-effect new spell with
+a nonperiodic aura replaces the other caster's same-spell
+holder — C++ `Unit.cpp:3390` scans every present index
+regardless of effect, and the construct builds PARTY slots. -/
+theorem sameSpellReplaces_area_party_pin :
+    sameSpellReplaces
+      (baseSpell 1
+        [⟨effectApplyAreaAuraParty, auraModStat, 10, 0,
+          targetUnitCaster, 0, 0⟩])
+      heldAllPresent = true := by
+  decide
+
+/-- JEF-576 scope pin (modeled Rust side): the unbuilt area
+effects (PET/FRIEND/ENEMY/RAID) never count as new-side
+present — the construct builds no slot for them, so a
+cross-caster same-spell pair coexists. They ride the guard
+for C++ `IsAreaAuraEffect` fidelity; the arms are vacuous
+until a construct slice ports them. -/
+theorem sameSpellReplaces_area_unbuilt_coexists_pins :
+    sameSpellReplaces
+      (baseSpell 1
+        [⟨effectApplyAreaAuraPet, auraModStat, 10, 0,
+          targetUnitCaster, 0, 0⟩])
+      heldAllPresent = false ∧
+    sameSpellReplaces
+      (baseSpell 1
+        [⟨effectApplyAreaAuraFriend, auraModStat, 10, 0,
+          targetUnitCaster, 0, 0⟩])
+      heldAllPresent = false ∧
+    sameSpellReplaces
+      (baseSpell 1
+        [⟨effectApplyAreaAuraEnemy, auraModStat, 10, 0,
+          targetUnitCaster, 0, 0⟩])
+      heldAllPresent = false ∧
+    sameSpellReplaces
+      (baseSpell 1
+        [⟨effectApplyAreaAuraRaid, auraModStat, 10, 0,
+          targetUnitCaster, 0, 0⟩])
+      heldAllPresent = false := by
+  decide
+
+/-- JEF-576 scope pin (modeled Rust side, EXC-AUR-14
+re-home): a PERSISTENT-effect new spell never counts as
+new-side present — 27 stays out of the guard, so a
+cross-caster same-spell persistent pair coexists, matching
+the C++ `Unit.cpp:3339` persistent-scan-skip outcome. The
+skip itself is EXC-AUR-14's (JEF-536). -/
+theorem sameSpellReplaces_area_persistent_coexists_pin :
+    sameSpellReplaces
+      (baseSpell 1
+        [⟨effectPersistentAreaAura, auraModStat, 10, 0,
+          targetUnitCaster, 0, 0⟩])
+      heldAllPresent = false := by
+  decide
+
 /-- `triggersOf` keeps nonzero trigger spells in slot order. -/
 theorem triggersOf_pin :
     triggersOf (baseSpell 1

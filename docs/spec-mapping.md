@@ -403,7 +403,7 @@ DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
 | P-AUR-1 | same-spell diff-caster channeled skip :2233-2235 | Unit.cpp:3378-3380 | `AzerothSpec.StackGate.scanOne` (same-spell arm) via `stackGate`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_channeled` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-channeled` s1-2: cross-caster channeled pair lands fresh+fresh. Finding: match. |
 | P-AUR-2 | SEPARATE_AURA_PER_CASTER skip :2236-2241 | Unit.cpp:3382-3383 | `AzerothSpec.StackGate.scanOne` + `customSeparateAuraPerCaster` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_separate`, `scanOne_same_spell_separate_bits` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-separate` s1-2: cross-caster custom-bit pair lands fresh+fresh. Finding: match. |
-| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate + held/new presence per index :4010-4047 | Unit.cpp:3390 + :3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` (held-fx input) + `dotStackAuras` + `presentEffectSlots` (`lean/AzerothSpec/StackGate.lean`) | `sameSpellReplaces_*`, `sameSpellReplaces_held_absent_pins`, `sameSpellReplaces_none_new_pin`, `sameSpellReplaces_trigger_pin`, `sameSpellReplaces_ex3_default_pin`, `dotStackAuras_record`, `scanOne_same_spell_replaces`/`_stacks` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-samespell-replace` s2 (buff displace), `apply-dot-coexist` s3 (DoT fresh), `apply-energize` s2 (no-ex3 displace) + s4 (ex3 fresh), `apply-partial` s2 (effect-less held now coexists: displace->fresh flip), `apply-trigger-displace` s2 (trigger pair displaces: 11->10 allow-list). Finding: match. |
+| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate + held/new presence per index :4010-4064 | Unit.cpp:3390 + :3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` (held-fx input) + `dotStackAuras` + `presentEffectSlots` (`lean/AzerothSpec/StackGate.lean`) | `sameSpellReplaces_*`, `sameSpellReplaces_held_absent_pins`, `sameSpellReplaces_none_new_pin`, `sameSpellReplaces_trigger_pin`, `sameSpellReplaces_ex3_default_pin`, `sameSpellReplaces_area_party_pin`, `sameSpellReplaces_area_unbuilt_coexists_pins`, `sameSpellReplaces_area_persistent_coexists_pin`, `dotStackAuras_record`, `scanOne_same_spell_replaces`/`_stacks` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-samespell-replace` s2 (buff displace), `apply-dot-coexist` s3 (DoT fresh), `apply-energize` s2 (no-ex3 displace) + s4 (ex3 fresh), `apply-partial` s2 (effect-less held now coexists: displace->fresh flip), `apply-trigger-displace` s2 (trigger pair displaces: 11->10 allow-list), `apply-area-displace` s2 (PARTY pair displaces: area-family guard). Finding: match. |
 | P-AUR-4 | trigger-link mutual skip :2277-2288 | Unit.cpp:3632-3644 | `AzerothSpec.StackGate.scanOne` + `triggersOf` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_trigger_new_to_held`, `scanOne_trigger_held_to_new`, `triggersOf_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-trigger` s2 (new-triggers-held skip) + s3-4 (held-triggers-new survives while the same-spell pair displaces). Finding: match. |
 | P-AUR-5 | passive per-caster rank gate :2291-2302 | Unit.cpp:3647-3666 | `AzerothSpec.StackGate.scanOne` (passive gate, `BlockReason.passiveRank`) + `compareAuraRanks` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_passive_diff_caster`/`_unchained`/`_weaker_blocks`, `compareAuraRanks_*` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-passive` s2 (diff-caster skip) + s4 (`block:passiveRank` via an unshaped chained new spell; buff-shaped pairs preempt at the chain compare). Finding: match. |
 | P-AUR-6 | spec per-target/per-caster displace + tables entry.rs:1501-1597 | SpellEntry.h:109-172, SpellEntry.cpp:171-218 | `AzerothSpec.StackGate.isSingleFromPerTarget`, `isSingleFromPerTargetPerCaster`, `compareSpellSpecificAuras`, `scanOne` (`lean/AzerothSpec/StackGate.lean`) | `isSingleFromPerTarget_*`, `isSingleFromPerTargetPerCaster_*`, `compareSpellSpecificAuras_*`, `scanOne_seal_displaces_pin`, `scanOne_blessing_pins`, `scanOne_snare_pins`, `scanOne_specRank_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | Seal swap (`apply-seal` s2), snare weak-block/strong-displace + duration tiebreak (`apply-snare` s2/s4, `apply-snare-tiebreak` s2-3), blessing same-caster displace (`apply-blessing` s2), per-target sweep (`apply-classes` s1-10). Finding: match. |
@@ -429,8 +429,10 @@ rebuilds fresh, reseeding charges — plus the StackAmount
 half by the dose fix; the gate consults both fields;
 goldens 0 flips 0 adds on the charges half, probe-pinned);
 -3 ALLOW_STACK treated as separate holders;
--4 same-spell presence narrowed by the JEF-532 fix: held-side scanned,
-new-side APPLY_AURA-only (area family still skips); -5 CLOSED by the
+-4 CLOSED by the JEF-576 fix (area-family new-side
+presence: guard 6|35|119|128|132|129, PARTY pair displaces;
+goldens 0 flips 3 adds (`apply-area-displace` s0-2),
+probe-pinned; 27 re-homed to EXC-AUR-14); -5 CLOSED by the
 JEF-532 refresh fix (same-caster refresh recomputes fresh
 duration/max/amounts through unapply+reapply with temp recompute;
 goldens 0 flips 0 adds, probe-pinned); -6 WellFed omitted from
@@ -439,7 +441,10 @@ non-buff rank chains coexist; -8 chain relation chain-table-only; -9
 same-spell HoT cross-caster coexists; -10 Blessing of Light list absent;
 -11 no IsNoStack branch at all; -12 no spell-group/less-/more-powerful
 lists, no BOUNCED gates; -13 elixir specifics stay Normal; -14
-passive/persistent self-stack exception absent; -15 area-aura caster
+passive/persistent self-stack exception absent (JEF-576
+re-home: the `Unit.cpp:3339` persistent scan skip keeps 27
+out of the same-spell guard; JEF-536 owns the skip); -15
+area-aura caster
 exception absent; -16 in-use parent-aura skip absent; -17 held-side
 CHANNEL_DEATH_ITEM skip absent; -18 exclusive-aura system absent; -19
 weapon-buff coexistence + cast-item guid absent; -20 whole-holder-only
@@ -463,8 +468,9 @@ the dose pin: `apply-refresh-fab` s4 doses the both-shape
 B3 reapply 1->2 under the `refresh` verdict (charges ride
 untouched), pinned by `probe_532_refresh_stack_doses` with
 at-cap and charges-ride legs (1 flip 0 adds); -3
-`apply-separate` s4; -4 `apply-partial`
-s2 (now fresh: the effect-less held holder coexists); -5
+`apply-separate` s4; -4 CLOSED (`apply-partial` s2 stays
+fresh: the effect-less held holder coexists;
+`apply-area-displace` s2: PARTY pair displaces); -5
 CLOSED (`probe_532_refresh_takes_fresh_values` +
 `fix_390_taunt_refresh_no_refire` full value; 0 flips 0 adds); -6
 `apply-food` s5; -7

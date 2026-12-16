@@ -4013,13 +4013,30 @@ impl Map {
                     // carry the effect and the new holder must
                     // build one there. The new holder is built
                     // after this scan, so new-side presence is
-                    // the construct-guard minimum (an
-                    // `APPLY_AURA` effect with a non-`NONE`
-                    // aura name).
+                    // the construct-guard minimum (a
+                    // guard-family effect with a non-`NONE`
+                    // aura name). The guard is `APPLY_AURA`
+                    // plus the C++ `IsAreaAuraEffect` family
+                    // (35/119/128/132/129); the 119/128/132/129
+                    // arms ride along vacuous — the construct
+                    // builds no slot for them, so held-side
+                    // presence never holds there.
+                    // `PERSISTENT_AREA_AURA` (27) stays out: C++
+                    // `:3339` skips the scan for persistent
+                    // holders (EXC-AUR-14, JEF-536's). `OWNER`
+                    // (133) stays out: C++ never builds it.
                     if !held_fx[i] {
                         continue;
                     }
-                    if eff.effect != effect::APPLY_AURA {
+                    if !matches!(
+                        eff.effect,
+                        effect::APPLY_AURA
+                            | effect::APPLY_AREA_AURA_PARTY
+                            | effect::APPLY_AREA_AURA_PET
+                            | effect::APPLY_AREA_AURA_FRIEND
+                            | effect::APPLY_AREA_AURA_RAID
+                            | effect::APPLY_AREA_AURA_ENEMY
+                    ) {
                         continue;
                     }
                     if eff.apply_aura_name == aura_type::NONE {

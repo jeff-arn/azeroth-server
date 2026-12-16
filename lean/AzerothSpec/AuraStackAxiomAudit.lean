@@ -100,6 +100,9 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.sameSpellReplaces_none_new_pin
 #print axioms AzerothSpec.StackGate.sameSpellReplaces_trigger_pin
 #print axioms AzerothSpec.StackGate.sameSpellReplaces_ex3_default_pin
+#print axioms AzerothSpec.StackGate.sameSpellReplaces_area_party_pin
+#print axioms AzerothSpec.StackGate.sameSpellReplaces_area_unbuilt_coexists_pins
+#print axioms AzerothSpec.StackGate.sameSpellReplaces_area_persistent_coexists_pin
 #print axioms AzerothSpec.StackGate.triggersOf_pin
 #print axioms AzerothSpec.StackGate.hasHot_pins
 #print axioms AzerothSpec.StackGate.held_projections

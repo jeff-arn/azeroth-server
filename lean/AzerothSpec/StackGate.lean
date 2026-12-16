@@ -198,6 +198,15 @@ def auraModAttackerSpellCritChance : Nat := 179
 /-- `effect::APPLY_AREA_AURA_PET` (need-slot arm). -/
 def effectApplyAreaAuraPet : Nat := 119
 
+/-- `effect::APPLY_AREA_AURA_FRIEND` (same-spell guard arm). -/
+def effectApplyAreaAuraFriend : Nat := 128
+
+/-- `effect::APPLY_AREA_AURA_ENEMY` (same-spell guard arm). -/
+def effectApplyAreaAuraEnemy : Nat := 129
+
+/-- `effect::APPLY_AREA_AURA_RAID` (same-spell guard arm). -/
+def effectApplyAreaAuraRaid : Nat := 132
+
 /-- `DebuffLimit` resolved at 1.12.1 (`World.cpp:980-989`;
 Rust `MapConfig.debuff_limit` default): debuffs past this
 count evict the least-important holder. -/
@@ -883,7 +892,7 @@ def presentEffectSlots (spell : SpellInfo) : List Nat :=
       && eff.applyAuraName ≠ 0)
 
 /-- Same-spell cross-caster stacking types (Rust same-spell
-arm match, aura.rs:4028-4047): an `APPLY_AURA` effect with one
+arm match, aura.rs:4045-4064): an `APPLY_AURA` effect with one
 of these aura types never makes the new application replace
 the other caster's holder. PERIODIC_ENERGIZE is the eleventh
 arm, gated on AttributesEx3 in `sameSpellReplaces`.
@@ -898,25 +907,29 @@ def dotStackAuras : List Nat :=
    auraChannelDeathItem]
 
 /-- P-AUR-3: same-spell different-caster replace test (Rust
-aura.rs:4010-4047; C++ Unit.cpp:3396-3415): the new spell
-replaces the held holder exactly when some `APPLY_AURA`
-effect falls outside the stacking list — non-periodic buff
-and debuff shapes replace, damage-over-time shapes stack per
-caster (P-AUR-10 is this test returning false with no other
-gate firing). PERIODIC_ENERGIZE replaces only while the
+aura.rs:4010-4064; C++ Unit.cpp:3396-3415): the new spell
+replaces the held holder exactly when some guard-family
+effect (`APPLY_AURA` + area 35/119/128/132/129) falls
+outside the stacking list — non-periodic buff and debuff
+shapes replace, damage-over-time shapes stack per caster
+(P-AUR-10 is this test returning false with no other gate
+firing). PERIODIC_ENERGIZE replaces only while the
 AttributesEx3 DoT-stacking bit is clear. Both sides must be
 present at the scanned index (C++ Unit.cpp:3390): the held
 holder carries the effect (`heldFx`) and the new holder
 builds one there (the construct-guard shape over
-`APPLY_AURA` effects — the new holder itself is built after
+guard-family effects — the new holder itself is built after
 the scan, so this side reads the proto).
 
-EXC-AUR-4 (kept, narrowed): held-side presence is scanned,
-and new-side presence covers the `APPLY_AURA` family — but
-the area-aura family (`APPLY_AREA_AURA_PARTY`,
-`PERSISTENT_AREA_AURA`) skips the scan, so a cross-caster
-same-spell area effect always coexists where C++ would
-replace a presence-holding pair. EXC-AUR-9 (kept):
+EXC-AUR-4 (CLOSED by JEF-576): new-side presence used to
+cover the `APPLY_AURA` family only, so a cross-caster
+same-spell area effect always coexisted where C++ would
+replace a presence-holding pair; the guard now scans the
+C++ `IsAreaAuraEffect` family (35/119/128/132/129), and the
+PARTY pair displaces. `PERSISTENT_AREA_AURA` (27) stays out
+of the guard: C++ `Unit.cpp:3339` skips the scan for
+persistent holders, and that skip is EXC-AUR-14's (JEF-536).
+EXC-AUR-9 (kept):
 PERIODIC_HEAL is on the stacking list, so a same-spell HoT
 from another caster coexists even though the 1.x
 HoT-per-target promotion (`hasHot`) governs chained
@@ -931,7 +944,12 @@ def sameSpellReplaces (spell : SpellInfo)
       | _ => false
     let eff := effectAt spell i
     let newPresent := (presentEffectSlots spell).contains i
-      && eff.effect = effectApplyAura
+      && (eff.effect = effectApplyAura
+        || eff.effect = effectApplyAreaAuraParty
+        || eff.effect = effectApplyAreaAuraPet
+        || eff.effect = effectApplyAreaAuraFriend
+        || eff.effect = effectApplyAreaAuraRaid
+        || eff.effect = effectApplyAreaAuraEnemy)
     if !heldPresent || !newPresent then false
     else if dotStackAuras.contains eff.applyAuraName then false
     else if eff.applyAuraName = Aura.auraPeriodicEnergize then
@@ -1078,7 +1096,12 @@ EXC-AUR-5 (CLOSED by the JEF-532 refresh fix): the
 reapply's fresh duration, max, and amounts land through
 unapply + reapply; nothing is discarded. EXC-AUR-14
 (kept): passive and persistent spells get no self-stack
-exception here; they refresh like everything else. -/
+exception here; they refresh like everything else. The
+scan-level half (C++ `Unit.cpp:3339` skipping persistent
+holders) is likewise unmodeled — `sameSpellReplaces`
+keeps 27 out of the guard (JEF-576 re-home), so a
+persistent pair coexists on the modeled side; JEF-536
+owns the skip. -/
 def refreshHeld (h : Held) (freshDur : Int)
     (freshFx : List (Option Aura.EffectState)) : Held :=
   { h with base :=

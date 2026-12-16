@@ -198,6 +198,8 @@ def IF_NONE : Nat := 9444
 def SIGHT : Nat := 9445
 /-- Trigger-aura shape (JEF-575: same-spell displaces). -/
 def TG1 : Nat := 9446
+/-- Party-aura nonperiodic shape (JEF-576: same-spell displaces). -/
+def AA1 : Nat := 9447
 /-- Castable channeled spell (EXC-AUR-24 pin). -/
 def CHCAST : Nat := 9460
 /-- Positive slot fillers 9470..9501 + overflow. -/
@@ -345,6 +347,10 @@ def fixtureSpells : List SpellInfo :=
       baseLevel := 1 }
   , { baseRow AURA1
         [⟨effectApplyAreaAuraParty, auraDummy, 0, 0, targetUnitCaster,
+          0, 0⟩] 60000 with
+      spellFamilyName := familyPaladin }
+  , { baseRow AA1
+        [⟨effectApplyAreaAuraParty, auraModStat, 0, 0, targetUnitCaster,
           0, 0⟩] 60000 with
       spellFamilyName := familyPaladin }
   , { baseRow TRK1 [aa auraTrackCreatures 0 targetUnitCaster] 60000 with
@@ -883,10 +889,11 @@ def traces : List TraceDef :=
   , { name := "apply-partial", victim := VICTIM_PLAYER,
       steps :=
         [ step VICTIM_PLAYER .sync
-        -- EXC-AUR-4 (narrowed): the held holder carries no
-        -- MOD_STAT effect, so the same-spell buff coexists
-        -- with it (held-side presence gates the replace
-        -- test); the area-family remainder stays open.
+        -- EXC-AUR-4 (CLOSED by JEF-576): the held holder
+        -- carries no MOD_STAT effect, so the same-spell buff
+        -- coexists with it (held-side presence gates the
+        -- replace test); the area-family remainder now
+        -- displaces (`apply-area-displace` s2).
         , fab VICTIM_PLAYER B1 CASTER_C 0 true true 1 1000 1000
             [none, none, none]
         , ap VICTIM_PLAYER CASTER_B B1 1000 ] }
@@ -1171,6 +1178,15 @@ def traces : List TraceDef :=
         [ step VICTIM_PLAYER .sync
         , ap VICTIM_PLAYER CASTER_C TG1 3000
         , ap VICTIM_PLAYER CASTER_B TG1 3000 ] }
+  -- JEF-576 (EXC-AUR-4 closed): a cross-caster same-spell
+  -- PARTY+nonperiodic pair displaces -- C++ `Unit.cpp:3390`
+  -- scans every present index regardless of effect.
+  -- Appended last so the golden grows by pure addition.
+  , { name := "apply-area-displace", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_C AA1 60000
+        , ap VICTIM_PLAYER CASTER_B AA1 60000 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/

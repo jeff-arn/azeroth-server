@@ -693,6 +693,7 @@ const IF2: u32 = 9443;
 const IF_NONE: u32 = 9444;
 const SIGHT: u32 = 9445;
 const TG1: u32 = 9446;
+const AA1: u32 = 9447;
 const CHCAST: u32 = 9460;
 const POS_BASE: u32 = 9470;
 const POS_X: u32 = 9502;
@@ -907,6 +908,15 @@ fn fixture_spells() -> Vec<SpellEntry> {
     };
     aura1.spell_family_name = FAMILY_PALADIN;
     push(aura1);
+    let mut aa1 = base_entry(AA1, dur_idx(60000));
+    aa1.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AREA_AURA_PARTY,
+        apply_aura_name: aura_type::MOD_STAT,
+        implicit_target_a: target::UNIT_CASTER,
+        ..Default::default()
+    };
+    aa1.spell_family_name = FAMILY_PALADIN;
+    push(aa1);
     for id in [TRK1, TRK2] {
         let mut tracker = buff_entry(id, 0, 60000);
         tracker.effects[0].apply_aura_name = 44;
@@ -2602,6 +2612,7 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
         ("apply-energize", 2) => ctx.pin("P-AUR-3", step),
         ("apply-energize", 4) => ctx.pin("P-AUR-3", step),
         ("apply-trigger-displace", 2) => ctx.pin("P-AUR-3", step),
+        ("apply-area-displace", 2) => ctx.pin("P-AUR-3", step),
         ("apply-trigger", 2) => ctx.pin("P-AUR-4", step),
         ("apply-trigger", 3) => ctx.pin("P-AUR-4", step),
         ("apply-passive", 2) => ctx.pin("P-AUR-5", step),
@@ -2678,7 +2689,11 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
         // (recompute through unapply/reapply): the odd
         // stack still rides on a non-stacking reapply.
         ("apply-refresh-fab", 4) => ctx.pin("dose-shape", step),
-        ("apply-partial", 2) => ctx.pin("EXC-AUR-4", step),
+        ("apply-partial", 2) => {
+            // EXC-AUR-4 closed: the effect-less held holder
+            // coexists (JEF-576).
+            ctx.pin("P-AUR-3", step);
+        }
         ("apply-food", 5) => ctx.pin("EXC-AUR-6", step),
         ("apply-food", 8) => ctx.pin("EXC-AUR-13", step),
         ("apply-nonbuff-ranks", 2) => ctx.pin("EXC-AUR-7", step),
@@ -2782,7 +2797,7 @@ fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-const EXPECTED_STEPS: usize = 327;
+const EXPECTED_STEPS: usize = 330;
 
 #[test]
 fn aura_stacking_trace_diff() {
@@ -2843,7 +2858,7 @@ fn aura_stacking_trace_diff() {
         // EXC-AUR-1 closed by the dose fix (stacking reapplies dose).
         // EXC-AUR-2 closed (charges half by the JEF-532 fix, stack half by the dose fix).
         "EXC-AUR-3",
-        "EXC-AUR-4",
+        // EXC-AUR-4 closed by the JEF-576 fix (area-family new-side presence).
         // EXC-AUR-5 closed by the JEF-532 refresh fix (recompute).
         "EXC-AUR-6",
         "EXC-AUR-7",
@@ -3620,6 +3635,63 @@ fn pin_575_u3_ex3_default_displaces() {
         holders.len(),
         1,
         "ex3-set default-arm pair must displace to 1 holder (U3 residual: C++ would coexist)"
+    );
+    assert_eq!(
+        holders[0].caster, cast_c,
+        "the second caster's holder must survive"
+    );
+}
+
+/// JEF-576 area pair: a cross-caster same-spell pair with effect
+/// `APPLY_AREA_AURA_PARTY` (35) + a nonperiodic aura must DISPLACE. C++
+/// scans every present index regardless of effect (`Unit.cpp:3386-3414`;
+/// the persistent skip at `:3339` is the only effect gate). AURA1-clone
+/// with DUMMY => `MOD_STAT` (DUMMY is allow-listed, so the fixture row
+/// itself cannot discriminate). RED pre-fix: coexists (2 holders).
+#[test]
+fn probe_576_party_nonperiodic_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let cast_b = fix.guids[2];
+    let cast_c = fix.guids[3];
+    let mut party = fix
+        .map
+        .stores
+        .spells
+        .get(AURA1)
+        .cloned()
+        .expect("AURA1 fixture");
+    assert_eq!(
+        party.effects[0].effect,
+        effect::APPLY_AREA_AURA_PARTY,
+        "precondition: effect 35"
+    );
+    party.effects[0].apply_aura_name = aura_type::MOD_STAT;
+    party.effects[0].base_points = 10;
+    for caster in [cast_b, cast_c] {
+        fix.map.apply_spell_aura(
+            caster,
+            &party,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+    }
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "576 party pair: holders={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        1,
+        "PARTY+nonperiodic pair must displace to 1 holder; RED pre-fix: coexists at 2"
     );
     assert_eq!(
         holders[0].caster, cast_c,

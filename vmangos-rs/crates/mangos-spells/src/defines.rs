@@ -74,10 +74,14 @@ pub mod effect {
     pub const WEAPON_DAMAGE: u32 = 58;
     pub const WEAPON_PERCENT_DAMAGE: u32 = 31;
     pub const NORMALIZED_WEAPON_DMG: u32 = 121;
-    /// No handler registered at 1.12.1 (null table slot);
-    /// zero bench rows use them (verified by SQL).
+    /// C++ `EffectApplyAreaAura` slots
+    /// (`SpellEffects.cpp:175` + `:184-185`).
     pub const APPLY_AREA_AURA_PET: u32 = 119;
     pub const APPLY_AREA_AURA_FRIEND: u32 = 128;
+    pub const APPLY_AREA_AURA_ENEMY: u32 = 129;
+    /// No handler registered at 1.12.1 (null table slots: the
+    /// C++ table ends at 131); zero bench rows use them
+    /// (verified by SQL).
     pub const APPLY_AREA_AURA_RAID: u32 = 132;
     pub const APPLY_AREA_AURA_OWNER: u32 = 133;
     pub const TOTAL: u32 = 134;
