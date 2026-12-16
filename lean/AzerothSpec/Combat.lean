@@ -43,7 +43,7 @@ Rust sources:
 * Spell-mod scan + composition:
   `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs:564-681`,
   `vmangos-rs/crates/mangos-spells/src/entry.rs:743-745`
-* Standing: `vmangos-rs/crates/mangos-entities/src/unit.rs:912-914`;
+* Standing: `vmangos-rs/crates/mangos-entities/src/unit.rs:918-920`;
   arc: `vmangos-rs/crates/mangos-map/src/procs.rs:2087-2101`
 
 C++ oracle: `Objects/SpellCaster.cpp` (:70-157 levels/skills,
@@ -338,7 +338,7 @@ def lowLevelScale100 (victimIsPlayer : Bool) (victimLevel : Nat)
 
 /-- CBT-17 standing test: stand state `0` (stand) or `7` (dead)
 counts as standing up (Rust `UnitBase::is_standing_up`,
-`mangos-entities/src/unit.rs:912-914`; C++ `Unit::IsStandingUp`,
+`mangos-entities/src/unit.rs:918-920`; C++ `Unit::IsStandingUp`,
 `Objects/Unit.cpp:9351-9355`, `UNIT_STAND_STATE_STAND` or
 `UNIT_STAND_STATE_DEAD`). Sitting victims take the zero-miss arm
 of `meleeSpellMiss`; the white-swing sitting rules are absent in

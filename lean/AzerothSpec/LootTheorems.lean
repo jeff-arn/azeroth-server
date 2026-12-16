@@ -1368,6 +1368,57 @@ theorem reachBetweenLeeway_extends :
   rw [reachBetween_present_pair_composes, leewayBonus_grants]
   norm_num
 
+/-- JEF-572 pin: a player-involved pair with both XZ
+speeds above 4.97 gains the full 2.66 ability bonus
+(Rust `probe_572_combat_range_speed_gated` fast leg). -/
+theorem leewayBonusAbility_grants :
+    leewayBonusAbility true (63 / 10) (63 / 10) = 133 / 50 := by
+  norm_num [leewayBonusAbility]
+
+/-- JEF-572 pin: the grant side starts just above the
+edge — 4.98 speeds grant (Rust boundary pin). -/
+theorem leewayBonusAbility_grants_near_edge :
+    leewayBonusAbility true (249 / 50) (249 / 50) = 133 / 50 := by
+  norm_num [leewayBonusAbility]
+
+/-- JEF-572 pin: the gate is strict — exactly-4.97
+speeds deny (Rust exact-edge boundary pin). -/
+theorem leewayBonusAbility_denies_edge :
+    leewayBonusAbility true (497 / 100) (497 / 100) = 0 := by
+  norm_num [leewayBonusAbility]
+
+/-- JEF-572 pin: a slow endpoint denies in either
+order — the gate reads both speeds (Rust snared
+legs, both configs). -/
+theorem leewayBonusAbility_denies_below :
+    leewayBonusAbility true (49 / 10) (63 / 10) = 0 ∧
+    leewayBonusAbility true (63 / 10) (49 / 10) = 0 := by
+  refine ⟨?_, ?_⟩ <;> norm_num [leewayBonusAbility]
+
+/-- JEF-572 pin: creature-vs-creature pairs get no
+ability leeway even when both are fast (Rust
+creature-pair control). -/
+theorem leewayBonusAbility_denies_creature_pair :
+    leewayBonusAbility false (63 / 10) (63 / 10) = 0 := by
+  norm_num [leewayBonusAbility]
+
+/-- JEF-572 pin: stationary endpoints (XZ speed 0)
+deny in either order (Rust stationary control). -/
+theorem leewayBonusAbility_denies_stationary :
+    leewayBonusAbility true 0 (63 / 10) = 0 ∧
+    leewayBonusAbility true (63 / 10) 0 = 0 := by
+  refine ⟨?_, ?_⟩ <;> norm_num [leewayBonusAbility]
+
+/-- JEF-572 pin: the ability composition adds the
+bonus after the floor — owner 3.0 with a present
+0.0-reach victim and fast XZ speeds reads
+35/6 + 133/50 = 637/75. -/
+theorem reachBetweenLeewayAbility_extends :
+    reachBetweenLeewayAbility 3 true 0 true (63 / 10) (63 / 10) = 637 / 75 := by
+  unfold reachBetweenLeewayAbility
+  rw [reachBetween_present_pair_composes, leewayBonusAbility_grants]
+  norm_num
+
 /-- Raid maps always share money distance. -/
 theorem withinLootXpDist_raid (d ra rb : Rat) (a b : Pos) :
     withinLootXpDist true d ra rb a b = true := by

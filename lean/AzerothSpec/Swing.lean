@@ -10,14 +10,14 @@ exact definition it touches. Family theorems are slice W3-s3; the
 golden-trace comparison against Rust is slice W3-s4.
 
 Rust sources:
-* Timer storage: `mangos-entities/src/unit.rs:337` (attack-speed
+* Timer storage: `mangos-entities/src/unit.rs:343` (attack-speed
   pct triple), :361 (`attack_timers: [u32; 2]`), :442/:451 (init).
 * Decrement + tick order: `mangos-map/src/ai.rs:2085-2111`.
 * Combat entry: `ai.rs:1979-1991`; attack stop (timers untouched):
   `ai.rs:2031-2048`.
 * Swing step: `ai.rs:2797-2857` (offhand presence :2773-2777,
   swing intervals :2781-2792 and :2847-2857).
-* Reach (distance only): `motion.rs:2799-2801`.
+* Reach (distance only): `motion.rs:2862-2864`.
 * Haste recompute: `spells/immunity.rs:463-523`; the aura-apply
   arm that multiplies stored pcts into form base times:
   `spells/aura.rs:1347-1362`.
@@ -76,7 +76,7 @@ Recorded for trace fidelity; the model receives post-mod amounts. -/
 def spellmodHaste : Nat := 23
 
 /-- The two swing countdowns (Rust `attack_timers: [u32; 2]`,
-`mangos-entities/src/unit.rs:361`, initialized `[0, 0]` at :451,
+`mangos-entities/src/unit.rs:367`, initialized `[0, 0]` at :451,
 so a fresh unit is immediately swing-ready). EXC-TMR-1: there is
 no third (ranged) timer and no auto-shot machine — C++ ticks
 `RANGED_ATTACK` alongside the melee pair (`Unit.cpp:309-310`);
@@ -147,7 +147,7 @@ structure AttackTimeFields where
 deriving DecidableEq
 
 /-- The stored attack-speed pct triple (Rust
-`mod_attack_speed_pct: [f32; 3]`, `unit.rs:337`, init `[1.0; 3]`
+`mod_attack_speed_pct: [f32; 3]`, `unit.rs:343`, init `[1.0; 3]`
 at :442) — C++ `m_modAttackSpeedPct` (`Unit.h:421`). Values below
 `1` mean faster (shorter) swings. -/
 structure AttackSpeedPct where
@@ -241,7 +241,7 @@ structure MeleeInputs where
   (`ai.rs:2811-2818`). -/
   meleeBlocked : Bool
   /-- Victim in melee reach, distance only (`can_reach_melee`,
-  `motion.rs:2799-2801`; EXC-TMR-7: no facing test anywhere on
+  `motion.rs:2862-2864`; EXC-TMR-7: no facing test anywhere on
   this path — C++ rejects out-of-arc swings with
   `ATTACK_RESULT_BAD_FACING`, `Unit.cpp:369-373`). -/
   canReach : Bool

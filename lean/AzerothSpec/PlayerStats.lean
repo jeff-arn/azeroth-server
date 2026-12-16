@@ -53,10 +53,10 @@ namespace AzerothSpec.PlayerStats
 
 open AzerothSpec.DerivedCore
 
-/-- `POWER_MANA` (Rust `unit.rs:148`). -/
+/-- `POWER_MANA` (Rust `unit.rs:154`). -/
 def powerMana : Nat := 0
 
-/-- `MAX_SPELL_SCHOOL` (Rust `unit.rs:159`): schools
+/-- `MAX_SPELL_SCHOOL` (Rust `unit.rs:165`): schools
 0 normal/armor, 1 holy, 2 fire, 3 nature, 4 frost,
 5 shadow, 6 arcane. -/
 def maxSpellSchool : Nat := 7
@@ -1013,7 +1013,7 @@ def playerMaxHealth (healthBase create : Rat)
   if value < 1 then 1 else truncRatToNat value
 
 /-- Create-time power (Rust `create_power`,
-`unit.rs:782-789`): mana takes the create mana, rage
+`unit.rs:788-795`): mana takes the create mana, rage
 (1) is `1000`, energy (3) is `100`, else `0`. -/
 def createPower (power createMana : Nat) : Nat :=
   if power = 0 then createMana
@@ -1043,7 +1043,7 @@ def playerMaxPower (power : Nat) (base : Rat)
     ((base + (create : Rat) + totalValue + bonus) * totalPct)
 
 /-- P-DRV-11 attack power from stats, every class arm
-(Rust `attack_power_for_stats`, `unit.rs:1210-1250`;
+(Rust `attack_power_for_stats`, `unit.rs:1216-1256`;
 C++ `GetAttackPowerFromStrengthAndAgility`,
 `StatSystem.cpp:193-306` — EXACT incl. the `-20`/`-10`
 constants). Classes: 1 warrior, 2 paladin, 3 hunter,
@@ -1113,7 +1113,7 @@ def apBucketsZero : ApBuckets :=
 buckets plus the two percent multipliers (identity 1;
 C++ `m_attackPowerMods`, `Unit.h:165-169`; Rust
 `attack_power_mods` / `ranged_attack_power_mods` /
-`attack_power_mult`, `unit.rs:353-366`). -/
+`attack_power_mult`, `unit.rs:359-372`). -/
 structure ApState where
   melee : ApBuckets
   ranged : ApBuckets
@@ -1205,7 +1205,7 @@ def attackPowerField (ap : Rat) : Int :=
 
 /-- P-DRV-12 total attack power: base field plus both
 `i16` halves, floored at `0`, scaled by `1 + mult`
-(Rust `total_attack_power`, `unit.rs:1029-1053`; C++
+(Rust `total_attack_power`, `unit.rs:1035-1059`; C++
 `GetTotalAttackPowerValue`, `Unit.cpp:8137-8162` —
 EXACT on the active post-1.8.4 multiplier arm). `att`
 selects the field triple in Rust (2 ranged, else
@@ -1221,7 +1221,7 @@ def totalAttackPower (baseField posHalf negHalf : Int)
 
 /-- Weapon range and attack time for one attack slot
 from the retained aggregates (0 main, 1 off, else
-ranged; Rust indexing at `unit.rs:1063-1071`). -/
+ranged; Rust indexing at `unit.rs:1069-1077`). -/
 def weaponRangeOf (b : EquippedBonuses) (att : Nat) :
     Rat × Rat :=
   match att with
@@ -1443,7 +1443,7 @@ def skillDelta (value skillMax : Int) : Rat :=
 /-- Avoidance/crit aura totals feeding the cascade
 (Rust `PctAuraTotals`, `player.rs:606-619`): the
 dispatch-maintained `pct_aura_*` sums
-(`unit.rs:366-370`), read through
+(`unit.rs:372-376`), read through
 `produced_pct_totals` (`player.rs:1796-1804`) at
 every cascade call site. -/
 structure CombatPctAuras where
@@ -1594,7 +1594,7 @@ floored at `0` by the cast guard (Rust
 `GetShieldBlockValue`, `Player.cpp:5178-5185` —
 EXACT). EXC-DRV-15 CLOSED by the DRV-15 fix (was: no
 PCT multiplier input; now the type-150 dispatch arm
-maintains `pct_aura_shield_blockvalue`, `unit.rs:380`,
+maintains `pct_aura_shield_blockvalue`, `unit.rs:386`,
 players only with no refresh gate — the oracle
 refreshes nothing for this group — and the reader
 multiplies `(100 + sum)/100`; single-aura exact,

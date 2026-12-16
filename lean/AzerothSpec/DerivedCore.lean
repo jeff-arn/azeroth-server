@@ -71,22 +71,22 @@ below) share the `apply_health_energy_adjustments` /
 
 namespace AzerothSpec.DerivedCore
 
-/-- `MAX_STATS` (Rust `unit.rs:132`; C++ `MAX_STATS`). -/
+/-- `MAX_STATS` (Rust `unit.rs:138`; C++ `MAX_STATS`). -/
 def maxStats : Nat := 5
 
-/-- `STAT_STRENGTH` (Rust `unit.rs:134`). -/
+/-- `STAT_STRENGTH` (Rust `unit.rs:140`). -/
 def statStrength : Nat := 0
 
-/-- `STAT_AGILITY` (Rust `unit.rs:136`). -/
+/-- `STAT_AGILITY` (Rust `unit.rs:142`). -/
 def statAgility : Nat := 1
 
-/-- `STAT_STAMINA` (Rust `unit.rs:138`). -/
+/-- `STAT_STAMINA` (Rust `unit.rs:144`). -/
 def statStamina : Nat := 2
 
-/-- `STAT_INTELLECT` (Rust `unit.rs:140`). -/
+/-- `STAT_INTELLECT` (Rust `unit.rs:146`). -/
 def statIntellect : Nat := 3
 
-/-- `STAT_SPIRIT` (Rust `unit.rs:142`). -/
+/-- `STAT_SPIRIT` (Rust `unit.rs:148`). -/
 def statSpirit : Nat := 4
 
 /-- `aura_type::MOD_STAT` (29; Rust dispatch at
@@ -102,17 +102,17 @@ dispatch at `aura.rs:456`). P-DRV-3. -/
 def auraModTotalStatPercentage : Nat := 137
 
 /-- Health total-value aura id 34 (Rust
-`health_modifier_groups`, `unit.rs:743`). -/
+`health_modifier_groups`, `unit.rs:749`). -/
 def auraModIncreaseHealth : Nat := 34
 
 /-- Power total-value aura id 35 (Rust
-`power_modifier_groups`, `unit.rs:763`). -/
+`power_modifier_groups`, `unit.rs:769`). -/
 def auraModIncreaseEnergy : Nat := 35
 
-/-- Power total-pct aura id 132 (Rust `unit.rs:764`). -/
+/-- Power total-pct aura id 132 (Rust `unit.rs:770`). -/
 def auraModIncreaseEnergyPercent : Nat := 132
 
-/-- Health total-pct aura id 133 (Rust `unit.rs:744`). -/
+/-- Health total-pct aura id 133 (Rust `unit.rs:750`). -/
 def auraModIncreaseHealthPercent : Nat := 133
 
 /-- Floor of a rational (`q.den` is always positive, so
@@ -149,7 +149,7 @@ def roundRatToNat (q : Rat) : Nat :=
 /-- P-DRV-1 percent register update: `-100` is rewritten
 to `-99.99`, then the register scales by `(100 + v)/100`
 on apply or by its inverse on remove (Rust
-`apply_percent_mod_float_var`, `unit.rs:275-283`; C++
+`apply_percent_mod_float_var`, `unit.rs:281-289`; C++
 `ApplyPercentModFloatVar`, `Util.h:167-172` — EXACT).
 The rewrite keeps the remove divisor nonzero; any other
 `val = -100` shape cannot occur because the test is on
@@ -161,7 +161,7 @@ def applyPercentModFloatVar (var val : Rat) (apply : Bool) :
   else var * 100 / (100 + v)
 
 /-- One 4-register modifier group (Rust `StatModGroup`,
-`unit.rs:245-261`; C++ `m_auraModifiersGroup` unit-mod
+`unit.rs:251-267`; C++ `m_auraModifiersGroup` unit-mod
 row: BASE_VALUE / BASE_PCT / TOTAL_VALUE / TOTAL_PCT). -/
 structure StatModGroup where
   baseValue : Rat
@@ -171,12 +171,12 @@ structure StatModGroup where
 deriving DecidableEq
 
 /-- The identity group (Rust `StatModGroup::default`,
-`unit.rs:253-261`: values 0, percents 1). -/
+`unit.rs:259-267`: values 0, percents 1). -/
 def statModGroupDefault : StatModGroup :=
   ⟨0, 1, 0, 1⟩
 
 /-- Which register a modifier targets (Rust
-`StatModKind`, `unit.rs:263-271`). -/
+`StatModKind`, `unit.rs:269-277`). -/
 inductive StatModKind where
   | baseValue
   | basePct
@@ -185,7 +185,7 @@ inductive StatModKind where
 deriving DecidableEq
 
 /-- One register write (Rust `handle_stat_modifier`,
-`unit.rs:818-832`): value registers add on apply and
+`unit.rs:824-838`): value registers add on apply and
 subtract on remove; percent registers go through
 `applyPercentModFloatVar`. -/
 def handleStatModifier (g : StatModGroup) (kind : StatModKind)
@@ -207,7 +207,7 @@ def handleStatModifier (g : StatModGroup) (kind : StatModKind)
 /-- P-DRV-2 stat composition:
 `((create + itemBase + baseValue) * basePct + totalValue)
 * totalPct`, and `0` when `totalPct ≤ 0` (Rust
-`total_stat_value`, `unit.rs:836-846`; C++
+`total_stat_value`, `unit.rs:842-852`; C++
 `GetTotalStatValue`, `Unit.cpp:7990-8004` — EXACT modulo
 input mapping). EXC-DRV-31 (structural, named here):
 the C++ BASE_VALUE register is the shared item+aura
@@ -223,7 +223,7 @@ def totalStatValue (create itemBase : Rat) (g : StatModGroup) :
     + g.totalValue) * g.totalPct
 
 /-- P-DRV-5 unsigned stat read: the stored `u32` word as
-a float (Rust `stat`, `unit.rs:796-802`; C++ `GetStat`,
+a float (Rust `stat`, `unit.rs:802-808`; C++ `GetStat`,
 `Unit.h:390` — EXACT). A negative stat written through a
 raw setter therefore reads back huge (`2^32 + value`);
 that shape is the extraction input `word` here, and the
@@ -411,7 +411,7 @@ def resistBuffModsZero : Rat × Rat := (0, 0)
 
 /-- One active aura effect amount for the modifier sums
 (extraction input: aura id, misc value, signed amount;
-Rust holder effects at `unit.rs:740-748,760-768`). -/
+Rust holder effects at `unit.rs:746-754,760-768`). -/
 structure AuraAmount where
   auraType : Nat
   miscValue : Int
@@ -421,7 +421,7 @@ deriving DecidableEq
 /-- Health modifier totals: total value sums aura 34,
 total pct multiplies `(100 + a)/100` per aura 133; the
 base-pct register has no 1.12 source and stays `1`
-(Rust `health_modifier_groups`, `unit.rs:737-749`).
+(Rust `health_modifier_groups`, `unit.rs:743-755`).
 Feeds P-DRV-10/P-DRV-20. -/
 def healthModifierGroups (effects : List AuraAmount) :
     Rat × Rat :=
@@ -437,7 +437,7 @@ def healthModifierGroups (effects : List AuraAmount) :
 /-- Power modifier totals for one power: only effects
 whose misc equals the power count; total value sums
 aura 35, total pct multiplies per aura 132 (Rust
-`power_modifier_groups`, `unit.rs:755-769`). Feeds
+`power_modifier_groups`, `unit.rs:761-775`). Feeds
 P-DRV-10/P-DRV-20. -/
 def powerModifierGroups (effects : List AuraAmount)
     (power : Nat) : Rat × Rat :=

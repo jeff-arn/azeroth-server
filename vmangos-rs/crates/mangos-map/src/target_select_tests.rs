@@ -1241,3 +1241,198 @@ fn probe_570_attack_distance_no_reach_term() {
         "attack_distance must be 25.0 without reach term, got {got} (R={r})"
     );
 }
+
+// ===== Batch-7 runtime RED legs (coordinator-triaged, #[ignore]d for fixer
+// adoption). Asserts FIXED behavior. =====
+
+/// JEF-572 combat-range leeway speed gate (`GetLeewayBonusRangeForTargets`,
+/// `Object.cpp:1752-1758`, ability arm): combat-range checks grant the
+/// +2.66 leeway only while BOTH endpoints' flat XZ speeds exceed 4.97,
+/// while white (auto-attack) checks read movement flags alone. Creature
+/// selector C plus player P, both FORWARD: combat denies the snared
+/// pairs and grants the fast pair, white grants all. Adopted GREEN:
+/// the COMBAT arm routes to `can_reach_melee_spell` (strict 2D, speed
+/// gate) instead of the flags-only white reach.
+///
+/// White reads at the white spot (size+reach+1.0, 3D minus radii);
+/// combat re-parks to the spell spot (reach+1.0, strict 2D center,
+/// no radii). The two discrimination bands are disjoint at fixture
+/// radii, so one spot cannot discriminate both gates.
+///
+/// NOTE (E0624): triage names `spell_target_in_range` directly, but that
+/// fn is module-private to `ai.rs` and uncallable from this crate-root
+/// test module; the speed legs drive the same COMBAT arm through its public
+/// caller `select_attacking_target_for_spell` (the arm's only in-crate
+/// entry). The creature-pair control drives `can_reach_melee_spell`
+/// directly (`pub(crate)`): the select path's always-applied friendly
+/// gate rejects creature-creature pairs before the range arm runs.
+#[test]
+#[allow(clippy::too_many_lines)] // one adopted acceptance leg; legs share the `run` closure
+fn probe_572_combat_range_speed_gated() {
+    const COMBAT_SPELL: u32 = 57_201;
+    const LEEWAY_EDGE: f32 = 4.97;
+    // (white grants, combat grants, flat speeds) per rate pair. Fresh map
+    // per case; the combat spell row (range_index 2) is planted in a store
+    // copy since this file's stores carry no spells.
+    let run = |rate_c: f32, rate_p: f32, moving: bool| {
+        let infos = test_infos();
+        let mut stores = tsel_stores();
+        stores.spells.spells.insert(
+            COMBAT_SPELL,
+            mangos_spells::entry::SpellEntry {
+                id: COMBAT_SPELL,
+                range_index: 2,
+                ..Default::default()
+            },
+        );
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::new(stores),
+            WorldRng::from_seed(572),
+        );
+        let monster = summon_at(&mut map, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+        let respawns = RespawnTimes::default();
+        let player = materialize(7, &infos);
+        let player_guid = player.unit.guid();
+        map.add_player(player, &respawns, 1_800_000_000, 0);
+        let reach = map.reach_between(monster, player_guid);
+        let size = map.bounding_radius_of(monster) + map.bounding_radius_of(player_guid);
+        eprintln!("572 geometry: reach={reach} size={size}");
+        map.relocate_unit(monster, Position::new(0.0, 0.0, 0.0, 0.0));
+        map.relocate_unit(
+            player_guid,
+            Position::new(size + reach + 1.0, 0.0, 0.0, 0.0),
+        );
+        for (guid, rate) in [(monster, rate_c), (player_guid, rate_p)] {
+            let unit = map.unit_base_mut(guid).expect("endpoint");
+            unit.speed_rate[MOVE_RUN] = rate;
+            if moving {
+                unit.world.movement_info.flags.add(MovementFlags::FORWARD);
+            } else {
+                unit.world
+                    .movement_info
+                    .flags
+                    .remove(MovementFlags::MASK_MOVING);
+            }
+        }
+        let flat_c = map.unit_base(monster).expect("creature").speed(MOVE_RUN);
+        let flat_p = map.unit_base(player_guid).expect("player").speed(MOVE_RUN);
+        eprintln!("572 pair: flat_c={flat_c} flat_p={flat_p}");
+        map.add_threat(monster, player_guid, 100.0);
+        let white = map.can_reach_melee(monster, player_guid);
+        // Re-park for the spell gate: strict 2D center distance, no
+        // radii (`Object.cpp:1744-1749`).
+        map.relocate_unit(player_guid, Position::new(reach + 1.0, 0.0, 0.0, 0.0));
+        let combat = map.select_attacking_target_for_spell(monster, 1, 0, Some(COMBAT_SPELL), 0)
+            == Some(player_guid);
+        (white, combat, flat_c, flat_p)
+    };
+    // Snared pair (4.9, 6.3): combat denies, white grants.
+    let (white, combat, flat_c, flat_p) = run(0.7, 0.9, true);
+    assert!(
+        flat_c < LEEWAY_EDGE && flat_p > LEEWAY_EDGE,
+        "precondition: (below, above) speeds, got ({flat_c}, {flat_p})"
+    );
+    assert!(
+        white,
+        "white gate must grant the (4.9, 6.3) pair (flags-only leeway)"
+    );
+    assert!(!combat, "combat gate must deny the (4.9, 6.3) pair");
+    // Mirrored snare (6.3, 4.9): the gate reads both endpoints.
+    let (white, combat, flat_c, flat_p) = run(0.9, 0.7, true);
+    assert!(
+        flat_c > LEEWAY_EDGE && flat_p < LEEWAY_EDGE,
+        "precondition: (above, below) speeds, got ({flat_c}, {flat_p})"
+    );
+    assert!(
+        white,
+        "white gate must grant the (6.3, 4.9) pair (flags-only leeway)"
+    );
+    assert!(!combat, "combat gate must deny the (6.3, 4.9) pair");
+    // Doubly-snared pair (4.9, 4.9).
+    let (white, combat, flat_c, flat_p) = run(0.7, 0.7, true);
+    assert!(
+        flat_c < LEEWAY_EDGE && flat_p < LEEWAY_EDGE,
+        "precondition: (below, below) speeds, got ({flat_c}, {flat_p})"
+    );
+    assert!(
+        white,
+        "white gate must grant the (4.9, 4.9) pair (flags-only leeway)"
+    );
+    assert!(!combat, "combat gate must deny the (4.9, 4.9) pair");
+    // Fast pair (6.3, 6.3): both gates grant.
+    let (white, combat, flat_c, flat_p) = run(0.9, 0.9, true);
+    assert!(
+        flat_c > LEEWAY_EDGE && flat_p > LEEWAY_EDGE,
+        "precondition: (above, above) speeds, got ({flat_c}, {flat_p})"
+    );
+    assert!(white, "white gate must grant the (6.3, 6.3) pair");
+    assert!(combat, "combat gate must grant the (6.3, 6.3) pair");
+    // Boundary pin, deny side: 4.96 flats deny.
+    let (white, combat, flat_c, flat_p) = run(0.7086, 0.7086, true);
+    assert!(
+        flat_c < LEEWAY_EDGE && flat_c > 4.95 && flat_p < LEEWAY_EDGE && flat_p > 4.95,
+        "precondition: 4.96-side flats, got ({flat_c}, {flat_p})"
+    );
+    assert!(white, "boundary: white still grants at 4.96");
+    assert!(!combat, "boundary: combat must deny at 4.96");
+    // Boundary pin, exact edge: 4.97 flats deny (strict `>`).
+    let (white, combat, flat_c, flat_p) = run(0.71, 0.71, true);
+    assert!(
+        flat_c == LEEWAY_EDGE && flat_p == LEEWAY_EDGE,
+        "precondition: exact-edge flats, got ({flat_c}, {flat_p})"
+    );
+    assert!(white, "boundary: white still grants at exactly 4.97");
+    assert!(
+        !combat,
+        "boundary: combat must deny at exactly 4.97 (strict-gt)"
+    );
+    // Boundary pin, grant side: 4.98 flats grant.
+    let (white, combat, flat_c, flat_p) = run(0.7115, 0.7115, true);
+    assert!(
+        flat_c > LEEWAY_EDGE && flat_c < 5.0 && flat_p > LEEWAY_EDGE && flat_p < 5.0,
+        "precondition: 4.98-side flats, got ({flat_c}, {flat_p})"
+    );
+    assert!(white, "boundary: white still grants at 4.98");
+    assert!(combat, "boundary: combat must grant at 4.98");
+    // Stationary control: fast flats but no movement flags — XZ
+    // speeds read 0, so both gates deny.
+    let (white, combat, flat_c, flat_p) = run(0.9, 0.9, false);
+    assert!(
+        flat_c > LEEWAY_EDGE && flat_p > LEEWAY_EDGE,
+        "precondition: fast but stationary, got ({flat_c}, {flat_p})"
+    );
+    assert!(!white, "stationary control: white must deny");
+    assert!(!combat, "stationary control: combat must deny");
+    // Creature-pair control, direct arm: no player involved, so no
+    // ability leeway even when both endpoints are fast and moving.
+    let mut pair = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::new(tsel_stores()),
+        WorldRng::from_seed(572),
+    );
+    let c1 = summon_at(&mut pair, MONSTER_ENTRY, (0.0, 0.0, 0.0));
+    let c2 = summon_at(&mut pair, MONSTER_ENTRY_B, (0.0, 0.0, 0.0));
+    let pair_reach = pair.reach_between(c1, c2);
+    pair.relocate_unit(c2, Position::new(pair_reach + 1.0, 0.0, 0.0, 0.0));
+    for guid in [c1, c2] {
+        let unit = pair.unit_base_mut(guid).expect("endpoint");
+        unit.speed_rate[MOVE_RUN] = 0.9;
+        unit.world.movement_info.flags.add(MovementFlags::FORWARD);
+    }
+    let flat_1 = pair.unit_base(c1).expect("c1").speed(MOVE_RUN);
+    let flat_2 = pair.unit_base(c2).expect("c2").speed(MOVE_RUN);
+    eprintln!("572 creature pair: flat_1={flat_1} flat_2={flat_2}");
+    assert!(
+        flat_1 > LEEWAY_EDGE && flat_2 > LEEWAY_EDGE,
+        "precondition: fast creature pair, got ({flat_1}, {flat_2})"
+    );
+    assert!(
+        !pair.can_reach_melee_spell(c1, c2),
+        "creature-pair control: combat must deny without a player involved"
+    );
+}

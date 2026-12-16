@@ -18,9 +18,10 @@ use std::path::PathBuf;
 use mangos_assets::gridmap::{GridMap, INVALID_HEIGHT, gridmap_filename};
 use mangos_detour::{NavMesh, NavMeshQuery, nav_terrain};
 use mangos_entities::unit::{
-    MOVE_RUN, MOVE_WALK, UNIT_STATE_ALL_DYN_STATES, UNIT_STATE_CAN_NOT_MOVE, UNIT_STATE_CHASE,
-    UNIT_STATE_CHASE_MOVE, UNIT_STATE_DISTRACTED, UNIT_STATE_MOVING, UNIT_STATE_ROAMING,
-    UNIT_STATE_ROAMING_MOVE, UNIT_STATE_RUNNING, UNIT_STATE_TAXI_FLIGHT, UnitBase,
+    MOVE_RUN, MOVE_RUN_BACK, MOVE_SWIM, MOVE_SWIM_BACK, MOVE_WALK, UNIT_STATE_ALL_DYN_STATES,
+    UNIT_STATE_CAN_NOT_MOVE, UNIT_STATE_CHASE, UNIT_STATE_CHASE_MOVE, UNIT_STATE_DISTRACTED,
+    UNIT_STATE_MOVING, UNIT_STATE_ROAMING, UNIT_STATE_ROAMING_MOVE, UNIT_STATE_RUNNING,
+    UNIT_STATE_TAXI_FLIGHT, UnitBase,
 };
 use mangos_guid::ObjectGuid;
 use mangos_guid::timer::ShortTimeTracker;
@@ -68,6 +69,10 @@ const ATTACK_DISTANCE: f32 = 5.0;
 /// `LEEWAY_BONUS_RANGE`: melee-leeway bonus
 /// (`ObjectDefines.h:57`).
 const LEEWAY_BONUS_RANGE: f32 = 2.66;
+/// `LEEWAY_MIN_MOVE_SPEED`: melee-leeway
+/// ability-arm minimum XZ speed
+/// (`ObjectDefines.h:56`).
+const LEEWAY_MIN_MOVE_SPEED: f32 = 4.97;
 
 /// Spline-form speed opcodes at 1.12.1.
 const SPLINE_SPEED_OPCODES: [u16; 6] = [
@@ -2776,6 +2781,57 @@ impl Map {
         }
     }
 
+    /// `GetXZFlagBasedSpeed` (`Unit.cpp:7233-7260`):
+    /// the flat speed for the live movement
+    /// flags — 0 with no XZ-translation flag,
+    /// else the swim / walk / run-back / run
+    /// flat. Feeds the ability-arm leeway gate.
+    /// Missing records read 0 (no flags, no
+    /// speeds).
+    fn xz_flag_based_speed(&self, guid: ObjectGuid) -> f32 {
+        let Some(unit) = self.unit_base(guid) else {
+            return 0.0;
+        };
+        let flags = unit.world.movement_info.flags;
+        if !flags.has(MovementFlags::MASK_XZ) {
+            return 0.0;
+        }
+        if flags.has(MovementFlags::SWIMMING) {
+            if flags.has(MovementFlags::BACKWARD) {
+                return unit.speed(MOVE_SWIM_BACK);
+            }
+            return unit.speed(MOVE_SWIM);
+        }
+        if flags.has(MovementFlags::WALK_MODE) {
+            return unit.speed(MOVE_WALK);
+        }
+        if flags.has(MovementFlags::BACKWARD) {
+            return unit.speed(MOVE_RUN_BACK);
+        }
+        unit.speed(MOVE_RUN)
+    }
+
+    /// `GetLeewayBonusRange(target, true)`
+    /// (ability arm, `Object.cpp:1752-1755` +
+    /// the player-involved pairing `:1761-1772`):
+    /// +2.66 when a player is involved and BOTH
+    /// endpoints' XZ-flag speeds strictly exceed
+    /// 4.97 (`LEEWAY_MIN_MOVE_SPEED`).
+    /// Creature-vs-creature pairs and
+    /// slow/stationary endpoints read 0.
+    fn leeway_bonus_range_ability(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+        if !a.is_player() && !b.is_player() {
+            return 0.0;
+        }
+        if self.xz_flag_based_speed(a) > LEEWAY_MIN_MOVE_SPEED
+            && self.xz_flag_based_speed(b) > LEEWAY_MIN_MOVE_SPEED
+        {
+            LEEWAY_BONUS_RANGE
+        } else {
+            0.0
+        }
+    }
+
     /// `a.GetCombatReachToTarget(b, false, 0, false)`
     /// (leeway arm, `Unit.cpp:10437-10440`): the
     /// no-leeway composition plus the auto-attack
@@ -2805,6 +2861,41 @@ impl Map {
     /// (`Unit.cpp:10452-10457`).
     pub(crate) fn can_reach_melee(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
         self.within_dist(a, b, self.reach_between_with_leeway(a, b))
+    }
+
+    /// `a.GetCombatReachToTarget(b, true, 0, false)`
+    /// (ability-leeway arm, `Unit.cpp:10426-10440`):
+    /// the no-leeway composition plus the
+    /// speed-gated ability bonus, added after the
+    /// 5.0 floor. Only `can_reach_melee_spell`
+    /// reads this.
+    fn reach_between_with_leeway_ability(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+        self.reach_between(a, b) + self.leeway_bonus_range_ability(a, b)
+    }
+
+    /// `CanReachWithMeleeSpellAttack(victim)`
+    /// (`Object.cpp:1737-1750`): strict 2D-XY
+    /// center distance below the ability-leeway
+    /// reach. No bounding radii, no Z check —
+    /// melee spells ignore both ("not related to
+    /// bounding radius", `:1744`). Missing
+    /// positions refuse (the oracle null /
+    /// not-in-world arm); both endpoints are
+    /// units wherever positions exist, so the
+    /// `ATTACK_DISTANCE` fallback arm is dead
+    /// here. `flat_mod` is 0: the pre-check has no
+    /// spellmod context. The cast-time `:6976`
+    /// `range_mod` (1.0 + `SPELLMOD_RANGE`) belongs
+    /// to the cast-time combat check (GAT-22/23
+    /// scope), not this pre-check.
+    pub(crate) fn can_reach_melee_spell(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
+        let (Some(pa), Some(pb)) = (self.unit_position(a), self.unit_position(b)) else {
+            return false;
+        };
+        let reach = self.reach_between_with_leeway_ability(a, b);
+        let dx = pa.x - pb.x;
+        let dy = pa.y - pb.y;
+        dx * dx + dy * dy < reach * reach
     }
 
     /// `MotionMaster::MoveChase` (creature arm: interrupt

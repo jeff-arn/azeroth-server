@@ -6,7 +6,7 @@ creature, who the loot recipient is, who may see the corpse
 as lootable, which permission a window opens with, and
 whether a concrete slot item is allowed for a concrete
 player. Pins P-LOT-1, P-LOT-2, P-LOT-4, P-LOT-8, P-LOT-29,
-P-LOT-30, P-LOT-32 in `docs/spec-mapping.md` (the body-fill
+P-LOT-30, P-LOT-32, P-LOT-33 in `docs/spec-mapping.md` (the body-fill
 half of P-LOT-3 lives in `LootWindow`; its looter resolution
 is here).
 
@@ -347,7 +347,7 @@ def distSq3d (a b : Pos) : Rat :=
   distSq2d a b + (a.z - b.z) * (a.z - b.z)
 
 /-- P-LOT-32 per-endpoint melee floor
-(`combat_reach_for_melee`, motion.rs:2701-2703;
+(`combat_reach_for_melee`, motion.rs:2713-2715;
 C++ `GetCombatReach(true)`,
 `Unit.cpp:10418-10422`): raw mirror reach floored
 at 1.5. Exact `Rat` (the `f32`-as-`Rat`
@@ -356,7 +356,7 @@ def flooredReach (raw : Rat) : Rat :=
   if raw < 3 / 2 then 3 / 2 else raw
 
 /-- P-LOT-32 no-leeway reach composition
-(`reach_between`, motion.rs:2731-2743; C++
+(`reach_between`, motion.rs:2743-2755; C++
 `GetCombatReachToTarget` no-leeway arm,
 `Unit.cpp:10426-10432`): floored owner reach +
 victim term + base offset, floored at 5.0. The
@@ -377,7 +377,7 @@ def reachBetween (ownerRaw : Rat) (victimPresent : Bool)
   if reach < 5 then 5 else reach
 
 /-- P-LOT-32 melee-leeway bonus (`leeway_bonus_range`,
-motion.rs:2753-2770; C++ `GetLeewayBonusRange`
+motion.rs:2765-2782; C++ `GetLeewayBonusRange`
 auto-attack arm, `Object.cpp:1752-1772`): 2.66 when a
 player is involved and both endpoints are moving but
 not walking (`IsMovingButNotWalking`,
@@ -392,7 +392,7 @@ def leewayBonus (playerInvolved aMoving bMoving : Bool) : Rat :=
   if playerInvolved && aMoving && bMoving then 133 / 50 else 0
 
 /-- P-LOT-32 with-leeway reach composition
-(`reach_between_with_leeway`, motion.rs:2781-2783;
+(`reach_between_with_leeway`, motion.rs:2844-2846;
 C++ `GetCombatReachToTarget` leeway arm,
 `Unit.cpp:10437-10440`): the no-leeway composition
 plus the auto-attack leeway bonus, added after the
@@ -405,6 +405,31 @@ def reachBetweenLeeway (ownerRaw : Rat) (victimPresent : Bool)
     (victimRaw : Rat) (playerInvolved aMoving bMoving : Bool) : Rat :=
   reachBetween ownerRaw victimPresent victimRaw
     + leewayBonus playerInvolved aMoving bMoving
+
+/-- P-LOT-33 melee-leeway ability bonus (`leeway_bonus_range_ability`,
+motion.rs:2814-2833; C++ `GetLeewayBonusRange` ability arm,
+`Object.cpp:1752-1755`, plus the player-involved pairing `:1761-1772`):
+2.66 when a player is involved and BOTH endpoints' XZ-flag speeds
+strictly exceed 4.97 (`LEEWAY_MIN_MOVE_SPEED`, `ObjectDefines.h:56`,
+motion.rs:75); 0 otherwise (creature-vs-creature pairs, slow or
+stationary endpoints). Each endpoint's XZ speed enters as a plain
+input — the flag-to-speed reader (`xz_flag_based_speed`,
+motion.rs:2784-2812; C++ `Unit.cpp:7233-7260`) is Rust-probe-pinned,
+not modeled. Exact `Rat` (the `f32`-as-`Rat` convention: the 4.97
+and 2.66 bit patterns are not modeled bit-exactly). -/
+def leewayBonusAbility (playerInvolved : Bool) (aSpeed bSpeed : Rat) : Rat :=
+  if playerInvolved && aSpeed > 497 / 100 && bSpeed > 497 / 100 then 133 / 50 else 0
+
+/-- P-LOT-33 with-leeway ability reach composition
+(`reach_between_with_leeway_ability`, motion.rs:2866-2874;
+C++ `GetCombatReachToTarget` with `ability=true`,
+`Unit.cpp:10426-10440`): the no-leeway composition plus the
+speed-gated ability bonus, added after the 5.0 floor. Only
+`can_reach_melee_spell` reads this. -/
+def reachBetweenLeewayAbility (ownerRaw : Rat) (victimPresent : Bool)
+    (victimRaw : Rat) (playerInvolved : Bool) (aSpeed bSpeed : Rat) : Rat :=
+  reachBetween ownerRaw victimPresent victimRaw
+    + leewayBonusAbility playerInvolved aSpeed bSpeed
 
 /-- P-LOT-32 loot range (`within_loot_range`,
 loot.rs:735-745; C++ `Player.cpp:15202-15206`

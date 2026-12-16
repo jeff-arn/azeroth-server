@@ -1424,12 +1424,12 @@ impl Map {
     }
 
     /// Target-in-range selection pre-check: ANYWHERE
-    /// (idx 13) always passes, COMBAT (idx 2) is melee
-    /// reach, `SELF_ONLY` (idx 1) needs the caster
-    /// itself (radius/trigger recursion unmodeled),
+    /// (idx 13) always passes, COMBAT (idx 2) is the
+    /// melee-spell arm (strict 2D, speed-gated),
+    /// `SELF_ONLY` (idx 1) needs the caster itself
+    /// (radius/trigger recursion unmodeled);
     /// otherwise 3D center distance must sit in
-    /// `[min, max)`. Missing spell or range rows fail
-    /// open; the cast-time checks own the miss.
+    /// `[min, max)`, else fail open to cast checks.
     fn spell_target_in_range(&self, source: ObjectGuid, target: ObjectGuid, spell_id: u32) -> bool {
         const RANGE_IDX_SELF_ONLY: u32 = 1;
         const RANGE_IDX_COMBAT: u32 = 2;
@@ -1439,7 +1439,7 @@ impl Map {
         };
         match spell.range_index {
             RANGE_IDX_ANYWHERE => return true,
-            RANGE_IDX_COMBAT => return self.can_reach_melee(source, target),
+            RANGE_IDX_COMBAT => return self.can_reach_melee_spell(source, target),
             RANGE_IDX_SELF_ONLY => return source == target,
             _ => {}
         }

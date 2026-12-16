@@ -102,25 +102,25 @@ truncation on negative values. -/
 def truncRatToInt (q : Rat) : Int :=
   if q ≥ 0 then Timer.ratFloor q else -Timer.ratFloor (-q)
 
-/-- `POWER_MANA` (Rust `unit.rs:148`; C++ Powers enum,
+/-- `POWER_MANA` (Rust `unit.rs:154`; C++ Powers enum,
 `SharedDefines.h:152`). -/
 def powerMana : Nat := 0
 
-/-- `POWER_RAGE` (Rust `unit.rs:150`;
+/-- `POWER_RAGE` (Rust `unit.rs:156`;
 `SharedDefines.h:153`). Rage values are stored in
 tenths, so one regen tick moves 20 units. -/
 def powerRage : Nat := 1
 
-/-- `POWER_FOCUS` (Rust `unit.rs:152`;
+/-- `POWER_FOCUS` (Rust `unit.rs:158`;
 `SharedDefines.h:154`). No regen body reads its rate:
 dead on both sides (P-REG-25). -/
 def powerFocus : Nat := 2
 
-/-- `POWER_ENERGY` (Rust `unit.rs:154`;
+/-- `POWER_ENERGY` (Rust `unit.rs:160`;
 `SharedDefines.h:155`). -/
 def powerEnergy : Nat := 3
 
-/-- `POWER_HAPPINESS` (Rust `unit.rs:156`;
+/-- `POWER_HAPPINESS` (Rust `unit.rs:162`;
 `SharedDefines.h:156`). -/
 def powerHappiness : Nat := 4
 
@@ -203,7 +203,7 @@ def excReg11CppClampedRates (r : RegenRates) :
 /-! ## Spirit tables
 
 Per-class spirit conversion (P-REG-11/12). Class ids
-are the DBC class byte (Rust `class()`, `unit.rs:639`;
+are the DBC class byte (Rust `class()`, `unit.rs:645`;
 C++ `GetClass()`, values at `SharedDefines.h:82-92`:
 warrior 1, paladin 2, hunter 3, rogue 4, priest 5,
 shaman 7, mage 8, warlock 9, druid 11). Spirit itself
@@ -241,7 +241,7 @@ def classWarlock : Nat := 9
 def classDruid : Nat := 11
 
 /-- The spirit stat read: the `u32` stat word read as
-float (Rust `stat(STAT_SPIRIT)`, `unit.rs:796-802` with
+float (Rust `stat(STAT_SPIRIT)`, `unit.rs:802-808` with
 `STAT_SPIRIT = 4` at `:142`; C++ `GetStat`,
 `Unit.h:390`). Unsigned on both sides, so the modeled
 spirit is the word itself as exact `Rat`. -/
@@ -249,7 +249,7 @@ def spiritOfStatWord (word : Nat) : Rat :=
   (word : Rat)
 
 /-- P-REG-11 `regen_hp_per_spirit` (Rust
-`unit.rs:960-974`) — C++ `GetRegenHPPerSpirit`
+`unit.rs:966-980`) — C++ `GetRegenHPPerSpirit`
 (`Unit.cpp:6403-6442`). Health per 2-second tick,
 branch-for-branch by class, floored at 0 on both sides
 (Rust `.max(0.0)`; C++ `std::max`). Classes without a
@@ -281,7 +281,7 @@ def regenHpPerSpirit (classId : Nat) (spirit : Rat) :
   max raw 0
 
 /-- P-REG-12 `regen_mp_per_spirit` (Rust
-`unit.rs:979-988`) — C++ `GetRegenMPPerSpirit`
+`unit.rs:985-994`) — C++ `GetRegenMPPerSpirit`
 (`Unit.cpp:6444-6479`). Mana per second: the table
 value is per 2-second tick and both sides halve it
 (Rust `addvalue / 2.0`; C++ `addvalue /= 2.0f`).
@@ -474,7 +474,7 @@ always-on in-combat bonus, then carry and clamp. -/
 section HealthApply
 
 /-- Stand-state byte for standing (Rust
-`is_standing_up`, `unit.rs:912-914`; C++
+`is_standing_up`, `unit.rs:918-920`; C++
 `UNIT_STAND_STATE_STAND = 0`, `UnitDefines.h:102`). -/
 def standStateStand : Nat := 0
 
@@ -484,7 +484,7 @@ which also counts as standing up. -/
 def standStateDead : Nat := 7
 
 /-- P-REG-15 standing test (Rust `is_standing_up`,
-`unit.rs:912-914`) — C++ `IsStandingUp`
+`unit.rs:918-920`) — C++ `IsStandingUp`
 (`Unit.cpp:9351-9355`): exactly stand states 0 and 7.
 Every other state (sit, chairs, sleep, kneel) takes
 the sitting scale below. -/
@@ -864,12 +864,12 @@ def rageGate (inCombat hasInterrupt : Bool) : Bool :=
   !inCombat ∧ !hasInterrupt
 
 /-- Five-second-rule duration (Rust
-`set_last_mana_use`, `unit.rs:930`) — C++
+`set_last_mana_use`, `unit.rs:936`) — C++
 `SetLastManaUse` (`Unit.h:874-878`). P-REG-20. -/
 def fiveSecondMs : Nat := 5000
 
 /-- P-REG-20 arm state read (Rust
-`is_under_last_mana_use_effect`, `unit.rs:936-938`) —
+`is_under_last_mana_use_effect`, `unit.rs:942-944`) —
 C++ `IsUnderLastManaUseEffect` (`Unit.h:879`): armed
 exactly while the countdown is nonzero, the
 `Timer.readyNat` complement. -/
@@ -877,7 +877,7 @@ def underLastManaUse (timer : Nat) : Bool :=
   !Timer.readyNat timer
 
 /-- P-REG-20 arm write (Rust `set_last_mana_use`,
-`unit.rs:929-932`) — C++ `Unit.h:874-878`: timer to
+`unit.rs:935-938`) — C++ `Unit.h:874-878`: timer to
 5000 with the spending spell recorded beside it.
 Returns `(timer, spell)`. -/
 def armFiveSec (spellId : Nat) : Nat × Nat :=
@@ -885,7 +885,7 @@ def armFiveSec (spellId : Nat) : Nat × Nat :=
 
 /-- NEW atom (JEF-458 verdict): one five-second
 countdown step with its spell-id companion (Rust
-`update_last_mana_use`, `unit.rs:944-954`) — C++
+`update_last_mana_use`, `unit.rs:950-960`) — C++
 `Unit.cpp:229-248`. P-REG-19: an unarmed timer is
 untouched; a diff covering the remainder clears both
 fields; otherwise the timer counts down by the shared
@@ -898,7 +898,7 @@ timer — leaving both fields exactly as they were —
 while the unit still channels the very spell that
 armed it (`Unit.cpp:238-244`, the patch-1.7 channel
 fix). Rust always clears on expiry; its source
-comment (`unit.rs:940-943`) claims no channeled spell
+comment (`unit.rs:946-949`) claims no channeled spell
 exists, which is stale since the channel machine
 landed (timers seam CS-8). The modeled step always
 clears; `excReg2CppFiveSecClear` records the hold. -/
@@ -1183,7 +1183,7 @@ structure PlayerRegenState where
   `m_carryHealthRegen`). -/
   carryHealthRegen : Rat
   /-- Five-second countdown (`last_mana_use_timer_ms`,
-  init 0 at `unit.rs:456`). -/
+  init 0 at `unit.rs:462`). -/
   fiveSecTimerMs : Nat
   /-- Five-second arming spell
   (`last_mana_use_spell`, init 0). -/

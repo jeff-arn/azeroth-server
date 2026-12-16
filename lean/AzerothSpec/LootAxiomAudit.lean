@@ -144,6 +144,13 @@ exactly `does not depend on any axioms`.
 #print axioms AzerothSpec.Loot.leewayBonus_denies_creature_pair
 #print axioms AzerothSpec.Loot.leewayBonus_denies_stationary
 #print axioms AzerothSpec.Loot.reachBetweenLeeway_extends
+#print axioms AzerothSpec.Loot.leewayBonusAbility_grants
+#print axioms AzerothSpec.Loot.leewayBonusAbility_grants_near_edge
+#print axioms AzerothSpec.Loot.leewayBonusAbility_denies_edge
+#print axioms AzerothSpec.Loot.leewayBonusAbility_denies_below
+#print axioms AzerothSpec.Loot.leewayBonusAbility_denies_creature_pair
+#print axioms AzerothSpec.Loot.leewayBonusAbility_denies_stationary
+#print axioms AzerothSpec.Loot.reachBetweenLeewayAbility_extends
 #print axioms AzerothSpec.Loot.withinLootXpDist_raid
 #print axioms AzerothSpec.Loot.withinLootXpDist_strict_pin
 #print axioms AzerothSpec.Loot.withinLootXpDist_radii_pin

@@ -18,6 +18,12 @@ pub const MAX_MOVE_TYPE: usize = 6;
 pub const MOVE_WALK: usize = 0;
 /// `MOVE_RUN`.
 pub const MOVE_RUN: usize = 1;
+/// `MOVE_RUN_BACK` (`UnitDefines.h:26`).
+pub const MOVE_RUN_BACK: usize = 2;
+/// `MOVE_SWIM` (`UnitDefines.h:27`).
+pub const MOVE_SWIM: usize = 3;
+/// `MOVE_SWIM_BACK` (`UnitDefines.h:28`).
+pub const MOVE_SWIM_BACK: usize = 4;
 /// `MOVE_TURN_RATE`.
 pub const MOVE_TURN_RATE: usize = 5;
 /// Unit state bits used by movement/combat.

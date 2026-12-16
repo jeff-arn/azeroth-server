@@ -52,7 +52,7 @@ Idealizations, uniform across the file:
   the Rust GCD write and gate go through `unit_base_mut`, so a caster
   with no unit record silently keeps no GCD counter; the model takes
   the counter value itself (`0` = never armed, the Rust default,
-  `mangos-entities` `unit.rs:359`, :450).
+  `mangos-entities` `unit.rs:365`, :456).
 * The cooldown map (`HashMap<(ObjectGuid, u32), CooldownEntry>`) is
   an association-list `Store` with at most one entry per key
   (`insert` replaces, as `HashMap::insert` does). Spell keys and
