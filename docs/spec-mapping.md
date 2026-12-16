@@ -396,7 +396,7 @@ caster reachability [verdict: PIN unreachable-by-construction].
 
 ## Aura stacking and exclusivity (JEF-325)
 
-Inventory JEF-345 (t17m): 17 pins P-AUR-1..17, 26 divergences EXC-AUR-1..26 (+ EXC-AUR-27 named at U-AUR-4; + EXC-AUR-28 CLOSED by JEF-575).
+Inventory JEF-345 (t17m): 19 pins P-AUR-1..19, 26 divergences EXC-AUR-1..26 (+ EXC-AUR-27 named at U-AUR-4; + EXC-AUR-28 CLOSED by JEF-575).
 Verdict: submodels (StackGate verdict pipeline + mode-indexed RemovalFunnel;
 DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 
@@ -419,6 +419,7 @@ DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 | P-AUR-16 | single-target save filter :150-207 | Unit.cpp:3974-3988 | `AzerothSpec.RemovalFunnel.savable`/`savableRows` + `singleTargetShape` + `effectMaskOf` (`lean/AzerothSpec/RemovalFunnel.lean`) | `savable_eq`, `savable_*_pins`, `savableRows_*`, `singleTargetShape_iff`, `effectMaskOf_*` (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `save-rows` s10: 3 rows; own/other-caster, passive, channeled, sight, mask, and unknown-spell arms all exercised. Finding: match. |
 | P-AUR-17 | IsNoStack scan arm in `exclusivity_allows` (aura.rs) + `is_no_stack_spell_due_to_spell` (entry.rs) | Unit.cpp:3769-3786 via SpellMgr.cpp:865-1241 (reading B: no `IsRank` disjunct :1203-1207; group pre-check :868 landed with JEF-535 arm2) | `AzerothSpec.StackGate.isNoStackSpellDueToSpell` + `isNoStackSeals`/`isNoStackFamilyStacks`/`isNoStackGeneric` + `tailShapesEqual`/`tailDummyOnly` + `.noStackRank` in `scanOne` (`lean/AzerothSpec/StackGate.lean`) | `isNoStack_*_pins`, `scanOne_noStack_*`, `scanOne_noStackRank_veto_pins` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-isnostack` s2 (NS pair displaces, NS1 removed); id=59 stays fresh (per-caster-spec exclusion); veto Rust-unit-pinned (no golden emits `block:noStackRank`). Finding: match. |
 | P-AUR-18 | group scan arm + post-loop less-powerful strip in `exclusivity_allows` (aura.rs) + `spell_group`/`spell_group_stack_rules` loads + `check_spell_group_stack_rules`/`is_more_powerful_spell`/`list_more_powerful_spells`/`list_less_powerful_spells` + `:868` pre-check in `is_no_stack_spell_due_to_spell` (entry.rs) + shared `has_more_powerful_spell_active` lookup (JEF-408 GAT-21 consumes) | Unit.cpp:3688-3700 + :3792-3795 + SpellMgr.cpp:868 via SpellMgr.cpp:620-698 + SpellMgr.h:292-364 | `AzerothSpec.StackGate.checkSpellGroupStackRules` + `isMorePowerfulSpell` + `listMorePowerfulSpells`/`listLessPowerfulSpells` + `resolveGroupSpells` + `powerfulRankOf` + `.groupChain` in `scanOne`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | `checkSpellGroupStackRules_pins`, `isMorePowerfulSpell_pins`, `listPowerfulSpells_pins`, `resolveGroupSpells_pins`, `isNoStack_group_precheck_pins`, `scanOne_groupChain_pins`, `stackGate_groupChain_strip_pins`, `stackGate_groupChain_veto_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-groupchain-veto` s2 (`block:groupChain`), `apply-groupchain-strip` s2 + `apply-groupchain-exclusive` s2 + `apply-groupchain-triggerstrip` s2 (displace, held removed); cast BOUNCED consumer rides JEF-408 (EXC-GAT-21). Finding: match. |
+| P-AUR-19 | exclusive-aura system at the modifier layer: per-effect `compute_exclusive` + `is_exclusive_spell_aura` (entry.rs) + `check_exclusive_with` + `most_important_aura_after` + add/remove/refresh/dose suppression loops (aura.rs) | SpellAuras.cpp:8007-8164 + :8166-8173 + :884-914 + :8202-8238 + :8240-8261 + :8179-8200 + Unit.cpp:10628-10672 (EXACT) | `AzerothSpec.StackGate.computeExclusive` + `checkExclusiveWith` + `mostImportantAfter` + `suppressedOverlay` (`lean/AzerothSpec/StackGate.lean`) | `exclusiveFlag_modStat_pin`, `exclusiveFlag_exclusions_pin`, `exclusiveFlag_family_pins`, `exclusiveFlag_aura_pins`, `checkExclusiveWith_pins`, `mostImportantAfter_pins`, `suppressedOverlay_maxOnly_pin`, `suppressedOverlay_tie_sign_pins` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`, 325 aura theorems) | `apply-exclusive-suppress` s2 (B2+EL1 coexist fresh+fresh; suppression is stat-level so holders never move) + adopted `probe_535_arm3_exclusive_stat_suppresses` (max-only 20) + 6 arm3 probes (order flip, unapply restore, refresh skip, negative race, food co-apply, sibling order) + `exclusive_overlay_seam_closed` (item-0 + live-equals-base + no DND+dur21). Finding: match. |
 
 Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1
 CLOSED by the dose fix (same-caster stacking reapply doses:
@@ -459,7 +460,7 @@ re-home: the `Unit.cpp:3339` persistent scan skip keeps 27
 out of the same-spell guard; JEF-536 owns the skip); -15
 area-aura caster
 exception absent; -16 in-use parent-aura skip absent; -17 held-side
-CHANNEL_DEATH_ITEM skip absent; -18 exclusive-aura system absent; -19
+CHANNEL_DEATH_ITEM skip absent; -18 exclusive-aura system absent — CLOSED by the JEF-535 arm3 fix (per-effect `ComputeExclusive` flags + modifier-layer suppression with both holders persisting + `GetMostImportantAuraAfter` lookup + unapply restore + refresh `:319` skip; goldens 345 → 348, 0 flips, 3 adds (`apply-exclusive-suppress` s0-2); suppression probe-pinned, coexistence golden-pinned; residuals: C++ `:8219` unapplied-winner refusal + `IsInUse` guards unported, `TOTAL_AURAS` bound unchecked, Lean item-type/live-amount/DND+dur21 seams, druid-hurricane version arm out, no rig/atlas smoke); -19
 weapon-buff coexistence + cast-item guid absent; -20 whole-holder-only
 removal; -21 dispel removes whole holder; -22 mode vocabulary 4 vs 11,
 displacements use Default not STACK; -23 CLOSED by the JEF-539 fix (limit eviction with buff/debuff scores; goldens 3 flips 0 adds);
@@ -490,8 +491,10 @@ CLOSED (`probe_532_refresh_takes_fresh_values` +
 `apply-nonbuff-ranks` s2; -8 `apply-blessing` s3; -9
 `apply-hot-samespell` s2; -10 `apply-blessing` s2; -11 CLOSED
 (`apply-isnostack` s2: NS pair displaces with NS1 removed;
-id=59 stays fresh); -12/-16/-18 closed-verdict assertions on
-every apply step (no other outcome exists); -13 `apply-food` s8; -14 `apply-passive` s5; -15
+id=59 stays fresh); -12/-16 closed-verdict assertions on
+every apply step (no other outcome exists); -18 CLOSED
+(`apply-exclusive-suppress` s2: B2+EL1 coexist fresh+fresh,
+suppression stat-pinned by the arm3 probes); -13 `apply-food` s8; -14 `apply-passive` s5; -15
 `apply-area-refresh` s3; -17 `apply-single-target` s4 (held-side
 absence is structural); -19 `save-rows` s10; -20 `remove-modes`
 s3; -21 `dispel-order` s3; -22 `remove-modes` s3/s5/s7/s10; -23

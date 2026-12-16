@@ -1272,6 +1272,16 @@ def traces : List TraceDef :=
         [ step VICTIM_PLAYER .sync
         , ap VICTIM_PLAYER CASTER_B NT1 60000
         , ap VICTIM_PLAYER CASTER_C NT2 60000 ] }
+  -- JEF-535 arm3 (EXC-AUR-18 closed): an exclusive MOD_STAT
+  -- pair coexists -- suppression lives at the modifier layer,
+  -- not the holder gate, so both land fresh (the probe pins
+  -- the max-only stat; the golden pins the holders).
+  -- Appended last so the golden grows by pure addition.
+  , { name := "apply-exclusive-suppress", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_B B2 1000
+        , ap VICTIM_PLAYER CASTER_B EL1 60000 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/

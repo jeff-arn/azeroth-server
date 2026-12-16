@@ -227,6 +227,10 @@ pub mod aura {
     /// (`SpellAuraDefines.h:317`): debuff-limit
     /// category 3 arm (Winter's Chill).
     pub const MOD_ATTACKER_SPELL_CRIT_CHANCE: u32 = 179;
+    /// `SPELL_AURA_MOD_SPELL_CRIT_CHANCE`
+    /// (`SpellAuraDefines.h:195`): exclusive-eligible
+    /// (`_IsExclusiveSpellAura`, `SpellAuras.cpp:8137`).
+    pub const MOD_SPELL_CRIT_CHANCE: u32 = 57;
     pub const MOD_INCREASE_HEALTH: u32 = 34;
     pub const MOD_INCREASE_ENERGY: u32 = 35;
     /// Reputation gain mod.
@@ -240,6 +244,10 @@ pub mod aura {
     pub const MOD_REGEN: u32 = 84;
     pub const GHOST: u32 = 95;
     pub const WATER_WALK: u32 = 104;
+    /// `SPELL_AURA_WATER_BREATHING`
+    /// (`SpellAuraDefines.h:220`): exclusive-eligible
+    /// (`_IsExclusiveSpellAura`, `SpellAuras.cpp:8135`).
+    pub const WATER_BREATHING: u32 = 82;
     pub const FEATHER_FALL: u32 = 105;
     pub const HOVER: u32 = 106;
     pub const MOD_POWER_REGEN: u32 = 85;

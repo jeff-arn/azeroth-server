@@ -74,6 +74,26 @@ struct PctFit {
     crit_ranged: bool,
 }
 
+/// One effect's exclusive-comparison key
+/// (`Aura::CheckExclusiveWith` inputs,
+/// `SpellAuras.cpp:8179-8200`): live aura/misc/amount from
+/// the holder effect, item type from the spell row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ExclusiveKey {
+    aura_type: u32,
+    misc_value: i32,
+    item_type: u64,
+    amount: i32,
+}
+
+/// Where an exclusive winner lives: a held list slot, or a
+/// new holder's already-applied sibling slot (add path).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum WinnerRef {
+    Held { index: usize, slot: usize },
+    Sibling { slot: usize },
+}
+
 impl Map {
     // ------------------------------------------------ auras
 
@@ -447,80 +467,433 @@ impl Map {
         mask & CLASSMASK_WAND_USERS != 0
     }
 
-    fn aura_effect_apply(
-        unit: &mut UnitBase,
+    /// Exclusive comparison (`Aura::CheckExclusiveWith`,
+    /// `SpellAuras.cpp:8179-8200`): 0 = different category
+    /// (aura, misc, item type, or amount sign differ), 1 =
+    /// mine more important, 2 = other more important.
+    /// Positive amounts race upward, negative amounts race
+    /// downward; ties read 1 (the newcomer wins).
+    fn check_exclusive_with(mine: &ExclusiveKey, other: &ExclusiveKey) -> u8 {
+        if other.aura_type != mine.aura_type
+            || other.misc_value != mine.misc_value
+            || other.item_type != mine.item_type
+            || (other.amount > 0) != (mine.amount > 0)
+        {
+            return 0;
+        }
+        if other.amount > mine.amount && mine.amount >= 0 {
+            return 2;
+        }
+        if other.amount < mine.amount && mine.amount < 0 {
+            return 2;
+        }
+        1
+    }
+
+    /// Exclusive key for one held effect, or `None` when the
+    /// slot is empty, the aura slot is `NONE`, the spell row
+    /// is store-absent (fabricated holders never join a
+    /// category — they apply no modifiers, so there is
+    /// nothing to suppress), or the flag reads false. Live
+    /// aura/misc/amount come from the holder effect (C++
+    /// reads `GetModifier()`); item type comes from the
+    /// spell row.
+    fn exclusive_key_for(&self, holder: &AuraHolder, slot: usize) -> Option<ExclusiveKey> {
+        let eff = holder.effects.get(slot)?.as_ref()?;
+        if eff.aura_type == aura_type::NONE {
+            return None;
+        }
+        let proto = self.stores.spells.get(holder.spell_id)?;
+        if !proto.compute_exclusive(slot, eff.aura_type) {
+            return None;
+        }
+        Some(ExclusiveKey {
+            aura_type: eff.aura_type,
+            misc_value: eff.misc_value,
+            item_type: proto.effects.get(slot).map_or(0, |e| e.item_type),
+            amount: eff.amount,
+        })
+    }
+
+    /// One `GetMostImportantAuraAfter` loop step
+    /// (`Unit.cpp:10648-10661`): the first same-category
+    /// entry seeds; an entry replaces the seed on a 1.
+    fn consider_exclusive(
+        best: Option<(WinnerRef, ExclusiveKey)>,
+        loc: WinnerRef,
+        key: ExclusiveKey,
+        like: &ExclusiveKey,
+    ) -> Option<(WinnerRef, ExclusiveKey)> {
+        match best {
+            None => {
+                if Self::check_exclusive_with(&key, like) > 0 {
+                    Some((loc, key))
+                } else {
+                    None
+                }
+            }
+            Some(current) => {
+                if Self::check_exclusive_with(&key, &current.1) == 1 {
+                    Some((loc, key))
+                } else {
+                    Some(current)
+                }
+            }
+        }
+    }
+
+    /// Most-important exclusive effect of `like`'s category
+    /// on the victim (`Unit::GetMostImportantAuraAfter`,
+    /// `Unit.cpp:10628-10672`), skipping `except`: holders
+    /// in list order, slots in order, then the `extra`
+    /// sibling keys (a new holder's already-applied slots at
+    /// add) in process order — insertion order throughout,
+    /// like `m_modAuras`. Unapplied same-category others are
+    /// not candidates (residual: C++ `:8219` refuses the
+    /// newcomer when its most-important-other is unapplied —
+    /// a reentrancy guard reachable only through
+    /// same-category multi-effect holders, of which the
+    /// fixtures have none).
+    fn most_important_aura_after(
+        &self,
+        victim: ObjectGuid,
+        like: &ExclusiveKey,
+        except: Option<(usize, usize)>,
+        extra: &[(usize, ExclusiveKey)],
+    ) -> Option<(WinnerRef, ExclusiveKey)> {
+        let mut best: Option<(WinnerRef, ExclusiveKey)> = None;
+        if let Some(unit) = self.unit_base(victim) {
+            for (index, holder) in unit.auras.iter().enumerate() {
+                for slot in 0..3 {
+                    if except == Some((index, slot)) {
+                        continue;
+                    }
+                    let Some(key) = self.exclusive_key_for(holder, slot) else {
+                        continue;
+                    };
+                    best =
+                        Self::consider_exclusive(best, WinnerRef::Held { index, slot }, key, like);
+                }
+            }
+        }
+        for (slot, key) in extra {
+            best = Self::consider_exclusive(best, WinnerRef::Sibling { slot: *slot }, *key, like);
+        }
+        best
+    }
+
+    /// One held winner effect, applied or unapplied with the
+    /// C++ `skipCheckExclusive` stance (transitions never
+    /// nest — the caller already decided).
+    fn apply_held_effect(&mut self, victim: ObjectGuid, index: usize, slot: usize, apply: bool) {
+        let Some(holder) = self
+            .unit_base(victim)
+            .and_then(|unit| unit.auras.get(index).cloned())
+        else {
+            return;
+        };
+        let Some(eff) = holder.effects.get(slot).and_then(|e| *e) else {
+            return;
+        };
+        let pct_fit = self.pct_aura_fit(victim, &holder);
+        let dmg_fit = self.dmg_aura_fit(victim, &holder);
+        if let Some(unit) = self.unit_base_mut(victim) {
+            Self::apply_single_aura_effect(unit, &eff, holder.positive, apply, pct_fit, dmg_fit);
+        }
+    }
+
+    /// ADD-side exclusive apply for a holder NOT yet in the
+    /// victim's list (`Aura::ApplyModifier(true)`,
+    /// `SpellAuras.cpp:884-899`): non-exclusive effects
+    /// apply plainly; each exclusive effect runs
+    /// `ExclusiveAuraCanApply` (`:8202-8238`) against the
+    /// current holders plus its already-applied siblings —
+    /// winning displaces (the winner unapplies skip-stance),
+    /// losing suppresses (the holder still lands; only its
+    /// modifier is skipped).
+    fn apply_holder_exclusive(&mut self, victim: ObjectGuid, holder: &AuraHolder) {
+        let pct_fit = self.pct_aura_fit(victim, holder);
+        let dmg_fit = self.dmg_aura_fit(victim, holder);
+        let mut applied: Vec<(usize, ExclusiveKey)> = Vec::new();
+        for slot in 0..3 {
+            let Some(eff) = holder.effects[slot] else {
+                continue;
+            };
+            let Some(key) = self.exclusive_key_for(holder, slot) else {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &eff,
+                        holder.positive,
+                        true,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+                continue;
+            };
+            let winner = self.most_important_aura_after(victim, &key, None, &applied);
+            let Some((loc, wkey)) = winner else {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &eff,
+                        holder.positive,
+                        true,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+                applied.push((slot, key));
+                continue;
+            };
+            let verdict = Self::check_exclusive_with(&key, &wkey);
+            // 0 is unreachable: the winner shares the
+            // category by construction. Fail open.
+            debug_assert_ne!(verdict, 0);
+            if verdict == 2 {
+                continue;
+            }
+            match loc {
+                WinnerRef::Held { index, slot: wslot } => {
+                    self.apply_held_effect(victim, index, wslot, false);
+                }
+                WinnerRef::Sibling { slot: wslot } => {
+                    if let Some(unit) = self.unit_base_mut(victim) {
+                        if let Some(weff) = holder.effects[wslot] {
+                            Self::apply_single_aura_effect(
+                                unit,
+                                &weff,
+                                holder.positive,
+                                false,
+                                pct_fit,
+                                dmg_fit,
+                            );
+                        }
+                    }
+                    applied.retain(|(s, _)| *s != wslot);
+                }
+            }
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::apply_single_aura_effect(unit, &eff, holder.positive, true, pct_fit, dmg_fit);
+            }
+            applied.push((slot, key));
+        }
+    }
+
+    /// Shared unapply for holders leaving or cycling
+    /// (`Aura::ApplyModifier(false)`, `SpellAuras.cpp:884-914`):
+    /// non-exclusive effects unapply plainly; exclusive
+    /// effects unapply only when applied (suppressed ones
+    /// never applied — the `IsApplied() == apply`
+    /// early-out), and an unapplied winner restores the
+    /// remaining most-important effect
+    /// (`ExclusiveAuraUnapply`, `:8240-8261`). `except_index`
+    /// is `Some` when the holder is still in the list
+    /// (refresh/dose) and `None` once extracted (removal).
+    /// Applied-ness is derived: an exclusive effect was
+    /// applied iff it beats the most-important remaining
+    /// effect of its category (ties read applied — the
+    /// phantom unapply/restore pair cancels, keeping totals
+    /// exact).
+    fn unapply_holder_effects(
+        &mut self,
+        victim: ObjectGuid,
         holder: &AuraHolder,
+        except_index: Option<usize>,
+    ) {
+        let pct_fit = self.pct_aura_fit(victim, holder);
+        let dmg_fit = self.dmg_aura_fit(victim, holder);
+        for slot in 0..3 {
+            let Some(eff) = holder.effects[slot] else {
+                continue;
+            };
+            let Some(key) = self.exclusive_key_for(holder, slot) else {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &eff,
+                        holder.positive,
+                        false,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+                continue;
+            };
+            let except = except_index.map(|index| (index, slot));
+            let winner = self.most_important_aura_after(victim, &key, except, &[]);
+            let Some((loc, wkey)) = winner else {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &eff,
+                        holder.positive,
+                        false,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+                continue;
+            };
+            let verdict = Self::check_exclusive_with(&key, &wkey);
+            debug_assert_ne!(verdict, 0);
+            if verdict == 2 {
+                continue;
+            }
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::apply_single_aura_effect(
+                    unit,
+                    &eff,
+                    holder.positive,
+                    false,
+                    pct_fit,
+                    dmg_fit,
+                );
+            }
+            if let WinnerRef::Held { index, slot: wslot } = loc {
+                self.apply_held_effect(victim, index, wslot, true);
+            }
+        }
+    }
+
+    /// Shared reapply for holders cycling in place (refresh,
+    /// dose): `skip` marks effects that stay out entirely
+    /// (refresh `:319`: suppressed exclusives keep stale
+    /// amounts); the rest run the apply-side veto against
+    /// the list minus the holder itself.
+    fn reapply_holder_effects(
+        &mut self,
+        victim: ObjectGuid,
+        holder: &AuraHolder,
+        skip: [bool; 3],
+        except_index: usize,
+    ) {
+        let pct_fit = self.pct_aura_fit(victim, holder);
+        let dmg_fit = self.dmg_aura_fit(victim, holder);
+        for (slot, skipped) in skip.iter().enumerate() {
+            if *skipped {
+                continue;
+            }
+            let Some(eff) = holder.effects[slot] else {
+                continue;
+            };
+            let Some(key) = self.exclusive_key_for(holder, slot) else {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &eff,
+                        holder.positive,
+                        true,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+                continue;
+            };
+            let winner =
+                self.most_important_aura_after(victim, &key, Some((except_index, slot)), &[]);
+            let Some((loc, wkey)) = winner else {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &eff,
+                        holder.positive,
+                        true,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+                continue;
+            };
+            let verdict = Self::check_exclusive_with(&key, &wkey);
+            debug_assert_ne!(verdict, 0);
+            if verdict == 2 {
+                continue;
+            }
+            if let WinnerRef::Held { index, slot: wslot } = loc {
+                self.apply_held_effect(victim, index, wslot, false);
+            }
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::apply_single_aura_effect(unit, &eff, holder.positive, true, pct_fit, dmg_fit);
+            }
+        }
+    }
+
+    /// Single-effect modifier dispatch (one
+    /// `Aura::ApplyModifier` handler call,
+    /// `SpellAuras.cpp:904-905`). The holder loops
+    /// (`apply_holder_exclusive`, `unapply_holder_effects`,
+    /// `reapply_holder_effects`) run the exclusive gate
+    /// around it; transitions call it directly with the
+    /// C++ `skipCheckExclusive` stance (no nested veto).
+    fn apply_single_aura_effect(
+        unit: &mut UnitBase,
+        eff: &mangos_entities::aura::AuraEffectState,
+        positive: bool,
         apply: bool,
         pct_fit: PctFit,
         dmg_fit: DmgFit,
     ) {
-        for eff in holder.effects.iter().flatten() {
-            match eff.aura_type {
-                aura_type::MOD_ATTACK_POWER => {
-                    Self::apply_attack_power_flat(unit, false, holder.positive, eff.amount, apply);
-                }
-                aura_type::MOD_RANGED_ATTACK_POWER => {
-                    if !Self::is_wand_user(unit) {
-                        Self::apply_attack_power_flat(
-                            unit,
-                            true,
-                            holder.positive,
-                            eff.amount,
-                            apply,
-                        );
-                    }
-                }
-                aura_type::MOD_ATTACK_POWER_PCT => {
-                    Self::apply_attack_power_pct(unit, false, eff.amount, apply);
-                }
-                aura_type::MOD_RANGED_ATTACK_POWER_PCT => {
-                    if !Self::is_wand_user(unit) {
-                        Self::apply_attack_power_pct(unit, true, eff.amount, apply);
-                    }
-                }
-                aura_type::MOD_DAMAGE_DONE | aura_type::MOD_DAMAGE_PERCENT_DONE => {
-                    Self::apply_damage_aura_mod(unit, eff, apply, dmg_fit);
-                }
-                aura_type::MOD_OFFHAND_DAMAGE_PCT => {
-                    // `HandleModOffhandDamagePercent`
-                    // (`SpellAuras.cpp:5229-5238`): ungated
-                    // offhand `TOTAL_PCT` (Real add/remove only).
-                    #[allow(clippy::cast_precision_loss)]
-                    let amount = eff.amount as f32;
-                    unit.handle_damage_modifier(1, StatModKind::TotalPct, amount, apply);
-                }
-                aura_type::MOD_ATTACKSPEED => {
-                    Self::apply_soc_damage_mod(unit, eff, apply, dmg_fit.soc);
-                }
-                aura_type::MOD_STAT
-                | aura_type::MOD_PERCENT_STAT
-                | aura_type::MOD_TOTAL_STAT_PERCENTAGE
-                | aura_type::MOD_PARRY_PERCENT
-                | aura_type::MOD_DODGE_PERCENT
-                | aura_type::MOD_BLOCK_PERCENT
-                | aura_type::MOD_CRIT_PERCENT
-                | aura_type::MOD_SHIELD_BLOCKVALUE_PCT
-                | aura_type::MOD_RESISTANCE
-                | aura_type::MOD_RESISTANCE_PCT
-                | aura_type::MOD_RESISTANCE_EXCLUSIVE => {
-                    Self::apply_stat_aura_mod(unit, eff, apply, pct_fit);
-                }
-                // Scale mod: multiplicative object-scale
-                // change, inverted on removal.
-                aura_type::MOD_SCALE => {
-                    #[allow(clippy::cast_precision_loss)]
-                    let factor = (100.0 + eff.amount as f32) / 100.0;
-                    if factor > 0.0 {
-                        let cur = unit.world.object.object_scale();
-                        let next = if apply { cur * factor } else { cur / factor };
-                        unit.world.object.set_object_scale(next);
-                    }
-                }
-                // Other aura types are state-only in the
-                // slice (periodic handled by the tick loop;
-                // speed/root/stun recorded as pending).
-                _ => {}
+        match eff.aura_type {
+            aura_type::MOD_ATTACK_POWER => {
+                Self::apply_attack_power_flat(unit, false, positive, eff.amount, apply);
             }
+            aura_type::MOD_RANGED_ATTACK_POWER => {
+                if !Self::is_wand_user(unit) {
+                    Self::apply_attack_power_flat(unit, true, positive, eff.amount, apply);
+                }
+            }
+            aura_type::MOD_ATTACK_POWER_PCT => {
+                Self::apply_attack_power_pct(unit, false, eff.amount, apply);
+            }
+            aura_type::MOD_RANGED_ATTACK_POWER_PCT => {
+                if !Self::is_wand_user(unit) {
+                    Self::apply_attack_power_pct(unit, true, eff.amount, apply);
+                }
+            }
+            aura_type::MOD_DAMAGE_DONE | aura_type::MOD_DAMAGE_PERCENT_DONE => {
+                Self::apply_damage_aura_mod(unit, eff, apply, dmg_fit);
+            }
+            aura_type::MOD_OFFHAND_DAMAGE_PCT => {
+                // `HandleModOffhandDamagePercent`
+                // (`SpellAuras.cpp:5229-5238`): ungated
+                // offhand `TOTAL_PCT` (Real add/remove only).
+                #[allow(clippy::cast_precision_loss)]
+                let amount = eff.amount as f32;
+                unit.handle_damage_modifier(1, StatModKind::TotalPct, amount, apply);
+            }
+            aura_type::MOD_ATTACKSPEED => {
+                Self::apply_soc_damage_mod(unit, eff, apply, dmg_fit.soc);
+            }
+            aura_type::MOD_STAT
+            | aura_type::MOD_PERCENT_STAT
+            | aura_type::MOD_TOTAL_STAT_PERCENTAGE
+            | aura_type::MOD_PARRY_PERCENT
+            | aura_type::MOD_DODGE_PERCENT
+            | aura_type::MOD_BLOCK_PERCENT
+            | aura_type::MOD_CRIT_PERCENT
+            | aura_type::MOD_SHIELD_BLOCKVALUE_PCT
+            | aura_type::MOD_RESISTANCE
+            | aura_type::MOD_RESISTANCE_PCT
+            | aura_type::MOD_RESISTANCE_EXCLUSIVE => {
+                Self::apply_stat_aura_mod(unit, eff, apply, pct_fit);
+            }
+            // Scale mod: multiplicative object-scale
+            // change, inverted on removal.
+            aura_type::MOD_SCALE => {
+                #[allow(clippy::cast_precision_loss)]
+                let factor = (100.0 + eff.amount as f32) / 100.0;
+                if factor > 0.0 {
+                    let cur = unit.world.object.object_scale();
+                    let next = if apply { cur * factor } else { cur / factor };
+                    unit.world.object.set_object_scale(next);
+                }
+            }
+            // Other aura types are state-only in the
+            // slice (periodic handled by the tick loop;
+            // speed/root/stun recorded as pending).
+            _ => {}
         }
     }
 
@@ -2080,13 +2453,14 @@ impl Map {
         // Snapshot the (possibly arm-adjusted) script state:
         // the holder moves into the unit below.
         let applied_state = holder.script_state;
-        let pct_fit = self.pct_aura_fit(victim, &holder);
-        let dmg_fit = dmg_fit_early;
+        // Exclusive-aware apply BEFORE the push (the
+        // newcomer is not in the list during its own
+        // lookup — no `except`).
+        self.apply_holder_exclusive(victim, &holder);
         // The slot write waits for the post-limit scan
         // below (C++ assigns the slot after the limit
         // check, `Unit.cpp:3520-3521`).
         let landed = if let Some(unit) = self.unit_base_mut(victim) {
-            Self::aura_effect_apply(unit, &holder, true, pct_fit, dmg_fit);
             unit.auras.push(holder);
             true
         } else {
@@ -3455,7 +3829,6 @@ impl Map {
             // Script on-before-apply (apply=false)
             // before the unapply handlers.
             self.aura_script_on_before_apply(victim, &mut holder, false, mode);
-            let pct_fit = self.pct_aura_fit(victim, &holder);
             let dmg_fit = self.dmg_aura_fit(victim, &holder);
             has_soc = dmg_fit.soc
                 && holder
@@ -3487,8 +3860,11 @@ impl Map {
             {
                 self.remove_auras_due_to_spell(victim, SCORPID_STING_STAMINA_SPELL);
             }
+            // Exclusive-aware unapply (the holder is
+            // already extracted — no `except`); suppressed
+            // effects skip, winners restore.
+            self.unapply_holder_effects(victim, &holder, None);
             if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &holder, false, pct_fit, dmg_fit);
                 Self::write_aura_slot(unit, &holder, true);
             }
         }
@@ -3684,11 +4060,7 @@ impl Map {
         // core, then the threat arms (total-threat
         // reset, taunt fade) in removal-funnel order.
         if changed {
-            let pct_fit = self.pct_aura_fit(victim, &old);
-            let dmg_fit = self.dmg_aura_fit(victim, &old);
-            if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &old, false, pct_fit, dmg_fit);
-            }
+            self.unapply_holder_effects(victim, &old, Some(index));
             #[allow(clippy::cast_precision_loss)]
             let old_threat: Vec<f32> = old
                 .effects
@@ -3752,10 +4124,7 @@ impl Map {
         // `ApplyModifier(true)`, `:6839`).
         let dmg_fit = self.dmg_aura_fit(victim, &new);
         if changed {
-            let pct_fit = self.pct_aura_fit(victim, &new);
-            if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &new, true, pct_fit, dmg_fit);
-            }
+            self.reapply_holder_effects(victim, &new, [false; 3], index);
             #[allow(clippy::cast_precision_loss)]
             let new_threat: Vec<f32> = new
                 .effects
@@ -4691,11 +5060,25 @@ impl Map {
             let Some(old) = old else {
                 return;
             };
-            let pct_fit = self.pct_aura_fit(victim, &old);
-            let dmg_fit = self.dmg_aura_fit(victim, &old);
-            if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &old, false, pct_fit, dmg_fit);
+            // Suppressed-exclusive effects sit the whole
+            // refresh out, amounts included (`Aura::Refresh`
+            // `:319`: `IsApplied() || !IsExclusive()`).
+            let mut suppressed = [false; 3];
+            for slot in 0..3 {
+                if old.effects[slot].is_none() {
+                    continue;
+                }
+                let Some(key) = self.exclusive_key_for(&old, slot) else {
+                    continue;
+                };
+                let winner = self.most_important_aura_after(victim, &key, Some((index, slot)), &[]);
+                if let Some((_, wkey)) = winner
+                    && Self::check_exclusive_with(&key, &wkey) == 2
+                {
+                    suppressed[slot] = true;
+                }
             }
+            self.unapply_holder_effects(victim, &old, Some(index));
             #[allow(clippy::cast_precision_loss)]
             let old_threat: Vec<f32> = old
                 .effects
@@ -4717,7 +5100,8 @@ impl Map {
                 self.taunt_aura_fade(victim, caster);
             }
             // Write the fresh values in place (C++ `:366`
-            // + `:347-349`).
+            // + `:347-349`); suppressed exclusives keep
+            // stale amounts (`:319` skips them whole).
             let slot = self.unit_base_mut(victim).and_then(|unit| {
                 unit.auras.get_mut(index).map(|holder| {
                     holder.duration_ms = duration;
@@ -4725,6 +5109,7 @@ impl Map {
                     for (i, slot_state) in holder.effects.iter_mut().enumerate() {
                         if let Some(eff_state) = slot_state
                             && let Some(fresh) = fresh_amounts[i]
+                            && !suppressed[i]
                         {
                             eff_state.amount = fresh;
                             eff_state.base_points = fresh;
@@ -4748,11 +5133,8 @@ impl Map {
             let Some(new) = new else {
                 return;
             };
-            let pct_fit = self.pct_aura_fit(victim, &new);
             let dmg_fit = self.dmg_aura_fit(victim, &new);
-            if let Some(unit) = self.unit_base_mut(victim) {
-                Self::aura_effect_apply(unit, &new, true, pct_fit, dmg_fit);
-            }
+            self.reapply_holder_effects(victim, &new, suppressed, index);
             #[allow(clippy::cast_precision_loss)]
             let new_threat: Vec<f32> = new
                 .effects

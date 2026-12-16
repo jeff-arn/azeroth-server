@@ -2919,7 +2919,7 @@ fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-const EXPECTED_STEPS: usize = 345;
+const EXPECTED_STEPS: usize = 348;
 
 #[test]
 fn aura_stacking_trace_diff() {
@@ -4408,6 +4408,471 @@ fn probe_535_arm2_hot_cast_held_for_408() {
         );
     }
 }
+
+/// JEF-535 arm3: a dual same-category `MOD_STAT` exclusive pair aggregates
+/// the max only (`CheckExclusiveWith`, `SpellAuras.cpp:8179-8198`: same
+/// aura + misc + item-type + sign; the larger wins, the loser is
+/// suppressed but still held). B2 (+20) + EL1 (+10): different chains
+/// (no rank interplay), generic family, non-passive, non-food, effect 6,
+/// so both are exclusive-eligible in the same category (misc 0).
+/// RED pre-fix: the aggregated stat shows BOTH (+30).
+/// GREEN post-fix (JEF-535 arm3 adopted): max only (+20).
+#[test]
+fn probe_535_arm3_exclusive_stat_suppresses() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+    let big = fix.map.stores.spells.get(B2).cloned().expect("B2 fixture");
+    let small = fix
+        .map
+        .stores
+        .spells
+        .get(EL1)
+        .cloned()
+        .expect("EL1 fixture");
+    assert_eq!(
+        (big.effects[0].misc_value, small.effects[0].misc_value),
+        (0, 0),
+        "precondition: same misc (stat 0)"
+    );
+    fix.map
+        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &small,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(
+        holders.len(),
+        2,
+        "precondition: both holders land (exclusion suppresses modifiers, not holders)"
+    );
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    eprintln!("535-arm3: stat0 total_value delta={total}");
+    assert!(
+        (total - 20.0).abs() < 1e-6,
+        "exclusive pair must aggregate max only (+20); RED pre-fix: BOTH (+30), got {total}"
+    );
+}
+
+/// JEF-535 arm3: order flip — the small exclusive lands first and
+/// the big newcomer displaces its modifier (`ExclusiveAuraCanApply`
+/// returns 1, `SpellAuras.cpp:8217-8223`: the held winner unapplies,
+/// the newcomer applies). Both holders persist; the stat shows the
+/// max only.
+#[test]
+fn probe_535_arm3_small_first_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+    let big = fix.map.stores.spells.get(B2).cloned().expect("B2 fixture");
+    let small = fix
+        .map
+        .stores
+        .spells
+        .get(EL1)
+        .cloned()
+        .expect("EL1 fixture");
+    fix.map.apply_spell_aura(
+        caster,
+        &small,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map
+        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(
+        holders.len(),
+        2,
+        "both holders land (exclusion suppresses modifiers, not holders)"
+    );
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    eprintln!("535-arm3-small-first: stat0 total_value delta={total}");
+    assert!(
+        (total - 20.0).abs() < 1e-6,
+        "small-first pair must aggregate max only (+20), got {total}"
+    );
+}
+
+/// JEF-535 arm3: removing the applied winner restores the suppressed
+/// loser (`ExclusiveAuraUnapply`, `SpellAuras.cpp:8240-8261`), and
+/// removing the loser afterward drops the stat to base.
+#[test]
+fn probe_535_arm3_unapply_restores() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+    let big = fix.map.stores.spells.get(B2).cloned().expect("B2 fixture");
+    let small = fix
+        .map
+        .stores
+        .spells
+        .get(EL1)
+        .cloned()
+        .expect("EL1 fixture");
+    fix.map
+        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &small,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.remove_auras_due_to_spell(victim, B2);
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "only the loser remains");
+    assert_eq!(holders[0].spell_id, EL1, "the loser must survive");
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    eprintln!("535-arm3-unapply: stat0 total_value delta after winner removal={total}");
+    assert!(
+        (total - 10.0).abs() < 1e-6,
+        "loser must restore on winner removal (+10), got {total}"
+    );
+    fix.map.remove_auras_due_to_spell(victim, EL1);
+    assert_eq!(fix.map.aura_holders(victim).len(), 0, "no holders remain");
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    assert!(
+        total.abs() < 1e-6,
+        "stat must return to base after loser removal, got {total}"
+    );
+}
+
+/// JEF-535 arm3: a suppressed exclusive sits refresh out entirely —
+/// amounts included (`Aura::Refresh`, `SpellAuras.cpp:319`, skips
+/// when neither applied nor non-exclusive) — while the applied
+/// winner refreshes normally.
+#[test]
+fn probe_535_arm3_refresh_suppressed_skips() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+    let big = fix.map.stores.spells.get(B2).cloned().expect("B2 fixture");
+    let small = fix
+        .map
+        .stores
+        .spells
+        .get(EL1)
+        .cloned()
+        .expect("EL1 fixture");
+    fix.map
+        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &small,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    // Leg 1: refresh the suppressed loser with a bigger bp — the
+    // holder keeps its stale amount and the stat does not move.
+    fix.map.apply_spell_aura(
+        caster,
+        &small,
+        victim,
+        None,
+        [Some(15), None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    let loser = holders
+        .iter()
+        .find(|h| h.spell_id == EL1)
+        .expect("loser held");
+    assert_eq!(
+        loser.effects[0].expect("loser effect").amount,
+        10,
+        "suppressed loser must keep its stale amount on refresh"
+    );
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    eprintln!("535-arm3-refresh: stat0 total_value delta after loser refresh={total}");
+    assert!(
+        (total - 20.0).abs() < 1e-6,
+        "stat must not move on suppressed refresh (+20), got {total}"
+    );
+    // Leg 2: refresh the applied winner — amount and stat follow.
+    fix.map.apply_spell_aura(
+        caster,
+        &big,
+        victim,
+        None,
+        [Some(25), None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    let winner = holders
+        .iter()
+        .find(|h| h.spell_id == B2)
+        .expect("winner held");
+    assert_eq!(
+        winner.effects[0].expect("winner effect").amount,
+        25,
+        "applied winner must take the fresh amount on refresh"
+    );
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    assert!(
+        (total - 25.0).abs() < 1e-6,
+        "stat must follow the winner refresh (+25), got {total}"
+    );
+}
+
+/// JEF-535 arm3: negative exclusives race downward
+/// (`CheckExclusiveWith`, `SpellAuras.cpp:8196-8197`): the
+/// most-negative wins, the milder loser suppresses.
+#[test]
+fn probe_535_arm3_negative_max_wins() {
+    let mut stores = trace_stores();
+    stores.spells.spells.get_mut(&B2).expect("B2 row").effects[0].base_points = -20;
+    stores.spells.spells.get_mut(&EL1).expect("EL1 row").effects[0].base_points = -10;
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+    let worse = fix.map.stores.spells.get(B2).cloned().expect("B2 row");
+    let milder = fix.map.stores.spells.get(EL1).cloned().expect("EL1 row");
+    assert!(
+        !worse.is_positive_spell() && !milder.is_positive_spell(),
+        "precondition: same negativity"
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &worse,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &milder,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        2,
+        "both holders land (exclusion suppresses modifiers, not holders)"
+    );
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    eprintln!("535-arm3-negative: stat0 total_value delta={total}");
+    assert!(
+        (total + 20.0).abs() < 1e-6,
+        "negative pair must aggregate the most-negative only (-20), got {total}"
+    );
+}
+
+/// JEF-535 arm3: food never flags (`_IsExclusiveSpellAura`,
+/// `SpellAuras.cpp:8117-8119`), so a wellfed pair co-applies
+/// instead of suppressing. Regression guard: GREEN on both
+/// sides of the fix.
+#[test]
+fn probe_535_arm3_food_coapplies() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+    let first = fix
+        .map
+        .stores
+        .spells
+        .get(WELLFED)
+        .cloned()
+        .expect("WELLFED fixture");
+    let second = fix
+        .map
+        .stores
+        .spells
+        .get(WF2)
+        .cloned()
+        .expect("WF2 fixture");
+    assert!(
+        !first.compute_exclusive(0, aura_type::MOD_STAT)
+            && !second.compute_exclusive(0, aura_type::MOD_STAT),
+        "precondition: food rows never flag"
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &first,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &second,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        2,
+        "both food holders land"
+    );
+    let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+    eprintln!("535-arm3-food: stat0 total_value delta={total}");
+    assert!(
+        (total - 20.0).abs() < 1e-6,
+        "food pair must co-apply (+20), got {total}"
+    );
+}
+
+/// JEF-535 arm3: one holder's same-category siblings apply
+/// sequentially in slot order (C++ `m_modAuras` insertion
+/// order) — the stronger sibling's modifier wins whether it
+/// sits first or second.
+#[test]
+fn probe_535_arm3_sibling_sequential() {
+    let stores_with = |lo: i32, hi: i32| {
+        let mut stores = trace_stores();
+        let row = stores.spells.spells.get_mut(&B2).expect("B2 row");
+        row.effects[0].base_points = lo;
+        row.effects[1] = aura_slot(aura_type::MOD_STAT, hi, target::UNIT_CASTER);
+        stores
+    };
+    // Leg 1: strong first (20, 5).
+    {
+        let mut fix = setup_with_stores(stores_with(20, 5));
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+        let both = fix.map.stores.spells.get(B2).cloned().expect("B2 row");
+        fix.map.apply_spell_aura(
+            caster,
+            &both,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        assert_eq!(fix.map.aura_holders(victim).len(), 1, "one holder lands");
+        let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+        eprintln!("535-arm3-sibling: strong-first delta={total}");
+        assert!(
+            (total - 20.0).abs() < 1e-6,
+            "strong-first siblings must aggregate max only (+20), got {total}"
+        );
+    }
+    // Leg 2: strong second (5, 20) displaces its sibling.
+    {
+        let mut fix = setup_with_stores(stores_with(5, 20));
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let before = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value;
+        let both = fix.map.stores.spells.get(B2).cloned().expect("B2 row");
+        fix.map.apply_spell_aura(
+            caster,
+            &both,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        assert_eq!(fix.map.aura_holders(victim).len(), 1, "one holder lands");
+        let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
+        eprintln!("535-arm3-sibling: strong-second delta={total}");
+        assert!(
+            (total - 20.0).abs() < 1e-6,
+            "strong-second siblings must aggregate max only (+20), got {total}"
+        );
+    }
+}
+
+/// JEF-535 arm3 Lean-overlay seams (closed over fixtures): the
+/// Lean suppression overlay reads amounts from spell base
+/// points with item type 0 and flags passivity from the
+/// attribute bit only. (a) The suppression-trace pair
+/// (B2/EL1) carries item 0 and its live amounts equal proto
+/// base points on a plain apply. (b) No fixture row takes
+/// the `DO_NOT_DISPLAY` + duration-21 passive shape the
+/// overlay omits. Outside the suppression trace the item-1
+/// mod-source rows (DMOD/RMOD) are a documented model gap.
+#[test]
+fn exclusive_overlay_seam_closed() {
+    // (b) No DND + duration-21 rows anywhere.
+    for entry in fixture_spells() {
+        assert!(
+            !(entry.attributes == 0x80 && entry.duration_index == 21),
+            "seam: fixture {} takes the unmodeled passive shape",
+            entry.id
+        );
+    }
+    // (a) The suppression pair carries item 0 with live == base.
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let big = fix.map.stores.spells.get(B2).cloned().expect("B2 fixture");
+    let small = fix
+        .map
+        .stores
+        .spells
+        .get(EL1)
+        .cloned()
+        .expect("EL1 fixture");
+    for row in [&big, &small] {
+        assert_eq!(
+            row.effects[0].item_type, 0,
+            "seam: fixture {} carries item 0",
+            row.id
+        );
+    }
+    fix.map
+        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &small,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    for holder in fix.map.aura_holders(victim) {
+        let row = fix
+            .map
+            .stores
+            .spells
+            .get(holder.spell_id)
+            .cloned()
+            .expect("held row");
+        assert_eq!(
+            holder.effects[0].expect("held effect").amount,
+            row.effects[0].base_points,
+            "seam: live amount equals base points for {}",
+            row.id
+        );
+    }
+}
+
 /// JEF-535 arm1 (re-targeted per parent ruling): a cross-caster
 /// different-spell `IsNoStack` tail pair must DISPLACE. NS1 + NS2
 /// (Normal spec, unchained, same nonzero family, identical

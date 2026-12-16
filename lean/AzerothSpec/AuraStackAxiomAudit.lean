@@ -16,7 +16,7 @@ from this list. This file is imported by the library root so
 `lake build` prints the full audit on every build.
 -/
 
-/-! ## StackGate stacking/exclusivity theorems (192) -/
+/-! ## StackGate stacking/exclusivity theorems (200) -/
 
 #print axioms AzerothSpec.StackGate.gate_constants
 #print axioms AzerothSpec.StackGate.hasBit_iff
@@ -249,6 +249,14 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.removeFirstPair_pins
 #print axioms AzerothSpec.StackGate.applyAura_of_newcomer_evicted
 #print axioms AzerothSpec.StackGate.applyAura_of_other_evicted
+#print axioms AzerothSpec.StackGate.exclusiveFlag_modStat_pin
+#print axioms AzerothSpec.StackGate.exclusiveFlag_exclusions_pin
+#print axioms AzerothSpec.StackGate.exclusiveFlag_family_pins
+#print axioms AzerothSpec.StackGate.exclusiveFlag_aura_pins
+#print axioms AzerothSpec.StackGate.checkExclusiveWith_pins
+#print axioms AzerothSpec.StackGate.mostImportantAfter_pins
+#print axioms AzerothSpec.StackGate.suppressedOverlay_maxOnly_pin
+#print axioms AzerothSpec.StackGate.suppressedOverlay_tie_sign_pins
 
 /-! ## RemovalFunnel funnel/CD-9/save-filter theorems (86) -/
 

@@ -2335,6 +2335,141 @@ impl SpellEntry {
         !dummy_only
     }
 
+    /// Per-effect exclusive-aura flag (`Aura::ComputeExclusive`,
+    /// `SpellAuras.cpp:8166-8173`): passive holders never carry
+    /// one; otherwise `_IsExclusiveSpellAura` decides from the
+    /// spell row, the effect index, and the LIVE aura name (C++
+    /// passes `GetModifier()->m_auraname` — callers pass the
+    /// holder effect's live type). Passive is the holder notion
+    /// (`SpellAuras.cpp:6521`): the `PASSIVE` attribute bit, or
+    /// exactly `DO_NOT_DISPLAY` with duration index 21.
+    #[must_use]
+    pub fn compute_exclusive(&self, eff_index: usize, aura: u32) -> bool {
+        const ATTR_PASSIVE: u32 = 0x0000_0040;
+        const ATTR_DO_NOT_DISPLAY: u32 = 0x0000_0080;
+        const DO_NOT_DISPLAY_DURATION_INDEX: u32 = 21;
+        if self.attributes & ATTR_PASSIVE != 0
+            || (self.attributes == ATTR_DO_NOT_DISPLAY
+                && self.duration_index == DO_NOT_DISPLAY_DURATION_INDEX)
+        {
+            return false;
+        }
+        self.is_exclusive_spell_aura(eff_index, aura)
+    }
+
+    /// Spell-row half of the exclusive flag
+    /// (`_IsExclusiveSpellAura`, `SpellAuras.cpp:8007-8164`):
+    /// raid area auras, the stack-with-everything id list, the
+    /// family-mask arms, and food never are; otherwise the aura
+    /// type decides (several arms read the proto base points).
+    /// The druid-hurricane arm (`:8108-8114`) is compiled out
+    /// past 1.7.1 — named, not ported.
+    #[must_use]
+    pub fn is_exclusive_spell_aura(&self, eff_index: usize, aura: u32) -> bool {
+        use crate::defines::{aura as aura_type, effect};
+
+        const FAMILY_MAGE: u32 = 3;
+        const FAMILY_WARRIOR: u32 = 4;
+        const FAMILY_WARLOCK: u32 = 5;
+        const FAMILY_PRIEST: u32 = 6;
+        const FAMILY_HUNTER: u32 = 9;
+        const FAMILY_PALADIN: u32 = 10;
+        const FAMILY_SHAMAN: u32 = 11;
+        // `SpellClassMask.h` CM0 bit indices
+        // (`IsFitToFamilyMask`).
+        const CF_WARLOCK_IMP_BUFFS: u64 = 1 << 23;
+        const CF_SHAMAN_STRENGTH_OF_EARTH: u64 = 1 << 16;
+        const CF_WARRIOR_BATTLE_SHOUT: u64 = 1 << 16;
+        const CF_PALADIN_BLESSING_OF_MIGHT: u64 = (1 << 1) | (1 << 28);
+        const CF_HUNTER_ASPECT_OF_THE_HAWK: u64 = 1 << 20;
+        const ATTR_EX2_RETAIN_ITEM_CAST: u32 = 0x8000_0000;
+        const ELIXIR_OF_THE_MONGOOSE: u32 = 17538;
+
+        let Some(eff) = self.effects.get(eff_index) else {
+            return false;
+        };
+        // Raid area auras stack (`:8012-8013`).
+        if eff.effect == effect::APPLY_AREA_AURA_RAID {
+            return false;
+        }
+        // Exceptions that stack with everything (`:8016-8079`):
+        // Blasted lands item buffs + Spirit of Zanza, alcohols,
+        // the mid list, Love-is-in-the-Air buffs.
+        match self.id {
+            10693 | 10691 | 10668 | 10671 | 10667 | 10670 | 10669 | 10672 | 10692 | 10690
+            | 24382 | 25804 | 20875 | 25722 | 25037 | 22789 | 22790 | 6114 | 5020 | 5021
+            | 23179 | 20007 | 20572 | 17038 | 16329 | 25891 | 18264 | 12022 | 22817 | 19506
+            | 20905 | 20906 | 18262 | 24932 | 24907 | 22888 | 15366 | 22820 | 17628 | 22730
+            | 18141 | 18125 | 18192 | 18191 | 25661 | 24427 | 17528 | 23697 | 27664 | 27665
+            | 27666 | 27669 | 27670 | 27671 => return false,
+            // Elixir of the Mongoose: only effect 0 is
+            // exclusive (`:8077-8078`, as written).
+            ELIXIR_OF_THE_MONGOOSE => return eff_index == 0,
+            _ => {}
+        }
+        match self.spell_family_name {
+            // Blood Pact (`:8082-8086`).
+            FAMILY_WARLOCK if self.spell_family_flags & CF_WARLOCK_IMP_BUFFS != 0 => {
+                return false;
+            }
+            // Strength of Earth (`:8087-8091`).
+            FAMILY_SHAMAN if self.spell_family_flags & CF_SHAMAN_STRENGTH_OF_EARTH != 0 => {
+                return false;
+            }
+            // Battle Shout (`:8092-8096`).
+            FAMILY_WARRIOR if self.spell_family_flags & CF_WARRIOR_BATTLE_SHOUT != 0 => {
+                return false;
+            }
+            // Blessing of Might (`:8097-8101`).
+            FAMILY_PALADIN if self.spell_family_flags & CF_PALADIN_BLESSING_OF_MIGHT != 0 => {
+                return false;
+            }
+            // Aspect of the Hawk (`:8102-8106`).
+            FAMILY_HUNTER if self.spell_family_flags & CF_HUNTER_ASPECT_OF_THE_HAWK != 0 => {
+                return false;
+            }
+            _ => {}
+        }
+        // Food (`:8117-8119`).
+        if self.attributes_ex2 & ATTR_EX2_RETAIN_ITEM_CAST != 0 {
+            return false;
+        }
+        match aura {
+            aura_type::MOD_HEALING_DONE
+            | aura_type::MOD_DAMAGE_DONE
+            | aura_type::MOD_ATTACK_POWER_PCT
+            | aura_type::MOD_RANGED_ATTACK_POWER_PCT
+            | aura_type::MOD_ATTACK_POWER
+            | aura_type::MOD_RANGED_ATTACK_POWER
+            | aura_type::MOD_POWER_REGEN
+            | aura_type::MOD_DAMAGE_PERCENT_TAKEN
+            | aura_type::MOD_STAT
+            | aura_type::WATER_BREATHING
+            // Crit joins the flat-true set on its own C++
+            // line (`:8137`).
+            | aura_type::MOD_SPELL_CRIT_CHANCE => true,
+            aura_type::MOD_ATTACKER_SPELL_CRIT_CHANCE => {
+                // Winter's Chill / Improved Scorch carve-out
+                // for mages (`:8139-8142`).
+                self.spell_family_name != FAMILY_MAGE
+            }
+            // Healing-taken debuffs stack (`:8145-8149`).
+            aura_type::MOD_HEALING_PCT => eff.base_points >= 0,
+            // Ancestral Healing / Inspiration stack
+            // (`:8150-8154`).
+            aura_type::MOD_RESISTANCE_PCT => {
+                self.spell_family_name != FAMILY_SHAMAN && self.spell_family_name != FAMILY_PRIEST
+            }
+            // Only the slowing direction is exclusive
+            // (`:8155-8160`).
+            aura_type::MOD_MELEE_HASTE | aura_type::MOD_DECREASE_SPEED => eff.base_points < 0,
+            // Resistance-exclusive has its own read-side
+            // exclusive-max (`:8143-8144`); it and every
+            // unlisted aura stack here.
+            _ => false,
+        }
+    }
+
     /// True when `self` is at least as strong as `other` on their
     /// shared aura shape (durations break exact ties).
     #[must_use]
@@ -3383,5 +3518,161 @@ mod spell_specific_tests {
         );
         assert!(!grouped.spell_group_stack_veto(a.id, b.id));
         assert!(a.is_no_stack_spell_due_to_spell(&b, &grouped));
+    }
+
+    // JEF-535 arm3 head pins (`_IsExclusiveSpellAura`
+    // `:8012-8079` + `ComputeExclusive` `:8170-8171`): raid
+    // area auras, the stack-with-everything ids, food, and
+    // passive holders never carry the flag; the Mongoose
+    // arm reads the effect index as written.
+    #[test]
+    fn exclusive_flag_head_pins() {
+        // Generic MOD_STAT buff is exclusive.
+        let buff = nsrow(9448);
+        assert!(buff.compute_exclusive(0, aura_type::MOD_STAT));
+        // Out-of-range effect index reads false.
+        assert!(!buff.compute_exclusive(3, aura_type::MOD_STAT));
+        // Raid area auras stack.
+        let mut raid = nsrow(9448);
+        raid.effects[0].effect = effect::APPLY_AREA_AURA_RAID;
+        assert!(!raid.compute_exclusive(0, aura_type::MOD_STAT));
+        // Exception ids stack (one per list group).
+        for id in [10693, 25804, 24932, 27664] {
+            let exc = nsrow(id);
+            assert!(
+                !exc.compute_exclusive(0, aura_type::MOD_STAT),
+                "exception id {id} must stack"
+            );
+        }
+        // Elixir of the Mongoose: effect 0 exclusive, rest stack.
+        let mongoose = nsrow(17538);
+        assert!(mongoose.compute_exclusive(0, aura_type::MOD_STAT));
+        assert!(!mongoose.compute_exclusive(1, aura_type::MOD_STAT));
+        // Food stacks.
+        let mut food = nsrow(9448);
+        food.attributes_ex2 = 0x8000_0000;
+        assert!(!food.compute_exclusive(0, aura_type::MOD_STAT));
+        // Passive holders never carry the flag (either shape).
+        let mut passive = nsrow(9448);
+        passive.attributes = 0x40;
+        assert!(!passive.compute_exclusive(0, aura_type::MOD_STAT));
+        let mut dnd = nsrow(9448);
+        dnd.attributes = 0x80;
+        dnd.duration_index = 21;
+        assert!(!dnd.compute_exclusive(0, aura_type::MOD_STAT));
+        // DO_NOT_DISPLAY with any other duration index is live.
+        dnd.duration_index = 5;
+        assert!(dnd.compute_exclusive(0, aura_type::MOD_STAT));
+        // The live aura name decides, not the proto slot aura.
+        let mut stale = nsrow(9448);
+        stale.effects[0].apply_aura_name = aura_type::DUMMY;
+        assert!(stale.compute_exclusive(0, aura_type::MOD_STAT));
+        assert!(!stale.compute_exclusive(0, aura_type::DUMMY));
+    }
+
+    // JEF-535 arm3 family pins (`:8080-8115`): the five
+    // family-mask arms stack; neighboring bits stay live.
+    #[test]
+    fn exclusive_flag_family_pins() {
+        let mut row = nsrow(9448);
+        // Blood Pact (warlock bit 23).
+        row.spell_family_name = 5;
+        row.spell_family_flags = 1 << 23;
+        assert!(!row.compute_exclusive(0, aura_type::MOD_STAT));
+        row.spell_family_flags = 1 << 22;
+        assert!(row.compute_exclusive(0, aura_type::MOD_STAT));
+        // Strength of Earth (shaman bit 16).
+        row.spell_family_name = 11;
+        row.spell_family_flags = 1 << 16;
+        assert!(!row.compute_exclusive(0, aura_type::MOD_STAT));
+        // Battle Shout (warrior bit 16).
+        row.spell_family_name = 4;
+        row.spell_family_flags = 1 << 16;
+        assert!(!row.compute_exclusive(0, aura_type::MOD_STAT));
+        row.spell_family_flags = 1 << 17;
+        assert!(row.compute_exclusive(0, aura_type::MOD_STAT));
+        // Blessing of Might (paladin bits 1|28, either fires).
+        row.spell_family_name = 10;
+        row.spell_family_flags = 1 << 1;
+        assert!(!row.compute_exclusive(0, aura_type::MOD_STAT));
+        row.spell_family_flags = 1 << 28;
+        assert!(!row.compute_exclusive(0, aura_type::MOD_STAT));
+        row.spell_family_flags = 1 << 2;
+        assert!(row.compute_exclusive(0, aura_type::MOD_STAT));
+        // Aspect of the Hawk (hunter bit 20).
+        row.spell_family_name = 9;
+        row.spell_family_flags = 1 << 20;
+        assert!(!row.compute_exclusive(0, aura_type::MOD_STAT));
+        // A matching mask under the wrong family stays live.
+        row.spell_family_name = 2;
+        assert!(row.compute_exclusive(0, aura_type::MOD_STAT));
+    }
+
+    // JEF-535 arm3 aura pins (`:8121-8163`): the flat-true
+    // arms, the bp/family-conditioned arms at their edges,
+    // and the default-false tail.
+    #[test]
+    fn exclusive_flag_aura_pins() {
+        let buff = nsrow(9448);
+        for aura in [
+            aura_type::MOD_HEALING_DONE,
+            aura_type::MOD_DAMAGE_DONE,
+            aura_type::MOD_ATTACK_POWER_PCT,
+            aura_type::MOD_RANGED_ATTACK_POWER_PCT,
+            aura_type::MOD_ATTACK_POWER,
+            aura_type::MOD_RANGED_ATTACK_POWER,
+            aura_type::MOD_POWER_REGEN,
+            aura_type::MOD_DAMAGE_PERCENT_TAKEN,
+            aura_type::MOD_STAT,
+            aura_type::WATER_BREATHING,
+            aura_type::MOD_SPELL_CRIT_CHANCE,
+        ] {
+            assert!(
+                buff.compute_exclusive(0, aura),
+                "aura {aura} must be exclusive"
+            );
+        }
+        // Attacker spell crit: mages stack, others do not.
+        assert!(buff.compute_exclusive(0, aura_type::MOD_ATTACKER_SPELL_CRIT_CHANCE));
+        let mut mage = nsrow(9448);
+        mage.spell_family_name = 3;
+        assert!(!mage.compute_exclusive(0, aura_type::MOD_ATTACKER_SPELL_CRIT_CHANCE));
+        // Resistance-exclusive never flags here (read-side max).
+        assert!(!buff.compute_exclusive(0, aura_type::MOD_RESISTANCE_EXCLUSIVE));
+        // Healing-pct: negative bp stacks, zero joins.
+        let mut neg = nsrow(9448);
+        neg.effects[0].base_points = -1;
+        assert!(!neg.compute_exclusive(0, aura_type::MOD_HEALING_PCT));
+        let mut zero = nsrow(9448);
+        zero.effects[0].base_points = 0;
+        assert!(zero.compute_exclusive(0, aura_type::MOD_HEALING_PCT));
+        // Resistance-pct: shaman/priest stack, others join.
+        let mut shaman = nsrow(9448);
+        shaman.spell_family_name = 11;
+        assert!(!shaman.compute_exclusive(0, aura_type::MOD_RESISTANCE_PCT));
+        let mut priest = nsrow(9448);
+        priest.spell_family_name = 6;
+        assert!(!priest.compute_exclusive(0, aura_type::MOD_RESISTANCE_PCT));
+        assert!(buff.compute_exclusive(0, aura_type::MOD_RESISTANCE_PCT));
+        // Haste/speed: only the slowing direction joins.
+        for aura in [aura_type::MOD_MELEE_HASTE, aura_type::MOD_DECREASE_SPEED] {
+            assert!(
+                !buff.compute_exclusive(0, aura),
+                "aura {aura} with +bp must stack"
+            );
+            assert!(
+                neg.compute_exclusive(0, aura),
+                "aura {aura} with -bp must join"
+            );
+        }
+        // Default tail: unlisted auras stack.
+        for aura in [
+            aura_type::MOD_RESISTANCE,
+            aura_type::DUMMY,
+            aura_type::PERIODIC_DAMAGE,
+            aura_type::MOD_INCREASE_HEALTH,
+        ] {
+            assert!(!buff.compute_exclusive(0, aura), "aura {aura} must stack");
+        }
     }
 }

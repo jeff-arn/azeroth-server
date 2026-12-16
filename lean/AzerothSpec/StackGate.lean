@@ -195,6 +195,33 @@ def auraModHealingPct : Nat := 118
 def auraRangedAttackPowerAttackerBonus : Nat := 127
 def auraModAttackerSpellCritChance : Nat := 179
 
+/-- Aura ids read only by the exclusive-aura flag
+(`SpellAuraDefines.h`, via Rust `defines::aura`):
+healing-done 135, attack-power-pct 166,
+ranged-attack-power-pct 167, ranged attack power 124,
+water breathing 82, spell crit 57, resistance-pct 101,
+resistance-exclusive 143. -/
+def auraModHealingDone : Nat := 135
+def auraModAttackPowerPct : Nat := 166
+def auraModRangedAttackPowerPct : Nat := 167
+def auraModRangedAttackPower : Nat := 124
+def auraWaterBreathing : Nat := 82
+def auraModSpellCritChance : Nat := 57
+def auraModResistancePct : Nat := 101
+def auraModResistanceExclusive : Nat := 143
+
+/-- `SpellClassMask.h` CM0 bit indices read by the exclusive
+flag (`IsFitToFamilyMask`): warlock imp buffs 23, shaman
+strength-of-earth 16, warrior battle shout 16, paladin
+blessing-of-might 1, paladin blessings 28, hunter
+aspect-of-the-hawk 20. -/
+def cfWarlockImpBuffs : Nat := 23
+def cfShamanStrengthOfEarth : Nat := 16
+def cfWarriorBattleShout : Nat := 16
+def cfPaladinBlessingOfMight : Nat := 1
+def cfPaladinBlessings : Nat := 28
+def cfHunterAspectOfTheHawk : Nat := 20
+
 /-- `effect::APPLY_AREA_AURA_PET` (need-slot arm). -/
 def effectApplyAreaAuraPet : Nat := 119
 
@@ -2343,11 +2370,13 @@ inventory);
 EXC-AUR-15 no area-aura caster exception — an area aura
 from the same caster refreshes/displaces like any other;
 EXC-AUR-16 no in-use parent-aura skip — a holder whose aura
-is mid-apply is an ordinary scan entry; EXC-AUR-18 no
-exclusive-aura system beyond the spec tables; EXC-AUR-25 no
-single-target apply displacement — the only single-target
-logic in Rust is the save-filter heuristic
-(`RemovalFunnel.savableRows`). -/
+is mid-apply is an ordinary scan entry; EXC-AUR-18
+CLOSED by the JEF-535 arm3 fix — the exclusive-aura system
+lives at the modifier layer (`suppressedOverlay`), not the
+holder gate: both holders persist and the weaker modifier
+suppresses; EXC-AUR-25 no single-target apply displacement
+— the only single-target logic in Rust is the save-filter
+heuristic (`RemovalFunnel.savableRows`). -/
 def gateStep (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (caster : Nat)
     (newSpell : SpellInfo) (freshDur : Int)
@@ -2532,5 +2561,211 @@ def applyAura (store : List SpellInfo) (chains : List ChainNode)
                   landed := true
                   evicted := some q }
     else none
+
+/-! ## Exclusive-aura suppression overlay (P-AUR-19) -/
+
+/-- Spell ids that stack with everything
+(`_IsExclusiveSpellAura`, `SpellAuras.cpp:8016-8079`):
+Blasted-lands item buffs + Spirit of Zanza, alcohols, the
+mid list, Love-is-in-the-Air buffs. -/
+def exclusiveExceptionIds : List Nat :=
+  [10693, 10691, 10668, 10671, 10667, 10670, 10669, 10672,
+   10692, 10690, 24382, 25804, 20875, 25722, 25037, 22789,
+   22790, 6114, 5020, 5021, 23179, 20007, 20572, 17038,
+   16329, 25891, 18264, 12022, 22817, 19506, 20905, 20906,
+   18262, 24932, 24907, 22888, 15366, 22820, 17628, 22730,
+   18141, 18125, 18192, 18191, 25661, 24427, 17528, 23697,
+   27664, 27665, 27666, 27669, 27670, 27671]
+
+/-- Spell-row half of the exclusive flag
+(`_IsExclusiveSpellAura`, `SpellAuras.cpp:8007-8164`): raid
+area auras, the exception ids, the family-mask arms, and
+food never are; otherwise the (live) aura type decides,
+several arms reading the proto base points. The
+druid-hurricane arm (`:8108-8114`) is compiled out past
+1.7.1 — named, not ported. -/
+def isExclusiveSpellAura (spell : SpellInfo) (effIdx aura : Nat) :
+    Bool :=
+  let eff := effectAt spell effIdx
+  if eff.effect = effectApplyAreaAuraRaid then false
+  else if exclusiveExceptionIds.contains spell.id then false
+  else if spell.id = 17538 then effIdx == 0
+  else if spell.spellFamilyName = familyWarlock
+      && hasBit spell.spellFamilyFlags (2 ^ cfWarlockImpBuffs) then
+    false
+  else if spell.spellFamilyName = familyShaman
+      && hasBit spell.spellFamilyFlags (2 ^ cfShamanStrengthOfEarth) then
+    false
+  else if spell.spellFamilyName = familyWarrior
+      && hasBit spell.spellFamilyFlags (2 ^ cfWarriorBattleShout) then
+    false
+  else if spell.spellFamilyName = familyPaladin
+      && hasBit spell.spellFamilyFlags
+        (2 ^ cfPaladinBlessingOfMight ||| 2 ^ cfPaladinBlessings) then
+    false
+  else if spell.spellFamilyName = familyHunter
+      && hasBit spell.spellFamilyFlags (2 ^ cfHunterAspectOfTheHawk) then
+    false
+  else if hasBit spell.attributesEx2 attrEx2RetainItemCast then false
+  else if aura = auraModHealingDone || aura = auraModDamageDone
+      || aura = auraModAttackPowerPct
+      || aura = auraModRangedAttackPowerPct
+      || aura = auraModAttackPower || aura = auraModRangedAttackPower
+      || aura = auraModPowerRegen || aura = auraModDamagePercentTaken
+      || aura = auraModStat || aura = auraWaterBreathing
+      || aura = auraModSpellCritChance then
+    true
+  else if aura = auraModAttackerSpellCritChance then
+    spell.spellFamilyName != familyMage
+  else if aura = auraModHealingPct then
+    decide (eff.basePoints ≥ 0)
+  else if aura = auraModResistancePct then
+    spell.spellFamilyName != familyShaman
+      && spell.spellFamilyName != familyPriest
+  else if aura = auraModMeleeHaste || aura = auraModDecreaseSpeed then
+    decide (eff.basePoints < 0)
+  else false
+
+/-- Per-effect exclusive flag (`Aura::ComputeExclusive`,
+`SpellAuras.cpp:8166-8173`): the `PASSIVE` attribute bit
+vetoes; otherwise the spell-row half decides. Seam: the
+second C++ passive shape (attributes exactly
+`DO_NOT_DISPLAY` with duration index 21,
+`SpellAuras.cpp:6521`) is not modeled — the model carries
+the precomputed duration, not the index. No fixture row
+takes that shape
+(`exclusive_overlay_seam_closed` pins its absence). -/
+def computeExclusive (spell : SpellInfo) (effIdx aura : Nat) :
+    Bool :=
+  if hasBit spell.attributes attrPassive then false
+  else isExclusiveSpellAura spell effIdx aura
+
+/-- One effect's exclusive-comparison key
+(`Aura::CheckExclusiveWith` inputs,
+`SpellAuras.cpp:8179-8200`): live aura/misc/amount. Seam:
+the item-type arm is not modeled — `EffectInfo` carries no
+item type (golden spell rows never have), so the overlay is
+sound where co-compared pairs share item 0 (the
+suppression trace: `exclusive_overlay_seam_closed`; the
+item-1 mod-source rows sit outside that trace). -/
+structure ExclusiveKey where
+  aura : Nat
+  misc : Int
+  amount : Int
+deriving DecidableEq, Repr
+
+/-- Exclusive comparison (`Aura::CheckExclusiveWith`,
+`SpellAuras.cpp:8179-8200`): 0 = different category, 1 =
+mine more important, 2 = other more important. Positive
+amounts race upward, negative amounts race downward; ties
+read 1 (the newcomer wins). -/
+def checkExclusiveWith (mine other : ExclusiveKey) : Nat :=
+  if other.aura != mine.aura || other.misc != mine.misc
+      || decide ((other.amount > 0) ≠ (mine.amount > 0)) then
+    0
+  else if other.amount > mine.amount && mine.amount ≥ 0 then 2
+  else if other.amount < mine.amount && mine.amount < 0 then 2
+  else 1
+
+/-- One exclusive candidate: holder identity plus slot and
+key, in scan order. -/
+structure ExclusiveCand where
+  spell : Nat
+  caster : Nat
+  slot : Nat
+  key : ExclusiveKey
+deriving DecidableEq, Repr
+
+/-- Candidate identity triple. -/
+def candTriple (c : ExclusiveCand) : Nat × Nat × Nat :=
+  (c.spell, c.caster, c.slot)
+
+/-- One `GetMostImportantAuraAfter` loop step
+(`Unit.cpp:10648-10661`): the first same-category entry
+seeds; an entry replaces the seed on a 1. -/
+def considerExclusive (best : Option ExclusiveCand)
+    (c : ExclusiveCand) (like : ExclusiveKey) :
+    Option ExclusiveCand :=
+  match best with
+  | none => if checkExclusiveWith c.key like > 0 then some c else none
+  | some b =>
+    if checkExclusiveWith c.key b.key = 1 then some c else some b
+
+/-- Most-important exclusive effect of `like`'s category
+(`Unit::GetMostImportantAuraAfter`,
+`Unit.cpp:10628-10672`), skipping `except`: candidates in
+order, first same-category seeds, replace on a 1 (ties go
+later — insertion order). Unapplied same-category others
+are not candidates (the C++ `:8219` reentrancy refusal is
+not modeled; see the Rust `most_important_aura_after`
+residual). -/
+def mostImportantAfter (cands : List ExclusiveCand)
+    (like : ExclusiveKey) (except : Option (Nat × Nat × Nat)) :
+    Option ExclusiveCand :=
+  cands.foldl
+    (fun best c =>
+      if except = some (candTriple c) then best
+      else considerExclusive best c like)
+    none
+
+/-- Flagged candidates of one holder, slots in order:
+the live aura/misc come from the held effect, the amount
+from the spell row's simple value (base points + dice —
+the model's dummy holder amounts are all zero, so the
+overlay cannot read them; the seam test pins
+live-equals-base on the suppression trace), and a
+store-absent spell (fabricated holders) never flags. -/
+def holderExclusiveCands (store : List SpellInfo) (h : Held) :
+    List ExclusiveCand :=
+  [0, 1, 2].filterMap fun slot =>
+    match h.base.effects[slot]? with
+    | some (some e) =>
+      match lookupSpell store h.base.spellId with
+      | none => none
+      | some s =>
+        if computeExclusive s slot e.auraType then
+          some
+            (ExclusiveCand.mk h.base.spellId h.base.caster slot
+              ⟨e.auraType, e.miscValue, simpleValue s slot⟩)
+        else none
+    | _ => none
+
+/-- Flagged candidates over a holder list, in holder then
+slot order. -/
+def exclusiveCandidates (store : List SpellInfo)
+    (holders : List Held) : List ExclusiveCand :=
+  holders.foldl (fun acc h => acc ++ holderExclusiveCands store h) []
+
+/-- One simulation step (`ExclusiveAuraCanApply`,
+`SpellAuras.cpp:8202-8238`): no winner applies; winning
+displaces the winner (which suppresses); losing (2)
+suppresses. 0 is unreachable (the winner shares the
+category by construction) and fails open like the Rust
+port. -/
+def overlayStep (applied : List ExclusiveCand)
+    (supp : List (Nat × Nat × Nat)) (c : ExclusiveCand) :
+    List ExclusiveCand × List (Nat × Nat × Nat) :=
+  match mostImportantAfter applied c.key none with
+  | none => (applied ++ [c], supp)
+  | some w =>
+    match checkExclusiveWith c.key w.key with
+    | 2 => (applied, candTriple c :: supp)
+    | _ =>
+      (applied.filter (fun a => a != w) ++ [c],
+        candTriple w :: supp)
+
+/-- Suppression overlay: the suppressed `(spell, caster,
+slot)` set over a holder list, simulating sequential adds
+in holder then slot order (C++ `m_modAuras` insertion
+order). This is the whole exclusive-aura system at the
+modifier layer — the holder gate never consults it, both
+holders persist, and only the weaker modifier suppresses.
+Suppressed triples come out in reverse discovery order. -/
+def suppressedOverlay (store : List SpellInfo)
+    (holders : List Held) : List (Nat × Nat × Nat) :=
+  let (_, supp) :=
+    (exclusiveCandidates store holders).foldl
+      (fun acc c => overlayStep acc.1 acc.2 c) ([], [])
+  supp
 
 end AzerothSpec.StackGate

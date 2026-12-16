@@ -3394,6 +3394,218 @@ theorem applyAura_of_other_evicted {store : List SpellInfo}
       subst hv
       simp [applyAura, htakes, hstep, hfresh, hevict, hne]
 
+/-! ## Exclusive-aura suppression overlay (P-AUR-19) -/
+
+/-- Fixture: an exclusive-shaped big buff (MOD_STAT, bp 20). -/
+def exclBig : SpellInfo := baseSpell 750 [aaEff auraModStat 20 0]
+
+/-- Fixture: an exclusive-shaped small buff (MOD_STAT, bp 10). -/
+def exclSmall : SpellInfo := baseSpell 751 [aaEff auraModStat 10 0]
+
+/-- Fixture: a tied exclusive buff (MOD_STAT, bp 20). -/
+def exclBig2 : SpellInfo := { exclBig with id := 752 }
+
+/-- Fixture: a negative exclusive buff (MOD_STAT, bp -20). -/
+def exclNeg : SpellInfo := baseSpell 753 [aaEff auraModStat (-20) 0]
+
+/-- Fixture builder: one held exclusive effect of the given
+aura with a zero dummy amount (the overlay reads amounts
+from spell rows, never the dummy — the pins prove it). -/
+def mkExclHeld (spell caster aura : Nat) : Held where
+  base := ⟨spell, caster, 60000, 60000,
+    [some ⟨aura, 0, 0, 0, 0, 0⟩]⟩
+  slot := 0
+  positive := true
+  cancelable := true
+  stack := 1
+  affected := true
+  score := 0
+  applyTime := 0
+
+/-- P-AUR-19 flag pins: generic MOD_STAT buffs flag. -/
+theorem exclusiveFlag_modStat_pin :
+    computeExclusive exclBig 0 auraModStat = true ∧
+    computeExclusive exclSmall 0 auraModStat = true := by
+  decide
+
+/-- P-AUR-19 exclusion pins: raid area auras, exception
+ids, food, passive holders, and unlisted auras never
+flag. -/
+theorem exclusiveFlag_exclusions_pin :
+    computeExclusive
+        { exclBig with
+          effects :=
+            [⟨effectApplyAreaAuraRaid, auraModStat, 20, 0,
+              targetUnitCaster, 0, 0⟩] }
+        0 auraModStat = false ∧
+    computeExclusive { exclBig with id := 24932 } 0 auraModStat
+      = false ∧
+    computeExclusive
+        { exclBig with attributesEx2 := attrEx2RetainItemCast }
+        0 auraModStat = false ∧
+    computeExclusive { exclBig with attributes := attrPassive }
+        0 auraModStat = false ∧
+    computeExclusive exclBig 0 auraModResistance = false ∧
+    computeExclusive exclBig 0 auraModResistanceExclusive
+      = false := by
+  decide
+
+/-- P-AUR-19 family pins: the five family-mask arms stack; a
+matching mask under the wrong family stays live. -/
+theorem exclusiveFlag_family_pins :
+    computeExclusive
+        { exclBig with
+          spellFamilyName := familyWarlock
+          spellFamilyFlags := 2 ^ cfWarlockImpBuffs }
+        0 auraModStat = false ∧
+    computeExclusive
+        { exclBig with
+          spellFamilyName := familyShaman
+          spellFamilyFlags := 2 ^ cfShamanStrengthOfEarth }
+        0 auraModStat = false ∧
+    computeExclusive
+        { exclBig with
+          spellFamilyName := familyWarrior
+          spellFamilyFlags := 2 ^ cfWarriorBattleShout }
+        0 auraModStat = false ∧
+    computeExclusive
+        { exclBig with
+          spellFamilyName := familyPaladin
+          spellFamilyFlags := 2 ^ cfPaladinBlessingOfMight }
+        0 auraModStat = false ∧
+    computeExclusive
+        { exclBig with
+          spellFamilyName := familyPaladin
+          spellFamilyFlags := 2 ^ cfPaladinBlessings }
+        0 auraModStat = false ∧
+    computeExclusive
+        { exclBig with
+          spellFamilyName := familyHunter
+          spellFamilyFlags := 2 ^ cfHunterAspectOfTheHawk }
+        0 auraModStat = false ∧
+    computeExclusive
+        { exclBig with
+          spellFamilyFlags := 2 ^ cfHunterAspectOfTheHawk }
+        0 auraModStat = true := by
+  decide
+
+/-- P-AUR-19 aura pins: the flat-true arms join; the
+conditioned arms read family and base points at their
+edges. -/
+theorem exclusiveFlag_aura_pins :
+    computeExclusive exclBig 0 auraModDamageDone = true ∧
+    computeExclusive exclBig 0 auraModAttackPower = true ∧
+    computeExclusive exclBig 0 auraModAttackPowerPct = true ∧
+    computeExclusive exclBig 0 auraModRangedAttackPower = true ∧
+    computeExclusive exclBig 0 auraModRangedAttackPowerPct
+      = true ∧
+    computeExclusive exclBig 0 auraModPowerRegen = true ∧
+    computeExclusive exclBig 0 auraModDamagePercentTaken = true ∧
+    computeExclusive exclBig 0 auraWaterBreathing = true ∧
+    computeExclusive exclBig 0 auraModSpellCritChance = true ∧
+    computeExclusive exclBig 0 auraModHealingDone = true ∧
+    computeExclusive exclBig 0 auraModAttackerSpellCritChance
+      = true ∧
+    computeExclusive { exclBig with spellFamilyName := familyMage }
+        0 auraModAttackerSpellCritChance = false ∧
+    computeExclusive
+        { exclBig with
+          effects := [aaEff auraModHealingPct (-1) 0] }
+        0 auraModHealingPct = false ∧
+    computeExclusive
+        { exclBig with effects := [aaEff auraModHealingPct 0 0] }
+        0 auraModHealingPct = true ∧
+    computeExclusive
+        { exclBig with spellFamilyName := familyShaman }
+        0 auraModResistancePct = false ∧
+    computeExclusive exclBig 0 auraModResistancePct = true ∧
+    computeExclusive exclBig 0 auraModMeleeHaste = false ∧
+    computeExclusive
+        { exclBig with
+          effects := [aaEff auraModMeleeHaste (-1) 0] }
+        0 auraModMeleeHaste = true ∧
+    computeExclusive exclBig 0 auraModDecreaseSpeed = false ∧
+    computeExclusive
+        { exclBig with
+          effects := [aaEff auraModDecreaseSpeed (-30) 0] }
+        0 auraModDecreaseSpeed = true := by
+  decide
+
+/-- P-AUR-19 comparison pins: positive amounts race upward,
+negative amounts race downward, ties read 1, and aura /
+misc / sign mismatches read 0. -/
+theorem checkExclusiveWith_pins :
+    checkExclusiveWith ⟨auraModStat, 0, 10⟩ ⟨auraModStat, 0, 20⟩
+      = 2 ∧
+    checkExclusiveWith ⟨auraModStat, 0, 20⟩ ⟨auraModStat, 0, 10⟩
+      = 1 ∧
+    checkExclusiveWith ⟨auraModStat, 0, -30⟩
+        ⟨auraModStat, 0, -10⟩ = 1 ∧
+    checkExclusiveWith ⟨auraModStat, 0, -10⟩
+        ⟨auraModStat, 0, -30⟩ = 2 ∧
+    checkExclusiveWith ⟨auraModStat, 0, 20⟩ ⟨auraModStat, 0, 20⟩
+      = 1 ∧
+    checkExclusiveWith ⟨auraModStat, 0, 20⟩ ⟨auraModStat, 1, 20⟩
+      = 0 ∧
+    checkExclusiveWith ⟨auraModStat, 0, 20⟩
+        ⟨auraModDamageDone, 0, 20⟩ = 0 ∧
+    checkExclusiveWith ⟨auraModStat, 0, 20⟩ ⟨auraModStat, 0, -20⟩
+      = 0 := by
+  decide
+
+/-- P-AUR-19 lookup pins: empty seeds nothing, the sole
+candidate seeds, the max wins, and `except` skips. -/
+theorem mostImportantAfter_pins :
+    mostImportantAfter [] ⟨auraModStat, 0, 5⟩ none = none ∧
+    mostImportantAfter
+        [{ spell := 750, caster := 2, slot := 0,
+            key := ⟨auraModStat, 0, 20⟩ }]
+        ⟨auraModStat, 0, 5⟩ none
+      = some
+        { spell := 750, caster := 2, slot := 0,
+          key := ⟨auraModStat, 0, 20⟩ } ∧
+    mostImportantAfter
+        [{ spell := 751, caster := 2, slot := 0,
+            key := ⟨auraModStat, 0, 10⟩ },
+          { spell := 750, caster := 2, slot := 0,
+            key := ⟨auraModStat, 0, 20⟩ }]
+        ⟨auraModStat, 0, 5⟩ none
+      = some
+        { spell := 750, caster := 2, slot := 0,
+          key := ⟨auraModStat, 0, 20⟩ } ∧
+    mostImportantAfter
+        [{ spell := 750, caster := 2, slot := 0,
+            key := ⟨auraModStat, 0, 20⟩ },
+          { spell := 751, caster := 2, slot := 0,
+            key := ⟨auraModStat, 0, 10⟩ }]
+        ⟨auraModStat, 0, 5⟩ (some (750, 2, 0))
+      = some
+        { spell := 751, caster := 2, slot := 0,
+          key := ⟨auraModStat, 0, 10⟩ } := by
+  decide
+
+/-- P-AUR-19 overlay pins: a lone holder suppresses nothing;
+the small half of an exclusive pair suppresses. -/
+theorem suppressedOverlay_maxOnly_pin :
+    suppressedOverlay [exclBig, exclSmall]
+        [mkExclHeld 750 2 auraModStat] = [] ∧
+    suppressedOverlay [exclBig, exclSmall]
+        [mkExclHeld 750 2 auraModStat,
+          mkExclHeld 751 2 auraModStat] = [(751, 2, 0)] := by
+  decide
+
+/-- P-AUR-19 overlay pins: ties suppress the earlier holder
+(the newcomer wins); opposite signs never share a
+category. -/
+theorem suppressedOverlay_tie_sign_pins :
+    suppressedOverlay [exclBig, exclBig2]
+        [mkExclHeld 750 2 auraModStat,
+          mkExclHeld 752 2 auraModStat] = [(750, 2, 0)] ∧
+    suppressedOverlay [exclBig, exclNeg]
+        [mkExclHeld 750 2 auraModStat,
+          mkExclHeld 753 2 auraModStat] = [] := by
+  decide
+
 end AzerothSpec.StackGate
 
 
