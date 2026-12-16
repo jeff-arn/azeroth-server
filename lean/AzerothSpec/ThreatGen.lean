@@ -2136,9 +2136,9 @@ def healAssistTraces : List LiveTrace :=
   , { name := "live-heal-dead-victim", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (10, 1))
         , LS stdFix (LiveOp.liveAdd 11 0 (10, 1))
-        -- The kill leaves the rows lingering (EXC-THR-2), so the
-        -- heal no-op below pins the dead-victim gate, not empty
-        -- hater sets.
+        -- The kill clears the victim's rows (EXC-THR-2,
+        -- closed by JEF-389), so the heal no-op below pins
+        -- the dead-victim gate over emptied hater sets.
         , LS stdFix (LiveOp.kill 0 none)
         , LS (withDead stdFix 0)
             (LiveOp.heal 0 0 (80, 1) SP_HEAL none) ] }
@@ -2387,16 +2387,17 @@ def lifecycleTraces : List LiveTrace :=
   , { name := "live-kill-victim", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
         , LS stdFix (LiveOp.liveAdd 11 0 (30, 1))
-        -- EXC-THR-2: a non-owner kill changes NO threat state
-        -- (drop vacuous, removal fan-outs dead-gated; rows linger).
+        -- EXC-THR-2, closed by JEF-389: a non-owner kill
+        -- removes the victim's rows from every survivor
+        -- (drop vacuous, removal fan-outs dead-gated).
         , LS stdFix (LiveOp.kill 0 none)
         , LS (withDead stdFix 0) (LiveOp.liveAdd 11 1 (5, 1)) ] }
   , { name := "live-kill-owner", steps :=
         [ LS stdFix (LiveOp.liveAdd 10 0 (30, 1))
         , LS stdFix (LiveOp.liveAdd 11 10 (20, 1))
-        -- EXC-THR-2: the kill drops C0's whole table with its AI
-        -- entry (damage.rs:2044); C1's row for C0 lingers (no row
-        -- cleanup in survivors).
+        -- EXC-THR-2, closed by JEF-389: the kill drops C0's
+        -- whole table with its AI entry (damage.rs:2062) and
+        -- removes C1's row for C0 (survivor purge).
         , LS stdFix (LiveOp.kill 10 none)
         , LS (withDead stdFix 10) (LiveOp.liveAdd 11 0 (5, 1)) ] }
   , { name := "live-evade", steps :=
@@ -2424,7 +2425,11 @@ def liveSelectTraces : List LiveTrace :=
         , LS stdFix (LiveOp.liveAdd 10 1 (90, 1))
         , LS stdFix (LiveOp.selectLive 10)
         , LS stdFix (LiveOp.kill 0 none)
-        -- EXC-THR-1: the dead front row aborts into none.
+        -- Post-JEF-389 the kill clears P0's row, so select
+        -- picks live P1: this step now pins post-kill
+        -- retarget, and the EXC-THR-1 dead-front abort arm
+        -- is no longer exercised here (still pinned
+        -- crate-side by `live_dead_front_aborts_exc1`).
         , LS (withDead stdFix 0) (LiveOp.selectLive 10) ] }
   , { name := "live-select-same-kind", steps :=
         [ -- Creature-vs-creature: invalid (EXC-THR-12), so none.
@@ -2506,8 +2511,9 @@ def cthunFlatTraces : List LiveTrace :=
             [ LH 10 0 9040 [LE 11 0 0]
             , LH 10 1 9040 [LE 11 0 0] ])
             (LiveOp.kill 1 none)
-        -- Newest-first: dead P1 skipped (untargetable) and zeroed,
-        -- then P0 wins.
+        -- Newest-first: dead P1 skipped (untargetable); its row
+        -- is already gone via the kill purge (JEF-389), so the
+        -- skip-zero arm no-ops, then P0 wins.
         , LS (withHolders (withDead stdFix 1)
             [ LH 10 0 9040 [LE 11 0 0]
             , LH 10 1 9040 [LE 11 0 0] ])

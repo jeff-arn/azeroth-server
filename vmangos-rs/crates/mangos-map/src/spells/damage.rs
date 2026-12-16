@@ -2060,6 +2060,16 @@ impl Map {
         }
         self.attack_stop(victim);
         self.ai.remove(&victim);
+        // Kill fan-out (C++ `deleteReferences`,
+        // Unit.cpp:1136): the dead victim's row leaves
+        // every surviving table too; absent rows no-op
+        // and a current-victim hit clears itself
+        // (manager.rs:262-265). The own-table half is
+        // the `ai.remove` above (C++
+        // `DeleteThreatList`, Unit.cpp:1184).
+        for ai in self.ai.values_mut() {
+            ai.threat.remove_reference(victim);
+        }
         self.remove_all_auras(victim);
         self.stop_moving(victim);
         if let Some(mut master) = self.motion.remove(&victim) {
@@ -3144,6 +3154,10 @@ mod damage_log_tests {
     }
 
     fn spawn_holy_victim() -> Creature {
+        spawn_holy_victim_with_low(500_001)
+    }
+
+    fn spawn_holy_victim_with_low(guid_low: u32) -> Creature {
         let templates = CreatureTemplates::from_entries_for_tests(vec![holy_victim_info()]);
         let equipment = EquipmentTemplates::default();
         let display_addons = DisplayInfoAddons::from_creature_addons_for_tests(vec![
@@ -3171,7 +3185,7 @@ mod damage_log_tests {
             o: 0.0,
         };
         Creature::spawn_from_db(
-            500_001,
+            guid_low,
             &data,
             &templates,
             None,
@@ -3423,11 +3437,12 @@ mod damage_log_tests {
         );
     }
 
-    // PARITY-PROBE JEF-389 (coordinator pre-fix red leg; fixer adopts/extends):
-    // killing the top-threat player must drop their row from the survivor
-    // creature's threat list, leaving the live second as hostile target.
+    // PARITY-PROBE JEF-389 (adopted): killing the
+    // top-threat player must drop their row from the
+    // survivor creature's threat list, leaving the
+    // live second as hostile target. Players never
+    // own a table, so this is the pure fan-out arm.
     #[test]
-    #[ignore = "JEF-389 red leg, adopted by the 389 fix"]
     fn probe_389_kill_clears_survivor_threat() {
         let (mut map, p1, p2) = probe_map();
         set_level(&mut map, p1, 60);
@@ -3441,6 +3456,10 @@ mod damage_log_tests {
             map.get_hostile_target(c),
             Some(p1),
             "precondition: P1 top threat"
+        );
+        assert!(
+            !map.ai.contains_key(&p1),
+            "precondition: player victim owns no table"
         );
         map.kill_unit(p1, Some(c));
         assert!(!map.unit_is_alive(p1), "precondition: P1 dead");
@@ -3459,6 +3478,85 @@ mod damage_log_tests {
             Some(p2),
             "C must retarget live P2"
         );
+    }
+
+    // JEF-389 creature-victim arm (fixer-added): killing
+    // a creature drops its own table with its AI entry
+    // AND clears its row from the survivor's table.
+    #[test]
+    fn probe_389_kill_clears_creature_victim_rows() {
+        let (mut map, p1, _) = probe_map();
+        set_level(&mut map, p1, 60);
+        let victim_creature = spawn_holy_victim_with_low(500_001);
+        let c0 = victim_creature.unit.guid();
+        map.creatures.insert(c0, victim_creature);
+        let survivor = spawn_holy_victim_with_low(500_002);
+        let c1 = survivor.unit.guid();
+        map.creatures.insert(c1, survivor);
+        map.add_threat(c0, p1, 30.0);
+        map.add_threat(c1, c0, 20.0);
+        assert!(map.ai.contains_key(&c0), "precondition: C0 owns a table");
+        assert!(
+            map.threat_on(c1, c0) > 0.0,
+            "precondition: C1 holds a C0 row"
+        );
+        map.kill_unit(c0, None);
+        assert!(!map.unit_is_alive(c0), "precondition: C0 dead");
+        assert!(
+            !map.ai.contains_key(&c0),
+            "dead C0's own table must drop with its AI"
+        );
+        assert!(
+            map.ai
+                .get(&c1)
+                .expect("ai")
+                .threat
+                .reference_by_target(c0)
+                .is_none(),
+            "dead C0 row must clear from C1 threat (lingers at {})",
+            map.threat_on(c1, c0)
+        );
+    }
+
+    // JEF-389 multi-holder arm (fixer-added): killing a
+    // player held by two survivors clears the row from
+    // both tables.
+    #[test]
+    fn probe_389_kill_fans_out_to_all_holders() {
+        let (mut map, p1, _) = probe_map();
+        set_level(&mut map, p1, 60);
+        let first = spawn_holy_victim_with_low(500_001);
+        let c0 = first.unit.guid();
+        map.creatures.insert(c0, first);
+        let second = spawn_holy_victim_with_low(500_002);
+        let c1 = second.unit.guid();
+        map.creatures.insert(c1, second);
+        map.add_threat(c0, p1, 100.0);
+        map.add_threat(c1, p1, 80.0);
+        assert_eq!(
+            map.get_hostile_target(c0),
+            Some(p1),
+            "precondition: P1 tops C0"
+        );
+        assert_eq!(
+            map.get_hostile_target(c1),
+            Some(p1),
+            "precondition: P1 tops C1"
+        );
+        map.kill_unit(p1, Some(c0));
+        assert!(!map.unit_is_alive(p1), "precondition: P1 dead");
+        for (holder, name) in [(c0, "C0"), (c1, "C1")] {
+            assert!(
+                map.ai
+                    .get(&holder)
+                    .expect("ai")
+                    .threat
+                    .reference_by_target(p1)
+                    .is_none(),
+                "dead P1 row must clear from {name} threat (lingers at {})",
+                map.threat_on(holder, p1)
+            );
+        }
     }
 
     // PARITY-PROBE JEF-517 (coordinator pre-fix red leg; fixer adopts/extends):

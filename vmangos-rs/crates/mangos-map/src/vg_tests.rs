@@ -506,8 +506,11 @@ fn basic_creature_retaliates_after_spell_pull() {
         hogger,
         ..
     } = setup();
-    // Lethal-but-fair swings (the 10-HP death-mage analog): one
-    // landed swing one-shots, so the test stays short; the pull
+    // Lethal-but-fair swings: 50-damage swings against a 60-HP
+    // puller, so the puller survives the selection tick (the
+    // victim asserts below pin pre-death selection — a dead
+    // puller correctly unselects since the kill fan-out) and
+    // still dies to retaliation within the loop; the pull
     // itself must not kill (100k pool).
     if let Some(u) = map.unit_base_mut(hogger) {
         u.world
@@ -520,7 +523,7 @@ fn basic_creature_retaliates_after_spell_pull() {
             .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 50.0);
     }
     if let Some(u) = map.unit_base_mut(tank) {
-        u.set_health(10);
+        u.set_health(60);
     }
     // Pull through the real spell pipeline (10 hits, 100 threat).
     cast_hits(&mut map, tank, hogger, 10);
@@ -543,11 +546,12 @@ fn basic_creature_retaliates_after_spell_pull() {
         Some(tank),
         "attack-start sets melee victim"
     );
-    // Swing-delivery layer: the 10-HP puller dies to retaliation.
-    // Bound covers long miss/dodge streaks; a live puller here
-    // means swings never fired (the JEF-288 symptom).
+    // Swing-delivery layer: the 60-HP puller dies to retaliation.
+    // Bound covers the two-swing sequence plus long miss/dodge
+    // streaks; a live puller here means swings never fired (the
+    // JEF-288 symptom).
     let mut dead = false;
-    for _ in 0..50 {
+    for _ in 0..150 {
         tick(&mut map, 40);
         if !map.unit_is_alive(tank) {
             dead = true;

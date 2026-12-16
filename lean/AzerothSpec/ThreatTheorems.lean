@@ -55,15 +55,17 @@ preserving intervening deltas when it did
 one live fixate: newest-first casters, skipped casters
 zeroed by the exact `-100` arm with rows kept.
 
-Named exceptions stay named, never closed. Where Rust
-and the C++ oracle diverge (EXC-THR-1..EXC-THR-18), the
-theorems pin the modeled Rust side only and say so at
-the theorem: the dead-front-row selection abort
-(EXC-THR-1, `live_dead_front_aborts_exc1`), the kill
-owner-drop with dead-gated removal fan-outs and
-lingering survivor rows (EXC-THR-2,
-`killUnitThreatStep_eq_drop_exc2`,
-`killUnitThreatStep_pins_exc2`), the absent production
+Named exceptions stay named, never closed — with one
+closure: JEF-389 closed EXC-THR-2 (kill_unit tables).
+Where Rust and the C++ oracle still diverge
+(EXC-THR-1, EXC-THR-3..EXC-THR-18), the theorems pin
+the modeled Rust side only and say so at the theorem:
+the dead-front-row selection abort (EXC-THR-1,
+`live_dead_front_aborts_exc1`), the kill owner-drop
+plus survivor purge with dead-gated removal fan-outs
+(EXC-THR-2, closed by JEF-389:
+`killUnitThreatStep_eq_drop_purge`,
+`killUnitThreatStep_pins`), the absent production
 taunt (EXC-THR-3, `excThr3EffectTaunt_eq`,
 `liveSelectVictim_eq_exc3`), the constant-false
 low-priority pass (EXC-THR-4,
@@ -3223,18 +3225,20 @@ theorem dropManager_of_missing {table : ManagerTable}
   intro row hmem
   simp [h row hmem]
 
-/-- EXC-THR-2 (kill_unit tables): the kill step is
-exactly the owner drop. The composed
-`MOD_TOTAL_THREAT` removal fan-outs contribute nothing
-because they see the victim dead (P-THR-20 living-player
-gate), whatever the victim carried and whoever cast it.
-Pinned, never smoothed. -/
-theorem killUnitThreatStep_eq_drop_exc2 (host : ThreatHost)
+/-- P-THR-25 (kill_unit tables; EXC-THR-2, closed by
+JEF-389): the kill step is exactly the owner drop plus
+the survivor purge. The composed `MOD_TOTAL_THREAT`
+removal fan-outs contribute nothing because they see
+the victim dead (P-THR-20 living-player gate), whatever
+the victim carried and whoever cast it. Pinned, never
+smoothed. -/
+theorem killUnitThreatStep_eq_drop_purge (host : ThreatHost)
     (table : ManagerTable) (victim : Nat)
     (effects : List HolderEffect) (isPlayer : Bool)
     (alive : Nat -> Bool) :
     killUnitThreatStep host table victim effects isPlayer alive =
-      dropManager table victim := by
+      ((dropManager table victim).map fun row =>
+        (row.1, removeReference row.2 victim)) := by
   have hstep :
       ∀ (t : ManagerTable) (cap : List (Nat × Rat)),
         totalThreatEffectsStep host t victim cap false isPlayer
@@ -3263,34 +3267,31 @@ theorem killUnitThreatStep_eq_drop_exc2 (host : ThreatHost)
   unfold killUnitThreatStep
   exact hstep _ _
 
-/-- EXC-THR-2 pins: killing an owner drops its whole
-table while a survivor's row for the victim lingers at
-full threat; killing a non-owner is the identity even
-with a live total-threat capture and an active temp
-modifier (no reset runs — the fan-out is dead-gated, and
-the lingering row can then abort selection via
-EXC-THR-1). -/
-theorem killUnitThreatStep_pins_exc2 :
+/-- P-THR-25 pins (EXC-THR-2, closed by JEF-389):
+killing an owner drops its whole table while the
+survivor's row for the victim is REMOVED (entries empty,
+not zeroed); killing a non-owner removes its rows from
+survivors — no longer the identity — even with a live
+total-threat capture and an active temp modifier (no
+reset runs: the fan-out is dead-gated, and the row is
+gone with its temp). -/
+theorem killUnitThreatStep_pins :
     lookupManager (killUnitThreatStep idHost
         [(10, mgrOwn 10 none [refOf 0 30]),
          (11, mgrOwn 11 none [refOf 10 20])] 10 [] false
         (fun _ => true)) 10 = none ∧
-    (lookupManager (killUnitThreatStep idHost
+    lookupManager (killUnitThreatStep idHost
         [(10, mgrOwn 10 none [refOf 0 30]),
          (11, mgrOwn 11 none [refOf 10 20])] 10 [] false
-        (fun _ => true)) 11
-      ).map (fun m => getThreat m 10 true) = some 20 ∧
+        (fun _ => true)) 11 = some (mgrOwn 11 none []) ∧
     killUnitThreatStep idHost
         [(10, mgrOwn 10 none [trefOf 0 10 (-20)])] 0
         [{ caster := 1, holderSpellId := 9010,
            auraType := auraModTotalThreat, miscMask := 0,
            amount := -20 }] true (fun _ => true) =
-      [(10, mgrOwn 10 none [trefOf 0 10 (-20)])] := by
-  simp only [killUnitThreatStep_eq_drop_exc2]
-  refine ⟨by decide, ?_, by decide⟩
-  norm_num [dropManager, lookupManager, getThreat,
-    findReference, findRef, mgrOwn, refOf, newHostileRef,
-    emptyContainer]
+      [(10, mgrOwn 10 none [])] := by
+  simp only [killUnitThreatStep_eq_drop_purge]
+  refine ⟨by decide, by decide, by decide⟩
 
 /-- EXC-THR-3: live selection is exactly the crate
 selection through the production host — there is no

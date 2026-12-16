@@ -260,8 +260,8 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.evade_and_bg_purge_pins
 #print axioms AzerothSpec.Threat.dropManager_lookup_none
 #print axioms AzerothSpec.Threat.dropManager_of_missing
-#print axioms AzerothSpec.Threat.killUnitThreatStep_eq_drop_exc2
-#print axioms AzerothSpec.Threat.killUnitThreatStep_pins_exc2
+#print axioms AzerothSpec.Threat.killUnitThreatStep_eq_drop_purge
+#print axioms AzerothSpec.Threat.killUnitThreatStep_pins
 #print axioms AzerothSpec.Threat.liveSelectVictim_eq_exc3
 #print axioms AzerothSpec.Threat.tauntAuraCasters_pin
 #print axioms AzerothSpec.Threat.cthunTauntHead_basic_pins
