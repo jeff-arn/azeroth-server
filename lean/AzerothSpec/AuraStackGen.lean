@@ -41,7 +41,8 @@ this shape; keep the two in sync):
   `verdict` (`refresh`, `fresh`, `displace`, `block:<reason>`,
   `suppressed`, or `na` for non-apply steps — reasons are the Lean
   `BlockReason` names: `buffRank`, `passiveRank`, `snareStrength`,
-  `specRank`, `crossRank`), `landed` (a fresh holder appended),
+  `specRank`, `crossRank`, `noStackRank`), `landed` (a fresh
+  holder appended),
   `holders` (post-step holder list in order), `removed` (removed
   holders, funnel order, full snapshots), `conversions` (CD-9
   `{"caster","spell"}` fades in removal order), `save` (savable rows
@@ -200,6 +201,9 @@ def SIGHT : Nat := 9445
 def TG1 : Nat := 9446
 /-- Party-aura nonperiodic shape (JEF-576: same-spell displaces). -/
 def AA1 : Nat := 9447
+/-- IsNoStack tail pair (JEF-535 arm1: cross-caster displaces). -/
+def NS1 : Nat := 9448
+def NS2 : Nat := 9449
 /-- Castable channeled spell (EXC-AUR-24 pin). -/
 def CHCAST : Nat := 9460
 /-- Positive slot fillers 9470..9501 + overflow. -/
@@ -353,6 +357,10 @@ def fixtureSpells : List SpellInfo :=
         [⟨effectApplyAreaAuraParty, auraModStat, 0, 0, targetUnitCaster,
           0, 0⟩] 60000 with
       spellFamilyName := familyPaladin }
+  , { baseRow NS1 [aa auraModStat 10 targetUnitCaster] 60000 with
+      spellFamilyName := familyUnused }
+  , { baseRow NS2 [aa auraModStat 10 targetUnitCaster] 60000 with
+      spellFamilyName := familyUnused }
   , { baseRow TRK1 [aa auraTrackCreatures 0 targetUnitCaster] 60000 with
       spellFamilyName := 1, attributesEx := attrExNoAutocastAi }
   , { baseRow TRK2 [aa auraTrackCreatures 0 targetUnitCaster] 60000 with
@@ -1187,6 +1195,17 @@ def traces : List TraceDef :=
         [ step VICTIM_PLAYER .sync
         , ap VICTIM_PLAYER CASTER_C AA1 60000
         , ap VICTIM_PLAYER CASTER_B AA1 60000 ] }
+  -- JEF-535 arm1 (EXC-AUR-11 closed): a cross-caster
+  -- Normal-spec tail pair displaces -- C++
+  -- `IsNoStackSpellDueToSpell` returns TRUE (same nonzero
+  -- family, identical 3-index shapes, same positivity) and
+  -- the `Unit.cpp:3769` spec guards pass.
+  -- Appended last so the golden grows by pure addition.
+  , { name := "apply-isnostack", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_B NS1 60000
+        , ap VICTIM_PLAYER CASTER_C NS2 60000 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/
@@ -1266,6 +1285,7 @@ def verdictName : Verdict → String
   | .block .snareStrength _ => "block:snareStrength"
   | .block .specRank _ => "block:specRank"
   | .block .crossRank _ => "block:crossRank"
+  | .block .noStackRank _ => "block:noStackRank"
 
 def jArr (xs : List String) : String :=
   "[" ++ joinWith "," xs ++ "]"

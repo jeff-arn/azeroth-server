@@ -150,9 +150,14 @@ theorem gate_constants :
       maxPositiveAuras = 32 ∧ maxAuras = 48 ∧ nullAuraSlot = 0xFF ∧
       attrEx2AllowDeadTarget = 0x1 ∧ attrEx3OnlyOnGhosts = 0x1000 ∧
       attrEx3AllowAuraWhileDead = 0x100000 ∧
-      deathOnlySpellId = 2584 :=
+      deathOnlySpellId = 2584 ∧ effectDummy = 3 ∧
+      auraAddFlatModifier = 107 ∧ auraAddPctModifier = 108 ∧
+      attrExAuraUnique = 0x800 ∧
+      resurrectionSicknessSpellId = 15007 ∧ familyUnused = 2 ∧
+      familyDruid = 7 ∧ familyRogue = 8 ∧ familyPotion = 13 :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-   rfl, rfl, rfl, rfl, rfl, rfl⟩
+   rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+   rfl, rfl, rfl⟩
 
 /-- `hasBit` is exactly the nonzero masked-word test. -/
 theorem hasBit_iff {flags mask : Nat} :
@@ -1949,6 +1954,218 @@ of the same spell, and beside an unrelated buff, fires no gate. -/
 theorem scanOne_dot_coexists_pins :
     scanOne [dotSpell] [] 9 dotSpell (mkHeld 200 7) = .allows [] ∧
     scanOne gateStore [] 9 dotSpell (mkHeld 100 7) = .allows [] := by
+  decide
+
+/-- Fixture: an IsNoStack tail spell (unused family 2, MOD_STAT). -/
+def nsSpell : SpellInfo :=
+  { baseSpell 700 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyUnused }
+
+/-- Fixture: the tail pair's second spell. -/
+def nsSpell2 : SpellInfo := { nsSpell with id := 701 }
+
+/-- Fixture: the veto pair's weaker rank (base points 10). -/
+def nsVetoLo : SpellInfo :=
+  { baseSpell 710 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyUnused }
+
+/-- Fixture: the veto pair's stronger rank (base points 20). -/
+def nsVetoHi : SpellInfo :=
+  { baseSpell 711 [aaEff auraModStat 20 0] with
+    spellFamilyName := familyUnused }
+
+/-- Fixture: the rank chain over the veto pair. -/
+def nsVetoChains : List ChainNode := [⟨710, 710, 1⟩, ⟨711, 710, 2⟩]
+
+/-- Fixture: a concentration-aura paladin spell. -/
+def concSpell : SpellInfo :=
+  { baseSpell 720 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyPaladin
+    spellIconId := 1487 }
+
+/-- Fixture: a second concentration aura. -/
+def concSpell2 : SpellInfo := { concSpell with id := 721 }
+
+/-- Fixture: Thunderfury-shaped generic spell (icon shapes that
+would fire the generic-icon arm, isolating the id special). -/
+def tfSpell : SpellInfo :=
+  { baseSpell 21992 [aaEff auraModStat 10 0] with
+    spellIconId := 777
+    spellVisual := 5 }
+
+/-- Fixture: the Thunderfury pair's second spell. -/
+def tfSpell2 : SpellInfo := { tfSpell with id := 27648 }
+
+/-- Fixture: the Thunderfury control (ids broken, arm silent). -/
+def tfControl : SpellInfo := { tfSpell with id := 21993 }
+
+/-- Fixture: a same-icon mage spell. -/
+def iconSpell : SpellInfo :=
+  { baseSpell 730 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyMage
+    spellIconId := 50
+    spellVisual := 7 }
+
+/-- Fixture: the same-icon pair's second spell. -/
+def iconSpell2 : SpellInfo := { iconSpell with id := 731 }
+
+/-- Fixture: an icon-1 mage spell. -/
+def icon1Spell : SpellInfo :=
+  { iconSpell with
+    id := 732
+    spellIconId := 1 }
+
+/-- Fixture: the icon-1 pair's second spell (shape differs, so
+only the icon rule can stack them). -/
+def icon1Spell2 : SpellInfo :=
+  { baseSpell 733 [aaEff auraModDecreaseSpeed 10 0] with
+    spellFamilyName := familyMage
+    spellIconId := 1
+    spellVisual := 7 }
+
+/-- Fixture: an icon-516 mage spell. -/
+def sprintSpell : SpellInfo :=
+  { icon1Spell with
+    id := 734
+    spellIconId := 516 }
+
+/-- Fixture: the icon-516 pair's second spell. -/
+def sprintSpell2 : SpellInfo :=
+  { icon1Spell2 with
+    id := 735
+    spellIconId := 516 }
+
+/-- Fixture: a Blink-shaped mage spell (flag side). -/
+def blinkSpell : SpellInfo :=
+  { baseSpell 740 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyMage
+    spellFamilyFlags := 0x1_0000 }
+
+/-- Fixture: an Improved-Blink shape (visual/icon side). -/
+def blinkImpSpell : SpellInfo :=
+  { baseSpell 741 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyMage
+    spellVisual := 72
+    spellIconId := 1499 }
+
+/-- Fixture: a Windfury-shaped shaman spell (mask half). -/
+def wfSpell : SpellInfo :=
+  { baseSpell 742 [aaEff auraModStat 10 0] with
+    spellFamilyName := familyShaman
+    spellIconId := 220
+    spellFamilyFlags := 0x1 }
+
+/-- Fixture: the Windfury pair's second spell (disjoint mask). -/
+def wfSpell2 : SpellInfo :=
+  { wfSpell with
+    id := 743
+    spellFamilyFlags := 0x2 }
+
+/-- P-AUR-17 predicate pins: the NS tail pair refuses stacking
+in both orders. -/
+theorem isNoStack_tail_pins :
+    isNoStackSpellDueToSpell nsSpell nsSpell2 = true ∧
+    isNoStackSpellDueToSpell nsSpell2 nsSpell = true := by
+  decide
+
+/-- P-AUR-17 head pins: same-spell AURA_UNIQUE decides;
+resurrection-sickness and passive mismatches stack. -/
+theorem isNoStack_head_pins :
+    isNoStackSpellDueToSpell
+        { nsSpell with attributesEx := attrExAuraUnique }
+        { nsSpell with attributesEx := attrExAuraUnique } = true ∧
+    isNoStackSpellDueToSpell nsSpell nsSpell = false ∧
+    isNoStackSpellDueToSpell
+        { nsSpell with id := resurrectionSicknessSpellId }
+        nsSpell2 = false ∧
+    isNoStackSpellDueToSpell
+        { nsSpell with attributes := attrPassive }
+        nsSpell2 = false := by
+  decide
+
+/-- P-AUR-17 tail-gate pins: family 0, family mismatch,
+positivity mismatch, potions, shape difference, and
+dummy-only pairs all stack. -/
+theorem isNoStack_tail_false_pins :
+    isNoStackSpellDueToSpell nsSpell
+        { nsSpell with
+          id := 703
+          spellFamilyName := familyGeneric } = false ∧
+    isNoStackSpellDueToSpell nsSpell
+        { nsSpell with
+          id := 704
+          spellFamilyName := familyMage } = false ∧
+    isNoStackSpellDueToSpell nsSpell
+        { nsSpell with
+          id := 702
+          effects := [aaEffEnemy auraModStat 10] } = false ∧
+    isNoStackSpellDueToSpell
+        { nsSpell with
+          id := 705
+          spellFamilyName := familyPotion }
+        { nsSpell with
+          id := 706
+          spellFamilyName := familyPotion } = false ∧
+    isNoStackSpellDueToSpell nsSpell
+        { nsSpell with
+          id := 707
+          effects := [aaEff auraModDecreaseSpeed 10 0] } = false ∧
+    isNoStackSpellDueToSpell
+        { nsSpell with
+          id := 708
+          effects :=
+            [⟨effectDummy, auraDummy, 0, 0, targetUnitCaster, 0, 0⟩] }
+        { nsSpell with
+          id := 709
+          effects :=
+            [⟨effectDummy, auraDummy, 0, 0, targetUnitCaster, 0, 0⟩] } =
+      false := by
+  decide
+
+/-- P-AUR-17 special pins: seals refuse; concentration,
+Thunderfury (isolated via icon shapes), Blink, and Windfury
+stack. -/
+theorem isNoStack_special_pins :
+    isNoStackSpellDueToSpell sealSpell sealSpell2 = true ∧
+    isNoStackSpellDueToSpell concSpell concSpell2 = false ∧
+    isNoStackSpellDueToSpell tfSpell tfSpell2 = false ∧
+    isNoStackSpellDueToSpell tfControl tfSpell2 = true ∧
+    isNoStackSpellDueToSpell blinkSpell blinkImpSpell = false ∧
+    isNoStackSpellDueToSpell blinkImpSpell blinkSpell = false ∧
+    isNoStackSpellDueToSpell wfSpell wfSpell2 = false := by
+  decide
+
+/-- P-AUR-17 generic-icon pins: the same-icon arm fires; a
+modifier, icon 1, and icon 516 all defeat it. -/
+theorem isNoStack_generic_icon_pins :
+    isNoStackSpellDueToSpell iconSpell iconSpell2 = true ∧
+    isNoStackSpellDueToSpell iconSpell
+        { iconSpell2 with
+          effects := [aaEff auraAddPctModifier 10 0] } = false ∧
+    isNoStackSpellDueToSpell icon1Spell icon1Spell2 = false ∧
+    isNoStackSpellDueToSpell sprintSpell sprintSpell2 = false := by
+  decide
+
+/-- P-AUR-17 scan pin: the NS tail pair displaces cross-caster. -/
+theorem scanOne_noStack_displaces_pin :
+    scanOne [nsSpell, nsSpell2] [] 9 nsSpell2 (mkHeld 700 7) =
+      .allows [(700, 7)] := by
+  decide
+
+/-- P-AUR-17 exclusion pin: per-caster-spec pairs never reach
+the arm (the golden id=59 twin: blessings coexist). -/
+theorem scanOne_noStack_perCaster_excluded_pin :
+    scanOne gateStore [] 9 blessingSpell2 (mkHeld 400 7) =
+      .allows [] := by
+  decide
+
+/-- P-AUR-17 veto pins: a chained weaker newcomer blocks with
+`noStackRank`; the stronger displaces. -/
+theorem scanOne_noStackRank_veto_pins :
+    scanOne [nsVetoLo, nsVetoHi] nsVetoChains 9 nsVetoLo
+        (mkHeld 711 7) = .blockedBy .noStackRank ∧
+    scanOne [nsVetoLo, nsVetoHi] nsVetoChains 9 nsVetoHi
+        (mkHeld 710 7) = .allows [(710, 7)] := by
   decide
 
 /-- Scan shape: an allowing `scanOne` displaces nothing or

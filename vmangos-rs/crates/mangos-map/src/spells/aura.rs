@@ -3905,14 +3905,21 @@ impl Map {
     /// here), the single-per-caster classes for the
     /// same caster, the cross-caster rank chains
     /// (strongest wins, periodic shapes included), the
-    /// 1.x HoT-per-target promotion, and the same-spell
-    /// different-caster default rule (buffs replace,
-    /// dots stack). Recorded gaps: spell-group rules
-    /// and less-powerful-spells lists (no group tables
-    /// in the subset), the area-aura caster exception,
-    /// passive-spell-stackable-with-ranks (no internal
-    /// flags in the subset), and mid-apply parent-aura
-    /// in-use (no re-entrant apply in the subset).
+    /// 1.x HoT-per-target promotion, the `IsNoStack`
+    /// different-spell arm (same-icon and shape-tail
+    /// pairs displace, chained weaker ranks block), and
+    /// the same-spell different-caster default rule
+    /// (buffs replace, dots stack). Recorded gaps:
+    /// spell-group rules and less-powerful-spells lists
+    /// (no group tables in the subset; the `IsNoStack`
+    /// group pre-check is an ARM2 seam), the chain-driven
+    /// `IsNoStack` outcomes (the predicate's `IsRank`
+    /// disjunct plus the periodic-damage cross-caster
+    /// carve-out ride JEF-533), the area-aura caster
+    /// exception, passive-spell-stackable-with-ranks (no
+    /// internal flags in the subset), and mid-apply
+    /// parent-aura in-use (no re-entrant apply in the
+    /// subset).
     #[allow(clippy::too_many_lines)] // one exclusivity path
     fn exclusivity_allows(
         &mut self,
@@ -4124,6 +4131,29 @@ impl Map {
                 && chained
             {
                 if spell.compare_aura_ranks(&proto) < 0 {
+                    return false;
+                }
+                remove.push((*held_id, *held_caster));
+            } else if !is_single_from_per_target_per_caster(new_spec, held_spec)
+                && spell.is_no_stack_spell_due_to_spell(&proto)
+            {
+                // IsNoStack exclusivity (`Unit.cpp:3769-3786`,
+                // EXC-AUR-11): the `!perTarget` guard rides the
+                // else-chain (the spec arm above already fired for
+                // per-target pairs, HoT promotion folded in), but
+                // the `!is_spellSpecPerTargetPerCaster` guard
+                // (`:3769`) is spec-only in C++ (`:3706`) while
+                // the spec arm conditions it on the same caster —
+                // so cross-caster per-caster-spec pairs (two
+                // blessings, two stings) must be re-excluded here
+                // or they would wrongly displace.
+                // Rank sub-veto (`:3772-3775`): a chained weaker
+                // rank blocks. Chain-clause `IsRank` only (the
+                // neighbors' pattern); the generic-shape clause
+                // rides JEF-533 with the predicate's `IsRank`
+                // disjunct (reading B). The in-use parent-aura
+                // skip (`:3777-3781`) stays EXC-AUR-16's, unported.
+                if chained && spell.compare_aura_ranks(&proto) < 0 {
                     return false;
                 }
                 remove.push((*held_id, *held_caster));

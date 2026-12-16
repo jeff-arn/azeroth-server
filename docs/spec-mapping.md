@@ -396,7 +396,7 @@ caster reachability [verdict: PIN unreachable-by-construction].
 
 ## Aura stacking and exclusivity (JEF-325)
 
-Inventory JEF-345 (t17m): 16 pins P-AUR-1..16, 26 divergences EXC-AUR-1..26 (+ EXC-AUR-27 named at U-AUR-4; + EXC-AUR-28 CLOSED by JEF-575).
+Inventory JEF-345 (t17m): 17 pins P-AUR-1..17, 26 divergences EXC-AUR-1..26 (+ EXC-AUR-27 named at U-AUR-4; + EXC-AUR-28 CLOSED by JEF-575).
 Verdict: submodels (StackGate verdict pipeline + mode-indexed RemovalFunnel;
 DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 
@@ -417,6 +417,7 @@ DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 | P-AUR-14 | slot ranges 0..32/32..48 + limit eviction: need-slot/score stamp :978-1275, check :1429-1458, post-limit scan :1468-1486, apply :3166; `DebuffLimit` map.rs:303 + mangosd lib.rs:242+712 (0->16) | Unit.cpp:3495-3521 + :3539-3560, SpellAuras.cpp:6910-6974 (need arms) + :7412-7424 (buff) + :7436-7880 (debuff), World.cpp:980-989 (limit 16) | `AzerothSpec.StackGate.slotRange` + `allocSlot` + `needSlot`/`passiveOf` + `buffScore`/`debuffScore`/`chainFirst`/`fitFamily` + `limitCount`/`limitEvictPair`/`evictBest`/`removeFirstPair`/`reallot` + `freshHeld`/`applyAura` (`evicted`) (`lean/AzerothSpec/StackGate.lean`) | `slotRange_pins`, `allocSlot_eq`/`_spec`/`_full_pins` (scan fact), `freshHeld_fields`/`_limit_fields`, `buffScore_pins`, `debuffScore_{family,rank,fallback}_pins`, `needSlot_pins`, `limitCount_pins`, `limitEvict_pins`, `removeFirstPair_pins`, `applyAura_of_{landed,suppressed_build,newcomer_evicted,other_evicted}` + `_landed_{shape,pair_unique,no_conflict,length_stack}` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-slots-pos` s33 (9470 evicted, 9502 takes slot 0), `apply-slots-neg` s17 (9510 evicted, 9526 takes slot 32) + s18 cascade; goldens 3 flips 0 adds. Finding: match (JEF-539 closed EXC-AUR-23). |
 | P-AUR-15 | spec classification entry.rs:1308-1456 | SpellEntry.cpp:13-169 | `AzerothSpec.StackGate.spellSpecific` + `specificByFamily` + `SpellSpecific`/`specificCode` (`lean/AzerothSpec/StackGate.lean`) | `spellSpecific_*_pins`, `specificByFamily_ne_elixir`, `spellSpecific_ne_elixir`, `specificCode_injective` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | Classification observed through displacement in `apply-classes`: tracker/warlock/mage-armor/elemshield/poly per-target, sting/curse/aspect/shout/judgement/aura per-caster + sting cross-caster coexist, neghaste weak/strong. Finding: match. |
 | P-AUR-16 | single-target save filter :150-207 | Unit.cpp:3974-3988 | `AzerothSpec.RemovalFunnel.savable`/`savableRows` + `singleTargetShape` + `effectMaskOf` (`lean/AzerothSpec/RemovalFunnel.lean`) | `savable_eq`, `savable_*_pins`, `savableRows_*`, `singleTargetShape_iff`, `effectMaskOf_*` (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `save-rows` s10: 3 rows; own/other-caster, passive, channeled, sight, mask, and unknown-spell arms all exercised. Finding: match. |
+| P-AUR-17 | IsNoStack scan arm in `exclusivity_allows` (aura.rs) + `is_no_stack_spell_due_to_spell` (entry.rs) | Unit.cpp:3769-3786 via SpellMgr.cpp:865-1241 (reading B: no `IsRank` disjunct :1203-1207, no group pre-check :868) | `AzerothSpec.StackGate.isNoStackSpellDueToSpell` + `isNoStackSeals`/`isNoStackFamilyStacks`/`isNoStackGeneric` + `tailShapesEqual`/`tailDummyOnly` + `.noStackRank` in `scanOne` (`lean/AzerothSpec/StackGate.lean`) | `isNoStack_*_pins`, `scanOne_noStack_*`, `scanOne_noStackRank_veto_pins` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-isnostack` s2 (NS pair displaces, NS1 removed); id=59 stays fresh (per-caster-spec exclusion); veto Rust-unit-pinned (no golden emits `block:noStackRank`). Finding: match. |
 
 Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1
 CLOSED by the dose fix (same-caster stacking reapply doses:
@@ -439,7 +440,14 @@ goldens 0 flips 0 adds, probe-pinned); -6 WellFed omitted from
 per-target gate; -7 same-caster
 non-buff rank chains coexist; -8 chain relation chain-table-only; -9
 same-spell HoT cross-caster coexists; -10 Blessing of Light list absent;
--11 no IsNoStack branch at all; -12 no spell-group/less-/more-powerful
+-11 CLOSED by the JEF-535 arm1 fix (different-spell scan arm
+after the ranks gate with the spec-only !perCaster re-check
+plus the `IsNoStackSpellDueToSpell` port (reading B) plus the
+rank sub-veto; carve-outs stay open: group pre-check is the
+ARM2 seam, the `IsRank` disjunct plus the periodic-damage
+cross-caster skip ride JEF-533, the in-use skip stays
+EXC-AUR-16; goldens 0 flips 3 adds (`apply-isnostack` s0-2),
+probe-pinned); -12 no spell-group/less-/more-powerful
 lists, no BOUNCED gates; -13 elixir specifics stay Normal; -14
 passive/persistent self-stack exception absent (JEF-576
 re-home: the `Unit.cpp:3339` persistent scan skip keeps 27
@@ -475,9 +483,10 @@ CLOSED (`probe_532_refresh_takes_fresh_values` +
 `fix_390_taunt_refresh_no_refire` full value; 0 flips 0 adds); -6
 `apply-food` s5; -7
 `apply-nonbuff-ranks` s2; -8 `apply-blessing` s3; -9
-`apply-hot-samespell` s2; -10 `apply-blessing` s2; -11/-12/-16/-18
-closed-verdict assertions on every apply step (no other outcome
-exists); -13 `apply-food` s8; -14 `apply-passive` s5; -15
+`apply-hot-samespell` s2; -10 `apply-blessing` s2; -11 CLOSED
+(`apply-isnostack` s2: NS pair displaces with NS1 removed;
+id=59 stays fresh); -12/-16/-18 closed-verdict assertions on
+every apply step (no other outcome exists); -13 `apply-food` s8; -14 `apply-passive` s5; -15
 `apply-area-refresh` s3; -17 `apply-single-target` s4 (held-side
 absence is structural); -19 `save-rows` s10; -20 `remove-modes`
 s3; -21 `dispel-order` s3; -22 `remove-modes` s3/s5/s7/s10; -23

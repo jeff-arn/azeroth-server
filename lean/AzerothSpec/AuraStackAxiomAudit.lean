@@ -177,6 +177,14 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.scanOne_crossRank_pins
 #print axioms AzerothSpec.StackGate.scanOne_hot_promotion_pins
 #print axioms AzerothSpec.StackGate.scanOne_dot_coexists_pins
+#print axioms AzerothSpec.StackGate.isNoStack_tail_pins
+#print axioms AzerothSpec.StackGate.isNoStack_head_pins
+#print axioms AzerothSpec.StackGate.isNoStack_tail_false_pins
+#print axioms AzerothSpec.StackGate.isNoStack_special_pins
+#print axioms AzerothSpec.StackGate.isNoStack_generic_icon_pins
+#print axioms AzerothSpec.StackGate.scanOne_noStack_displaces_pin
+#print axioms AzerothSpec.StackGate.scanOne_noStack_perCaster_excluded_pin
+#print axioms AzerothSpec.StackGate.scanOne_noStackRank_veto_pins
 #print axioms AzerothSpec.StackGate.scanOne_allows_shape
 #print axioms AzerothSpec.StackGate.exclusivityScan_cons
 #print axioms AzerothSpec.StackGate.exclusivityScan_nil

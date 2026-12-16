@@ -331,6 +331,37 @@ def familyPaladin : Nat := 10
 /-- See `familyGeneric`. -/
 def familyShaman : Nat := 11
 
+/-- See `familyGeneric`. -/
+def familyDruid : Nat := 7
+
+/-- See `familyGeneric`. -/
+def familyRogue : Nat := 8
+
+/-- Potion family id (`DBCEnums.h:198-208`): potions stack. -/
+def familyPotion : Nat := 13
+
+/-- Spell family 2 is unused (`DBCEnums.h`): no
+`spellSpecific` arm and no C++ IsNoStack family-switch arm key
+on it. The NS fixture pair lives here. -/
+def familyUnused : Nat := 2
+
+/-- `effect::DUMMY` (defines.rs `effect` module). -/
+def effectDummy : Nat := 3
+
+/-- `aura::ADD_FLAT_MODIFIER` (the generic-icon arm reads it
+and the pct twin below). -/
+def auraAddFlatModifier : Nat := 107
+
+/-- `aura::ADD_PCT_MODIFIER`. -/
+def auraAddPctModifier : Nat := 108
+
+/-- `SPELL_ATTR_EX_AURA_UNIQUE` (AttributesEx bit 11). -/
+def attrExAuraUnique : Nat := 0x800
+
+/-- Hardcoded resurrection-sickness spell id
+(`SharedDefines.h:1183`). -/
+def resurrectionSicknessSpellId : Nat := 15007
+
 /-- `MAX_POSITIVE_AURAS` (mangos-entities aura.rs:10):
 positive holders take slots `0..32` (P-AUR-14). -/
 def maxPositiveAuras : Nat := 32
@@ -1602,6 +1633,9 @@ inductive BlockReason where
   | specRank
   /-- A higher chain rank across casters (P-AUR-7). -/
   | crossRank
+  /-- A chained weaker rank refused by the IsNoStack gate
+  (P-AUR-17, `Unit.cpp:3772-3775`). -/
+  | noStackRank
 deriving DecidableEq
 
 /-- The gate verdict for one application. `removed` lists the
@@ -1632,6 +1666,252 @@ inductive ScanResult where
   | allows (remove : List (Nat × Nat))
 deriving DecidableEq
 
+/-- Paladin-seal pair (`SpellMgr.cpp` paladin/paladin arm):
+the only family-switch arm that refuses stacking. Hoisted
+ahead of the stacking arms below: seals key on
+family-10/both-sides, which no earlier C++ case reads, so the
+reorder is behavior-preserving. -/
+def isNoStackSeals (s1 s2 : SpellInfo) : Bool :=
+  s1.spellFamilyName = familyPaladin
+    && s2.spellFamilyName = familyPaladin
+    && isSealSpell s1 && isSealSpell s2
+
+/-- Family/icon stacking specials (`SpellMgr.cpp:892-1193`):
+every arm that lets a pair stack. C++ evaluates these in
+family-case order with an early `false` return; every arm
+returns `false`, so the big disjunction is exactly equivalent
+(Rust `is_no_stack_spell_due_to_spell`, same order). The 1.6.1
+Demon Armor arm is compiled out at 1.12.1 (named, not ported).
+-/
+def isNoStackFamilyStacks (s1 s2 : SpellInfo) : Bool :=
+  (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyGeneric
+    && (((s1.id = 21992 && s2.id = 27648)
+      || (s2.id = 21992 && s1.id = 27648))
+      || (s1.spellIconId = 46 && s2.spellIconId = 46)
+      || (s1.spellIconId = 92 && s2.spellIconId = 92
+        && ((s1.spellVisual = 99 && s2.spellVisual = 0)
+          || (s2.spellVisual = 99 && s1.spellVisual = 0)))
+      || (s1.spellIconId = 240 && s2.spellIconId = 240
+        && ((s1.spellVisual = 0 && s2.spellVisual = 78)
+          || (s2.spellVisual = 0 && s1.spellVisual = 78)))
+      || (s1.spellIconId = 2606 && s2.spellIconId = 2606)
+      || ((s1.id = 23170 && s2.id = 23171)
+        || (s2.id = 23170 && s1.id = 23171))
+      || ((s1.id = 8326 && s2.id = 20584)
+        || (s2.id = 8326 && s1.id = 20584))))
+  || (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyMage
+    && s2.spellIconId = 125 && s1.id = 18820)
+  || (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyWarrior
+    && ((s1.spellIconId = 276 && s1.spellVisual = 196
+      && s2.id = 71)
+      || (hasBit s2.spellFamilyFlags 0x2 && s1.id = 23694)))
+  || (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyDruid
+    && s1.spellIconId = 312 && s1.spellVisual = 216
+    && s2.id = 24932)
+  || (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyRogue
+    && s1.spellIconId = 498 && s1.spellVisual = 0
+    && s2.spellIconId = 498)
+  || (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyHunter
+    && ((s1.id = 19410 && s2.id = 5116)
+      || (hasBit s2.spellFamilyFlags 0x40 && s1.id = 19229)))
+  || (s1.spellFamilyName = familyGeneric
+    && s2.spellFamilyName = familyPaladin
+    && s2.spellIconId = 502 && s1.spellIconId = 502
+    && s1.spellVisual = 969)
+  || (s1.spellFamilyName = familyMage
+    && ((s2.spellFamilyName = familyMage
+      && (((s1.spellIconId = 184 && s2.spellIconId = 185)
+        || (s2.spellIconId = 184 && s1.spellIconId = 185))
+        || ((hasBit s1.spellFamilyFlags 0x80
+          && hasBit s2.spellFamilyFlags 0x10_0000)
+          || (hasBit s2.spellFamilyFlags 0x80
+            && hasBit s1.spellFamilyFlags 0x10_0000))
+        || ((hasBit s1.spellFamilyFlags 0x1_0000
+          && s2.spellVisual = 72 && s2.spellIconId = 1499)
+          || (hasBit s2.spellFamilyFlags 0x1_0000
+            && s1.spellVisual = 72 && s1.spellIconId = 1499))
+        || ((hasBit s1.spellFamilyFlags 0x1
+          && hasBit s2.spellFamilyFlags 0x40_0000)
+          || (hasBit s2.spellFamilyFlags 0x1
+            && hasBit s1.spellFamilyFlags 0x40_0000))
+        || (hasBit s1.spellFamilyFlags 0x800
+          && hasBit s2.spellFamilyFlags 0x800)))
+      || (s2.id = 132 && s1.spellIconId = 209
+        && s1.spellVisual = 968)
+      || (s1.id = 11129 && s2.spellIconId = 33
+        && s2.spellVisual = 321)
+      || (s1.spellIconId = 125 && s2.id = 18820)))
+  || (s1.spellFamilyName = familyWarlock
+    && ((s2.spellFamilyName = familyWarlock
+      && (((s1.spellIconId = 152 && s2.spellIconId = 546)
+        || (s2.spellIconId = 152 && s1.spellIconId = 546))
+        || ((s1.spellIconId = 313
+          && (s2.spellIconId = 544 || s2.spellIconId = 91))
+          || (s2.spellIconId = 313
+            && (s1.spellIconId = 544 || s1.spellIconId = 91)))))
+      || (s1.id = 132 && s2.spellIconId = 209
+        && s2.spellVisual = 968)))
+  || (s1.spellFamilyName = familyWarrior
+    && ((s2.spellFamilyName = familyWarrior
+      && (((hasBit s1.spellFamilyFlags 0x20
+        && hasBit s2.spellFamilyFlags 0x10_0000_0000)
+        || (hasBit s2.spellFamilyFlags 0x20
+          && hasBit s1.spellFamilyFlags 0x10_0000_0000))
+        || ((s1.spellIconId = 456 && s2.spellIconId = 2006)
+          || (s2.spellIconId = 456 && s1.spellIconId = 2006))
+        || ((s2.spellVisual = 246 && s1.spellVisual = 210)
+          || (s1.spellVisual = 246 && s2.spellVisual = 210))))
+      || (hasBit s1.spellFamilyFlags 0x2 && s2.id = 23694)
+      || (s1.id = 71 && s2.spellIconId = 276
+        && s2.spellVisual = 196)
+      || (s2.id = 2825 && s1.spellIconId = 38
+        && s1.spellVisual = 0)))
+  || (s1.spellFamilyName = familyPriest
+    && s2.spellFamilyName = familyPriest
+    && ((s1.id = 22009 || s2.id = 22009)
+      || (s1.spellIconId = s2.spellIconId
+        && ((s1.id = 15258 && s2.spellFamilyFlags = 0x200_0000)
+          || (s2.id = 15258 && s1.spellFamilyFlags = 0x200_0000)))
+      || ((hasBit s1.spellFamilyFlags 0x200_0000
+        && hasBit s2.spellFamilyFlags 0x8_0000_0000)
+        || (hasBit s2.spellFamilyFlags 0x200_0000
+          && hasBit s1.spellFamilyFlags 0x8_0000_0000))
+      || ((hasBit s1.spellFamilyFlags 0x20_0000
+        && hasBit s2.spellFamilyFlags 0x8000)
+        || (hasBit s2.spellFamilyFlags 0x20_0000
+          && hasBit s1.spellFamilyFlags 0x8000))))
+  || (s1.spellFamilyName = familyDruid
+    && ((s2.spellFamilyName = familyDruid
+      && ((s1.spellIconId = 493 && s2.spellIconId = 493)
+        || ((s1.spellFamilyFlags = 0 && s1.spellIconId = 108
+          && hasBit s2.spellFamilyFlags 0x20_0000_0000_0000)
+          || (s2.spellFamilyFlags = 0 && s2.spellIconId = 108
+            && hasBit s1.spellFamilyFlags 0x20_0000_0000_0000))))
+      || (s1.id = 24932 && s2.spellIconId = 312
+        && s2.spellVisual = 216)))
+  || (s1.spellFamilyName = familyRogue
+    && s1.spellIconId = 498 && s2.spellIconId = 498
+    && s2.spellVisual = 0)
+  || (s1.spellFamilyName = familyHunter
+    && ((s2.spellFamilyName = familyHunter
+      && (((hasBit s1.spellFamilyFlags 0x20
+        && hasBit s2.spellFamilyFlags 0x200_0000_0000)
+        || (hasBit s2.spellFamilyFlags 0x20
+          && hasBit s1.spellFamilyFlags 0x200_0000_0000))
+        || ((hasBit s1.spellFamilyFlags 0x4
+          && hasBit s2.spellFamilyFlags 0x4000)
+          || (hasBit s2.spellFamilyFlags 0x4
+            && hasBit s1.spellFamilyFlags 0x4000))
+        || ((hasBit s1.spellFamilyFlags 0x1_0000
+          && hasBit s2.spellFamilyFlags 0x4)
+          || (hasBit s2.spellFamilyFlags 0x1_0000
+            && hasBit s1.spellFamilyFlags 0x4))
+        || (s1.spellIconId = 1680 && s2.spellIconId = 1680)))
+      || (hasBit s1.spellFamilyFlags 0x40 && s2.id = 19229)
+      || (s2.id = 19410 && s1.id = 5116)))
+  || (s1.spellFamilyName = familyPaladin
+    && ((s2.spellFamilyName = familyPaladin
+      && s1.spellIconId = 1487 && s2.spellIconId = 1487)
+      || (s2.id = 11129 && s1.spellIconId = 33
+        && s1.spellVisual = 321)
+      || (s1.spellIconId = 502
+        && s2.spellFamilyName = familyGeneric
+        && s2.spellIconId = 502 && s2.spellVisual = 969)
+      || (s1.spellIconId = 561 && s1.spellVisual = 7992
+        && s2.id = 35081)))
+  || (s1.spellFamilyName = familyShaman
+    && ((s2.spellFamilyName = familyShaman
+      && s1.spellIconId = 220 && s2.spellIconId = 220
+      && s1.spellFamilyFlags &&& s2.spellFamilyFlags = 0)
+      || (s1.id = 2825 && s2.spellIconId = 38
+        && s2.spellVisual = 0)))
+
+/-- Per-index (effect, aura) shape agreement — the Lean-(ii)
+tail: item/misc fields do not exist on `EffectInfo`, so the
+Lean tail omits them. Sound on every scanned pair: the Rust
+`isnostack_item_misc_seam_closed` enumeration proves every
+fixture pair the Lean tail fires on agrees on (item,misc)
+except the allowlisted DMOD/SUPP pair, and the DRT co-scan
+guard proves that pair never meets in one scan. -/
+def tailShapesEqual (s1 s2 : SpellInfo) : Bool :=
+  [0, 1, 2].all fun i =>
+    (effectAt s1 i).effect = (effectAt s2 i).effect
+      && (effectAt s1 i).applyAuraName
+        = (effectAt s2 i).applyAuraName
+
+/-- Dummy-only tail test (C++ `:1224-1240`: an index clears the
+flag unless its effect is empty, `DUMMY`, or aura-`DUMMY`). -/
+def tailDummyOnly (s : SpellInfo) : Bool :=
+  [0, 1, 2].all fun i =>
+    let eff := effectAt s i
+    eff.effect = 0 || eff.effect = effectDummy
+      || eff.applyAuraName = auraDummy
+
+/-- Modifier veto for the generic-icon arm: either spell
+carrying a flat/pct modifier aura on any index (`:1195-1202`). -/
+def hasModifierAura (s1 s2 : SpellInfo) : Bool :=
+  [0, 1, 2].any fun i =>
+    (effectAt s1 i).applyAuraName = auraAddFlatModifier
+      || (effectAt s1 i).applyAuraName = auraAddPctModifier
+      || (effectAt s2 i).applyAuraName = auraAddFlatModifier
+      || (effectAt s2 i).applyAuraName = auraAddPctModifier
+
+/-- Generic checks (`SpellMgr.cpp:1195-1240`): the same-icon arm,
+then the family/positivity/potion gates, then the shape tail.
+The `IsRankSpellDueToSpell` disjunct (`:1203-1207`) is NOT
+ported (reading B: JEF-533 owns it with the `:3762-3766`
+periodic-damage cross-caster carve-out). The 1.7.1 Sayge
+exception is compiled out at 1.12.1 (named, not ported). -/
+def isNoStackGeneric (s1 s2 : SpellInfo) : Bool :=
+  if s1.spellIconId = s2.spellIconId
+      && s1.spellIconId != 0 && s1.spellIconId != 1
+      && s1.spellFamilyName = s2.spellFamilyName
+      && s1.spellVisual = s2.spellVisual
+      && s1.spellIconId != 516
+      && isPositiveSpell s1 = isPositiveSpell s2
+      && !hasModifierAura s1 s2 then
+    true
+  else if s1.spellFamilyName = 0 || s2.spellFamilyName = 0 then
+    false
+  else if s1.spellFamilyName != s2.spellFamilyName then
+    false
+  else if isPositiveSpell s1 != isPositiveSpell s2 then
+    false
+  else if s1.spellFamilyName = familyPotion then
+    false
+  else
+    tailShapesEqual s1 s2 && !tailDummyOnly s1
+
+/-- `SpellMgr::IsNoStackSpellDueToSpell` (`SpellMgr.cpp:865-1241`,
+JEF-535 arm1, reading B): true when the two spells refuse to
+stack at all. The group-rule pre-check (`:868`) is an ARM2
+SEAM: Lean holds no copy of the `spell_group` tables, so the
+check lives Rust-side only until arm2 ports them (the Rust
+stub returns `false`, so both sides agree today). The
+`IsRank` disjunct (`:1203-1207`) stays with JEF-533 (see
+`isNoStackGeneric`). -/
+def isNoStackSpellDueToSpell (s1 s2 : SpellInfo) : Bool :=
+  if s1.id = s2.id then
+    hasBit s1.attributesEx attrExAuraUnique
+  else if decide (s1.id = resurrectionSicknessSpellId)
+      != decide (s2.id = resurrectionSicknessSpellId) then
+    false
+  else if s1.attributes &&& attrPassive
+      != s2.attributes &&& attrPassive then
+    false
+  else if isNoStackSeals s1 s2 then
+    true
+  else if isNoStackFamilyStacks s1 s2 then
+    false
+  else
+    isNoStackGeneric s1 s2
+
 /-- One held holder against the new application (Rust
 `exclusivity_allows` loop body, aura.rs:2228-2338). Returns a
 block, or allows with at most one displaced pair.
@@ -1654,10 +1934,14 @@ rank test blocking first (SpellEntry.h:109-172 tables);
 P-AUR-9 a HoT-shaped new spell promotes any chained pair
 into the per-target gate (Unit.cpp:3713-3714); P-AUR-7 the
 ranks-per-target gate displaces across casters on a chain,
-strongest wins (Unit.cpp:3741-3760). P-AUR-10 is this whole
-step allowing with no pair: no gate fires for a
-damage-over-time application beside another caster's
-(Unit.cpp:3762-3766). -/
+strongest wins (Unit.cpp:3741-3760); P-AUR-17 the IsNoStack
+arm displaces non-spec-excluded pairs the predicate refuses
+to stack (`Unit.cpp:3769-3786`), with a chained weaker rank
+blocking instead — the `!perTarget` guard rides the arm
+order, the spec-only `!perCaster` guard is re-checked
+explicitly. P-AUR-10 is this whole step allowing with no
+pair: no gate fires for a damage-over-time application
+beside another caster's (Unit.cpp:3762-3766). -/
 def scanOne (store : List SpellInfo) (chains : List ChainNode)
     (caster : Nat) (newSpell : SpellInfo) (h : Held) :
     ScanResult :=
@@ -1712,6 +1996,11 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
               && heldCaster ≠ caster && chained then
             if compareAuraRanks newSpell proto < 0 then
               .blockedBy .crossRank
+            else .allows [(heldId, heldCaster)]
+          else if !isSingleFromPerTargetPerCaster newSpec heldSpec
+              && isNoStackSpellDueToSpell newSpell proto then
+            if chained && compareAuraRanks newSpell proto < 0 then
+              .blockedBy .noStackRank
             else .allows [(heldId, heldCaster)]
           else .allows []
 
@@ -1824,12 +2113,17 @@ lowers are stripped immediately), then the exclusivity scan
 over what remains (a block there leaves the stripped lowers
 removed — see `Verdict.block`).
 
-Named absences, all kept: EXC-AUR-11 there is no IsNoStack
-branch anywhere in this pipeline — a spell C++ would refuse
-to stack at all coexists or displaces by the ordinary rules;
-EXC-AUR-12 no spell-group, less-powerful, or more-powerful
-lists and no BOUNCED gates are consulted (U-AUR-5: the C++
-bounced context was not read in the inventory);
+Named absences, all kept: EXC-AUR-11 CLOSED by the
+JEF-535 arm1 fix — the IsNoStack arm displaces
+non-spec-excluded pairs the predicate refuses to stack,
+with a chained weaker rank blocking instead; the closure
+keeps two named carve-outs with JEF-533 (the predicate's
+`IsRank` disjunct plus the periodic-damage cross-caster
+skip) and the group-rule pre-check with arm2 (the ARM2
+SEAM). EXC-AUR-12 no spell-group, less-powerful, or
+more-powerful lists and no BOUNCED gates are consulted
+(U-AUR-5: the C++ bounced context was not read in the
+inventory);
 EXC-AUR-15 no area-aura caster exception — an area aura
 from the same caster refreshes/displaces like any other;
 EXC-AUR-16 no in-use parent-aura skip — a holder whose aura

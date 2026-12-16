@@ -694,6 +694,9 @@ const IF_NONE: u32 = 9444;
 const SIGHT: u32 = 9445;
 const TG1: u32 = 9446;
 const AA1: u32 = 9447;
+// JEF-535 arm1 (re-targeted): unchained Normal-spec IsNoStack tail pair.
+const NS1: u32 = 9448;
+const NS2: u32 = 9449;
 const CHCAST: u32 = 9460;
 const POS_BASE: u32 = 9470;
 const POS_X: u32 = 9502;
@@ -718,6 +721,10 @@ const FAMILY_HUNTER: u32 = 9;
 const FAMILY_PALADIN: u32 = 10;
 const FAMILY_SHAMAN: u32 = 11;
 const FAMILY_MAGE: u32 = 3;
+// DBCEnums.h: family 2 is unused: no `spell_specific` arm and no C++
+// IsNoStack family-switch arm key on it, so the NS pair below reaches
+// the shape tail with no other arm engaged.
+const FAMILY_UNUSED: u32 = 2;
 
 fn aura_slot(aura: u32, bp: i32, target: u32) -> SpellEffectData {
     SpellEffectData {
@@ -917,6 +924,17 @@ fn fixture_spells() -> Vec<SpellEntry> {
     };
     aa1.spell_family_name = FAMILY_PALADIN;
     push(aa1);
+    // JEF-535 arm1 (re-targeted): same nonzero family, identical
+    // per-index (effect, item, misc, aura) shapes, same positivity,
+    // Normal spec, unchained. The IsNoStack shape tail
+    // (`SpellMgr.cpp:1209-1240`) returns TRUE for this pair and no
+    // earlier Rust arm engages (the per-caster-spec exclusion keeps
+    // Blessing/Sting-style pairs out, mirroring C++ `Unit.cpp:3769`).
+    for id in [NS1, NS2] {
+        let mut nstack = buff_entry(id, 10, 60000);
+        nstack.spell_family_name = FAMILY_UNUSED;
+        push(nstack);
+    }
     for id in [TRK1, TRK2] {
         let mut tracker = buff_entry(id, 0, 60000);
         tracker.effects[0].apply_aura_name = 44;
@@ -1788,6 +1806,18 @@ fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid
         }
     }
     let pre = holders_of(fix, victim);
+    // IsNoStack Lean-(ii) seam: DMOD/SUPP is the only fixture pair
+    // the Lean (effect,aura) tail reads differently from Rust (item
+    // 0x1 vs 0), so the pair must never meet in one scan. The
+    // closed-enumeration test covers the fixture table; this covers
+    // the executed traces.
+    let scanned = |id: u32| step.spell == id || pre.iter().any(|h| h.spell_id == id);
+    if scanned(DMOD) && scanned(SUPP) {
+        ctx.fail(format!(
+            "{here}: DMOD+SUPP co-scanned (IsNoStack seam breach)"
+        ));
+        return;
+    }
     let pair_held = pre
         .iter()
         .any(|h| h.spell_id == step.spell && h.caster == caster_guid);
@@ -2797,7 +2827,7 @@ fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-const EXPECTED_STEPS: usize = 330;
+const EXPECTED_STEPS: usize = 333;
 
 #[test]
 fn aura_stacking_trace_diff() {
@@ -3776,4 +3806,342 @@ fn probe_573_swim_aura107_ignores() {
         (got - base).abs() < 1e-6,
         "aura 107 must not touch swim (base {base}); RED pre-fix: multiplied to {got}"
     );
+}
+
+/// Batch-8a helper: `setup()` over caller-built stores (the 535-arm2
+/// probe overwrites fixture rows in a store copy; the shared fixtures
+/// and goldens stay untouched).
+fn setup_with_stores(stores: WorldStores) -> Fixture {
+    let infos = test_infos();
+    let stores = Arc::new(stores);
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(7),
+    );
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    map.add_player(materialize(7, &infos), &respawns, 0, 0);
+    map.add_player(materialize(8, &infos), &respawns, 0, 0);
+    map.add_player(materialize(9, &infos), &respawns, 0, 0);
+    map.add_player(materialize(10, &infos), &respawns, 0, 0);
+    let p0 = materialize(7, &infos).unit.guid();
+    let p1 = materialize(8, &infos).unit.guid();
+    let p2 = materialize(9, &infos).unit.guid();
+    let pdead = materialize(10, &infos).unit.guid();
+    assert!(p0.is_player() && p1.is_player() && p2.is_player() && pdead.is_player());
+    let base = map.unit_position(p0).expect("victim positioned");
+    for guid in [p1, p2, pdead] {
+        map.teleport_unit_within_map(
+            guid,
+            mangos_movement::movement_info::Position::new(base.x, base.y, base.z, 0.0),
+        );
+    }
+    map.player_mut(pdead).expect("dead victim").unit.death_state = DeathState::JustDied;
+    assert!(!map.unit_is_alive(pdead), "fixture victim 4 must be dead");
+    let creature = map
+        .summon_creature(CREATURE_ENTRY, base, p0, 0, 0)
+        .expect("summon creature");
+    let _ = map.drain_events();
+    Fixture {
+        map,
+        guids: vec![p0, creature, p1, p2, pdead],
+    }
+}
+
+/// JEF-535 arm1 (re-targeted per parent ruling): a cross-caster
+/// different-spell `IsNoStack` tail pair must DISPLACE. NS1 + NS2
+/// (Normal spec, unchained, same nonzero family, identical
+/// per-index shapes, same positivity): C++
+/// `IsNoStackSpellDueToSpell`'s shape tail
+/// (`SpellMgr.cpp:1209-1240`) returns TRUE, the `Unit.cpp:3769`
+/// spec guards pass (Normal is neither per-target nor
+/// per-caster-single), and the rank sub-veto (`:3772-3775`) stays
+/// silent (unchained) — so `Unit.cpp:3784` removes the held
+/// holder. The retired BL1+BL2 leg stays RED by oracle law: C++
+/// never consults the predicate for Blessing/Blessing pairs
+/// (`!is_spellSpecPerTargetPerCaster` fails), and golden id=59
+/// pins that coexistence. RED pre-fix: coexists (2 holders; Rust
+/// has no `IsNoStack` branch, EXC-AUR-11).
+#[test]
+fn probe_535_arm1_nspair_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let cast_b = fix.guids[2];
+    let cast_c = fix.guids[3];
+    let ns1 = fix
+        .map
+        .stores
+        .spells
+        .get(NS1)
+        .cloned()
+        .expect("NS1 fixture");
+    let ns2 = fix
+        .map
+        .stores
+        .spells
+        .get(NS2)
+        .cloned()
+        .expect("NS2 fixture");
+    assert_eq!(
+        ns1.spell_specific(),
+        mangos_spells::entry::SpellSpecific::Normal,
+        "precondition: NS1 is Normal spec (reaches the IsNoStack arm)"
+    );
+    assert_eq!(
+        ns2.spell_specific(),
+        mangos_spells::entry::SpellSpecific::Normal,
+        "precondition: NS2 is Normal spec"
+    );
+    assert!(
+        fix.map.stores.spells.chain_node(NS1).is_none()
+            && fix.map.stores.spells.chain_node(NS2).is_none(),
+        "precondition: NS pair unchained (no rank interplay)"
+    );
+    assert_eq!(
+        ns1.spell_family_name, ns2.spell_family_name,
+        "precondition: same family"
+    );
+    assert_ne!(
+        ns1.spell_family_name, 0,
+        "precondition: family is nonzero (the tail rejects family 0)"
+    );
+    for i in 0..3 {
+        assert_eq!(
+            (
+                ns1.effects[i].effect,
+                ns1.effects[i].item_type,
+                ns1.effects[i].misc_value,
+                ns1.effects[i].apply_aura_name
+            ),
+            (
+                ns2.effects[i].effect,
+                ns2.effects[i].item_type,
+                ns2.effects[i].misc_value,
+                ns2.effects[i].apply_aura_name
+            ),
+            "precondition: identical per-index tail shapes at slot {i}"
+        );
+    }
+    assert_eq!(
+        ns1.is_positive_spell(),
+        ns2.is_positive_spell(),
+        "precondition: same positivity"
+    );
+    fix.map
+        .apply_spell_aura(cast_b, &ns1, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(cast_c, &ns2, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "535-arm1-ns: holders={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        1,
+        "IsNoStack tail pair must displace to 1 holder; RED pre-fix: coexists at 2"
+    );
+    assert_eq!(holders[0].spell_id, NS2, "the newcomer must survive");
+    assert_eq!(
+        holders[0].caster, cast_c,
+        "the second caster's holder must survive"
+    );
+}
+
+/// JEF-535 arm1: per-caster-spec pairs still coexist cross-caster.
+/// C++ `Unit.cpp:3769` requires `!is_spellSpecPerTargetPerCaster`
+/// (spec-only, `:3706`), so the predicate is never consulted for
+/// Blessing/Blessing pairs; golden id=59 (`apply-blessing:3`) pins
+/// the same coexistence through the DRT. This is the in-test twin.
+#[test]
+fn probe_535_arm1_percaster_spec_coexists() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let cast_b = fix.guids[2];
+    let cast_c = fix.guids[3];
+    let bl1 = fix
+        .map
+        .stores
+        .spells
+        .get(BL1)
+        .cloned()
+        .expect("BL1 fixture");
+    let bl2 = fix
+        .map
+        .stores
+        .spells
+        .get(BL2)
+        .cloned()
+        .expect("BL2 fixture");
+    fix.map
+        .apply_spell_aura(cast_b, &bl1, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(cast_c, &bl2, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(
+        holders.len(),
+        2,
+        "per-caster-spec cross-caster pair must coexist (spec-only guard)"
+    );
+}
+
+/// JEF-535 arm1: the `IsNoStack` rank sub-veto
+/// (`Unit.cpp:3772-3775`). A chained tail-true pair with a weaker
+/// newcomer BLOCKS (holders unchanged); a stronger newcomer
+/// displaces. Custom stores re-home the `D1`/`D2` `DoT` chain to family
+/// 2: the periodic shape slips past `chain_rank_compare` (which
+/// would otherwise block first), the tail fires (identical shapes,
+/// same negativity), and base points split the veto (10 vs 20).
+#[test]
+fn probe_535_arm1_nostack_rank_veto() {
+    let stores = || {
+        let mut stores = trace_stores();
+        for id in [D1, D2] {
+            stores
+                .spells
+                .spells
+                .get_mut(&id)
+                .expect("DoT row")
+                .spell_family_name = 2;
+        }
+        stores
+    };
+    // Weaker chained newcomer blocks: D2 held, D1 applies.
+    {
+        let mut fix = setup_with_stores(stores());
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let hi = fix.map.stores.spells.get(D2).cloned().expect("D2 row");
+        let lo = fix.map.stores.spells.get(D1).cloned().expect("D1 row");
+        assert!(
+            !hi.is_positive_spell() && !lo.is_positive_spell(),
+            "precondition: same negativity"
+        );
+        assert!(
+            lo.is_no_stack_spell_due_to_spell(&hi),
+            "precondition: tail fires for the re-homed chain"
+        );
+        fix.map
+            .apply_spell_aura(caster, &hi, victim, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: D2 held"
+        );
+        fix.map
+            .apply_spell_aura(caster, &lo, victim, None, [None, None, None], false, false);
+        let holders = fix.map.aura_holders(victim);
+        eprintln!(
+            "535-arm1-veto: holders={} {:?}",
+            holders.len(),
+            holders
+                .iter()
+                .map(|h| (h.spell_id, h.caster))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            holders.len(),
+            1,
+            "weaker chained newcomer must block (rank sub-veto)"
+        );
+        assert_eq!(
+            holders[0].spell_id, D2,
+            "the held stronger rank must survive"
+        );
+    }
+    // Stronger chained newcomer displaces: D1 held, D2 applies.
+    {
+        let mut fix = setup_with_stores(stores());
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let hi = fix.map.stores.spells.get(D2).cloned().expect("D2 row");
+        let lo = fix.map.stores.spells.get(D1).cloned().expect("D1 row");
+        fix.map
+            .apply_spell_aura(caster, &lo, victim, None, [None, None, None], false, false);
+        fix.map
+            .apply_spell_aura(caster, &hi, victim, None, [None, None, None], false, false);
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(
+            holders.len(),
+            1,
+            "stronger chained newcomer must displace (veto silent)"
+        );
+        assert_eq!(holders[0].spell_id, D2, "the newcomer must survive");
+    }
+}
+
+/// `IsNoStack` Lean-(ii) seam: the Lean tail compares (effect,aura)
+/// per index while Rust compares (effect,item,misc,aura). Every
+/// fixture pair the Lean tail could fire on must agree on
+/// (item,misc) — except the allowlisted DMOD/SUPP pair, which the
+/// DRT proves never meets in one scan (see `check_apply`). New
+/// fixtures (NS1/NS2 included) are covered automatically.
+#[test]
+fn isnostack_item_misc_seam_closed() {
+    let spells = fixture_spells();
+    let row = |id: u32| {
+        spells
+            .iter()
+            .find(|entry| entry.id == id)
+            .unwrap_or_else(|| panic!("fixture row {id}"))
+    };
+    // The allowlist is live: DMOD/SUPP still triggers the Lean tail
+    // conditions while differing on item.
+    let (dmod, supp) = (row(DMOD), row(SUPP));
+    assert_eq!(
+        dmod.spell_family_name, supp.spell_family_name,
+        "seam allowlist precondition: same family"
+    );
+    assert_ne!(
+        dmod.spell_family_name, 0,
+        "seam allowlist precondition: nonzero family"
+    );
+    assert_eq!(
+        dmod.is_positive_spell(),
+        supp.is_positive_spell(),
+        "seam allowlist precondition: same positivity"
+    );
+    for i in 0..3 {
+        assert_eq!(
+            (dmod.effects[i].effect, dmod.effects[i].apply_aura_name),
+            (supp.effects[i].effect, supp.effects[i].apply_aura_name),
+            "seam allowlist precondition: (effect,aura) agree at slot {i}"
+        );
+    }
+    assert_ne!(
+        dmod.effects[0].item_type, supp.effects[0].item_type,
+        "seam allowlist precondition: item differs (else drop the allowlist)"
+    );
+    // Closed enumeration over every unordered fixture pair.
+    for (i, a) in spells.iter().enumerate() {
+        for b in &spells[i + 1..] {
+            let lean_fires = a.spell_family_name != 0
+                && a.spell_family_name == b.spell_family_name
+                && a.is_positive_spell() == b.is_positive_spell()
+                && (0..3).all(|k| {
+                    a.effects[k].effect == b.effects[k].effect
+                        && a.effects[k].apply_aura_name == b.effects[k].apply_aura_name
+                });
+            if !lean_fires {
+                continue;
+            }
+            let io_equal = (0..3).all(|k| {
+                a.effects[k].item_type == b.effects[k].item_type
+                    && a.effects[k].misc_value == b.effects[k].misc_value
+            });
+            let allowlisted = (a.id == DMOD && b.id == SUPP) || (a.id == SUPP && b.id == DMOD);
+            assert!(
+                io_equal || allowlisted,
+                "IsNoStack seam: fixture pair {}+{} agrees on (effect,aura) but differs on (item,misc)",
+                a.id,
+                b.id
+            );
+        }
+    }
 }

@@ -1561,6 +1561,489 @@ impl SpellEntry {
         0
     }
 
+    /// `SpellMgr::IsNoStackSpellDueToSpell` (`SpellMgr.cpp:865-1241`,
+    /// JEF-535 arm1): true when the two spells refuse to stack at
+    /// all. The exclusivity scan consults it after the spec and
+    /// ranks gates (`Unit.cpp:3769-3786`, EXC-AUR-11).
+    ///
+    /// Ported whole EXCEPT three named terms:
+    /// * the spell-group pre-check (`SpellMgr.cpp:868`) is the
+    ///   ARM2 SEAM below (JEF-535 arm2 ports the group tables next;
+    ///   until then no group rule fires);
+    /// * the `IsRankSpellDueToSpell` disjunct (`SpellMgr.cpp:1203-1207`)
+    ///   stays with JEF-533 (reading B: porting it without the
+    ///   `:3762-3766` periodic-damage cross-caster carve-out would be
+    ///   oracle-false the other way; same-caster non-buff rank
+    ///   chains keep coexisting under EXC-AUR-7);
+    /// * the client-build-gated arms (1.6.1 Demon Armor stacking,
+    ///   1.7.1 Sayge exception) are compiled out at 1.12.1
+    ///   (`SUPPORTED_CLIENT_BUILD`, `options.cmake:11`), named at
+    ///   their sites, not ported.
+    #[must_use]
+    #[allow(clippy::too_many_lines)] // one oracle predicate, arm per C++ case
+    pub fn is_no_stack_spell_due_to_spell(&self, other: &SpellEntry) -> bool {
+        use crate::defines::{aura as aura_type, effect};
+
+        const FAMILY_GENERIC: u32 = 0;
+        const FAMILY_MAGE: u32 = 3;
+        const FAMILY_WARRIOR: u32 = 4;
+        const FAMILY_WARLOCK: u32 = 5;
+        const FAMILY_PRIEST: u32 = 6;
+        const FAMILY_DRUID: u32 = 7;
+        const FAMILY_ROGUE: u32 = 8;
+        const FAMILY_HUNTER: u32 = 9;
+        const FAMILY_PALADIN: u32 = 10;
+        const FAMILY_SHAMAN: u32 = 11;
+        const FAMILY_POTION: u32 = 13;
+        const ATTR_PASSIVE: u32 = 0x0000_0040;
+        const ATTR_EX_AURA_UNIQUE: u32 = 0x0000_0800;
+        const RESURRECTION_SICKNESS: u32 = 15007;
+        const ARCANE_MISSILES_CHANNEL_BIT: u64 = 1 << 11;
+
+        // Group-rule pre-check (`SpellMgr.cpp:868`): ARM2 SEAM.
+        if Self::spell_group_stack_veto(self.id, other.id) {
+            return false;
+        }
+        if self.id == other.id {
+            return self.attributes_ex & ATTR_EX_AURA_UNIQUE != 0;
+        }
+        // Resurrection sickness (`:884-885`).
+        if (self.id == RESURRECTION_SICKNESS) != (other.id == RESURRECTION_SICKNESS) {
+            return false;
+        }
+        // Passive and non-passive spells stack (`:888-889`; the mask
+        // is PASSIVE only, unlike the scan's passive gate).
+        if self.attributes & ATTR_PASSIVE != other.attributes & ATTR_PASSIVE {
+            return false;
+        }
+        // Family/icon special cases (`:892-1193`).
+        match (self.spell_family_name, other.spell_family_name) {
+            (FAMILY_GENERIC, FAMILY_GENERIC) => {
+                // Thunderfury.
+                if (self.id == 21992 && other.id == 27648)
+                    || (other.id == 21992 && self.id == 27648)
+                {
+                    return false;
+                }
+                // Atiesh aura stacking with Moonkin Aura.
+                if self.spell_icon_id == 46 && other.spell_icon_id == 46 {
+                    return false;
+                }
+                // Soulstone Resurrection and Twisting Nether.
+                if self.spell_icon_id == 92
+                    && other.spell_icon_id == 92
+                    && ((self.spell_visual == 99 && other.spell_visual == 0)
+                        || (other.spell_visual == 99 && self.spell_visual == 0))
+                {
+                    return false;
+                }
+                // Heart of the Wild and Primal Instinct / Agility.
+                if self.spell_icon_id == 240
+                    && other.spell_icon_id == 240
+                    && ((self.spell_visual == 0 && other.spell_visual == 78)
+                        || (other.spell_visual == 0 && self.spell_visual == 78))
+                {
+                    return false;
+                }
+                // Personalized Weather.
+                if self.spell_icon_id == 2606 && other.spell_icon_id == 2606 {
+                    return false;
+                }
+                // Brood Affliction: Bronze.
+                if (self.id == 23170 && other.id == 23171)
+                    || (other.id == 23170 && self.id == 23171)
+                {
+                    return false;
+                }
+                // Regular and Night Elf Ghost.
+                if (self.id == 8326 && other.id == 20584) || (other.id == 8326 && self.id == 20584)
+                {
+                    return false;
+                }
+                // 1.6.1 Demon Armor stacking (patch 1.7.0 note):
+                // compiled out at 1.12.1, named, not ported.
+            }
+            (FAMILY_GENERIC, FAMILY_MAGE) => {
+                // Arcane Intellect and Insight.
+                if other.spell_icon_id == 125 && self.id == 18820 {
+                    return false;
+                }
+            }
+            (FAMILY_GENERIC, FAMILY_WARRIOR) => {
+                // Scroll of Protection and Defensive Stance.
+                if self.spell_icon_id == 276 && self.spell_visual == 196 && other.id == 71 {
+                    return false;
+                }
+                // Improved Hamstring -> Hamstring.
+                if other.spell_family_flags & 0x2 != 0 && self.id == 23694 {
+                    return false;
+                }
+            }
+            (FAMILY_GENERIC, FAMILY_DRUID) => {
+                // Scroll of Stamina and Leader of the Pack.
+                if self.spell_icon_id == 312 && self.spell_visual == 216 && other.id == 24932 {
+                    return false;
+                }
+            }
+            (FAMILY_GENERIC, FAMILY_ROGUE) => {
+                // Garrote-Silence -> Garrote.
+                if self.spell_icon_id == 498 && self.spell_visual == 0 && other.spell_icon_id == 498
+                {
+                    return false;
+                }
+            }
+            (FAMILY_GENERIC, FAMILY_HUNTER) => {
+                // Concussive Shot and Imp. Concussive Shot.
+                if self.id == 19410 && other.id == 5116 {
+                    return false;
+                }
+                // Improved Wing Clip -> Wing Clip.
+                if other.spell_family_flags & 0x40 != 0 && self.id == 19229 {
+                    return false;
+                }
+            }
+            (FAMILY_GENERIC, FAMILY_PALADIN) => {
+                // Unstable Currents and other -> Sanctity Aura.
+                if other.spell_icon_id == 502
+                    && self.spell_icon_id == 502
+                    && self.spell_visual == 969
+                {
+                    return false;
+                }
+            }
+            (FAMILY_MAGE, _) => {
+                if other.spell_family_name == FAMILY_MAGE {
+                    // Explosion pyrotechnique / boule de feu.
+                    if (self.spell_icon_id == 184 && other.spell_icon_id == 185)
+                        || (other.spell_icon_id == 184 && self.spell_icon_id == 185)
+                    {
+                        return false;
+                    }
+                    // Blizzard & Chilled.
+                    if (self.spell_family_flags & 0x80 != 0
+                        && other.spell_family_flags & 0x10_0000 != 0)
+                        || (other.spell_family_flags & 0x80 != 0
+                            && self.spell_family_flags & 0x10_0000 != 0)
+                    {
+                        return false;
+                    }
+                    // Blink & Improved Blink.
+                    if (self.spell_family_flags & 0x1_0000 != 0
+                        && other.spell_visual == 72
+                        && other.spell_icon_id == 1499)
+                        || (other.spell_family_flags & 0x1_0000 != 0
+                            && self.spell_visual == 72
+                            && self.spell_icon_id == 1499)
+                    {
+                        return false;
+                    }
+                    // Fireball & Pyroblast (Dots).
+                    if (self.spell_family_flags & 0x1 != 0
+                        && other.spell_family_flags & 0x40_0000 != 0)
+                        || (other.spell_family_flags & 0x1 != 0
+                            && self.spell_family_flags & 0x40_0000 != 0)
+                    {
+                        return false;
+                    }
+                    // Arcane Missiles.
+                    if self.spell_family_flags & ARCANE_MISSILES_CHANNEL_BIT != 0
+                        && other.spell_family_flags & ARCANE_MISSILES_CHANNEL_BIT != 0
+                    {
+                        return false;
+                    }
+                }
+                // Detect Invisibility and Mana Shield.
+                if other.id == 132 && self.spell_icon_id == 209 && self.spell_visual == 968 {
+                    return false;
+                }
+                // Combustion and Fire Protection Aura.
+                if self.id == 11129 && other.spell_icon_id == 33 && other.spell_visual == 321 {
+                    return false;
+                }
+                // Arcane Intellect and Insight.
+                if self.spell_icon_id == 125 && other.id == 18820 {
+                    return false;
+                }
+            }
+            (FAMILY_WARLOCK, _) => {
+                if other.spell_family_name == FAMILY_WARLOCK {
+                    // Siphon Life and Drain Life.
+                    if (self.spell_icon_id == 152 && other.spell_icon_id == 546)
+                        || (other.spell_icon_id == 152 && self.spell_icon_id == 546)
+                    {
+                        return false;
+                    }
+                    // Corruption and (Curse of Agony or Curse of Doom).
+                    if (self.spell_icon_id == 313
+                        && (other.spell_icon_id == 544 || other.spell_icon_id == 91))
+                        || (other.spell_icon_id == 313
+                            && (self.spell_icon_id == 544 || self.spell_icon_id == 91))
+                    {
+                        return false;
+                    }
+                }
+                // Detect Invisibility and Mana Shield.
+                if self.id == 132 && other.spell_icon_id == 209 && other.spell_visual == 968 {
+                    return false;
+                }
+            }
+            (FAMILY_WARRIOR, _) => {
+                if other.spell_family_name == FAMILY_WARRIOR {
+                    // Rend and Deep Wound.
+                    if (self.spell_family_flags & 0x20 != 0
+                        && other.spell_family_flags & 0x10_0000_0000 != 0)
+                        || (other.spell_family_flags & 0x20 != 0
+                            && self.spell_family_flags & 0x10_0000_0000 != 0)
+                    {
+                        return false;
+                    }
+                    // Battle Shout and Rampage.
+                    if (self.spell_icon_id == 456 && other.spell_icon_id == 2006)
+                        || (other.spell_icon_id == 456 && self.spell_icon_id == 2006)
+                    {
+                        return false;
+                    }
+                    // Cri demoralisant et cri de guerre.
+                    if (other.spell_visual == 246 && self.spell_visual == 210)
+                        || (self.spell_visual == 246 && other.spell_visual == 210)
+                    {
+                        return false;
+                    }
+                }
+                // Hamstring -> Improved Hamstring.
+                if self.spell_family_flags & 0x2 != 0 && other.id == 23694 {
+                    return false;
+                }
+                // Defensive Stance and Scroll of Protection.
+                if self.id == 71 && other.spell_icon_id == 276 && other.spell_visual == 196 {
+                    return false;
+                }
+                // Bloodlust and Bloodthirst.
+                if other.id == 2825 && self.spell_icon_id == 38 && self.spell_visual == 0 {
+                    return false;
+                }
+            }
+            (FAMILY_PRIEST, _) => {
+                if other.spell_family_name == FAMILY_PRIEST {
+                    // Greater Heal Renew (8/8 transcendence).
+                    if self.id == 22009 || other.id == 22009 {
+                        return false;
+                    }
+                    // Shadow Vulnerability / Devouring Plague (exact
+                    // flag equality on the plague side).
+                    if self.spell_icon_id == other.spell_icon_id
+                        && ((self.id == 15258 && other.spell_family_flags == 0x200_0000)
+                            || (other.id == 15258 && self.spell_family_flags == 0x200_0000))
+                    {
+                        return false;
+                    }
+                    // Devouring Plague and Shadow Vulnerability.
+                    if (self.spell_family_flags & 0x200_0000 != 0
+                        && other.spell_family_flags & 0x8_0000_0000 != 0)
+                        || (other.spell_family_flags & 0x200_0000 != 0
+                            && self.spell_family_flags & 0x8_0000_0000 != 0)
+                    {
+                        return false;
+                    }
+                    // StarShards and Shadow Word: Pain.
+                    if (self.spell_family_flags & 0x20_0000 != 0
+                        && other.spell_family_flags & 0x8000 != 0)
+                        || (other.spell_family_flags & 0x20_0000 != 0
+                            && self.spell_family_flags & 0x8000 != 0)
+                    {
+                        return false;
+                    }
+                }
+            }
+            (FAMILY_DRUID, _) => {
+                if other.spell_family_name == FAMILY_DRUID {
+                    // Cat Form and Feline Swiftness Passive.
+                    if self.spell_icon_id == 493 && other.spell_icon_id == 493 {
+                        return false;
+                    }
+                    // Omen of Clarity and Blood Frenzy.
+                    if (self.spell_family_flags == 0
+                        && self.spell_icon_id == 108
+                        && other.spell_family_flags & 0x20_0000_0000_0000 != 0)
+                        || (other.spell_family_flags == 0
+                            && other.spell_icon_id == 108
+                            && self.spell_family_flags & 0x20_0000_0000_0000 != 0)
+                    {
+                        return false;
+                    }
+                }
+                // Leader of the Pack and Scroll of Stamina.
+                if self.id == 24932 && other.spell_icon_id == 312 && other.spell_visual == 216 {
+                    return false;
+                }
+            }
+            (FAMILY_ROGUE, _) => {
+                // Garrote -> Garrote-Silence.
+                if self.spell_icon_id == 498
+                    && other.spell_icon_id == 498
+                    && other.spell_visual == 0
+                {
+                    return false;
+                }
+            }
+            (FAMILY_HUNTER, _) => {
+                if other.spell_family_name == FAMILY_HUNTER {
+                    // Rapid Fire & Quick Shots.
+                    if (self.spell_family_flags & 0x20 != 0
+                        && other.spell_family_flags & 0x200_0000_0000 != 0)
+                        || (other.spell_family_flags & 0x20 != 0
+                            && self.spell_family_flags & 0x200_0000_0000 != 0)
+                    {
+                        return false;
+                    }
+                    // Serpent Sting & (Immolation/Explosive Trap Effect).
+                    if (self.spell_family_flags & 0x4 != 0
+                        && other.spell_family_flags & 0x4000 != 0)
+                        || (other.spell_family_flags & 0x4 != 0
+                            && self.spell_family_flags & 0x4000 != 0)
+                    {
+                        return false;
+                    }
+                    // Wyvern Sting DoT & Immolation Trap Effect.
+                    if (self.spell_family_flags & 0x10000 != 0
+                        && other.spell_family_flags & 0x4 != 0)
+                        || (other.spell_family_flags & 0x10000 != 0
+                            && self.spell_family_flags & 0x4 != 0)
+                    {
+                        return false;
+                    }
+                    // Bestial Wrath.
+                    if self.spell_icon_id == 1680 && other.spell_icon_id == 1680 {
+                        return false;
+                    }
+                }
+                // Wing Clip -> Improved Wing Clip.
+                if self.spell_family_flags & 0x40 != 0 && other.id == 19229 {
+                    return false;
+                }
+                // Concussive Shot and Imp. Concussive Shot.
+                if other.id == 19410 && self.id == 5116 {
+                    return false;
+                }
+            }
+            (FAMILY_PALADIN, _) => {
+                if other.spell_family_name == FAMILY_PALADIN {
+                    // Paladin Seals.
+                    if self.is_seal_spell() && other.is_seal_spell() {
+                        return true;
+                    }
+                    // Concentration Aura and Improved Concentration
+                    // Aura and Aura Mastery.
+                    if self.spell_icon_id == 1487 && other.spell_icon_id == 1487 {
+                        return false;
+                    }
+                }
+                // Combustion and Fire Protection Aura.
+                if other.id == 11129 && self.spell_icon_id == 33 && self.spell_visual == 321 {
+                    return false;
+                }
+                // Sanctity Aura -> Unstable Currents and other.
+                if self.spell_icon_id == 502
+                    && other.spell_family_name == FAMILY_GENERIC
+                    && other.spell_icon_id == 502
+                    && other.spell_visual == 969
+                {
+                    return false;
+                }
+                // Seal of Command and Band of Eternal Champion.
+                if self.spell_icon_id == 561 && self.spell_visual == 7992 && other.id == 35081 {
+                    return false;
+                }
+            }
+            (FAMILY_SHAMAN, _) => {
+                if other.spell_family_name == FAMILY_SHAMAN {
+                    // Windfury weapon (masks disjoint).
+                    if self.spell_icon_id == 220
+                        && other.spell_icon_id == 220
+                        && self.spell_family_flags & other.spell_family_flags == 0
+                    {
+                        return false;
+                    }
+                }
+                // Bloodlust and Bloodthirst.
+                if self.id == 2825 && other.spell_icon_id == 38 && other.spell_visual == 0 {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        // Same icon, family, and visual, neither a modifier
+        // (`:1195-1202`; icon 1 stacks with everything; icon 516
+        // Improved Sprint exempt; the 1.7.1 Sayge exception is
+        // compiled out at 1.12.1, named, not ported).
+        if self.spell_icon_id == other.spell_icon_id
+            && self.spell_icon_id != 0
+            && self.spell_icon_id != 1
+            && self.spell_family_name == other.spell_family_name
+            && self.spell_visual == other.spell_visual
+            && self.spell_icon_id != 516
+            && self.is_positive_spell() == other.is_positive_spell()
+        {
+            let mut is_modifier = false;
+            for i in 0..3 {
+                if self.effects[i].apply_aura_name == aura_type::ADD_FLAT_MODIFIER
+                    || self.effects[i].apply_aura_name == aura_type::ADD_PCT_MODIFIER
+                    || other.effects[i].apply_aura_name == aura_type::ADD_FLAT_MODIFIER
+                    || other.effects[i].apply_aura_name == aura_type::ADD_PCT_MODIFIER
+                {
+                    is_modifier = true;
+                }
+            }
+            if !is_modifier {
+                return true;
+            }
+        }
+        // `IsRankSpellDueToSpell` disjunct (`:1203-1207`): NOT
+        // ported (reading B, JEF-533 owns it with the `:3762-3766`
+        // periodic-damage cross-caster carve-out).
+        if self.spell_family_name == 0 || other.spell_family_name == 0 {
+            return false;
+        }
+        if self.spell_family_name != other.spell_family_name {
+            return false;
+        }
+        // A buff and a debuff are never exclusive (`:1216-1218`).
+        if self.is_positive_spell() != other.is_positive_spell() {
+            return false;
+        }
+        // Potions stack (`:1221-1222`).
+        if self.spell_family_name == FAMILY_POTION {
+            return false;
+        }
+        // Identical 3-index shapes, not dummy-only (`:1224-1240`).
+        let mut dummy_only = true;
+        for i in 0..3 {
+            let a = &self.effects[i];
+            let b = &other.effects[i];
+            if a.effect != b.effect
+                || a.item_type != b.item_type
+                || a.misc_value != b.misc_value
+                || a.apply_aura_name != b.apply_aura_name
+            {
+                return false;
+            }
+            if a.effect != 0 && a.effect != effect::DUMMY && a.apply_aura_name != aura_type::DUMMY {
+                dummy_only = false;
+            }
+        }
+        !dummy_only
+    }
+
+    /// Spell-group stack veto (`SpellMgr::CheckSpellGroupStackRules`,
+    /// `SpellMgr.cpp:868`): ARM2 SEAM (JEF-535 arm2, lands next).
+    /// Reads the `spell_group` DB tables arm2 ports; until then no
+    /// group rule ever fires. `is_no_stack_spell_due_to_spell`
+    /// calls this FIRST, mirroring the C++ pre-check position.
+    #[must_use]
+    pub fn spell_group_stack_veto(_new_id: u32, _held_id: u32) -> bool {
+        false
+    }
+
     /// True when `self` is at least as strong as `other` on their
     /// shared aura shape (durations break exact ties).
     #[must_use]
@@ -1826,7 +2309,7 @@ mod tests {
 
     #[test]
     fn from_behind_custom_flag_matches_oracle() {
-        // Attribute shape (`AttributesEx2 == 0x100000` with
+        // Attribute shape (`AttributesEx2 == 0x10_0000` with
         // `AttributesEx 0x200`, `SpellEntry.h:867`).
         let attr = SpellEntry {
             attributes_ex2: 0x0010_0000,
@@ -2016,7 +2499,8 @@ mod tests {
 /// Exclusivity-classification regressions: paladin
 /// seal/blessing/judgement/aura shapes,
 /// curse/sting/armor/shout/snare shapes, rank and strength
-/// compares, and the three single-class predicates.
+/// compares, the three single-class predicates, and the
+/// `IsNoStackSpellDueToSpell` predicate pins (JEF-535 arm1).
 #[cfg(test)]
 mod spell_specific_tests {
     use super::{
@@ -2024,6 +2508,7 @@ mod spell_specific_tests {
         is_single_from_per_target_per_caster, is_single_ranks_per_target,
     };
     use crate::defines::{aura, effect};
+    use crate::defines::{aura as aura_type, target as tgt};
 
     fn aura_effect(aura_id: u32, base_points: i32) -> SpellEffectData {
         SpellEffectData {
@@ -2363,5 +2848,197 @@ mod spell_specific_tests {
         assert!(!persistent.is_death_only_spell());
         assert!(!persistent.can_target_dead_target());
         assert!(persistent.is_death_persistent_spell());
+    }
+
+    /// JEF-535 arm1: NS-shaped synthetic row (fam 2, `MOD_STAT`/`ta1`,
+    /// positive, unchained) for the `is_no_stack_spell_due_to_spell`
+    /// pins.
+    fn nsrow(id: u32) -> SpellEntry {
+        SpellEntry {
+            id,
+            dispel: 1,
+            spell_family_name: 2,
+            effects: [
+                SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: aura_type::MOD_STAT,
+                    base_points: 10,
+                    implicit_target_a: tgt::UNIT_CASTER,
+                    ..SpellEffectData::default()
+                },
+                SpellEffectData::default(),
+                SpellEffectData::default(),
+            ],
+            ..SpellEntry::default()
+        }
+    }
+
+    #[test]
+    fn is_no_stack_head_pins() {
+        // Group seam inert: no group rule fires pre-arm2.
+        assert!(!SpellEntry::spell_group_stack_veto(9448, 9449));
+        // Same spell: AURA_UNIQUE decides.
+        let mut unique = nsrow(9448);
+        unique.attributes_ex = 0x0800;
+        assert!(unique.is_no_stack_spell_due_to_spell(&unique));
+        let plain = nsrow(9448);
+        assert!(!plain.is_no_stack_spell_due_to_spell(&plain));
+        // Resurrection sickness pairs only with itself.
+        let mut sick = nsrow(15007);
+        let other = nsrow(9449);
+        assert!(!sick.is_no_stack_spell_due_to_spell(&other));
+        assert!(!other.is_no_stack_spell_due_to_spell(&sick));
+        sick.id = 9448;
+        assert!(sick.is_no_stack_spell_due_to_spell(&other));
+        // Passive and non-passive stack.
+        let mut passive = nsrow(9448);
+        passive.attributes = 0x40;
+        assert!(!passive.is_no_stack_spell_due_to_spell(&other));
+        assert!(!other.is_no_stack_spell_due_to_spell(&passive));
+    }
+
+    #[test]
+    fn is_no_stack_tail_pins() {
+        let a = nsrow(9448);
+        let b = nsrow(9449);
+        assert!(a.is_positive_spell() && b.is_positive_spell());
+        // Identical shapes, same nonzero family: no-stack.
+        assert!(a.is_no_stack_spell_due_to_spell(&b));
+        assert!(b.is_no_stack_spell_due_to_spell(&a));
+        // Family 0 never reaches the tail.
+        let mut fam0 = nsrow(9450);
+        fam0.spell_family_name = 0;
+        assert!(!a.is_no_stack_spell_due_to_spell(&fam0));
+        // Family mismatch stacks.
+        let mut fam3 = nsrow(9451);
+        fam3.spell_family_name = 3;
+        assert!(!a.is_no_stack_spell_due_to_spell(&fam3));
+        // Buff and debuff are never exclusive.
+        let mut neg = nsrow(9452);
+        neg.effects[0].implicit_target_a = tgt::UNIT_ENEMY;
+        assert!(!neg.is_positive_spell());
+        assert!(!a.is_no_stack_spell_due_to_spell(&neg));
+        // Potions stack.
+        let mut pot_a = nsrow(9453);
+        let mut pot_b = nsrow(9454);
+        pot_a.spell_family_name = 13;
+        pot_b.spell_family_name = 13;
+        assert!(!pot_a.is_no_stack_spell_due_to_spell(&pot_b));
+        // Each tail shape field gates independently.
+        let mut aura_diff = nsrow(9455);
+        aura_diff.effects[0].apply_aura_name = aura_type::MOD_DECREASE_SPEED;
+        assert!(!a.is_no_stack_spell_due_to_spell(&aura_diff));
+        let mut item_diff = nsrow(9456);
+        item_diff.effects[0].item_type = 0x1;
+        assert!(!a.is_no_stack_spell_due_to_spell(&item_diff));
+        let mut misc_diff = nsrow(9457);
+        misc_diff.effects[0].misc_value = 1;
+        assert!(!a.is_no_stack_spell_due_to_spell(&misc_diff));
+        let mut effect_diff = nsrow(9458);
+        effect_diff.effects[0].effect = effect::HEAL;
+        assert!(!a.is_no_stack_spell_due_to_spell(&effect_diff));
+        // Dummy-only pairs stack.
+        let mut dummy_a = nsrow(9459);
+        let mut dummy_b = nsrow(9461);
+        for row in [&mut dummy_a, &mut dummy_b] {
+            row.effects[0].effect = effect::DUMMY;
+            row.effects[0].apply_aura_name = aura_type::DUMMY;
+        }
+        assert!(!dummy_a.is_no_stack_spell_due_to_spell(&dummy_b));
+        // Reading B: chain rank alone never fires (JEF-533 owns the
+        // IsRank disjunct with the periodic-damage carve-out).
+        let mut chain_hi = nsrow(9311);
+        chain_hi.spell_family_name = 0;
+        let mut chain_lo = nsrow(9310);
+        chain_lo.spell_family_name = 0;
+        chain_lo.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
+        chain_hi.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
+        assert!(!chain_lo.is_no_stack_spell_due_to_spell(&chain_hi));
+    }
+
+    #[test]
+    fn is_no_stack_special_pins() {
+        // Thunderfury pair stacks (isolated via same-icon shapes
+        // that would otherwise fire the generic-icon arm).
+        let mut tf_a = nsrow(21992);
+        let mut tf_b = nsrow(27648);
+        for row in [&mut tf_a, &mut tf_b] {
+            row.spell_family_name = 0;
+            row.spell_icon_id = 777;
+            row.spell_visual = 5;
+        }
+        assert!(!tf_a.is_no_stack_spell_due_to_spell(&tf_b));
+        let mut tf_control = nsrow(21993);
+        tf_control.spell_family_name = 0;
+        tf_control.spell_icon_id = 777;
+        tf_control.spell_visual = 5;
+        assert!(tf_control.is_no_stack_spell_due_to_spell(&tf_b));
+        // Paladin seals never stack.
+        let mut seal_a = nsrow(9340);
+        let mut seal_b = nsrow(9341);
+        for row in [&mut seal_a, &mut seal_b] {
+            row.spell_family_name = 10;
+            row.spell_family_flags = 0x200;
+        }
+        assert!(seal_a.is_seal_spell() && seal_b.is_seal_spell());
+        assert!(seal_a.is_no_stack_spell_due_to_spell(&seal_b));
+        // Concentration auras stack.
+        let mut conc_a = nsrow(9342);
+        let mut conc_b = nsrow(9343);
+        for row in [&mut conc_a, &mut conc_b] {
+            row.spell_family_name = 10;
+            row.spell_icon_id = 1487;
+        }
+        assert!(!conc_a.is_seal_spell());
+        assert!(!conc_a.is_no_stack_spell_due_to_spell(&conc_b));
+        // Generic same-icon arm: icon 1 stacks, 516 exempt, a
+        // modifier on either side vetoes.
+        let mut icon_a = nsrow(9406);
+        let mut icon_b = nsrow(9407);
+        for row in [&mut icon_a, &mut icon_b] {
+            row.spell_family_name = 3;
+            row.spell_icon_id = 50;
+            row.spell_visual = 7;
+        }
+        assert!(icon_a.is_no_stack_spell_due_to_spell(&icon_b));
+        let mut mod_b = icon_b.clone();
+        mod_b.effects[0].apply_aura_name = aura_type::ADD_PCT_MODIFIER;
+        assert!(!icon_a.is_no_stack_spell_due_to_spell(&mod_b));
+        let mut one_a = icon_a.clone();
+        let mut one_b = nsrow(9408);
+        one_b.spell_family_name = 3;
+        one_b.spell_visual = 7;
+        one_b.effects[0].apply_aura_name = aura_type::MOD_DECREASE_SPEED;
+        one_a.id = 9409;
+        one_a.spell_icon_id = 1;
+        one_b.spell_icon_id = 1;
+        assert!(!one_a.is_no_stack_spell_due_to_spell(&one_b));
+        let mut sprint_a = one_a.clone();
+        let mut sprint_b = one_b.clone();
+        sprint_a.id = 9410;
+        sprint_b.id = 9411;
+        sprint_a.spell_icon_id = 516;
+        sprint_b.spell_icon_id = 516;
+        assert!(!sprint_a.is_no_stack_spell_due_to_spell(&sprint_b));
+        // Mage Blink arm: flags plus visual/icon shape.
+        let mut blink = nsrow(9412);
+        blink.spell_family_name = 3;
+        blink.spell_family_flags = 0x1_0000;
+        let mut blink_imp = nsrow(9413);
+        blink_imp.spell_family_name = 3;
+        blink_imp.spell_visual = 72;
+        blink_imp.spell_icon_id = 1499;
+        assert!(!blink.is_no_stack_spell_due_to_spell(&blink_imp));
+        assert!(!blink_imp.is_no_stack_spell_due_to_spell(&blink));
+        // Shaman Windfury arm: disjoint masks stack.
+        let mut wf_a = nsrow(9414);
+        let mut wf_b = nsrow(9415);
+        for row in [&mut wf_a, &mut wf_b] {
+            row.spell_family_name = 11;
+            row.spell_icon_id = 220;
+        }
+        wf_a.spell_family_flags = 0x1;
+        wf_b.spell_family_flags = 0x2;
+        assert!(!wf_a.is_no_stack_spell_due_to_spell(&wf_b));
     }
 }
