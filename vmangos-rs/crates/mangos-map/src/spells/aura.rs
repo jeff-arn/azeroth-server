@@ -1341,14 +1341,31 @@ impl Map {
             .iter()
             .flatten()
             .any(|e| e.aura_type == aura_type::MOD_INCREASE_HEALTH_PERCENT);
+        // Lifegiving Gem heal captured under the alive
+        // gate, cast after the borrows end (needs
+        // `&mut self`).
+        let mut lifegiving_heal: Option<u32> = None;
         if let Some(unit) = self.unit_base_mut(victim).filter(|u| u.is_alive()) {
-            if holder.spell_id == 12976 {
-                // Last Stand: current health follows
-                // the flat amount.
+            if matches!(holder.spell_id, 12976 | 23782) {
+                // Last Stand / Lifegiving Gem: current
+                // health follows the flat amount
+                // (`SpellAuras.cpp:4736-4737/:4776-4777`;
+                // `ModifyHealth` clamps at max and so
+                // does `set_health`).
                 let cur = unit.health();
                 #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
                 let next = (i64::from(cur) + i64::from(flat_health)).clamp(0, i64::from(u32::MAX));
                 unit.set_health(next as u32);
+                if holder.spell_id == 23782 {
+                    // 15% of the NEW max (`:4778` dithers;
+                    // residual: this truncates, always the
+                    // dither floor). 15% of a u32 max
+                    // always fits u32, so the cast cannot
+                    // truncate.
+                    #[allow(clippy::cast_possible_truncation)]
+                    let heal = ((u64::from(unit.max_health()) * 15) / 100) as u32;
+                    lifegiving_heal = Some(heal);
+                }
             } else if matches!(holder.spell_id, 1178 | 9635) {
                 // Bear form: ceil percent preservation.
                 if old_max > 0 {
@@ -1362,46 +1379,90 @@ impl Map {
                     unit.set_health(next);
                 }
             } else if has_health_pct && old_max > 0 {
-                // SetHealthPercent (truncating).
+                // SetHealthPercent (truncating, with the
+                // min-1 floor: `percent > 0` is `old_hp >
+                // 0` under `old_max > 0`,
+                // `Unit.cpp:8232-8238`).
                 #[allow(
                     clippy::cast_precision_loss,
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss
                 )]
-                let next = (unit.max_health() as f32 * (old_hp as f32 / old_max as f32)) as u32;
+                let mut next = (unit.max_health() as f32 * (old_hp as f32 / old_max as f32)) as u32;
+                if old_hp > 0 && next == 0 {
+                    next = 1;
+                }
                 unit.set_health(next);
             }
+            // Percent power stays alive-gated
+            // (`SpellAuras.cpp:4818`); flat power runs
+            // un-gated below.
             for e in holder.effects.iter().flatten() {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                 let power = e.misc_value as usize;
                 if power >= 5 {
                     continue;
                 }
-                match e.aura_type {
-                    aura_type::MOD_INCREASE_ENERGY => {
-                        let cur = i64::from(unit.power(power)) + i64::from(e.amount);
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let next = cur.clamp(0, i64::from(unit.max_power(power))) as u32;
+                if e.aura_type == aura_type::MOD_INCREASE_ENERGY_PERCENT {
+                    // SetPower by preserved percent.
+                    let old_max = old_max_powers[power];
+                    if old_max > 0 {
+                        #[allow(
+                            clippy::cast_precision_loss,
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss
+                        )]
+                        let next = (unit.max_power(power) as f32
+                            * (old_powers[power] as f32 / old_max as f32))
+                            as u32;
                         unit.set_power(power, next);
                     }
-                    aura_type::MOD_INCREASE_ENERGY_PERCENT => {
-                        // SetPower by preserved percent.
-                        let old_max = old_max_powers[power];
-                        if old_max > 0 {
-                            #[allow(
-                                clippy::cast_precision_loss,
-                                clippy::cast_possible_truncation,
-                                clippy::cast_sign_loss
-                            )]
-                            let next = (unit.max_power(power) as f32
-                                * (old_powers[power] as f32 / old_max as f32))
-                                as u32;
-                            unit.set_power(power, next);
-                        }
-                    }
-                    _ => {}
                 }
             }
+        }
+        // Flat power is UNCONDITIONAL in the oracle
+        // (`HandleAuraModIncreaseEnergy`,
+        // `SpellAuras.cpp:4798-4807`; `ModifyPower`
+        // itself has no alive gate, `Unit.cpp:6372`):
+        // death-strips still move current power on the
+        // corpse.
+        if let Some(unit) = self.unit_base_mut(victim) {
+            for e in holder.effects.iter().flatten() {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let power = e.misc_value as usize;
+                if power >= 5 {
+                    continue;
+                }
+                if e.aura_type == aura_type::MOD_INCREASE_ENERGY {
+                    let cur = i64::from(unit.power(power)) + i64::from(e.amount);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let next = cur.clamp(0, i64::from(unit.max_power(power))) as u32;
+                    unit.set_power(power, next);
+                }
+            }
+        }
+        // Lifegiving Gem 23783 (`:4779`): the store entry
+        // takes the full triggered pipeline (bonuses,
+        // threat); partial stores (tests) fall back to a
+        // direct heal (residual: no bonus pipeline
+        // there).
+        if let Some(heal) = lifegiving_heal.filter(|heal| *heal > 0) {
+            if self.stores.spells.get(23783).is_some() {
+                // 15% of a u32 max fits i32, so the cast
+                // cannot wrap.
+                #[allow(clippy::cast_possible_wrap)]
+                let bp = heal as i32;
+                self.triggered_cast(victim, 23783, [Some(bp), None, None]);
+            } else {
+                self.heal_unit(victim, heal);
+            }
+        }
+        // Aura-133 kill-at-1 sits OUTSIDE the alive gate
+        // in the oracle (`:4831-4832`), and so it does
+        // here: `kill_unit` no-ops on the dead exactly
+        // like `DoKillUnit` (`Unit.cpp:624-625`).
+        if has_health_pct && self.unit_base(victim).is_some_and(|u| u.max_health() == 1) {
+            self.kill_unit(victim, None);
         }
     }
 
@@ -1417,14 +1478,38 @@ impl Map {
         pre: (u32, u32, [u32; 5], [u32; 5]),
     ) {
         let (old_hp, old_max, old_powers, old_max_powers) = pre;
-        let Some(unit) = self.unit_base_mut(victim).filter(|u| u.is_alive()) else {
-            return;
-        };
         let has_health_pct = holder
             .effects
             .iter()
             .flatten()
             .any(|e| e.aura_type == aura_type::MOD_INCREASE_HEALTH_PERCENT);
+        // Flat power runs FIRST and un-gated (order vs
+        // the health arms is unobservable: independent
+        // fields): the oracle's remove arm is the same
+        // unconditional `ModifyPower`
+        // (`SpellAuras.cpp:4806`), so death-strips drop
+        // current power on the corpse.
+        if let Some(unit) = self.unit_base_mut(victim) {
+            for e in holder.effects.iter().flatten() {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let power = e.misc_value as usize;
+                if power >= 5 {
+                    continue;
+                }
+                if e.aura_type == aura_type::MOD_INCREASE_ENERGY {
+                    let cur = i64::from(unit.power(power)) - i64::from(e.amount);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let next = cur.clamp(0, i64::from(unit.max_power(power))) as u32;
+                    unit.set_power(power, next);
+                }
+            }
+        }
+        let Some(unit) = self.unit_base_mut(victim).filter(|u| u.is_alive()) else {
+            // Dead-or-missing past the power arm: health
+            // stays gated and the kill would no-op
+            // (`DoKillUnit` guard), so return.
+            return;
+        };
         if old_max > 0 && matches!(holder.spell_id, 1178 | 9635) {
             #[allow(
                 clippy::cast_precision_loss,
@@ -1434,43 +1519,48 @@ impl Map {
             let next = (unit.max_health() as f32 * (old_hp as f32 / old_max as f32)).ceil() as u32;
             unit.set_health(next);
         } else if old_max > 0 && has_health_pct {
+            // SetHealthPercent min-1 floor, as on apply
+            // (`Unit.cpp:8232-8238`).
             #[allow(
                 clippy::cast_precision_loss,
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss
             )]
-            let next = (unit.max_health() as f32 * (old_hp as f32 / old_max as f32)) as u32;
+            let mut next = (unit.max_health() as f32 * (old_hp as f32 / old_max as f32)) as u32;
+            if old_hp > 0 && next == 0 {
+                next = 1;
+            }
             unit.set_health(next);
         }
+        // Percent power stays alive-gated
+        // (`SpellAuras.cpp:4818`); flat power already
+        // ran un-gated above.
         for e in holder.effects.iter().flatten() {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let power = e.misc_value as usize;
             if power >= 5 {
                 continue;
             }
-            match e.aura_type {
-                aura_type::MOD_INCREASE_ENERGY => {
-                    let cur = i64::from(unit.power(power)) - i64::from(e.amount);
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let next = cur.clamp(0, i64::from(unit.max_power(power))) as u32;
+            if e.aura_type == aura_type::MOD_INCREASE_ENERGY_PERCENT {
+                let old_max_power = old_max_powers[power];
+                if old_max_power > 0 {
+                    #[allow(
+                        clippy::cast_precision_loss,
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss
+                    )]
+                    let next = (unit.max_power(power) as f32
+                        * (old_powers[power] as f32 / old_max_power as f32))
+                        as u32;
                     unit.set_power(power, next);
                 }
-                aura_type::MOD_INCREASE_ENERGY_PERCENT => {
-                    let old_max_power = old_max_powers[power];
-                    if old_max_power > 0 {
-                        #[allow(
-                            clippy::cast_precision_loss,
-                            clippy::cast_possible_truncation,
-                            clippy::cast_sign_loss
-                        )]
-                        let next = (unit.max_power(power) as f32
-                            * (old_powers[power] as f32 / old_max_power as f32))
-                            as u32;
-                        unit.set_power(power, next);
-                    }
-                }
-                _ => {}
             }
+        }
+        // Aura-133 kill-at-1 on remove too (the oracle
+        // handler has no apply/remove split): live here,
+        // dead returned above.
+        if has_health_pct && unit.max_health() == 1 {
+            self.kill_unit(victim, None);
         }
     }
 
@@ -1922,17 +2012,19 @@ impl Map {
         } else {
             None
         };
+        // Captured un-gated: a dead victim (a
+        // death-persistent apply) still feeds the flat
+        // power arm; the callee gates the health arms
+        // itself.
         let vitals_before = if has_health_energy {
-            self.unit_base_mut(victim)
-                .filter(|u| u.is_alive())
-                .map(|u| {
-                    (
-                        u.health(),
-                        u.max_health(),
-                        core::array::from_fn(|p| u.power(p)),
-                        core::array::from_fn(|p| u.max_power(p)),
-                    )
-                })
+            self.unit_base_mut(victim).map(|u| {
+                (
+                    u.health(),
+                    u.max_health(),
+                    core::array::from_fn(|p| u.power(p)),
+                    core::array::from_fn(|p| u.max_power(p)),
+                )
+            })
         } else {
             None
         };
@@ -3225,9 +3317,9 @@ impl Map {
                 .map(|u| (u.health(), u.max_health()));
         }
         // Health/energy total-group removal state:
-        // Last Stand adjusts current health *before*
-        // the stat removal; percent forms preserve the
-        // ratio across it.
+        // Last Stand / Lifegiving Gem adjust current
+        // health *before* the stat removal; percent
+        // forms preserve the ratio across it.
         let he_peek = self.unit_base(victim).and_then(|u| {
             u.auras.get(index).and_then(|h| {
                 Self::holder_has_health_energy_mod(h).then(|| {
@@ -3243,7 +3335,7 @@ impl Map {
             })
         });
         if let Some((h, alive, hp, _, _, _)) = &he_peek
-            && h.spell_id == 12976
+            && matches!(h.spell_id, 12976 | 23782)
             && *alive
         {
             let flat: i32 = h
@@ -3375,9 +3467,9 @@ impl Map {
                     (u64::from(unit.max_health()) * u64::from(cur) / u64::from(max)) as u32;
                 unit.set_health(scaled);
             }
-            if let Some((h, alive, old_hp, old_max, old_powers, old_max_powers)) = he_peek
-                && alive
-            {
+            // Un-gated: the callee runs flat power on
+            // corpses and gates the health arms itself.
+            if let Some((h, _alive, old_hp, old_max, old_powers, old_max_powers)) = he_peek {
                 self.remove_health_energy_adjustments(
                     victim,
                     &h,

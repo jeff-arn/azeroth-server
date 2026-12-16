@@ -4283,7 +4283,6 @@ fn probe_455_negative_power_saturates() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-26a red leg: Lifegiving Gem never heals 15% max"]
 fn probe_455_lifegiving_gem_heals() {
     let Fixture {
         mut map,
@@ -4318,7 +4317,6 @@ fn probe_455_lifegiving_gem_heals() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-26b red leg: max-1 victim survives %health aura"]
 fn probe_455_max_one_percent_aura_kills() {
     let Fixture {
         mut map,
@@ -4363,7 +4361,6 @@ fn probe_455_max_one_percent_aura_kills() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-26c red leg: percent preserve truncates to 0 instead of 1"]
 fn probe_455_percent_preserve_min_one() {
     let Fixture {
         mut map,
@@ -4403,7 +4400,6 @@ fn probe_455_percent_preserve_min_one() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-26d red leg: dead-unit power never drops on aura remove"]
 fn probe_455_dead_power_still_drops() {
     let Fixture {
         mut map,

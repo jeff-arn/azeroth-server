@@ -1204,7 +1204,7 @@ JEF-446, gate JEF-447.
 | P-DRV-7 | stat totals write player.rs:1877-1882 truncating i32 | StatSystem.cpp:89-96 (EXACT) | `playerStatField`, `composedStatField` (`PlayerStats.lean`) | 20 thms | 18 on [propext, Classical.choice, Quot.sound], 2 on [propext, Quot.sound] | JEF-446 NOT-diffed: field writes over live Player totals; truncation characterized by theorems |
 | P-DRV-8 | player armor player.rs:1892-1894 (armor_base+agi*2.0) as i32 | StatSystem.cpp:127-146 (MATCH at identity; EXC-DRV-12) | `playerArmorField` | 3 thms | 3 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: armor write over live Player fields; post-write-agility order pinned by theorems |
 | P-DRV-9 | player resistances player.rs:2131-2139 holy->0 else trunc + display (dispatch arms aura.rs:591-598 + route :356-358 + halves aura.rs:397-408/:425-433 + zeroing player.rs:2121-2126) | StatSystem.cpp:116-125 (MATCH at identity; EXC-DRV-3/12) + SpellAuras.cpp:4415/:4436/:4469 + Player.cpp:3382-3389 (EXACT display; EXC-DRV-28 CLOSED) | `playerResistanceField` + `applyResistBuffMod`, `resistBuffModsZero` (`DerivedCore.lean`) (EXC-DRV-28 CLOSED) | 11 thms | 8 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound] | JEF-446 NOT-diffed: resistance write over live Player fields + display halves over live aura state; read half diffed under P-DRV-26; halves pinned by targeted Rust tests (probe_drv28 adopted + 7 drv28_* arms: pos/neg land, remove clears, materialize zeroes, pct/exclusive record, refresh preserves, roll independence) + theorems |
-| P-DRV-10 | maxima player.rs:552-555/:559-561/:1839-1851/:1856-1869 | StatSystem.cpp:148-191 (EXACT; EXC-DRV-24) | `healthBonusFromStamina`, `manaBonusFromIntellect`, `playerMaxHealth`, `playerMaxPower` over `DerivedCore.healthModifierGroups`/`powerModifierGroups` | 41 thms | 40 on [propext, Classical.choice, Quot.sound], 1 on [propext] | JEF-446 NOT-diffed: maxima over live Player/Unit state + aura sums; floor/saturation pinned by theorems |
+| P-DRV-10 | maxima player.rs:552-555/:559-561/:1839-1851/:1856-1869 + adjust aura.rs:1323-1468/:1474-1566 (23782 arms, min-1 floors, flat-power blocks, 23783 cast, kill checks) | StatSystem.cpp:148-191 (EXACT; EXC-DRV-24) + Unit.cpp:8232-8238/:8180-8184 (floor+clamp) + SpellAuras.cpp:4770-4791/:4831-4832/:4798-4807 (23782/kill/power; EXC-DRV-26 CLOSED) | `healthBonusFromStamina`, `manaBonusFromIntellect`, `playerMaxHealth`, `playerMaxPower` over `DerivedCore.healthModifierGroups`/`powerModifierGroups` + `preservePercentTrunc`, `lifegivingHeal`, `healthPctKills`, `flatPowerAdjust` (EXC-DRV-26 CLOSED) | 54 thms | 41 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 1 on [propext], 11 on no axioms | JEF-446 NOT-diffed: maxima over live Player/Unit state + aura sums; floor/saturation pinned by theorems. JEF-455 NOT-diffed: adjust arms over live Map state (apply/remove paths + kill + triggered 23783 cast; golden seam is mitigation-only, no adjust DRT); floor + 3 arm defs pinned by theorems + 4 adopted Rust probes (lifegiving RED 100-vs-540, max-1 RED survives, min-1 RED 0-vs-1, dead-power RED 35-vs-5, all GREEN) |
 | P-DRV-11 | AP from stats unit.rs:1210-1250 every class arm + druid CAT/BEAR/DIRE/caster + predMult input; unit.rs:403/:537 (mult register) + aura.rs:901-918 (1563 recompute) + :1229 (refresh feed) + :763/:1780/:3046 (has_pred add/remove gate) | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19 CLOSED) | `attackPowerFromStats` (form + predMult inputs) | 12 thms | 12 on [propext, Classical.choice, Quot.sound] | JEF-455 NOT-diffed: `Unit` method over live class/level/stats/form + scanned mult; every class arm pinned by theorems + adopted Rust probes (CAT 284 + ranged-0 leg, no-talent 260 control + caster 180/70 pins, decoy-gated recompute, CAT refresh e2e, apply/remove gate round-trip) |
 | P-DRV-12 | AP fields+total aura.rs:334-444; unit.rs:353-366/:1215-1239 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11 CLOSED) | `applyAttackPowerMod`, `ApState`, `apMultField`, `apModFields`, `totalAttackPower` | 25 thms | 21 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems. JEF-455: all four AP arms + wand gate + spellmod input landed; aura-100 wrong-id pin + priest control in `s9x2_gap_tests` |
 | P-DRV-13 | min/max damage unit.rs:1415-1512 (groups + form/disarm/offhand/index arms, compose) | StatSystem.cpp:353-446 (EXACT; EXC-DRV-18 CLOSED) + SpellCaster.cpp:1549-1556 (AP multiplier arm) | `calculateMinMaxDamage` | 14 thms | 14 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live AP/weapon/group/form/disarm state; group inputs are extraction inputs (aura dispatch + enchant refresh maintain them); identity shape + group compose + form/disarm/offhand/index-1/pct-floor pinned by theorems + adopted Rust probes (flat-aura +50, CAT base+weapon, broken-offhand, disarmed-mainhand) |
@@ -1364,8 +1364,12 @@ proved equal to the C++ contrast
 `excDrv25CppResistanceField`; pet-path residual closed by the
 JEF-453 DRV-25pet fix — `init_pet_stats_for_level` forces
 holy to `0` at `petResistanceField`, proved equal to the
-same contrast); -26 increase-HP/power specials
-(`preservePercentTrunc`); -27 CLOSED by the DRV-27 fix
+same contrast); -26 CLOSED by the DRV-26 fix
+(was: increase-HP/power specials unmodeled; now the 23782
+Lifegiving Gem arm with the 15% heal, the aura-133 kill-at-1,
+the SetHealthPercent min-1 floor, and the unconditional
+flat-power adjust on apply/remove, pinned by the floor/arm
+pins + 4 adopted Rust probes); -27 CLOSED by the DRV-27 fix
 (was: Scorpid branch deferred; now the sting-family
 strength leg triggers 19486 with the ranked
 2388/2389/2390 -> 10/20/30 cut at the apply call site
@@ -1469,12 +1473,12 @@ theorems + numeric divergence pins, and the four kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv23*`,
 `excDrv25*`) carried as closure pins by the
 448/490/453/DRV-23 fixes; no new exception opened.
-Tally check: 496 theorems ==
-496 audit prints (both directions, same source order)
-== audited theorems; 414 on [propext, Classical.choice,
-Quot.sound], 30 on [propext, Quot.sound], 24 on [propext],
-28 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 496
+Tally check: 509 theorems ==
+509 audit prints (both directions, same source order)
+== audited theorems; 415 on [propext, Classical.choice,
+Quot.sound], 31 on [propext, Quot.sound], 24 on [propext],
+39 axiom-free; no `sorryAx`, nothing outside the
+allowlist; per-pin allocations in the table sum to 509
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
@@ -1521,7 +1525,13 @@ delta (-1 propext, +3 axiom-free) collapses the
 offhand gate model to the sticky latch (the disagree
 pins replaced by the agreement pin; no existing proof
 touched: the iff pair and the no-weapon pin re-signed
-at identical statements, buckets unchanged), net +2. Zero
+at identical statements, buckets unchanged), net +2. The
+DRV-26 delta (+1 triple, +1 pair, +11 axiom-free)
+replaces the 5 preserve theorems (all triple by base
+capture) with 6 floored preserve theorems (pin flip,
+Nat full, side-conditioned le, split zero_max; all
+triple) and adds 12 arm pins (lifegiving 2 free + 1
+pair, kill 4 free, power 5 free), net +13. Zero
 sorry/admit/native_decide/axiom declarations; `lake build`
 green, 6514 jobs (6510 base + 4). New-file warning
 inventory for the JEF-447 pin: DerivedTheorems carries

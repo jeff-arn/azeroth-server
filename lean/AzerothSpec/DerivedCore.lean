@@ -61,12 +61,12 @@ Idealizations, uniform across the derived-stats family
   out: mitigation returns exact fractions and the DRT
   compares through the real Rust dither.
 
-Out-of-model divergences named here because they touch
-this file's surface without a definition of their own:
-the non-preserve arms of EXC-DRV-26 (spell 23782 heal,
-aura 133 kill-at-1, the dead-unit power gate) share the
-`apply_health_energy_adjustments` surface whose preserve
-arm IS modeled at `preservePercentTrunc` below.
+EXC-DRV-26 is CLOSED (JEF-455): its preserve arm
+(`preservePercentTrunc` below, with the min-1 floor)
+and its three special arms (spell 23782 heal,
+aura 133 kill-at-1, the dead-unit power gate, all
+below) share the `apply_health_energy_adjustments` /
+`remove_health_energy_adjustments` surface.
 -/
 
 namespace AzerothSpec.DerivedCore
@@ -452,22 +452,58 @@ def powerModifierGroups (effects : List AuraAmount)
     (0, 1)
 
 /-- Percent-preserving current-health rescale on a
-health-percent aura landing: truncating
-`newMax * (oldHp / oldMax)` (Rust
-`apply_health_energy_adjustments` percent arm,
-`aura.rs:517-526`). EXC-DRV-26 (named here): C++
-preserves through `SetHealthPercent` with a min-1 floor
-on the preserved current (`Unit.cpp:8232-8238`), heals
-on spell 23782 (`SpellAuras.cpp:4780-4797`), kills at 1
-HP under aura 133 (`:4829-4830`), and applies the power
-half unconditionally where Rust gates on alive
-(`:4798-4807` vs `aura.rs:497`); Rust truncates with no
-min-1 floor and has none of the three special arms, so
-this truncation is the whole modeled surface. A zero
-`oldMax` never reaches the Rust arm (guarded); here it
-returns `0` by the `Rat` division convention. -/
+health-percent aura landing or removal: truncating
+`newMax * (oldHp / oldMax)` with the `SetHealthPercent`
+min-1 floor (positive `oldHp` collapsing to `0` keeps
+`1`; Rust `apply_health_energy_adjustments` /
+`remove_health_energy_adjustments` percent arms,
+`aura.rs:1381-1395/:1519-1533`; C++
+`Unit.cpp:8232-8238`). EXC-DRV-26 CLOSED (JEF-455). The
+`set_health` max clamp stays out (as before): this is
+the value passed to it. A zero `oldMax` never reaches
+the Rust arm (guarded); here it floors by the `Rat`
+division convention (`0 * x = 0`, so positive `oldHp`
+gives the pre-clamp `1`, which the clamp takes back to
+`0`). -/
 def preservePercentTrunc (newMax oldHp oldMax : Rat) : Nat :=
-  truncRatToNat (newMax * (oldHp / oldMax))
+  if oldHp > 0 ∧ truncRatToNat (newMax * (oldHp / oldMax)) = 0 then 1
+  else truncRatToNat (newMax * (oldHp / oldMax))
+
+/-- Lifegiving Gem heal on spell 23782 apply: 15% of
+the NEW max, truncated (Rust 23782 arm,
+`aura.rs:1349-1368`; C++ `dither(max * 0.15)`,
+`SpellAuras.cpp:4778` — residual: the oracle dithers,
+Rust and this def truncate). Integer math matches the
+Rust `u64` computation exactly. EXC-DRV-26 CLOSED
+(JEF-455). -/
+def lifegivingHeal (newMax : Nat) : Nat :=
+  (newMax * 15) / 100
+
+/-- Aura-133 kill-at-1 condition (Rust kill checks,
+`aura.rs:1460-1466/:1559-1564`; C++
+`SpellAuras.cpp:4831-4832`): the handler kills exactly
+when the post-adjust max is 1. The dead-target no-op
+lives in the kill callees (`DoKillUnit` /
+`kill_unit`), not in this condition. EXC-DRV-26
+CLOSED (JEF-455). -/
+def healthPctKills (newMax : Nat) : Bool :=
+  newMax == 1
+
+/-- Unconditional flat-power adjust shared by the
+increase-energy apply/remove arms (Rust flat blocks,
+`aura.rs:1423-1442/:1486-1510`; C++
+`HandleAuraModIncreaseEnergy`,
+`SpellAuras.cpp:4798-4807`, via the gate-free
+`ModifyPower`, `Unit.cpp:6372-6395`):
+`clamp(cur + delta, 0, max)`. Takes no alive flag —
+that IS the model of the dead-unit arm
+(`probe_455_dead_power_still_drops`). `delta` is
+`+amount` on apply, `-amount` on remove. EXC-DRV-26
+CLOSED (JEF-455). -/
+def flatPowerAdjust (cur : Nat) (delta : Int) (max : Nat) : Nat :=
+  if (cur : Int) + delta ≤ 0 then 0
+  else if (max : Int) ≤ (cur : Int) + delta then max
+  else ((cur : Int) + delta).toNat
 
 end AzerothSpec.DerivedCore
 

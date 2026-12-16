@@ -1504,50 +1504,127 @@ theorem powerModifierGroups_misc_ne (l : List AuraAmount)
   unfold powerModifierGroups
   exact powerFold_misc_ne l power (0, 1) h
 
-/-- The preserve rescale is the truncating product, by
-definition. -/
+/-- The preserve rescale is the floored truncating
+product, by definition. -/
 theorem preservePercentTrunc_eq (newMax oldHp oldMax : Rat) :
     preservePercentTrunc newMax oldHp oldMax
-      = truncRatToNat (newMax * (oldHp / oldMax)) := rfl
+      = (if oldHp > 0 ∧ truncRatToNat (newMax * (oldHp / oldMax)) = 0 then 1
+        else truncRatToNat (newMax * (oldHp / oldMax))) := rfl
 
-/-- EXC-DRV-26 (modeled Rust side pinned, not closed):
-the preserved current truncates with NO min-1 floor —
-1 HP of 1000 at a new max of 10 preserves to 0, where
-the C++ `SetHealthPercent` floor keeps 1. -/
-theorem preservePercentTrunc_no_floor_pin :
-    preservePercentTrunc 10 1 1000 = 0 := by drv_eval
+/-- EXC-DRV-26 CLOSED: the preserved current floors at
+1 — 1 HP of 1000 at a new max of 10 preserves to 1,
+the C++ `SetHealthPercent` floor. -/
+theorem preservePercentTrunc_floor_pin :
+    preservePercentTrunc 10 1 1000 = 1 := by drv_eval
 
-/-- At full health the preserve is the truncated new
-max exactly. -/
-theorem preservePercentTrunc_full {newMax x : Rat}
-    (hx : x ≠ 0) :
-    preservePercentTrunc newMax x x
-      = truncRatToNat newMax := by
+/-- At full health over a live (nonzero) Nat max the
+preserve is the max exactly: the trunc is the max, so
+the floor never bites. -/
+theorem preservePercentTrunc_full {n : Nat} {x : Rat}
+    (hx : x ≠ 0) (hn : n ≠ 0) :
+    preservePercentTrunc n x x = n := by
   unfold preservePercentTrunc
-  rw [div_self hx, mul_one]
+  rw [div_self hx, mul_one, truncRatToNat_natCast,
+    ite_eq_right (fun h => hn h.2)]
 
 /-- The preserved current never exceeds the new max
-when the old fraction is a genuine fraction. -/
+when the old fraction is a genuine fraction and the
+max admits the floor. -/
 theorem preservePercentTrunc_le {newMax oldHp oldMax : Rat}
     (hnew : 0 ≤ newMax) (hhp : 0 ≤ oldHp)
-    (hle : oldHp ≤ oldMax) (hmax : 0 < oldMax) :
+    (hle : oldHp ≤ oldMax) (hmax : 0 < oldMax)
+    (h1 : 1 ≤ newMax) :
     (preservePercentTrunc newMax oldHp oldMax : Rat)
       ≤ newMax := by
   unfold preservePercentTrunc
-  have hfrac : oldHp / oldMax ≤ 1 := by
-    rw [div_le_one hmax]; exact hle
-  have hnn : 0 ≤ newMax * (oldHp / oldMax) :=
-    mul_nonneg hnew (div_nonneg hhp (le_of_lt hmax))
-  refine le_trans (truncRatToNat_cast_le hnn) ?_
-  have := mul_le_mul_of_nonneg_left hfrac hnew
-  rwa [mul_one] at this
+  by_cases hc : oldHp > 0 ∧ truncRatToNat (newMax * (oldHp / oldMax)) = 0
+  · rw [ite_eq_left hc, Nat.cast_one]
+    exact h1
+  · rw [ite_eq_right hc]
+    have hfrac : oldHp / oldMax ≤ 1 := by
+      rw [div_le_one hmax]; exact hle
+    have hnn : 0 ≤ newMax * (oldHp / oldMax) :=
+      mul_nonneg hnew (div_nonneg hhp (le_of_lt hmax))
+    refine le_trans (truncRatToNat_cast_le hnn) ?_
+    have := mul_le_mul_of_nonneg_left hfrac hnew
+    rwa [mul_one] at this
 
-/-- A zero new max preserves to zero. -/
-theorem preservePercentTrunc_zero_max (oldHp oldMax : Rat) :
-    preservePercentTrunc 0 oldHp oldMax = 0 := by
+/-- A zero new max floors positive old HP to the
+pre-clamp 1 (the `set_health` clamp takes it back to
+0). -/
+theorem preservePercentTrunc_zero_max_pos {oldHp oldMax : Rat}
+    (h : 0 < oldHp) :
+    preservePercentTrunc 0 oldHp oldMax = 1 := by
+  have h0 : truncRatToNat (0 : Rat) = 0 :=
+    truncRatToNat_of_nonpos le_rfl
   unfold preservePercentTrunc
-  rw [zero_mul]
-  exact truncRatToNat_of_nonpos le_rfl
+  rw [zero_mul, h0, ite_eq_left ⟨h, rfl⟩]
+
+/-- A zero new max preserves nonpositive old HP to
+zero (the floor needs positive HP). -/
+theorem preservePercentTrunc_zero_max_nonpos {oldHp oldMax : Rat}
+    (h : oldHp ≤ 0) :
+    preservePercentTrunc 0 oldHp oldMax = 0 := by
+  have h0 : truncRatToNat (0 : Rat) = 0 :=
+    truncRatToNat_of_nonpos le_rfl
+  unfold preservePercentTrunc
+  rw [zero_mul, h0, ite_eq_right (fun hc => not_lt_of_ge h hc.1)]
+
+/-- The Lifegiving heal is the truncated 15%, by
+definition. -/
+theorem lifegivingHeal_eq (m : Nat) :
+    lifegivingHeal m = (m * 15) / 100 := rfl
+
+/-- EXC-DRV-26 CLOSED: the 26a probe shape — a fresh
+540 max heals 81. -/
+theorem lifegivingHeal_pin : lifegivingHeal 540 = 81 := by decide
+
+/-- The 15% heal never exceeds the max it is taken
+from. -/
+theorem lifegivingHeal_le (m : Nat) : lifegivingHeal m ≤ m := by
+  unfold lifegivingHeal
+  omega
+
+/-- The kill condition is the max-1 test, by
+definition. -/
+theorem healthPctKills_eq (n : Nat) :
+    healthPctKills n = (n == 1) := rfl
+
+/-- EXC-DRV-26 CLOSED: max 1 kills. -/
+theorem healthPctKills_one : healthPctKills 1 = true := by decide
+
+/-- Max 0 does not kill (no max to shrink onto). -/
+theorem healthPctKills_zero : healthPctKills 0 = false := by decide
+
+/-- Max 2 does not kill. -/
+theorem healthPctKills_two : healthPctKills 2 = false := by decide
+
+/-- The flat-power adjust is the two-sided clamp, by
+definition. -/
+theorem flatPowerAdjust_eq (cur : Nat) (delta : Int) (max : Nat) :
+    flatPowerAdjust cur delta max
+      = (if (cur : Int) + delta ≤ 0 then 0
+        else if (max : Int) ≤ (cur : Int) + delta then max
+        else ((cur : Int) + delta).toNat) := rfl
+
+/-- EXC-DRV-26 CLOSED: the 26d probe shape — a parked
+35 dropping 30 lands 5. -/
+theorem flatPowerAdjust_remove_pin :
+    flatPowerAdjust 35 (-30) 500 = 5 := by decide
+
+/-- The apply mirror: 35 rising 30 lands 65. -/
+theorem flatPowerAdjust_apply_pin :
+    flatPowerAdjust 35 30 500 = 65 := by decide
+
+/-- Over-drop saturates at 0 (the `ModifyPower`
+`val ≤ 0` arm). -/
+theorem flatPowerAdjust_clamp_lo :
+    flatPowerAdjust 10 (-30) 500 = 0 := by decide
+
+/-- Over-fill saturates at max (the `ModifyPower`
+`maxPower` arm). -/
+theorem flatPowerAdjust_clamp_hi :
+    flatPowerAdjust 490 30 500 = 500 := by decide
 
 /-! ## P-DRV-6: item accumulation -/
 
