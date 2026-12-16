@@ -15,7 +15,9 @@ Rust is slice CD4 plus the W2b start/finish/interrupt traces.
 
 Rust sources:
 * GCD arm: `vmangos-rs/crates/mangos-map/src/spells/cast.rs:1966-1982`
-* GCD/cooldown cast gate: `cast.rs:123-130`
+* GCD/cooldown cast gate, sequenced around the dead gate
+  (EXC-GAT-2 CLOSED): spell-CD arm `cast.rs:107-109`, GCD arm
+  `:123-129`
 * Entries, duration pick, adds, event conversion, login seeding:
   `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs:135-483`
 * Spell-mod application (players-only gate):
@@ -421,7 +423,9 @@ def hasCooldown (s : Store) (now caster : Nat) (spell : SpellCooldownInfo)
     && optionActive now (lookup s caster (categoryKey category))
   spellCd || catCd
 
-/-- GCD-5: the cast gate (Rust `cast.rs:123-130`): for a
+/-- GCD-5: the cast gate (Rust `cast.rs:107-109` +
+`:123-129`, sequenced around the dead gate with EXC-GAT-2
+CLOSED): for a
 non-triggered cast, an active GCD counter or an active cooldown
 fails the cast with `FAILED_NOT_READY`; `none` means the cast
 passes this gate (other gates are outside the seam). C++ fails

@@ -51,12 +51,6 @@ impl Map {
             CastOutcome::Failed(reason)
         };
 
-        let alive = self.unit_base_mut(caster).is_some_and(|u| u.is_alive());
-        // Triggered casts skip the dead-caster gate
-        // (EventAI DEATH casts like Eject Sneed).
-        if !alive && !options.triggered {
-            return fail(self, cast_result::FAILED_CASTER_DEAD);
-        }
         if !options.skip_known
             && options.cast_item.is_none()
             && !self.player_knows_spell(caster, spell_id)
@@ -106,12 +100,31 @@ impl Map {
         // Charged spell modifiers dropped for this
         // cast.
         let mut applied_mods: Vec<(u32, u8)> = Vec::new();
+        // Spell-cooldown arm first (`CheckCast`
+        // Spell.cpp:5481-5486, before the dead check
+        // :5489-5495; EXC-GAT-2 CLOSED): a dead caster
+        // with a live spell cooldown fails here.
+        if !options.triggered && self.has_cooldown(caster, &spell, options.cast_item) {
+            return fail(self, cast_result::FAILED_NOT_READY);
+        }
+        // Dead-caster gate (`CheckCast` :5489-5495;
+        // EXC-GAT-2 CLOSED): after the spell-cooldown
+        // arm, before GCD. Triggered casts skip the
+        // gate (EventAI DEATH casts like Eject Sneed).
+        let alive = self.unit_base_mut(caster).is_some_and(|u| u.is_alive());
+        if !alive && !options.triggered {
+            return fail(self, cast_result::FAILED_CASTER_DEAD);
+        }
         if !options.triggered {
+            // GCD arm (`CheckCast` :5497-5502, after the
+            // dead check; EXC-GAT-2 CLOSED): the fused
+            // `gcd || has_cooldown` gate is sequenced
+            // around the dead gate, spell-CD above.
             let now = self.now_ms;
             let gcd = self
                 .unit_base_mut(caster)
                 .is_some_and(|u| u.gcd_until_ms > now);
-            if gcd || self.has_cooldown(caster, &spell, options.cast_item) {
+            if gcd {
                 return fail(self, cast_result::FAILED_NOT_READY);
             }
             // Shapeshifted-cast strict gate

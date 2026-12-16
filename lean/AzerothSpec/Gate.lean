@@ -1182,10 +1182,11 @@ pins only whether a failure packet is emitted. -/
 def emitsFailurePacket (opts : CastOptions) : Bool :=
   !opts.triggered
 
-/-- P-GAT-2 dead caster (cast.rs:47-52; C++
-Spell.cpp:5489-5495). PARTIAL. Order divergences named:
-EXC-GAT-2 (Rust dead-second, C++ cooldown-first) and the
-head-of-chain half of EXC-GAT-4.
+/-- P-GAT-2 dead caster (cast.rs:114-117; C++
+Spell.cpp:5489-5495). PARTIAL. Order at this seam matches
+C++ (EXC-GAT-2 CLOSED by 405-GAT-2: slot, then the
+spell-cooldown arm, then dead, then the GCD arm); the
+head-of-chain half of EXC-GAT-4 is untouched.
 
 Divergences kept:
 * EXC-GAT-9: no passive or `ALLOW_CAST_WHILE_DEAD`
@@ -1292,7 +1293,8 @@ def gateCastSlot (caster : CasterInfo)
     some failedSpellInProgress
   else none
 
-/-- P-GAT-7 GCD plus cooldown (cast.rs:123-130; C++
+/-- P-GAT-7 GCD plus cooldown, joint form
+(cast.rs:107-109 + :123-129; C++
 Spell.cpp:5481-5486 + :5497-5508, `IsSpellReady`
 SpellCaster.cpp:2202-2229, `HasGCD` :2120-2129). PARTIAL.
 This definition is exactly the cooldown seam's `castGate`
@@ -1310,13 +1312,46 @@ Named exceptions riding here, all kept:
   exempts autorepeat; Rust keys any caster.
 * EXC-GAT-13: no passive exemption (:5482), no silence
   lockout (`CheckLockout`, SpellCaster.cpp:2165-2175 via
-  :2225), no BG `WAIT_LEAVE` `DONT_REPORT` (:5505-5508). -/
+  :2225), no BG `WAIT_LEAVE` `DONT_REPORT` (:5505-5508).
+The pipeline sequences the two arms around the dead gate
+(EXC-GAT-2 CLOSED): `gateSpellCooldown` runs before dead,
+`gateGcd` first inside `gatesAfterSlot`; this joint form
+stays exactly `castGate`. -/
 def gateGcdCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
   castGate (if caster.unitPresent then caster.gcdUntil else 0)
     now opts.triggered store caster.guid (cooldownInfo s)
     opts.castItemEntry opts.castItemRows
+
+/-- P-GAT-7 spell-cooldown arm (cast.rs:107-109; C++
+Spell.cpp:5481-5486, `IsSpellReady`
+SpellCaster.cpp:2202-2229). Runs after the slot check and
+before the dead gate (EXC-GAT-2 CLOSED): the `hasCooldown`
+half of `castGate` over `cooldownInfo` — compose, do not
+remodel. -/
+def gateSpellCooldown (caster : CasterInfo) (s : SpellInfo)
+    (opts : CastOptions) (now : Nat) (store : Store) :
+    Option Nat :=
+  if !opts.triggered && hasCooldown store now caster.guid
+      (cooldownInfo s) opts.castItemEntry opts.castItemRows then
+    some failedNotReady
+  else none
+
+/-- P-GAT-7 GCD arm (cast.rs:123-129; C++ :5497-5502,
+`HasGCD` SpellCaster.cpp:2120-2129). First inside
+`gatesAfterSlot`, after the dead gate (EXC-GAT-2 CLOSED):
+the `gcdActive` half of `castGate` — compose, do not
+remodel. A missing unit record reads the GCD through
+`is_some_and` (ready), encoded by passing 0 for the
+counter. -/
+def gateGcd (caster : CasterInfo)
+    (opts : CastOptions) (now : Nat) : Option Nat :=
+  if !opts.triggered && gcdActive
+      (if caster.unitPresent then caster.gcdUntil else 0)
+      now then
+    some failedNotReady
+  else none
 
 /-- P-GAT-8 shapeshift, call-site gate (cast.rs:131-135
 into cooldown.rs:878-934; C++ SpellEntry.cpp:1012-1054).
@@ -2094,13 +2129,16 @@ def gateBattleground (ctx : GateContext)
 
 /-- Outcome of the gates past the slot check, all reading
 the resolved (post-downrank) spell row. First failure
-wins; `none` starts the cast. Helper for `checkCast`. -/
+wins; `none` starts the cast. Helper for `checkCast`. The
+store threads through for call-shape stability; the tail
+consumes it nowhere since the spell-CD arm moved to
+`checkCast` (EXC-GAT-2 CLOSED). -/
 def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
     (s : SpellInfo) (target : CastTarget)
     (victim : UnitTargetInfo) (opts : CastOptions)
-    (now : Nat) (store : Store) (lowlevelPending : Bool) :
+    (now : Nat) (_store : Store) (lowlevelPending : Bool) :
     Option Nat :=
-  match gateGcdCooldown caster s opts now store with
+  match gateGcd caster opts now with
   | some code => some code
   | none =>
   match gateShapeshift caster s opts with
@@ -2137,14 +2175,19 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
 /-- Composed cast gate chain (Rust `cast_spell`,
 cast.rs:21-314, verdict half; C++ `prepare` :3458-3550 +
 `CheckCast` :5472-6573). Order verbatim:
-P-GAT-1, 2, 4, 5 (resolve), 6, 7, 8, 9, 3, 10, 11, 12, 13,
-target body (15, 16, 17, 14 with 18), 19, 20, 21. First
-failure wins; `started` means execution begins (OUT).
+P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 9, 3,
+10, 11, 12, 13, target body (15, 16, 17, 14 with 18), 19,
+20, 21. First failure wins; `started` means execution
+begins (OUT).
 
 Precedence exceptions (kept ones, none smoothed):
-* EXC-GAT-2/4: dead second and power/reagents/combo before
-  targets, against C++ order
-  cooldown-dead-targets-items-range-power-control.
+* EXC-GAT-2 CLOSED by 405-GAT-2: slot, spell-cooldown
+  arm, dead, GCD arm, matching C++ order spellCD-dead-GCD
+  (:5481-5502). Known-before-dead absorbed with the move,
+  matching the handler (SpellHandler.cpp:299-306 runs
+  before `prepare`/`CheckCast`).
+* EXC-GAT-4 kept: power/reagents/combo before targets,
+  against C++ order targets-items-range-power-control.
   EXC-GAT-1/3 CLOSED by 405-C1: control runs post-power
   and skips triggered casts, riding with power.
 * EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
@@ -2165,15 +2208,18 @@ def checkCast (ctx : GateContext) (caster : CasterInfo)
   match requested with
   | none => .unknownSpell
   | some r =>
-      match gateDeadCaster caster opts with
-      | some code => .failed code
-      | none =>
       match gateKnownSpell caster opts with
       | some code => .failed code
       | none =>
           let (s, lowlevelPending) := resolveDownrank ctx
             caster opts target victim.level r
           match gateCastSlot caster opts with
+          | some code => .failed code
+          | none =>
+          match gateSpellCooldown caster s opts now store with
+          | some code => .failed code
+          | none =>
+          match gateDeadCaster caster opts with
           | some code => .failed code
           | none =>
               match gatesAfterSlot ctx caster s target victim

@@ -1189,13 +1189,19 @@ def traceLines : List TraceDef → List (String × String × String)
 /-! ## Traces -/
 
 /-- L1 smoke: quiet allow, unknown, dead, control, known,
-slot, and the GCD boundary pair. -/
+slot, and the GCD boundary pair. IDX9 INVARIANT (405-GAT-2):
+step 4's recordless caster (`casterIdx := 9`) carries
+`knowsRequested := false` — Rust reads a recordless
+player-guid caster as unknown (`player_knows_spell` finds
+no record), so a recordless vector must never carry dead
+`knows` data; `knows := true` here is unstageable (masked
+pre-split by dead-first, unmasked by known-before-dead). -/
 def smokeSteps : List StepDef :=
   [ quietStep
   , { quietStep with reqId := 0 }
   , { quietStep with caster := { baseCaster with unitAlive := false } }
   , { quietStep with caster := { baseCaster with unitAlive := false }, opts := { baseOpts with triggered := true } }
-  , { quietStep with casterIdx := 9, caster := { baseCaster with guid := symUnknownCaster, hasPlayerRecord := false, unitPresent := false, unitAlive := false }, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, inArcCaster := false, casterFacingVictim := false, losClear := false } }
+  , { quietStep with casterIdx := 9, caster := { baseCaster with guid := symUnknownCaster, hasPlayerRecord := false, unitPresent := false, unitAlive := false, knowsRequested := false }, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, inArcCaster := false, casterFacingVictim := false, losClear := false } }
   , { quietStep with caster := { baseCaster with unitFlags := unitFlagStunned } }
   , { quietStep with caster := { baseCaster with unitFlags := unitFlagStunned }, opts := { baseOpts with triggered := true } }
   , { quietStep with reqId := 91002, caster := { baseCaster with unitFlags := unitFlagSilenced } }
@@ -1207,8 +1213,9 @@ def smokeSteps : List StepDef :=
   , { quietStep with now := 1500, caster := { baseCaster with gcdUntil := 1500 } }
   ]
 
-/-- Batch A, dead precedence: dead wins over the GCD and
-over a fully-failing pipeline (EXC-GAT-2). -/
+/-- Batch A, dead precedence (EXC-GAT-2 CLOSED):
+dead:0 denies 19 (dead beats an active GCD); dead:1
+denies 97 (an occupied slot beats dead). -/
 def deadSteps : List StepDef :=
   [ { quietStep with now := 0, caster := { baseCaster with unitAlive := false, gcdUntil := 1500 } }
   , { quietStep with now := 0, reqId := 91020, caster := { baseCaster with unitAlive := false, slotOccupied := true, gcdUntil := 1500, powerForSpell := 0 } }

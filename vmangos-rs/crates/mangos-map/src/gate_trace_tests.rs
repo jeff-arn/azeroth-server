@@ -3456,9 +3456,18 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-1", step);
     }
-    // EXC-GAT-2: dead wins over an active GCD.
+    // EXC-GAT-2 CLOSED (405-GAT-2): the split sequences
+    // slot -> spell-CD -> dead -> GCD. dead:0 denies 19
+    // (dead beats an active GCD); dead:1 denies 97
+    // (an occupied slot beats dead).
     if step.trace == "dead" && step.idx == 0 {
         if step.gate != "deny:19" || step.caster.gcd <= step.now {
+            ctx.fail(format!("{here}: EXC-GAT-2: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-2", step);
+    }
+    if step.trace == "dead" && step.idx == 1 {
+        if step.gate != "deny:97" || !step.caster.slot {
             ctx.fail(format!("{here}: EXC-GAT-2: gate {}", step.gate));
         }
         ctx.hit("exc-gat-2", step);
@@ -4500,6 +4509,134 @@ fn probe_405_gat1_triggered_stun_allows() {
         cast_result_packets(&mut fix).is_empty(),
         "triggered casts emit no cast-result packet (EXC-GAT-29)"
     );
+}
+
+/// JEF-405 GAT-2a RESTAGED 434-class (probe-only, no golden): a dead
+/// caster with a LIVE SPELL cooldown must fail `NOT_READY` (60) —
+/// spell-cooldown-first. Staging: dead + `add_cooldowns` plant on 91059
+/// (`recovery_time` 8000, production plant path) + cast 91059.
+///
+/// SUPERSEDES the triage staging (dead + `gcd_until` 1500 must fail
+/// 60): oracle-false — C++ runs the dead check (Spell.cpp:5489-5495)
+/// BEFORE the GCD check (:5497-5502), so dead+GCD is 19 in Tier-1
+/// (kept as the live `gcd_second` characterization pin + golden
+/// dead:0, which stays deny:19). The genuine divergence cell is
+/// dead+spell-CD: C++ runs `IsSpellReady` (:5481-5486) BEFORE dead.
+/// Correction rides JEF-405 via coordinator. RED pre-fix: Failed(19)
+/// (dead gate first).
+#[test]
+fn probe_405_gat2_dead_caster_cooldown_first() {
+    let mut fix = setup(4052);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91059);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let entry = fix.stores.spells.get(91059).cloned().expect("91059 row");
+    fix.map.add_cooldowns(p1, &entry, &mut Vec::new(), None);
+    assert!(
+        fix.map.has_cooldown(p1, &entry, None),
+        "plant must take: 91059 rec 8000 live at now 0"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91059,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-2 2a-restaged: dead+spellCD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "dead caster with live spell CD must fail 60 (spell-CD first); RED pre-fix: Failed(19)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 60, "wire byte must be 60");
+}
+
+/// JEF-405 GAT-2 GCD characterization pin (golden dead:0, stays
+/// deny:19): a dead caster with live GCD fails `CASTER_DEAD` (19) —
+/// dead beats GCD. Staging: dead + `gcd_until` 1500 + 91001 (the
+/// superseded 2a staging, kept as the seam's other half). Tier-1:
+/// the C++ dead check (Spell.cpp:5489-5495) runs BEFORE the GCD check
+/// (:5497-5502). Live pin, never ignored: guards the split with the
+/// 60-leg both ways. EXC-GAT-2 CLOSED.
+#[test]
+fn probe_405_gat2_dead_caster_gcd_second() {
+    let mut fix = setup(4059);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-2 char-pin: dead+gcd => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_CASTER_DEAD),
+        "dead caster with live GCD must fail 19 (dead beats GCD)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 19, "wire byte must be 19");
+}
+
+/// JEF-405 GAT-2b (golden dead:1): a dead caster with a cast in the slot
+/// (and power 0/100 vs cost 100) must fail `SPELL_IN_PROGRESS` (97) —
+/// slot-first. Staging: dead + fabricated slot + 91020. RED pre-fix:
+/// Failed(19).
+#[test]
+fn probe_405_gat2_dead_caster_slot_first() {
+    let mut fix = setup(4053);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91020);
+    set_pools(&mut fix.map, p1, 0, 0, 100, 100, 100).expect("pools");
+    fix.map.casts.insert(p1, fabricated_cast(91020, p1));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91020,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-2 dead:1: dead+slot => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_SPELL_IN_PROGRESS),
+        "dead caster with a live slot must fail 97 (slot first); RED pre-fix: Failed(19)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 97, "wire byte must be 97");
 }
 
 /// JEF-405 GAT-3a (golden control:7): a stunned caster with GCD 1500

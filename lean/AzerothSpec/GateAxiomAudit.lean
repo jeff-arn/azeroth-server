@@ -221,6 +221,13 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateGcdCooldown_before_boundary_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_creature_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_passive_pin
+#print axioms AzerothSpec.Gate.gateSpellCooldown_some_code
+#print axioms AzerothSpec.Gate.gateSpellCooldown_of_triggered
+#print axioms AzerothSpec.Gate.gateSpellCooldown_empty_store_pin
+#print axioms AzerothSpec.Gate.gateGcd_some_code
+#print axioms AzerothSpec.Gate.gateGcd_of_triggered
+#print axioms AzerothSpec.Gate.gateGcd_boundary_pin
+#print axioms AzerothSpec.Gate.gateGcd_before_boundary_pin
 
 /-! ## P-GAT-8 shapeshift call-site gate -/
 #print axioms AzerothSpec.Gate.gateShapeshift_of_triggered
@@ -443,6 +450,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkCast_failed_of_dead
 #print axioms AzerothSpec.Gate.checkCast_failed_of_known
 #print axioms AzerothSpec.Gate.checkCast_failed_of_slot
+#print axioms AzerothSpec.Gate.checkCast_failed_of_spellcd
 #print axioms AzerothSpec.Gate.checkCast_failed_of_tail
 #print axioms AzerothSpec.Gate.checkCast_started_iff
 #print axioms AzerothSpec.Gate.checkCast_started_all_gates
@@ -452,5 +460,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkCast_failed_iff
 #print axioms AzerothSpec.Gate.checkCast_started_pin
 #print axioms AzerothSpec.Gate.checkCast_dead_first_pin
+#print axioms AzerothSpec.Gate.checkCast_spellcd_before_dead_pin
+#print axioms AzerothSpec.Gate.checkCast_dead_before_gcd_pin
 #print axioms AzerothSpec.Gate.checkCast_known_before_control_pin
 #print axioms AzerothSpec.Gate.checkCast_reagents_before_target_pin

@@ -39,15 +39,18 @@ condition under which it fails, the single code (or code
 set) it can return, and its triggered-cast behavior. The
 GCD/cooldown gate is proven by composition with the
 cooldown seam (`gateGcdCooldown_eq_castGate` and its
-corollaries reuse `AzerothSpec.CooldownTheorems` verbatim);
+corollaries reuse `AzerothSpec.CooldownTheorems` verbatim,
+and the split arms `gateSpellCooldown`/`gateGcd` sequence
+its `hasCooldown`/`gcdActive` halves around the dead gate);
 nothing about the proven GCD/cooldown machine is remodeled.
 
 Named exceptions stay named, never closed. Where Rust and
 the C++ oracle diverge (EXC-GAT-1..EXC-GAT-34 plus the
 cooldown-seam pair EXC-GATE-7/11), the theorems pin the
 modeled Rust side only and say so at the theorem: the
-triggered control-flag skip (EXC-GAT-1 CLOSED), dead/power
-precedence (EXC-GAT-2/4; control rides post-power,
+triggered control-flag skip (EXC-GAT-1 CLOSED), the
+spellCD-dead-GCD split (EXC-GAT-2 CLOSED) with power
+precedence still open (EXC-GAT-4; control rides post-power,
 EXC-GAT-3 CLOSED), triggered combo (EXC-GAT-5), the overpower
 window (EXC-GAT-6), the live-20% predicate (EXC-GAT-7),
 behind position (EXC-GAT-8), dead bypasses (EXC-GAT-9), the
@@ -1373,6 +1376,57 @@ theorem gateGcdCooldown_passive_pin :
       { fxSpell with attributes := attrPassive } fxOpts 1499
       emptyStore = some failedNotReady := by decide
 
+/-! ## P-GAT-7 arms (EXC-GAT-2 CLOSED split) -/
+
+/-- P-GAT-7 spell-CD arm single code: any denial is
+`FAILED_NOT_READY`. -/
+theorem gateSpellCooldown_some_code (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (x : Nat)
+    (h : gateSpellCooldown c s o now store = some x) :
+    x = failedNotReady := by
+  unfold gateSpellCooldown at h
+  split_ifs at h; simp_all
+
+/-- P-GAT-7 spell-CD arm: triggered casts bypass. -/
+theorem gateSpellCooldown_of_triggered (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (h : o.triggered = true) :
+    gateSpellCooldown c s o now store = none := by
+  simp [gateSpellCooldown, h]
+
+/-- P-GAT-7 spell-CD arm pin: an empty store passes. -/
+theorem gateSpellCooldown_empty_store_pin :
+    gateSpellCooldown fxCaster fxSpell fxOpts 0
+      emptyStore = none := by decide
+
+/-- P-GAT-7 GCD arm single code: any denial is
+`FAILED_NOT_READY`. -/
+theorem gateGcd_some_code (c : CasterInfo)
+    (o : CastOptions) (now : Nat) (x : Nat)
+    (h : gateGcd c o now = some x) :
+    x = failedNotReady := by
+  unfold gateGcd at h
+  split at h <;> simp_all
+
+/-- P-GAT-7 GCD arm: triggered casts bypass. -/
+theorem gateGcd_of_triggered (c : CasterInfo)
+    (o : CastOptions) (now : Nat) (h : o.triggered = true) :
+    gateGcd c o now = none := by
+  simp [gateGcd, h]
+
+/-- P-GAT-7 GCD arm boundary: `now = gcd_until` passes
+(strict CD-1). -/
+theorem gateGcd_boundary_pin :
+    gateGcd { fxCaster with gcdUntil := 1500 } fxOpts
+      1500 = none := by decide
+
+/-- P-GAT-7 GCD arm boundary: `now = gcd_until - 1` fails
+with code 60. -/
+theorem gateGcd_before_boundary_pin :
+    gateGcd { fxCaster with gcdUntil := 1500 } fxOpts
+      1499 = some failedNotReady := by decide
+
 /-! ## P-GAT-8 shapeshift call-site gate -/
 
 /-- P-GAT-8: triggered casts skip the shapeshift gate. -/
@@ -2566,7 +2620,7 @@ theorem gatesAfterSlot_first_gcd (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h : gateGcdCooldown c s o now store = some code) :
+    (h : gateGcd c o now = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
   simp [gatesAfterSlot, h]
 
@@ -2575,7 +2629,7 @@ theorem gatesAfterSlot_first_shapeshift (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
   simp [gatesAfterSlot, h1, h2]
@@ -2585,7 +2639,7 @@ theorem gatesAfterSlot_first_power (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
@@ -2597,7 +2651,7 @@ theorem gatesAfterSlot_first_control (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = some code) :
@@ -2609,7 +2663,7 @@ theorem gatesAfterSlot_first_reagents (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2622,7 +2676,7 @@ theorem gatesAfterSlot_first_combo (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2636,7 +2690,7 @@ theorem gatesAfterSlot_first_aura20 (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2651,7 +2705,7 @@ theorem gatesAfterSlot_first_behind (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2668,7 +2722,7 @@ theorem gatesAfterSlot_first_target (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2686,7 +2740,7 @@ theorem gatesAfterSlot_first_lowlevel (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2706,7 +2760,7 @@ theorem gatesAfterSlot_first_script (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2727,7 +2781,7 @@ theorem gatesAfterSlot_last_battleground (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool)
-    (h1 : gateGcdCooldown c s o now store = none)
+    (h1 : gateGcd c o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : gatePower c s o = none)
     (h4 : gateLossOfControl c s o = none)
@@ -2749,7 +2803,7 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) :
     gatesAfterSlot ctx c s t v o now store p = none
-      ↔ (gateGcdCooldown c s o now store = none
+      ↔ (gateGcd c o now = none
         ∧ gateShapeshift c s o = none
         ∧ gatePower c s o = none
         ∧ gateLossOfControl c s o = none
@@ -2763,8 +2817,8 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
         ∧ gateBattleground ctx c s = none) := by
   constructor
   · intro h
-    have h1 : gateGcdCooldown c s o now store = none := by
-      cases hc : gateGcdCooldown c s o now store with
+    have h1 : gateGcd c o now = none := by
+      cases hc : gateGcd c o now with
       | none => rfl
       | some code =>
           have hf := gatesAfterSlot_first_gcd ctx c s t v o
@@ -2888,63 +2942,83 @@ theorem checkCast_unknown_iff (ctx : GateContext)
           resolveDownrank ctx c o t v.level r = (s, p) :=
         ⟨_, _, rfl⟩
       simp [checkCast, hres]
-      cases gateDeadCaster c o <;>
-        cases gateKnownSpell c o <;>
+      cases gateKnownSpell c o <;>
         cases gateCastSlot c o <;>
+        cases gateSpellCooldown c s o now store <;>
+        cases gateDeadCaster c o <;>
         cases gatesAfterSlot ctx c s t v o now store p <;> simp
 
 /-- Head of chain: a dead-caster failure is the verdict
-(EXC-GAT-2: dead second, before cooldown and control). -/
+(EXC-GAT-2 CLOSED: dead runs after the slot check and the
+spell-cooldown arm, before the GCD arm). -/
 theorem checkCast_failed_of_dead (ctx : GateContext)
-    (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
+    (c : CasterInfo) (r s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
-    (store : Store) (code : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (hres : resolveDownrank ctx c o t v.level r = (s, p))
+    (h1 : gateKnownSpell c o = none)
+    (h2 : gateCastSlot c o = none)
+    (h3 : gateSpellCooldown c s o now store = none)
     (h : gateDeadCaster c o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
-  simp [checkCast, h]
+  simp [checkCast, hres, h1, h2, h3, h]
 
-/-- Head of chain: the known-spell failure is next
+/-- Head of chain: the known-spell failure is first
 (EXC-GAT-3 CLOSED: control moved post-power, so the known
-gate now beats it). -/
+gate now beats it; EXC-GAT-2 CLOSED: known beats dead,
+matching the handler). -/
 theorem checkCast_failed_of_known (ctx : GateContext)
     (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
-    (h1 : gateDeadCaster c o = none)
-    (h2 : gateKnownSpell c o = some code) :
+    (h : gateKnownSpell c o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
-  simp [checkCast, h1, h2]
+  simp [checkCast, h]
 
 /-- Head of chain: the slot failure follows downranking. -/
 theorem checkCast_failed_of_slot (ctx : GateContext)
     (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
-    (h1 : gateDeadCaster c o = none)
-    (h2 : gateKnownSpell c o = none)
-    (h3 : gateCastSlot c o = some code) :
+    (h1 : gateKnownSpell c o = none)
+    (h2 : gateCastSlot c o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
   obtain ⟨s, p, hres⟩ : ∃ s p,
       resolveDownrank ctx c o t v.level r = (s, p) := ⟨_, _, rfl⟩
-  simp [checkCast, h1, h2, h3]
+  simp [checkCast, h1, h2]
 
-/-- Past the slot, the tail's first failure is the verdict. -/
+/-- Head of chain: the spell-cooldown failure follows the
+slot check (EXC-GAT-2 CLOSED: spell-CD beats dead). -/
+theorem checkCast_failed_of_spellcd (ctx : GateContext)
+    (c : CasterInfo) (r s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (p : Bool) (code : Nat)
+    (hres : resolveDownrank ctx c o t v.level r = (s, p))
+    (h1 : gateKnownSpell c o = none)
+    (h2 : gateCastSlot c o = none)
+    (h3 : gateSpellCooldown c s o now store = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  simp [checkCast, hres, h1, h2, h3]
+
+/-- Past the dead gate, the tail's first failure is the verdict. -/
 theorem checkCast_failed_of_tail (ctx : GateContext)
     (c : CasterInfo) (r s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
-    (h1 : gateDeadCaster c o = none)
-    (h2 : gateKnownSpell c o = none)
-    (h3 : gateCastSlot c o = none)
-    (h4 : gatesAfterSlot ctx c s t v o now store p
+    (h1 : gateKnownSpell c o = none)
+    (h2 : gateCastSlot c o = none)
+    (h3 : gateSpellCooldown c s o now store = none)
+    (h4 : gateDeadCaster c o = none)
+    (h5 : gatesAfterSlot ctx c s t v o now store p
         = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
-  simp [checkCast, hres, h1, h2, h3, h4]
+  simp [checkCast, hres, h1, h2, h3, h4, h5]
 
 /-- Started characterization: the cast starts exactly when
 the row resolves and the whole chain passes. EXC-GAT-30,
@@ -2959,9 +3033,10 @@ theorem checkCast_started_iff (ctx : GateContext)
     checkCast ctx c req t v o now store = .started
       ↔ ∃ r s p, req = some r
           ∧ resolveDownrank ctx c o t v.level r = (s, p)
-          ∧ gateDeadCaster c o = none
           ∧ gateKnownSpell c o = none
           ∧ gateCastSlot c o = none
+          ∧ gateSpellCooldown c s o now store = none
+          ∧ gateDeadCaster c o = none
           ∧ gatesAfterSlot ctx c s t v o now store p = none := by
   cases req with
   | none => simp [checkCast]
@@ -2972,48 +3047,56 @@ theorem checkCast_started_iff (ctx : GateContext)
       simp only [Option.some.injEq]
       constructor
       · intro h
-        have h1 : gateDeadCaster c o = none := by
-          cases hd : gateDeadCaster c o with
-          | none => rfl
-          | some code =>
-              have hf := checkCast_failed_of_dead ctx c r t v o
-                now store code hd
-              rw [h] at hf
-              simp at hf
-        have h2 : gateKnownSpell c o = none := by
+        have h1 : gateKnownSpell c o = none := by
           cases hd : gateKnownSpell c o with
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_known ctx c r t v o
-                now store code h1 hd
+                now store code hd
               rw [h] at hf
               simp at hf
-        have h3 : gateCastSlot c o = none := by
+        have h2 : gateCastSlot c o = none := by
           cases hd : gateCastSlot c o with
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_slot ctx c r t v o
-                now store code h1 h2 hd
+                now store code h1 hd
               rw [h] at hf
               simp at hf
-        have h4 : gatesAfterSlot ctx c s t v o now store p
+        have h3 : gateSpellCooldown c s o now store = none := by
+          cases hd : gateSpellCooldown c s o now store with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_spellcd ctx c r s
+                t v o now store p code hres h1 h2 hd
+              rw [h] at hf
+              simp at hf
+        have h4 : gateDeadCaster c o = none := by
+          cases hd : gateDeadCaster c o with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_dead ctx c r s t v o
+                now store p code hres h1 h2 h3 hd
+              rw [h] at hf
+              simp at hf
+        have h5 : gatesAfterSlot ctx c s t v o now store p
             = none := by
           cases hd : gatesAfterSlot ctx c s t v o now store p with
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_tail ctx c r s t v o
-                now store p code hres h1 h2 h3 hd
+                now store p code hres h1 h2 h3 h4 hd
               rw [h] at hf
               simp at hf
-        exact ⟨r, s, p, rfl, hres, h1, h2, h3, h4⟩
-      · rintro ⟨r', s', p', hr, hres', h1, h2, h3, h4⟩
+        exact ⟨r, s, p, rfl, hres, h1, h2, h3, h4, h5⟩
+      · rintro ⟨r', s', p', hr, hres', h1, h2, h3, h4, h5⟩
         have hr2 : r' = r := hr.symm
         subst hr2
         have hpair : (s', p') = (s, p) := by rw [← hres, hres']
         injection hpair with hs hp
         subst hs
         subst hp
-        simp [checkCast, hres, h1, h2, h3, h4]
+        simp [checkCast, hres, h1, h2, h3, h4, h5]
 
 /-- Started, fully expanded: every modeled gate by name.
 This is precedence totality's pass side — the cast starts
@@ -3026,10 +3109,11 @@ theorem checkCast_started_all_gates (ctx : GateContext)
     checkCast ctx c req t v o now store = .started
       ↔ ∃ r s p, req = some r
           ∧ resolveDownrank ctx c o t v.level r = (s, p)
-          ∧ gateDeadCaster c o = none
           ∧ gateKnownSpell c o = none
           ∧ gateCastSlot c o = none
-          ∧ gateGcdCooldown c s o now store = none
+          ∧ gateSpellCooldown c s o now store = none
+          ∧ gateDeadCaster c o = none
+          ∧ gateGcd c o now = none
           ∧ gateShapeshift c s o = none
           ∧ gatePower c s o = none
           ∧ gateLossOfControl c s o = none
@@ -3043,18 +3127,19 @@ theorem checkCast_started_all_gates (ctx : GateContext)
           ∧ gateBattleground ctx c s = none := by
   rw [checkCast_started_iff]
   constructor
-  · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6⟩
-    rw [gatesAfterSlot_none_iff] at h6
-    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6.1, h6.2.1,
-      h6.2.2.1, h6.2.2.2.1, h6.2.2.2.2.1, h6.2.2.2.2.2.1,
-      h6.2.2.2.2.2.2.1, h6.2.2.2.2.2.2.2.1,
-      h6.2.2.2.2.2.2.2.2.1, h6.2.2.2.2.2.2.2.2.2.1,
-      h6.2.2.2.2.2.2.2.2.2.2.1, h6.2.2.2.2.2.2.2.2.2.2.2⟩
+  · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7⟩
+    rw [gatesAfterSlot_none_iff] at h7
+    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7.1, h7.2.1,
+      h7.2.2.1, h7.2.2.2.1, h7.2.2.2.2.1, h7.2.2.2.2.2.1,
+      h7.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.1,
+      h7.2.2.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.2.2.1,
+      h7.2.2.2.2.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.2.2.2.2⟩
   · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-      h11, h12, h13, h14, h15, h16, h17⟩
-    exact ⟨r, s, p, h1, h2, h3, h4, h5,
+      h11, h12, h13, h14, h15, h16, h17, h18⟩
+    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6,
       (gatesAfterSlot_none_iff ctx c s t v o now store p).mpr
-        ⟨h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17⟩⟩
+        ⟨h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
+          h18⟩⟩
 
 /-- Trichotomy: every input combination yields a verdict in
 exactly the recorded vocabulary — started, one failure
@@ -3156,8 +3241,9 @@ theorem checkCast_started_pin :
     gateKnownSpell_of_known _ _ rfl
   have hslot : gateCastSlot fxCaster fxOpts = none :=
     gateCastSlot_of_free _ _ rfl
-  have hgcd : gateGcdCooldown fxCaster fxSpell fxOpts 0
+  have hspellcd : gateSpellCooldown fxCaster fxSpell fxOpts 0
       emptyStore = none := by decide
+  have hgcd : gateGcd fxCaster fxOpts 0 = none := by decide
   have hshape : gateShapeshift fxCaster fxSpell fxOpts
       = none := by decide
   have hreag : gateReagents fxCtx.spellTable fxCaster fxSpell
@@ -3174,15 +3260,34 @@ theorem checkCast_started_pin :
   have hlow : gateLowlevel false = none := rfl
   have hlevel : fxVictim.level = 10 := rfl
   simp [checkCast, gatesAfterSlot, hlevel, hres, hdead, hloc,
-    hknown, hslot, hgcd, hshape, hpow, hreag, hcombo, haura,
-    hbehind, htgt, hbg, hscript, hlow]
+    hknown, hslot, hspellcd, hgcd, hshape, hpow, hreag, hcombo,
+    haura, hbehind, htgt, hbg, hscript, hlow]
 
-/-- Precedence pin (EXC-GAT-2): dead beats stunned — the
-dead verdict is recorded, not the control code. -/
+/-- Precedence pin (EXC-GAT-2 CLOSED): dead beats
+stunned — the dead verdict is recorded, not the control
+code. -/
 theorem checkCast_dead_first_pin :
     checkCast fxCtx
       { fxCaster with
         unitAlive := false, unitFlags := 0x0004_0000 }
+      (some fxSpell) .selfCast fxVictim fxOpts 0 emptyStore
+      = .failed failedCasterDead := by decide
+
+/-- Precedence pin (EXC-GAT-2 CLOSED): a live spell
+cooldown beats dead — `failedNotReady` is recorded, not
+the dead code. -/
+theorem checkCast_spellcd_before_dead_pin :
+    checkCast fxCtx { fxCaster with unitAlive := false }
+      (some fxSpell) .selfCast fxVictim fxOpts 0
+      [(1, 100, timedEntry 8000)] = .failed failedNotReady := by
+  decide
+
+/-- Precedence pin (EXC-GAT-2 CLOSED): dead beats a live
+GCD — `failedCasterDead` is recorded, not the cooldown
+code. -/
+theorem checkCast_dead_before_gcd_pin :
+    checkCast fxCtx
+      { fxCaster with unitAlive := false, gcdUntil := 1500 }
       (some fxSpell) .selfCast fxVictim fxOpts 0 emptyStore
       = .failed failedCasterDead := by decide
 
@@ -3222,8 +3327,9 @@ theorem checkCast_reagents_before_target_pin :
     gateKnownSpell_of_known _ _ rfl
   have hslot : gateCastSlot fxCaster fxOpts = none :=
     gateCastSlot_of_free _ _ rfl
-  have hgcd : gateGcdCooldown fxCaster fxReagentSpell fxOpts 0
-        emptyStore = none := by decide
+  have hspellcd : gateSpellCooldown fxCaster fxReagentSpell
+        fxOpts 0 emptyStore = none := by decide
+  have hgcd : gateGcd fxCaster fxOpts 0 = none := by decide
   have hshape : gateShapeshift fxCaster fxReagentSpell fxOpts
         = none := by decide
   have hreag : gateReagents fxCtx.spellTable fxCaster
@@ -3233,6 +3339,6 @@ theorem checkCast_reagents_before_target_pin :
         10 fxReagentSpell = (fxReagentSpell, true) := by decide
   have hlevel : fxVictim.level = 10 := rfl
   simp [checkCast, gatesAfterSlot, hlevel, hres, hdead, hloc,
-    hknown, hslot, hgcd, hshape, hpow, hreag]
+    hknown, hslot, hspellcd, hgcd, hshape, hpow, hreag]
 
 end AzerothSpec.Gate
