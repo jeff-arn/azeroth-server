@@ -629,6 +629,284 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   Done. BATCH 5b FIXES COMPLETE 14/14.
   Next: state closeout commit on parent
   review, then parent gate + push.
+  5b PUSHED fb1b47b9 (15 commits, parent
+  gate 16/16). Batch-6 PROPOSED (t1fq
+  evidence, 17 bodies read): 450, 512,
+  517-holy, 389, 509, 508, 571, 569, 568,
+  570 (10 commits; 570 last, may flip;
+  alternates 510, 503; 517-refresh to scope
+  report; 390 to Batch-7 split plan).
+  Awaiting parent approval; t1fq held.
+  Batch-6 APPROVED as proposed (conds: 517
+  verdicts carry the refresh scope report +
+  holy waits for adjudication; 571 maps full
+  blast radius; 570 verdict prominent;
+  390 to Batch-7). Triage wave 1 spawned at
+  cap 3: triage-450 t1fr, triage-512 t1fs,
+  triage-389 t1ft. t1fq reaped. Next: wave-1
+  verdicts, then wave 2 (517, 509, 508).
+  triage-450 READY (t1fr, harvested from
+  history): STILL-REPRODUCES all 5 claims;
+  C++ read is SpellCaster.cpp:856-858 (locus
+  correction, not Unit.cpp); fix = entry.rs
+  pen input + 3 call sites + Lean; verdict
+  pending runtime leg. t1fr held.
+  triage-512 READY (t1fs, harvested):
+  STILL-REPRODUCES; seam = 1 conjunct at
+  ai.rs:3156 on the DRV-23 thread (band
+  predicate, not application; white-only;
+  0 vectors move). t1fs held.
+  triage-389 READY (t1ft, direct report):
+  STILL-REPRODUCES both claims; target-side
+  fan-out missing every kill (owner-side
+  incidental via ai.remove); 7 unmasked
+  readers (spurious evade worst); 8 kill
+  vectors + 8 downstream move; pet-victim
+  + respawn arms named. t1ft held.
+  Wave 1 COMPLETE 3/3 (t1fr/t1fs/t1ft held
+  for runtime turns). Wave 2 spawned at cap
+  3: triage-517 t1fv (holy + refresh scope
+  report), triage-509 t1fw, triage-508 t1fx.
+  Next: wave-2 verdicts, then wave 3 (571,
+  569, 568) + 570.
+  triage-509 READY (t1fw, harvested):
+  STILL-REPRODUCES; evade arm missing at
+  execute_cast victim loop top (delayed path
+  already has it); C++ cites corrected to
+  :167-171 + Spell.cpp:1177-1178; no merge
+  with 508/517. t1fw held.
+  triage-517 READY (t1fv, direct report):
+  holy half STILL-REPRODUCES (universal
+  recommended; 2315a6bf widened it to 5 aura
+  types); refresh + DBC halves NEEDS-SCOPE-
+  REPORT (no rework; scan as follow-up).
+  R2 RESOLVED by coordinator: totems spawn
+  via summon_creature (holy-0 field), so
+  universal is safe AND required. t1fv held.
+  triage-508 READY (t1fx, direct report):
+  STILL-REPRODUCES 3 missing gates (dead,
+  IGNORE_RESIST, NO_SPELL_DEFENSE at
+  :493-504); ALWAYS_HIT already ported;
+  NONE-class/self-cast adjacent NEEDS-SCOPE
+  (absorb-or-file); U1-U3 data-gated. t1fx
+  held. Wave 2 COMPLETE 3/3. Wave 3 next:
+  triage-571, triage-569, triage-568.
+  Wave 3 spawned at cap 3: triage-571 t1fy
+  (full blast-radius map), triage-569 t1fz,
+  triage-568 t1g0. Next: wave-3 verdicts,
+  then triage-570 solo.
+  triage-568 READY (t1g0 harvest): STILL-
+  REPRODUCES proven (no set-target arm;
+  tick-only :2149; insertion after :2098);
+  formula-vs-cadence split confirmed, 1-line
+  fix. t1g0 held. 2/3 wave-3 outstanding
+  (t1fy 571, t1fz 569).
+  triage-569 READY (t1fz harvest): STILL-
+  REPRODUCES proven + issue-text CORRECTED
+  (70%-speed gate is ability-arm only;
+  auto-attack arm is flags-only). Fix: leeway
+  into can_reach_melee only; reach_between
+  stays no-leeway. Residual: ai.rs:1442
+  combat-range-spell routing (ride-or-split
+  at verdicts). t1fz held. 1/3 outstanding
+  (t1fy 571).
+  triage-571 READY (t1fy harvest + tail re-
+  send): STILL-REPRODUCES proven; 45 sites /
+  all 26 ops mapped w/ refinements (3 totem
+  owner-routed, procs 1104 pre-gated,
+  pushback unreachable); fix = ONE choke
+  (entry redirect pre-:576 + lift :1104 +
+  redirect remove_exhausted). Cond (b) met.
+  t1fy held. Wave 3 COMPLETE 3/3. Next:
+  triage-570 solo.
+  triage-570 READY (t1g1 harvest):
+  brief-described behavior CONTRADICTED
+  (coordinator brief garbled — no
+  move_speed_of double-reach exists);
+  ACTUAL JEF-570 (attack_distance 2.0*reach
+  aggro, ai.rs:1538 vs Creature.cpp:2063)
+  STILL-REPRODUCES proven; cond (c)
+  adjudicated DRIFT (migration bulk commit,
+  no tuning intent; test pin is
+  characterization). t1g1 held. SOURCE
+  TRIAGE 10/10 COMPLETE. Next: runtime red
+  legs (coordinator probes), then verdicts +
+  fix order to parent.
+  Runtime red legs spawned: probe-red-legs-
+  b6 t1g2 (14 legs: 450/512/389/509x2/
+  517x2/508x3/571x2/569/568/570). Next:
+  harvest RED quotes, verify, post verdicts
+  to Linear, report verdicts + fix order.
+  RED LEGS VERIFIED 15/15 (count was 15
+  not 14 — t1g2 report + my re-run:
+  probe_ pattern 15 FAILED + DRV-24 keep-
+  pin ok; 450+570 panic lines spot-
+  matched). Tree probe-only (3 deletions
+  = import extensions). Verdicts posted
+  to all 10 Linear issues. 569 note:
+  attack_distance_uses_detection_range
+  pins buggy 25+2R, adopts with 570.
+  Awaiting parent GO on fix order:
+  450/512/517-holy/389/509/508/571/569/
+  568/570 + scope rulings (517 halves +
+  universal; 508 absorb-or-file; 569
+  ride-or-split; 570 drift accepted).
+  Parent GO received: fix order 450/512/
+  517-holy/389/509/508/571/569/568/570.
+  Rulings: 517 universal APPROVED, refresh/
+  DBC no-rework residuals; 508 absorb
+  NONE/self as named sub-items (disjoint
+  locus => stop+file); 569 SPLIT (1442 arm
+  file-if-proved else named-unresolved);
+  570 drift accepted. fix-450 spawned t1g3.
+  450 LANDED e225d892 (fix(rust) shape;
+  first attempt rejected by commit-msg
+  hook — rust: is not a type). Verified:
+  goldens script-checked (45 pen-0
+  identical + 6 adds + 227 shifted),
+  census 521 both cites, probe green,
+  14 sibs red, lean/ci.sh 16/16 exit 0
+  (my run), clippy hygiene (14 ignore
+  reasons + 4 allows, 506 precedent).
+  JEF-450 Done. t1fr+t1g3 reaped.
+  fix-512 spawned t1g4.
+  512 LANDED 1d6e96d8. Verified: conjunct
+  exact, goldens script-checked (244
+  att_school:0 identical + 10 att_school:2
+  adds + 477 shifted), probe+3 arms
+  green, 13 sibs red, lean/ci.sh 16/16
+  exit 0, Combat 212/212 (coordinator
+  repaired the 211 cite the fixer
+  missed). JEF-512 Done. t1fs+t1g4
+  reaped. fix-517-holy spawned t1g5.
+  517-holy LANDED d1d31579. Verified:
+  universal gate exact, goldens 3 adds
+  0 moves + derived byte-identical,
+  probes 3/3 green, 11 sibs red,
+  lean/ci.sh 16/16 exit 0, Combat 213
+  Derived 522 (coordinator repaired
+  ci.sh 212/521 cites + spec tally +
+  P-DRV-9 row, all missed by fixer).
+  JEF-517 Done with named residuals.
+  t1fv+t1g5 reaped. fix-389 spawned
+  t1g6.
+  389 LANDED a3a76f66 (parent PASS: 14
+  flips verified). Verified: fan-out
+  hunk exact, goldens exactly the 14
+  flips (578/579 vacuous identical, no
+  adds/drops), flip direction sampled
+  (607 rows purged, 629 retargets live),
+  probes 3/3 green, 10 sibs red, vg
+  stale-pin repair reviewed (A/B proved,
+  intent-preserving), lean/ci.sh 16/16
+  exit 0, Threat census unchanged 222.
+  JEF-389 Done. t1ft+t1g6 reaped.
+  fix-509 spawned t1g7.
+  509 LANDED 77af45ad. Verified: gate
+  hunk exact (loop top, byte 6, no self
+  exclusion), goldens 19 evading-keys
+  unchanged + 6 adds (5 byte-6 + player
+  control), probes 2/2 green, 8 sibs
+  red, lean/ci.sh 16/16 exit 0, Combat
+  215/215 (fixer bumped cite itself).
+  JEF-509 Done. t1fw+t1g7 reaped.
+  fix-508 spawned t1g8 (absorb ruling).
+  508 LANDED 196ed984. Verified: 3 gates
+  + NONE/self sub-items exact, goldens
+  5 adds 0 flips (schema keys
+  victim_alive/no_defense), probes 6/6
+  green, 5 sibs red, lean/ci.sh 16/16
+  exit 0, Combat 218/218. New defect
+  spotted: Unit.cpp:1856 partial-resist
+  ex4 gate (disjoint, needs parent
+  disposition). JEF-508 Done. t1fx+t1g8
+  reaped. fix-571 spawned t1g9.
+  508-PARENT-PASS + filing order for the
+  :1856 ex4 gate. Coordinator pre-filing
+  verification CONTRADICTS the fixer
+  claim: Rust damage.rs:1229-1233
+  (migration-era 771dc2ee, not the 508
+  fix) already gates can_resist on
+  !binary && ex4==0 with the identical
+  vuln arm (:1233 `|| resist_chance <
+  0.0`), matching Unit.cpp:1851-1868
+  line for line. NOT filing; contradiction
+  reported to parent for rescission.
+  RESCINDED by parent (verified both
+  bodies): no issue, no residual, no
+  spec row. Refutation posted on
+  JEF-508. Lesson recorded: pre-filing
+  verification mandatory on every
+  spotted-not-triaged claim.
+  fix-571 t1g9 M1: triage re-verified
+  (45 sites, 26 ops, oracle cites;
+  aura.rs->damage.rs cite correction;
+  totem_bonus_owner alive-gate must
+  not be reused). Scoping Lean now.
+  fix-571 M2: RED exact, design locked
+  (one-choke owner redirect, 26x5
+  unit pins, ModSubject in CoeffCore
+  only, 7 pure-add vectors).
+  fix-571 M3: Rust GREEN (8/8, map
+  1118/0/5 zero flips). Lean next.
+  fix-571 M4: Lean+fixture green (+7
+  pure adds, 299 intact). lean/ci.sh
+  running.
+  571 LANDED 40fb568a. Verified: choke
+  + procs lift + charge redirect exact,
+  goldens 7 adds 0 flips on 395, 9/9
+  green, sibs 3 red + keep-pin green,
+  lean/ci.sh 16/16 exit 0 (Coeff
+  287/287). Census repair: ci.sh:74
+  285->287 (fixer miss, named). JEF-571
+  Done. t1fy+t1g9 reaped. fix-569
+  spawned next.
+  571 PARENT-PASS. fix-569 spawned t1gb
+  (split ruling). 1442 arm FILED as
+  JEF-572 (triage proved divergence at
+  bodies; U1 carried into the issue).
+  Ruling-3 call: FILED, not residual.
+  569 LANDED 87939c06. Verified: flags-
+  only leeway exact (IsMovingButNotWalk
+  port matches Object.h:653), post-floor
+  order, reach_between untouched, 0
+  golden changes, probe green, 570+568
+  red, lean/ci.sh 16/16 (Loot 261/261,
+  fixer carried the cite). Shared-file
+  split via filtered patch + keep-index
+  stash; one fmt retry (trailing blank
+  at split point), restore via direct
+  checkout, pre-existing stashes
+  untouched. JEF-569 Done. t1fz+t1gb
+  reaped. fix-568 spawned next.
+  fix-568 spawned t1gc (1-line fix,
+  insertion re-verify at bodies).
+  569 PARENT-PASS + JEF-572 verified
+  precise by parent.
+  568 LANDED cd18fe79. Verified: 1-line
+  call exact at :2108, adopted probe
+  green, 570 red, lean/ci.sh 16/16
+  (Anticheat 5/5, no theorem move), 0
+  golden changes. Fixer ended before
+  final READY; follow-up reply supplied
+  gates + residuals, consistent. JEF-568
+  Done. t1g0+t1gc reaped. fix-570
+  spawned next (last).
+  568 PARENT-PASS. fix-570 spawned t1gd
+  (last; drift fix + pin flip +
+  mini-model).
+  fix-570 M2: RED exact; (a) drop
+  .max(R), no min-5 (residual); (b)
+  clamp asymmetry named untouched.
+  570 LANDED 57041149. Verified: bare
+  distance exact, both pins green,
+  Aggro seam 5/5 + P-AGG-1 row, 0
+  golden changes, lean/ci.sh 16/16
+  exit 0. Zero Batch-6 probes ignored
+  (only DRV-24 keep-pin). JEF-570 Done.
+  BATCH 6 10/10 LANDED. t1g1+t1gd
+  reaped. Awaiting parent 570 review,
+  then state closeout commit.
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
