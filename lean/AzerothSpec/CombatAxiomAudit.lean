@@ -120,6 +120,7 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.whiteOutcome_zero_chances
 #print axioms AzerothSpec.Combat.whiteOutcome_band_thresholds
 #print axioms AzerothSpec.Combat.whiteOutcome_flag_pins
+#print axioms AzerothSpec.Combat.whiteOutcome_elemblock_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_glancing_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_crushing_pins
 

@@ -3157,6 +3157,13 @@ impl Map {
             .creatures
             .get(&victim)
             .is_some_and(|c| c.info.flags_extra & 0x0000_0010 != 0);
+        // CBT-12 elemblock gate (`Unit.cpp:2343`): elemental
+        // creature melee is unblockable. Players and pets
+        // swing `NORMAL` on the shared
+        // [`Self::melee_damage_school`] thread, so the
+        // single school conjunct below is the whole gate.
+        let att_school_normal =
+            self.melee_damage_school(attacker) == mangos_spells::defines::school::NORMAL;
 
         #[allow(clippy::cast_possible_wrap)]
         let roll = self.rng.urand(0, 9999) as i32;
@@ -3166,7 +3173,11 @@ impl Map {
             (dodge_c > 0, dodge_c, MeleeOutcome::Dodge),
             (!no_parry && parry_c > 0, parry_c, MeleeOutcome::Parry),
             (glancing_c > 0, glancing_c, MeleeOutcome::Glancing),
-            (!no_block && block_c > 0, block_c, MeleeOutcome::Block),
+            (
+                !no_block && att_school_normal && block_c > 0,
+                block_c,
+                MeleeOutcome::Block,
+            ),
             (crit_c > 0, crit_c, MeleeOutcome::Crit),
             (crushing_c > 0, crushing_c, MeleeOutcome::Crushing),
         ];

@@ -49,6 +49,7 @@ is 500 hundredths wide and glancing/crushing are 0. -/
 def whiteFixture : WhiteInputs where
   evading := false
   attackerIsPlayer := false
+  attackerSchoolIsNormal := true
   victimIsPlayer := false
   victimLevel := 60
   skillDiff := 0
@@ -65,6 +66,7 @@ def whiteFixture : WhiteInputs where
 def whiteZeroFixture : WhiteInputs where
   evading := false
   attackerIsPlayer := false
+  attackerSchoolIsNormal := true
   victimIsPlayer := false
   victimLevel := 60
   skillDiff := 0
@@ -800,7 +802,8 @@ bands are width 0, so the cumulative walk falls through. -/
 theorem whiteOutcome_zero_chances (roll : Nat) :
     whiteOutcome whiteZeroFixture roll = .normal := by
   have hr : ¬ ((roll : Int) < 0) := by omega
-  norm_num [whiteOutcome, whiteZeroFixture, whiteDodge100, whiteParry100,
+  norm_num [whiteOutcome, whiteZeroFixture, excCbt12CppMeleeBlockable,
+    whiteDodge100, whiteParry100,
     whiteBlock100, glancingChance100, crushingChance100, trunc100,
     ratTrunc, ratFloor, lowLevelScale100, clampInt, hr]
 
@@ -823,7 +826,8 @@ theorem whiteOutcome_band_thresholds :
                         whiteOutcome whiteFixture 2500 = .normal ∧
                           whiteOutcome whiteFixture 9999 = .normal := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-    norm_num [whiteOutcome, whiteFixture, whiteDodge100, whiteParry100,
+    norm_num [whiteOutcome, whiteFixture, excCbt12CppMeleeBlockable,
+      whiteDodge100, whiteParry100,
       whiteBlock100, glancingChance100, crushingChance100, trunc100,
       ratTrunc, ratFloor, lowLevelScale100, clampInt]
 
@@ -838,6 +842,31 @@ theorem whiteOutcome_flag_pins :
           { whiteFixture with noParry := true, noBlock := true } 1000
           = .crit := by
   refine ⟨?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    excCbt12CppMeleeBlockable,
+    whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
+    crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
+    clampInt]
+
+/-- EXC-CBT-12 closure pins: a player attacker blocks at
+2500 despite an elemental school (the `attackerIsPlayer` arm of
+the contrast gate; the 1000-wide glancing band sits between
+parry and block there), while an elemental-school creature
+attacker skips the block band — roll 1499 stays parry, rolls
+1500 and 1999 (the old block band) crit, and 2000 is normal. -/
+theorem whiteOutcome_elemblock_pins :
+    whiteOutcome { whiteFixture with attackerIsPlayer := true, attackerSchoolIsNormal := false }
+      2500 = .block ∧
+      whiteOutcome { whiteFixture with attackerSchoolIsNormal := false }
+        1499 = .parry ∧
+        whiteOutcome { whiteFixture with attackerSchoolIsNormal := false }
+          1500 = .crit ∧
+          whiteOutcome { whiteFixture with attackerSchoolIsNormal := false }
+            1999 = .crit ∧
+            whiteOutcome
+              { whiteFixture with attackerSchoolIsNormal := false }
+              2000 = .normal := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
     clampInt]
@@ -853,6 +882,7 @@ theorem whiteOutcome_glancing_pins :
         whiteOutcome { whiteFixture with attackerIsPlayer := true } 2500
             = .block := by
   refine ⟨?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
     clampInt]
@@ -875,6 +905,7 @@ theorem whiteOutcome_crushing_pins :
               { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 }
               3400 = .normal := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
     clampInt]

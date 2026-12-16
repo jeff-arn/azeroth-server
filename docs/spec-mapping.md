@@ -337,7 +337,7 @@ pushback), `spells.rs`, `ai.rs` (white swing), `spells/cooldown.rs` + entry
 | CBT-12 | spellmod E:743-745 + cooldown.rs:564-681 | Player.cpp:22149-22199 + :17493-17509 + :17641-17657 | `ModSums`, `spellModApply`, `moddedValue` | combat thms | combat audit | JEF-339 green: `mod_apply` (13: zero/flat/pct/composed incl. negatives) + `spell_mod` (4: nosource, twoflat, twopct, combined) + per-vector mod scans (decoy-op, nomatch-fam/mask, ignores, creature) |
 | CBT-13 | reflect C:2109-2119 | SpellCaster.cpp:198-211 + Spell.cpp:1118-1146 | `isReflectableSpell`, `reflectChance`, `reflectOutcome` | combat thms | combat audit | JEF-339 green: `dispatch` reflect arms (reflect-yes/no, melee-noreflect, reflectability gates via immune/noimm/positive/melee/ranged/none) |
 | CBT-14 | pushback C:1334-1366 | Spell.cpp:7535-7584 | `pushbackResistChance`, `pushbackResisted` | combat thms | combat audit | JEF-339 green: `pushback` (14: base/flat/pct delay + resist, always, ignore, cancel + cancel-order, trunc, creature, nopush, pb-149-*) |
-| CBT-15 | white bands A:2871-2970 | Unit.cpp:2206-2414 | `whiteOutcome` (+ band widths) | combat thms | combat audit | JEF-339 green: `white_outcome` (244: crush ±edge/zero, glance ±cap/pvp/zero, block player/small/no-block, miss clamp/zero, crit-field, evade, casting ±player, dual, totem, lowlevel, player-vic) |
+| CBT-15 | white bands A:2871-2970 | Unit.cpp:2206-2414 | `whiteOutcome` (+ band widths) | combat thms | combat audit | JEF-339 green: `white_outcome` (244: crush ±edge/zero, glance ±cap/pvp/zero, block player/small/no-block, miss clamp/zero, crit-field, evade, casting ±player, dual, totem, lowlevel, player-vic) + JEF-512 fix: `white_outcome` (254: prior 244 unmoved + `white-elemblock` 10, FIRE-template attacker, block band out, block-band rolls crit) |
 | CBT-16 | m_modSpellHitChance live-sum | SpellAuras.cpp:4907 + Unit.cpp:142 | `magicHitChance100` (attackerSpellHit input) | combat thms | combat audit | JEF-339 green: `mag-att55/att55-neg/clamp-hi` in `magic_hit` (aura-55 live-sum +6/-3/+10 into clamp) |
 | CBT-17 | standing UEnt:912-914 | Unit.cpp:9351-9355 | `isStandingUp` | combat thms | combat audit | JEF-339 green: `standing` (10: down, up-0, up-7) |
 | CBT-18 | arc P:2087-2101 | Object.cpp:1803-1828 | extraction `fromBehind` Bool (`MeleeSpellInputs`) | combat thms | combat audit | NOT diffed (honest gap): no Lean arc model; facing fixture-asserted (front) in `melee_spell_hit/outcome` + nested melee of `dispatch`/`heal_crit` |
@@ -351,7 +351,17 @@ the `resist_damage` path, `rd-pen*` vectors; `magic_hit` still
 fixes 0 — no pen input there yet); -7 melee-spell crit absent;
 -8 magic auto-hit gates absent;
 -9 spell EVADE gate absent; -10 creature avoidances ignore auras+stun;
--11 melee crit omits victim auras; -12 elemental mob melee blockable;
+-11 melee crit omits victim auras; -12 CLOSED by the 512 fix (was:
+elemental mob melee blockable; now the attacker-school conjunct
+on the shared DRV-23 `melee_damage_school` thread refuses the
+white block band for elemental creature melee (`Unit.cpp:2343`),
+pets/players still block via the NORMAL carve-out, and
+`melee_spell_outcome` is untouched — the C++ melee-spell block
+path has no school gate; Lean `WhiteInputs`/`WhiteCase` gain the
+school input through the kept `excCbt12CppMeleeBlockable`
+contrast, `whiteOutcome_band_thresholds` unmoved,
+`whiteOutcome_elemblock_pins` added, 10 `white-elemblock`
+vectors green with 244/244 old white vectors unmoved);
 -13 crushing flags (pets crush, no ALWAYS/NO_CRUSHING); -14 target-agnostic
 positivity; -15 GO-caster reflect hits caster; -16 float edges (f32
 hundredths, band order, block coin domain — model ints in Lean); -17 holy

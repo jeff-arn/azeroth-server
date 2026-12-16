@@ -536,11 +536,15 @@ def crushingChance100 (attackerIsPlayer : Bool)
 `meleeMissChance`/`unitDodgeChance`/etc. return them;
 `cappedSkillDiff` feeds only the parry adjustment (Rust
 extraction passes its single difference, EXC-CBT-1);
+`attackerSchoolIsNormal` is the attacker melee school NORMAL
+bit (template `damage_school == 0`; players always true at
+extraction, pets always true on the Rust thread);
 `noParry`/`noBlock` are the victim creature `flags_extra` bits
 (`0x4`/`0x10`, false for players). -/
 structure WhiteInputs where
   evading : Bool
   attackerIsPlayer : Bool
+  attackerSchoolIsNormal : Bool
   victimIsPlayer : Bool
   victimLevel : Nat
   skillDiff : Int
@@ -596,6 +600,16 @@ def whiteBlock100 (inp : WhiteInputs) : Int :=
     if !inp.victimIsPlayer && raw > 500 then 500 else raw
   lowLevelScale100 inp.victimIsPlayer inp.victimLevel capped
 
+/-- C++ contrast gate for EXC-CBT-12: white melee is
+blockable iff the attacker is a player or its melee school is
+NORMAL (`Unit.cpp:2343`: `!(IsCreature() && mask != NORMAL)`;
+Rust `melee_swing` block band, `ai.rs:3177`, via the shared
+`melee_damage_school` thread, `ai.rs:2959`). Wired into
+`whiteOutcome` and `whiteEffWidths` (closure pin). -/
+def excCbt12CppMeleeBlockable (attackerIsPlayer
+    attackerSchoolIsNormal : Bool) : Bool :=
+  attackerIsPlayer || attackerSchoolIsNormal
+
 /-- CBT-15 white-swing outcome: one `Nat` roll in `0..9999`
 (Rust `urand(0, 9999)`, `ai.rs:2950`; C++ same,
 `Objects/Unit.cpp:2248`) walked through cumulative bands in the
@@ -610,8 +624,11 @@ has no sitting input. EXC-CBT-4: C++ suppresses dodge (player
 victims only), parry, and block from behind via CBT-18
 (`HasInArc` with the default arc, `Objects/Object.cpp:1803-1828`);
 Rust white swings never test facing, so there is no
-`fromBehind` input. EXC-CBT-12: C++ refuses block against
-elemental-school creature melee (:2343); Rust blocks it.
+`fromBehind` input. EXC-CBT-12 CLOSED by the 512 fix (was:
+C++ refuses block against elemental-school creature melee
+(:2343) while Rust blocked it; now the
+`attackerSchoolIsNormal` extraction input reaches the block
+band through the kept `excCbt12CppMeleeBlockable` contrast).
 U4: the C++ blocked-crit second roll (`roll_chance_i(crit/100)`,
 integer division, :2358-2367) needs a player spell-cast swing,
 which this white wrapper never is in Rust. -/
@@ -633,7 +650,9 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
         inp.skillDiff
     let wBlock : Int :=
       let w := whiteBlock100 inp
-      if !inp.noBlock && w > 0 then w else 0
+      if !inp.noBlock
+          && excCbt12CppMeleeBlockable inp.attackerIsPlayer
+            inp.attackerSchoolIsNormal && w > 0 then w else 0
     let wCrit : Int :=
       let w := trunc100 inp.critChance
       if w > 0 then w else 0

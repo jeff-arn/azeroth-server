@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 721;
+const EXPECTED_VECTORS: u32 = 731;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1784,6 +1784,7 @@ fn check_white_outcome(
     }
     let att_player: bool = req_bool!("att_player");
     let att_lvl = req_u32!("att_lvl");
+    let att_school = req_u32!("att_school");
     let vic_player: bool = req_bool!("vic_player");
     let vic_lvl = req_u32!("vic_lvl");
     let vic_flags = req_u32!("vic_flags");
@@ -1896,6 +1897,30 @@ fn check_white_outcome(
         PZ,
         0.0,
     );
+    // EXC-CBT-12: attacker template school. Creatures swing
+    // it; players are weapon-driven (always NORMAL on the
+    // shared thread), so a nonzero plant with a player
+    // attacker is an extraction breach.
+    if att_school > 6 {
+        return ctx.fail(vec_tag(
+            id,
+            &format!("att_school {att_school} out of range"),
+        ));
+    }
+    if att_player {
+        if att_school != 0 {
+            return ctx.fail(vec_tag(
+                id,
+                "att_school with player attacker (extraction breach)",
+            ));
+        }
+    } else {
+        fix.map
+            .creature_mut(attacker)
+            .expect("attacker creature")
+            .info
+            .damage_school = att_school;
+    }
     install_holders(&mut fix.map, attacker, &hit_holders);
     install_holders(&mut fix.map, victim, &vic184_holders);
     // Chance fields (players only; creatures use fixed rules).
@@ -5584,6 +5609,7 @@ fn check_pins(ctx: &mut Ctx) {
         "white-block-player",
         "white-casting-player",
         "white-miss-zero",
+        "white-elemblock",
         "hit-even",
         "hit-always",
         "hit-sitting",
@@ -5922,4 +5948,549 @@ fn lean_combat_vectors_match_rust() {
         "{} combat oracle failures",
         ctx.failures.len()
     );
+}
+
+// ===== Batch-6 runtime RED legs (coordinator-written, #[ignore]d for fixer
+// adoption). All assert FIXED behavior. =====
+
+/// Ctx-free seed search: first `urand(0, 9999)` draw equals `roll`.
+/// Mirrors `find_seed_for_urand` for standalone probes.
+fn seed_for_urand_roll(roll: u32) -> u64 {
+    for seed in 0..2_000_000u64 {
+        let mut mirror = WorldRng::from_seed(seed);
+        if mirror.urand(0, 9999) == roll {
+            return seed;
+        }
+    }
+    panic!("no urand seed for roll {roll} within cap");
+}
+
+/// Ctx-free coin search: first `frand01() * 100` draw lands in `[lo, hi)`.
+/// Mirrors `find_seed_coin` for standalone probes.
+fn seed_for_coin(lo: f32, hi: f32) -> u64 {
+    for seed in 0..20_000_000u64 {
+        let mut mirror = WorldRng::from_seed(seed);
+        let coin = mirror.frand01() * 100.0;
+        if lo <= coin && coin < hi {
+            return seed;
+        }
+    }
+    panic!("no coin seed for [{lo}, {hi}) within cap");
+}
+
+/// Offhand shield proto for the block gate (DRV-6 shape): armor-class
+/// shield-subclass item with a Block value.
+const PROBE_SHIELD: u32 = 8021;
+
+fn insert_probe_shield(stores: &mut WorldStores) {
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: PROBE_SHIELD,
+        class: 4,
+        subclass: 6,
+        inventory_type: 14,
+        allowable_class: 1,
+        allowable_race: 1,
+        block: 30,
+        ..Default::default()
+    });
+}
+
+/// Shield-bearing block setup for a player victim: offhand row + the
+/// production equip-refresh latch, then the 5% chance field.
+fn latch_block_5(fix: &mut Fixture, victim: ObjectGuid) {
+    equip(fix, victim, 16, PROBE_SHIELD);
+    let stores = fix.map.stores.clone();
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim")
+        .player
+        .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim")
+        .player
+        .unit
+        .values()
+        .set_f32(offsets::PLAYER_BLOCK_PERCENTAGE, 5.0);
+}
+
+// PARITY-PROBE JEF-512 (adopted): elemental melee cannot be
+// blocked (CBT-12 elemblock gate, `Unit.cpp:2343`).
+// Fire-template creature attacker, player victim block 5%,
+// white-even roll 1500 (first in the block band).
+#[test]
+fn probe_512_elemental_melee_unblockable() {
+    let (mut fix, attacker, _victim) = probe_512_scene(512, Probe512Attacker::Creature(2));
+    let (outcome, blocked) = probe_512_swing(&mut fix, attacker, 1500);
+    assert_ne!(
+        outcome, "block",
+        "elemental melee must be unblockable, got {outcome} blocked={blocked}"
+    );
+    assert_eq!(blocked, 0, "no blocked amount on an elemental swing");
+}
+
+// PARITY-PROBE JEF-512 control arm: a NORMAL-school creature
+// attacker still blocks in the block band — the gate fires on
+// the school, not on creature-ness.
+#[test]
+fn probe_512_normal_melee_still_blockable() {
+    let (mut fix, attacker, _victim) = probe_512_scene(512, Probe512Attacker::Creature(0));
+    let (outcome, blocked) = probe_512_swing(&mut fix, attacker, 1500);
+    assert_eq!(outcome, "block", "normal mob melee must stay blockable");
+    assert_eq!(blocked, 1, "block eats the pinned 1.0 row");
+}
+
+// PARITY-PROBE JEF-512 pet arm: pets swing NORMAL post-1.9
+// (`Pet.cpp:1292`) whatever the template says, so a
+// fire-template pet still blocks (DRV-23 carve-out pin).
+#[test]
+fn probe_512_pet_melee_still_blockable() {
+    let (mut fix, attacker, _victim) = probe_512_scene(512, Probe512Attacker::Pet(2));
+    let (outcome, blocked) = probe_512_swing(&mut fix, attacker, 1500);
+    assert_eq!(outcome, "block", "pet melee must stay blockable");
+    assert!(blocked > 0, "block writes a blocked amount");
+}
+
+// PARITY-PROBE JEF-512 player arm: player attackers swing
+// NORMAL on the shared thread, so the block band stays live.
+#[test]
+fn probe_512_player_melee_unaffected() {
+    let (mut fix, attacker, _victim) = probe_512_scene(512, Probe512Attacker::Player);
+    let (outcome, blocked) = probe_512_swing(&mut fix, attacker, 1500);
+    assert_eq!(outcome, "block", "player melee must stay blockable");
+    assert_eq!(blocked, 1, "block eats the pinned 1.0 row");
+}
+
+/// Attacker kind for the JEF-512 elemblock scenes.
+#[derive(Clone, Copy)]
+enum Probe512Attacker {
+    /// Plain creature with the given template `damage_school`.
+    Creature(u32),
+    /// Bystander-owned pet with the given template
+    /// `damage_school` (the thread still reads NORMAL).
+    Pet(u32),
+    /// Player attacker (weapon-driven school; NORMAL on the
+    /// shared thread).
+    Player,
+}
+
+/// JEF-512 scene: white-even bands (dodge/parry 5, block 5 via
+/// the shield latch) against a player victim, one pending swing
+/// from the caller-chosen attacker. Returns the fixture plus
+/// attacker and victim.
+// Long scene body (one linear setup shared by the four 512
+// arms); splitting it further would scatter the preconditions.
+#[allow(clippy::too_many_lines)]
+fn probe_512_scene(
+    seed: u64,
+    attacker_kind: Probe512Attacker,
+) -> (Fixture, ObjectGuid, ObjectGuid) {
+    let mut stores = stores_with_creatures(&[(ATT_ENTRY, 60, 1, 0)]);
+    insert_probe_shield(&mut stores);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker_is_player = matches!(attacker_kind, Probe512Attacker::Player);
+    let attacker = spawn_actor(
+        &mut fix,
+        bystander,
+        CASTER_GUID,
+        60,
+        attacker_is_player,
+        ATT_ENTRY,
+        PX,
+        PY,
+        PZ,
+        0.0,
+    );
+    let victim = spawn_actor(
+        &mut fix,
+        bystander,
+        VICTIM_GUID,
+        60,
+        true,
+        VIC_ENTRY,
+        PX,
+        PY,
+        PZ,
+        0.0,
+    );
+    match attacker_kind {
+        Probe512Attacker::Creature(school) | Probe512Attacker::Pet(school) => {
+            fix.map
+                .creature_mut(attacker)
+                .expect("attacker")
+                .info
+                .damage_school = school;
+        }
+        Probe512Attacker::Player => {}
+    }
+    if matches!(attacker_kind, Probe512Attacker::Pet(_)) {
+        use crate::pets::PetState;
+        use mangos_db::pet::PET_TYPE_SUMMON;
+        fix.map.pets.insert(
+            attacker,
+            PetState {
+                owner: bystander,
+                pet_number: 1,
+                pet_type: PET_TYPE_SUMMON,
+                created_by_spell: 0,
+                react_state: 0,
+                command_state: 0,
+                commanded_victim: None,
+                action_bar: [(0, 0); 10],
+                spells: Vec::new(),
+                teach_spells: Vec::new(),
+                loyalty_points: 0,
+                training_points: 0,
+                reset_talents_cost: 0,
+                reset_talents_time: 0,
+                enabled: true,
+            },
+        );
+    }
+    // White-even bands: dodge/parry 5, block 5 via the shield latch.
+    latch_block_5(&mut fix, victim);
+    let entry = fix.map.players.get_mut(&victim).expect("victim");
+    entry
+        .player
+        .unit
+        .values()
+        .set_f32(offsets::PLAYER_DODGE_PERCENTAGE, 5.0);
+    entry
+        .player
+        .unit
+        .values()
+        .set_f32(offsets::PLAYER_PARRY_PERCENTAGE, 5.0);
+    // Victim armor 0 so the pinned 1.0 roll dithers to exactly 1.
+    entry
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_RESISTANCES, 0);
+    for guid in [attacker, victim] {
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    assert!(
+        fix.map
+            .players
+            .get(&victim)
+            .expect("victim")
+            .player
+            .can_block,
+        "precondition: block latch live"
+    );
+    assert!(
+        fix.map.unit_block_value(victim) > 0,
+        "precondition: shield block value live"
+    );
+    (fix, attacker, victim)
+}
+
+/// Drive exactly one main-hand swing at `roll` and decode
+/// (outcome, blocked) from the attacker-state packet.
+fn probe_512_swing(fix: &mut Fixture, attacker: ObjectGuid, roll: u32) -> (&'static str, u32) {
+    // Roll control, then exactly one swing.
+    fix.map.rng = WorldRng::from_seed(seed_for_urand_roll(roll));
+    fix.map.update_melee_attacking(attacker);
+    let mut bodies: Vec<Vec<u8>> = Vec::new();
+    for event in fix.map.drain_events() {
+        if let MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE {
+                bodies.push(packet.body().to_vec());
+            }
+        }
+    }
+    assert!(!bodies.is_empty(), "precondition: swing packet sent");
+    let (hit_info, victim_state, blocked) =
+        decode_attacker_state(&bodies[0]).expect("attacker state decodes");
+    let outcome = outcome_from_packet(hit_info, victim_state, blocked).expect("outcome decodes");
+    (outcome, blocked)
+}
+
+/// Hostile instant magic spell (fire school-damage, enemy-targeted) with
+/// a caller-chosen id and ex4 row.
+fn hostile_magic_spell(id: u32, ex4: u32) -> SpellEntry {
+    use mangos_spells::defines::{dmg_class, effect, school, target};
+    SpellEntry {
+        id,
+        school: school::FIRE,
+        dmg_class: dmg_class::MAGIC,
+        attributes_ex4: ex4,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+/// Batch-6 cast-probe scene: player caster + creature victim at the shared
+/// spawn point, victim health pinned high. `spell` is installed into the
+/// stores before the map builds.
+fn cast_probe_scene(seed: u64, spell: SpellEntry) -> (Fixture, ObjectGuid, ObjectGuid) {
+    let mut stores = stores_with_creatures(&[(VIC_ENTRY, 60, 1, 0)]);
+    stores.spells.spells.insert(spell.id, spell);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let caster = spawn_player(
+        &mut fix,
+        CASTER_GUID,
+        60,
+        PX + 2.0,
+        PY,
+        PZ,
+        std::f32::consts::PI,
+    );
+    let victim = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    let creature = fix.map.creature_mut(victim).expect("victim creature");
+    creature
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_MAXHEALTH, 100_000);
+    creature
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_HEALTH, 100_000);
+    let _ = fix.map.drain_events();
+    (fix, caster, victim)
+}
+
+/// Drive one instant cast at `victim` and decode the GO verdict lists.
+// Shared 509/508 helper; the verdict-tuple shape is intentional.
+#[allow(clippy::type_complexity)]
+fn run_cast_go(
+    fix: &mut Fixture,
+    caster: ObjectGuid,
+    victim: ObjectGuid,
+    spell_id: u32,
+) -> (Vec<u64>, Vec<(u64, u8, Option<u8>)>) {
+    let cast = ActiveCast {
+        spell_id,
+        target: CastTarget::Unit(victim),
+        remaining_ms: 0,
+        total_ms: 0,
+        triggered: true,
+        triggered_by_aura: false,
+        delay_count: 0,
+        channeled: false,
+        channeling: false,
+        channel_cost_ms: 0,
+        applied_mods: Vec::new(),
+        proc_attacker_flags: 0,
+        proc_victim_flags: 0,
+        can_trigger_procs: false,
+        from_proc: false,
+        cast_item: None,
+        custom_base_points: [None; 3],
+        triggered_by_aura_spell: 0,
+        triggered_by_spell: 0,
+        script_effect_pick: None,
+        position: Position {
+            x: PX + 2.0,
+            y: PY,
+            z: PZ,
+            o: 0.0,
+        },
+        original_caster: None,
+    };
+    fix.map.execute_cast(caster, cast);
+    let mut bodies: Vec<Vec<u8>> = Vec::new();
+    for event in fix.map.drain_events() {
+        if let MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_SPELL_GO {
+                bodies.push(packet.body().to_vec());
+            }
+        }
+    }
+    assert!(!bodies.is_empty(), "precondition: GO packet sent");
+    let (_, hits, misses) = decode_spell_go(&bodies[0]).expect("GO decodes");
+    (hits, misses)
+}
+
+// PARITY-PROBE JEF-509 (coordinator pre-fix red leg; fixer adopts/extends):
+// evading creatures miss every spell at launch with byte 6
+// (`SpellHitResult`, `SpellCaster.cpp:167-171` — the evade arm runs
+// before immunity, reflect, and the hit rolls). No `SPELL_MISS_EVADE`
+// const exists yet, so the probe asserts the literal 6.
+#[test]
+#[ignore = "JEF-509 red leg, adopted by the 509 fix"]
+fn probe_509_evade_misses_at_launch() {
+    let spell = hostile_magic_spell(70901, 0);
+    assert!(!spell.is_positive_spell(), "precondition: hostile spell");
+    let (mut fix, caster, victim) = cast_probe_scene(50901, spell.clone());
+    fix.map.ai.get_mut(&victim).expect("victim ai").evading = true;
+    let before = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert!(
+        hits.is_empty(),
+        "evading victim must not be hit, got hits {hits:?}"
+    );
+    assert_eq!(
+        misses,
+        vec![(victim.raw(), 6, None)],
+        "evading victim must miss with byte 6"
+    );
+    assert_eq!(
+        fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH),
+        before,
+        "no damage writes on evade"
+    );
+}
+
+// PARITY-PROBE JEF-509 positive leg: the evade arm precedes the
+// positive auto-hit, so an instant buff on an evading creature misses
+// with byte 6 and applies no aura.
+#[test]
+#[ignore = "JEF-509 red leg, adopted by the 509 fix"]
+fn probe_509_evade_positive_misses() {
+    use mangos_spells::defines::{aura, dmg_class, effect, school, target};
+    let spell = SpellEntry {
+        id: 70902,
+        school: school::HOLY,
+        dmg_class: dmg_class::MAGIC,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::APPLY_AURA,
+                apply_aura_name: aura::MOD_INCREASE_HEALTH,
+                implicit_target_a: target::UNIT_FRIEND,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    };
+    assert!(spell.is_positive_spell(), "precondition: positive spell");
+    let (mut fix, caster, victim) = cast_probe_scene(50902, spell.clone());
+    fix.map.ai.get_mut(&victim).expect("victim ai").evading = true;
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert!(
+        hits.is_empty(),
+        "evading victim must not be hit, got hits {hits:?}"
+    );
+    assert_eq!(
+        misses,
+        vec![(victim.raw(), 6, None)],
+        "evading victim must miss with byte 6"
+    );
+    assert!(
+        fix.map
+            .aura_holders(victim)
+            .iter()
+            .all(|h| h.spell_id != spell.id),
+        "no aura lands on evade"
+    );
+}
+
+// PARITY-PROBE JEF-508 (coordinator pre-fix red leg; fixer adopts/extends):
+// dead victims auto-hit (`MagicSpellHitResult`, `SpellCaster.cpp:493-497`).
+// The coin is seeded into the would-be-miss band (frand01 ~0.99 vs 96%
+// hit), so pre-fix the GO carries a RESIST miss.
+#[test]
+#[ignore = "JEF-508 red leg, adopted by the 508 fix"]
+fn probe_508_dead_victim_autohit() {
+    let spell = hostile_magic_spell(70801, 0);
+    let (mut fix, caster, victim) = cast_probe_scene(50801, spell.clone());
+    fix.map.kill_unit(victim, Some(caster));
+    assert!(!fix.map.unit_is_alive(victim), "precondition: victim dead");
+    assert_eq!(
+        fix.map
+            .magic_hit_chance(caster, victim, &spell, None)
+            .to_bits(),
+        96.0f32.to_bits(),
+        "precondition: 96% hit pins the trap"
+    );
+    fix.map.rng = WorldRng::from_seed(seed_for_coin(97.0, 100.0));
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert_eq!(
+        hits,
+        vec![victim.raw()],
+        "dead victim must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss on a dead victim");
+}
+
+// PARITY-PROBE JEF-508 ex4 leg: `IGNORE_RESISTANCES` spells auto-hit
+// (same oracle site). Same would-be-miss coin.
+#[test]
+#[ignore = "JEF-508 red leg, adopted by the 508 fix"]
+fn probe_508_ignore_resist_autohit() {
+    let spell = hostile_magic_spell(70802, 1);
+    let (mut fix, caster, victim) = cast_probe_scene(50802, spell.clone());
+    assert_eq!(
+        fix.map
+            .magic_hit_chance(caster, victim, &spell, None)
+            .to_bits(),
+        96.0f32.to_bits(),
+        "precondition: 96% hit pins the trap"
+    );
+    fix.map.rng = WorldRng::from_seed(seed_for_coin(97.0, 100.0));
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert_eq!(
+        hits,
+        vec![victim.raw()],
+        "ex4 victim must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss on an ex4 cast");
+}
+
+// PARITY-PROBE JEF-508 static-flag leg: `NO_SPELL_DEFENSE` (0x8000)
+// creatures auto-hit (same oracle site). Same would-be-miss coin.
+#[test]
+#[ignore = "JEF-508 red leg, adopted by the 508 fix"]
+fn probe_508_no_defense_autohit() {
+    let spell = hostile_magic_spell(70803, 0);
+    let (mut fix, caster, victim) = cast_probe_scene(50803, spell.clone());
+    fix.map
+        .creature_mut(victim)
+        .expect("victim")
+        .info
+        .static_flags1 = 0x8000;
+    assert_eq!(
+        fix.map
+            .magic_hit_chance(caster, victim, &spell, None)
+            .to_bits(),
+        96.0f32.to_bits(),
+        "precondition: 96% hit pins the trap"
+    );
+    fix.map.rng = WorldRng::from_seed(seed_for_coin(97.0, 100.0));
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert_eq!(
+        hits,
+        vec![victim.raw()],
+        "no-defense victim must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss on a no-defense victim");
 }
