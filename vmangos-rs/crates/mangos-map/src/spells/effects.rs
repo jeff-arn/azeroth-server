@@ -1524,6 +1524,58 @@ impl Map {
                         self.add_threat(victim, caster, value);
                     }
                 }
+                // Taunt: the taunter's threat rises permanently
+                // to the live victim's level, and the live victim
+                // switches at once (`SpellEffects.cpp:3254-3293`,
+                // live at build 1.12.1).
+                effect::ATTACK_ME => {
+                    // Null gates (`:3256-57`): a missing caster or
+                    // victim skips the arm silently. Existence
+                    // only — a dead caster still taunts (the add
+                    // below dead-gates the taunter row itself,
+                    // `ThreatManager.cpp:409`).
+                    let present =
+                        self.unit_base(caster).is_some() && self.unit_base(victim).is_some();
+                    // Dont-report (`:3261-68`): a non-player
+                    // already attacking the caster fails with
+                    // `SPELL_FAILED_DONT_REPORT` and skips the rest
+                    // of THIS effect only. The C++ return is
+                    // handler-local — the hit loop continues, the
+                    // taunt aura still lands (U2-YES), finish still
+                    // runs — so `effects_ok` stays true.
+                    // Packet-then-continue precedent: the Life Tap
+                    // lethal fizzle
+                    // (`spell_scripts/effect_execute.rs:971`).
+                    let already_on_caster =
+                        !victim.is_player() && self.current_victim(victim) == Some(caster);
+                    if present && already_on_caster {
+                        self.send_cast_result(caster, spell.id, cast_result::FAILED_DONT_REPORT);
+                    } else if present && victim.is_creature() && self.unit_is_alive(victim) {
+                        // Threat-list gate (`:3271`, the
+                        // `CanHaveThreatList` creature-plus-alive
+                        // shape shared with the THREAT arm;
+                        // totem/pet/charm/NO_THREAT_LIST
+                        // refinements unmodeled) with a live victim:
+                        // the permanent bump (`:3270-74`) first —
+                        // it seats the taunter's row — then the
+                        // 1.10.2+ instant aggro (`:3287-89`).
+                        let bump = self.ai.get(&victim).and_then(|ai| {
+                            ai.threat.current_victim().map(|current| {
+                                (
+                                    ai.threat.get_threat(current, true),
+                                    ai.threat.get_threat(caster, false),
+                                )
+                            })
+                        });
+                        if let Some((level, own)) = bump {
+                            self.add_threat(victim, caster, level - own);
+                            self.set_current_victim_if_can(victim, caster);
+                        }
+                    }
+                    // Execute log (`:3292`): unmodeled —
+                    // `SMSG_SPELL_GO` carries no execute bytes
+                    // anywhere in this port (all arms alike).
+                }
                 effect::SCHOOL_DAMAGE => {
                     let value = self.effect_value_bp(
                         spell,

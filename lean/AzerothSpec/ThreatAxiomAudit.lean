@@ -171,6 +171,14 @@ full audit on every build.
 #print axioms AzerothSpec.Threat.taunt_fade_after_damage_pin
 #print axioms AzerothSpec.Threat.taunt_fade_after_clamped_loss_pin
 #print axioms AzerothSpec.Threat.tauntFadeOut_noop_pins
+#print axioms AzerothSpec.Threat.effectTauntStep_of_not_creature
+#print axioms AzerothSpec.Threat.effectTauntStep_of_dead_victim
+#print axioms AzerothSpec.Threat.effectTauntStep_of_absent_taunter
+#print axioms AzerothSpec.Threat.effectTauntStep_of_already
+#print axioms AzerothSpec.Threat.effectTauntStep_of_no_table
+#print axioms AzerothSpec.Threat.effectTauntStep_of_no_victim
+#print axioms AzerothSpec.Threat.effectTauntStep_raises_and_switches_pin
+#print axioms AzerothSpec.Threat.effectTauntStep_rowless_seats_row_pin
 
 /-! ## Online/offline moves and removal (P-THR-10, P-THR-11, P-THR-27) -/
 #print axioms AzerothSpec.Threat.setOnlineOffline_going_offline_pins

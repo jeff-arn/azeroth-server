@@ -65,8 +65,9 @@ the dead-front-row selection abort (EXC-THR-1,
 plus survivor purge with dead-gated removal fan-outs
 (EXC-THR-2, closed by JEF-389:
 `killUnitThreatStep_eq_drop_purge`,
-`killUnitThreatStep_pins`), the absent production
-taunt (EXC-THR-3, `excThr3EffectTaunt_eq`,
+`killUnitThreatStep_pins`), the production effect
+taunt (EXC-THR-3 ARM A closed: `excThr3EffectTaunt_eq`,
+`effectTauntStep_*`; selection still ignores taunt,
 `liveSelectVictim_eq_exc3`), the constant-false
 low-priority pass (EXC-THR-4,
 `live_lowPriority_pass_eq_exc4`), liveness-only gates
@@ -235,8 +236,9 @@ it is pinned at `threatSpellFor_pins_exc10`. -/
 theorem excThr10_bit_eq :
     excThr10SpellAttrEx4NoHarmfulThreat = 0x10 := rfl
 
-/-- EXC-THR-3 stays a record: the taunt spell effect id
-stays 114, with no dispatch arm on the modeled side. -/
+/-- EXC-THR-3 ARM A closed: the taunt spell effect id
+stays 114, now with a dispatch arm on the modeled side
+(`effectTauntStep`). -/
 theorem excThr3EffectTaunt_eq : excThr3EffectTaunt = 114 := rfl
 
 /-- The switch factors stay exact decimals: melee `1.1`
@@ -1833,6 +1835,134 @@ theorem tauntFadeOut_noop_pins :
     norm_num [tauntFadeOut, resetTempThreatOf, getThreat,
       findReference, findRef, hasRef, mgrBoth, orefOf,
       newHostileRef, emptyContainer]
+
+/-! ## Effect taunt step (P-THR-9, ARM A) -/
+
+/-- Effect taunt on a non-creature victim is the identity
+(players have no threat list). -/
+theorem effectTauntStep_of_not_creature (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimAlive taunterPresent alreadyOnCaster
+      creatureRowPresent : Bool) :
+    effectTauntStep host table victim taunter false victimAlive
+        taunterPresent alreadyOnCaster creatureRowPresent =
+      table := by
+  simp [effectTauntStep]
+
+/-- Effect taunt on a dead victim is the identity. -/
+theorem effectTauntStep_of_dead_victim (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature taunterPresent alreadyOnCaster
+      creatureRowPresent : Bool) :
+    effectTauntStep host table victim taunter victimIsCreature
+        false taunterPresent alreadyOnCaster creatureRowPresent =
+      table := by
+  simp [effectTauntStep]
+
+/-- Effect taunt from an absent taunter is the identity. -/
+theorem effectTauntStep_of_absent_taunter (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature victimAlive alreadyOnCaster
+      creatureRowPresent : Bool) :
+    effectTauntStep host table victim taunter victimIsCreature
+        victimAlive false alreadyOnCaster creatureRowPresent =
+      table := by
+  simp [effectTauntStep]
+
+/-- Effect taunt on an already-on-caster victim is the
+identity (dont-report is packet-only, no state change). -/
+theorem effectTauntStep_of_already (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (victimIsCreature victimAlive taunterPresent
+      creatureRowPresent : Bool) :
+    effectTauntStep host table victim taunter victimIsCreature
+        victimAlive taunterPresent true creatureRowPresent =
+      table := by
+  simp [effectTauntStep]
+
+/-- Effect taunt with no table for the victim is the identity
+(and ensures none — the read side nulls first). -/
+theorem effectTauntStep_of_no_table (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat)
+    (creatureRowPresent : Bool)
+    (h : lookupManager table victim = none) :
+    effectTauntStep host table victim taunter true true true
+        false creatureRowPresent = table := by
+  simp [effectTauntStep, h]
+
+/-- Effect taunt with no remembered live victim is the
+identity. -/
+theorem effectTauntStep_of_no_victim (host : ThreatHost)
+    (table : ManagerTable) (victim taunter : Nat) (m : Manager)
+    (creatureRowPresent : Bool)
+    (h : lookupManager table victim = some m)
+    (hn : m.currentVictim = none) :
+    effectTauntStep host table victim taunter true true true
+        false creatureRowPresent = table := by
+  simp [effectTauntStep, h, hn]
+
+/-- Effect taunt raises the taunter permanently to the live
+victim's level and switches the victim at once: 3 goes 10 to
+100 with temp still 0 (this is `addThreat`, not the aura's
+temp raise), 2 stays 100, victim becomes 3, the add dirties. -/
+theorem effectTauntStep_raises_and_switches_pin :
+    (lookupManager
+        (effectTauntStep idHost [(1, tauntMgr)] 1 3
+          true true true false true) 1).map
+        (fun m => getThreat m 3 true) = some 100 ∧
+    (lookupManager
+        (effectTauntStep idHost [(1, tauntMgr)] 1 3
+          true true true false true) 1).map
+        (fun m => (findReference m 3).map
+          HostileRef.tempModifier) = some (some 0) ∧
+    (lookupManager
+        (effectTauntStep idHost [(1, tauntMgr)] 1 3
+          true true true false true) 1).map
+        (fun m => getThreat m 2 true) = some 100 ∧
+    (lookupManager
+        (effectTauntStep idHost [(1, tauntMgr)] 1 3
+          true true true false true) 1).map
+        (fun m => m.currentVictim) = some (some 3) := by
+  norm_num [effectTauntStep, liveAddThreat, ensureManager,
+    lookupManager, updateManager, addThreat, addThreatSimple,
+    addThreatDirectly, containerAddThreat, calcThreat,
+    entryAddThreat, entryAddCore, getThreat, findReference,
+    findRef, updateLocatedRef, updateFirstRef, clampThreat,
+    threatensOrder, hasRef, petOwnerToRegister, setDirty,
+    setOnlineOfflineStateOf, removeFirstRef,
+    setCurrentVictimIfCan, newManager, tauntMgr, mgrOf,
+    idHost, refOf, newHostileRef, emptyContainer,
+    schoolMaskNone]
+
+/-- Effect taunt seats a rowless taunter at the live victim's
+level (appended at the list end) and still switches. -/
+theorem effectTauntStep_rowless_seats_row_pin :
+    (lookupManager
+        (effectTauntStep idHost
+          [(1, mgrOf (some 2) [refOf 2 100])] 1 3
+          true true true false true) 1).map
+        (fun m => getThreat m 3 true) = some 100 ∧
+    (lookupManager
+        (effectTauntStep idHost
+          [(1, mgrOf (some 2) [refOf 2 100])] 1 3
+          true true true false true) 1).map
+        (fun m => (findReference m 3).map
+          HostileRef.tempModifier) = some (some 0) ∧
+    (lookupManager
+        (effectTauntStep idHost
+          [(1, mgrOf (some 2) [refOf 2 100])] 1 3
+          true true true false true) 1).map
+        (fun m => m.currentVictim) = some (some 3) := by
+  norm_num [effectTauntStep, liveAddThreat, ensureManager,
+    lookupManager, updateManager, addThreat, addThreatSimple,
+    addThreatDirectly, containerAddThreat, calcThreat,
+    entryAddThreat, entryAddCore, getThreat, findReference,
+    findRef, updateLocatedRef, updateFirstRef, clampThreat,
+    threatensOrder, hasRef, petOwnerToRegister, setDirty,
+    setOnlineOfflineStateOf, removeFirstRef,
+    setCurrentVictimIfCan, newManager, mgrOf,
+    idHost, refOf, newHostileRef, emptyContainer,
+    schoolMaskNone]
 
 /-! ## Online/offline moves and removal (P-THR-10, P-THR-11, P-THR-27) -/
 

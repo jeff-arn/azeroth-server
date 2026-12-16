@@ -189,10 +189,11 @@ defines.rs:7, dispatched at effects.rs:1502; C++
 def effectThreat : Nat := 63
 
 /-- Spell effect id 114, taunt (C++ `SpellEffects.cpp:
-3254-3293` per the inventory). EXC-THR-3: Rust has no
-dispatch arm for it (`_ => {}` fallback, effects.rs:2279),
-so the value is recorded here only, like the
-EXC-THR-10 bit. -/
+3254-3293` per the inventory). EXC-THR-3, ARM A closed: Rust
+dispatches it (`effect::ATTACK_ME` arm, effects.rs:1527-1578,
+modeled by `effectTauntStep`). The exception stays named for
+the remaining arms: the MOD_TAUNT aura capture, the taunt-first
+selection head, and the evade suppression. -/
 def excThr3EffectTaunt : Nat := 114
 
 /-- `CLASS_PALADIN` value 2 (Rust heal assist local,
@@ -1891,6 +1892,41 @@ def effectThreatStep (host : ThreatHost) (table : ManagerTable)
       casterAlive then
     liveAddThreat host table victim caster value creatureRowPresent
   else table
+
+/-- P-THR-9 (ARM A): effect taunt. On a creature victim, the
+taunter's threat rises PERMANENTLY to the live victim's level via
+the simple add, then the live victim switches at once (Rust
+`effect::ATTACK_ME` arm, effects.rs:1527-1578; C++
+`EffectTaunt`, SpellEffects.cpp:3254-3293, 1.10.2+ arm live at
+build 1.12.1). Gates, in code order: both units present
+(`:3256-57`, existence only — a dead caster still taunts, so no
+liveness input here); the dont-report skip for a non-player
+already on the caster (`:3261-68`, packet-only, no state change);
+the `CanHaveThreatList` creature-plus-alive shape (`:3271`,
+shared with the THREAT arm — totem/pet/charm/flag refinements
+unmodeled); a remembered live victim. The bump runs before the
+switch so a rowless taunter's fresh row exists for
+`setCurrentVictimIfCan`. The execute log (`:3292`) is unmodeled:
+`SMSG_SPELL_GO` carries no execute bytes anywhere in the port. -/
+def effectTauntStep (host : ThreatHost) (table : ManagerTable)
+    (victim taunter : Nat) (victimIsCreature victimAlive : Bool)
+    (taunterPresent alreadyOnCaster : Bool)
+    (creatureRowPresent : Bool) : ManagerTable :=
+  if !victimIsCreature || !victimAlive || !taunterPresent
+      || alreadyOnCaster then
+    table
+  else match lookupManager table victim with
+    | none => table
+    | some m =>
+      match m.currentVictim with
+      | none => table
+      | some current =>
+        let bumped :=
+          liveAddThreat host table victim taunter
+            (getThreat m current true - getThreat m taunter false)
+            creatureRowPresent
+        updateManager victim
+          (fun mm => setCurrentVictimIfCan mm taunter) bumped
 
 /-- P-THR-25: evade wipe replaces the whole table with a
 fresh one (Rust ai.rs:2247-2248; C++ evade reaches

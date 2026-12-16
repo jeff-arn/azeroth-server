@@ -94,22 +94,23 @@ use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestR
 use mangos_entities::unit::DeathState;
 use mangos_guid::{HighGuid, ObjectGuid};
 use mangos_movement::movement_info::Position;
+use mangos_protocol::opcode_table::opcode_id;
 use mangos_protocol::update_field_table::offsets;
-use mangos_spells::defines::{dmg_class, effect, power, spellmod};
+use mangos_spells::defines::{cast_result, dmg_class, effect, power, spellmod};
 use mangos_spells::entry::{SpellEffectData, SpellEntry, SpellThreatEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
 
 use crate::WorldRng;
 use crate::ai::MapThreatHost;
-use crate::map::{Map, MapConfig};
+use crate::map::{Map, MapConfig, MapEvent};
 use crate::stores::WorldStores;
 
 /// Expected `side = live` step count. Bump together with the generator.
-const EXPECTED_LIVE_STEPS: u32 = 208;
+const EXPECTED_LIVE_STEPS: u32 = 223;
 
 /// Expected total golden lines (crate + live). Guards truncation.
-const EXPECTED_TOTAL_LINES: u32 = 669;
+const EXPECTED_TOTAL_LINES: u32 = 684;
 
 /// Fixture template entries (basic + `NullAI` kinds).
 const BASIC_ENTRY: u32 = 6000;
@@ -2480,6 +2481,69 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 ctx.fail(format!("{here}: group fill {rust:?} != {want:?}"));
             }
         }
+        "effect_taunt" => {
+            let caster = state.resolve(&step.fix, step.nat("caster")?)?;
+            let victim = state.resolve(&step.fix, step.nat("victim")?)?;
+            let already = step.boolean("already_on_caster")?;
+            // The dont-report input is cross-checked against
+            // the live melee state, never trusted: every
+            // authored trace runs false, and any future melee
+            // side effect trips here instead of silently
+            // redefining the pin.
+            let real = !victim.is_player() && state.map.current_victim(victim) == Some(caster);
+            if real != already {
+                return Err(format!(
+                    "{here}: already_on_caster {already} != live {real}"
+                ));
+            }
+            // Inline ATTACK_ME fixture (effect 114 needs no
+            // tuning — no value, school, or mods enter the
+            // arm; the id pins the pin, not the DBC).
+            let mut spell = SpellEntry {
+                id: 9043,
+                ..Default::default()
+            };
+            spell.effects[0] = SpellEffectData {
+                effect: effect::ATTACK_ME,
+                implicit_target_a: 6,
+                ..Default::default()
+            };
+            let caster_level = state.map.unit_level(caster);
+            state.map.drain_events();
+            let ok = state.map.apply_effects(
+                caster,
+                caster,
+                caster_level,
+                &spell,
+                victim,
+                None,
+                Some(victim),
+                None,
+                None,
+                [None, None, None],
+                None,
+                false,
+                0,
+                0,
+                None,
+                1.0,
+            );
+            // The C++ dont-report return is handler-local, so
+            // the arm never clears the flag (success and
+            // dont-report alike keep it true).
+            if !ok {
+                ctx.fail(format!("{here}: effect_taunt cleared effects_ok"));
+            }
+            let want_reported = verdict_bool(step, "reported")?;
+            let events = state.map.drain_events();
+            let got_reported =
+                !b7_packets_to(&events, caster, opcode_id::SMSG_CAST_RESULT).is_empty();
+            if got_reported != want_reported {
+                ctx.fail(format!(
+                    "{here}: reported {got_reported} != verdict {want_reported}"
+                ));
+            }
+        }
         other => return Err(format!("{here}: unknown op '{other}'")),
     }
     Ok(())
@@ -2727,6 +2791,12 @@ const TRACE_PINS: &[&str] = &[
     "live-fill-alllive",
     "live-fill-far",
     "live-fill-level",
+    "live-effect-taunt-raise",
+    "live-effect-taunt-rowless",
+    "live-effect-taunt-no-current",
+    "live-effect-taunt-player",
+    "live-effect-taunt-absent-victim",
+    "live-effect-taunt-absent-caster",
 ];
 
 /// Value pins: (trace, op) occurrence plus the named behavior they
@@ -2817,6 +2887,36 @@ const VALUE_PINS: &[(&str, &str, &str)] = &[
     ("fill-all-live", "live-fill-alllive", "group_fill"),
     ("fill-far", "live-fill-far", "group_fill"),
     ("fill-level", "live-fill-level", "group_fill"),
+    (
+        "taunt-effect-raise",
+        "live-effect-taunt-raise",
+        "effect_taunt",
+    ),
+    (
+        "taunt-effect-rowless",
+        "live-effect-taunt-rowless",
+        "effect_taunt",
+    ),
+    (
+        "taunt-effect-no-current",
+        "live-effect-taunt-no-current",
+        "effect_taunt",
+    ),
+    (
+        "taunt-effect-player",
+        "live-effect-taunt-player",
+        "effect_taunt",
+    ),
+    (
+        "taunt-effect-absent-victim",
+        "live-effect-taunt-absent-victim",
+        "effect_taunt",
+    ),
+    (
+        "taunt-effect-absent-caster",
+        "live-effect-taunt-absent-caster",
+        "effect_taunt",
+    ),
 ];
 
 fn record_pins(ctx: &mut Ctx, step: &Step) {
@@ -3008,5 +3108,569 @@ fn lean_threat_live_traces_match_rust() {
         ctx.failures.is_empty(),
         "{} threat live oracle failures",
         ctx.failures.len()
+    );
+}
+
+// ===== Batch-7 runtime RED legs: JEF-390 taunt (coordinator-triaged,
+// #[ignore]d for fixer adoption). All assert FIXED behavior and FAIL on
+// current code: the ATTACK_ME effect arm, the MOD_TAUNT aura capture, the
+// taunt-first selection head, and the evade-suppression arm are all
+// unported (EXC-THR-3 pins the ignoring side). =====
+
+/// Self-contained taunt fixture: one basic creature plus two players parked
+/// in melee. Reuses the file's `test_infos`/`materialize` helpers and a
+/// minimal store (taunt fixtures are built inline; no golden spells).
+fn b7_threat_setup(seed: u64) -> (Map, ObjectGuid, ObjectGuid, ObjectGuid) {
+    let infos = test_infos();
+    let mut stores = WorldStores::empty();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: BASIC_ENTRY,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::new(stores),
+        WorldRng::from_seed(seed),
+    );
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    let p0 = materialize(101, 1, 60, &infos);
+    let p0_guid = p0.unit.guid();
+    map.add_player(p0, &respawns, 0, 0);
+    let p1 = materialize(102, 1, 60, &infos);
+    let p1_guid = p1.unit.guid();
+    map.add_player(p1, &respawns, 0, 0);
+    let creature = map
+        .summon_creature(
+            BASIC_ENTRY,
+            Position::new(0.0, 0.0, 0.0, 0.0),
+            p0_guid,
+            0,
+            0,
+        )
+        .expect("summon b7 creature");
+    map.relocate_unit(p0_guid, Position::new(2.0, 0.0, 0.0, 0.0));
+    map.relocate_unit(p1_guid, Position::new(3.0, 0.0, 0.0, 0.0));
+    (map, creature, p0_guid, p1_guid)
+}
+
+/// Prime P0@40 / P1@140 with P1 the live victim (exact adds: school-NONE
+/// threat is unmodified).
+fn b7_prime_p1_top(map: &mut Map, creature: ObjectGuid, p0: ObjectGuid, p1: ObjectGuid) {
+    map.add_threat(creature, p0, 40.0);
+    map.add_threat(creature, p1, 140.0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "precondition: P1 selects top"
+    );
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p1),
+        "precondition: P1 is the live victim"
+    );
+}
+
+/// Taunt-debuff fixture: single `APPLY_AURA`(`MOD_TAUNT`) effect. The default
+/// duration index reads permanent, so the holder cannot expire mid-probe.
+fn b7_taunt_aura_spell() -> SpellEntry {
+    let mut spell = SpellEntry {
+        id: 70_011,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: mangos_spells::defines::aura::MOD_TAUNT,
+        ..Default::default()
+    };
+    spell
+}
+
+/// Taunt-effect fixture: single `ATTACK_ME`(114) unit effect (mode 6, the
+/// DRT's dieless-unit shape).
+fn b7_attack_me_spell() -> SpellEntry {
+    let mut spell = SpellEntry {
+        id: 70_014,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::ATTACK_ME,
+        implicit_target_a: 6,
+        ..Default::default()
+    };
+    spell
+}
+
+/// JEF-390 effect taunt: `EffectTaunt` (`SpellEffects.cpp:3254`) raises the
+/// taunter to the live victim's threat and, on 1.10.2+ builds, switches the
+/// live victim to the taunter immediately. Pre-fix the `ATTACK_ME` arm is
+/// unported (the dispatch falls through to the no-op default), so the
+/// victim stays P1. RED pre-fix: current victim is P1, want P0.
+#[test]
+fn probe_390_effect_taunt_switches_victim() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3901);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_attack_me_spell();
+    let caster_level = map.unit_level(p0);
+    map.apply_effects(
+        p0,
+        p0,
+        caster_level,
+        &spell,
+        creature,
+        None,
+        Some(creature),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p0),
+        "ATTACK_ME must switch the live victim to the taunter immediately \
+         (1.10.2+ arm); RED pre-fix: stays P1"
+    );
+}
+
+/// JEF-390 ARM A edge-test driver: one direct `apply_effects` hit of
+/// `spell` from `caster` onto `victim`, the probe's 17-arg call shape.
+/// Returns the `effects_ok` flag.
+fn b7_apply_fix_390(
+    map: &mut Map,
+    caster: ObjectGuid,
+    victim: ObjectGuid,
+    spell: &SpellEntry,
+) -> bool {
+    let caster_level = map.unit_level(caster);
+    map.apply_effects(
+        caster,
+        caster,
+        caster_level,
+        spell,
+        victim,
+        None,
+        Some(victim),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    )
+}
+
+/// JEF-390 ARM A: bodies of one opcode to one unit, in event order.
+fn b7_packets_to(events: &[MapEvent], to: ObjectGuid, op: u16) -> Vec<Vec<u8>> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            MapEvent::Packet { to: t, packet } if *t == to && packet.opcode() == op => {
+                Some(packet.body().to_vec())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// JEF-390 ARM A dont-report: the creature already attacks P0
+/// (`GetVictim == m_caster`, `SpellEffects.cpp:3261-68`), so the taunt
+/// reports `SPELL_FAILED_DONT_REPORT`, skips the bump and the aggro
+/// switch, and — the C++ return is handler-local — keeps
+/// `effects_ok` true.
+#[test]
+fn fix_390_effect_taunt_dont_report_skips_arm() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3911);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    map.unit_base_mut(creature)
+        .expect("creature base")
+        .melee_victim = Some(p0);
+    let spell = b7_attack_me_spell();
+    assert!(
+        b7_apply_fix_390(&mut map, p0, creature, &spell),
+        "dont-report keeps effects_ok true (handler-local return)"
+    );
+    let mut expected = spell.id.to_le_bytes().to_vec();
+    expected.push(cast_result::FAILED_DONT_REPORT);
+    assert_eq!(
+        b7_packets_to(&map.drain_events(), p0, opcode_id::SMSG_CAST_RESULT,),
+        vec![expected],
+        "exactly one DONT_REPORT packet to the taunter"
+    );
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p1),
+        "dont-report switches nothing"
+    );
+    assert_eq!(
+        map.ai.get(&creature).and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        }),
+        Some((40.0, 0.0)),
+        "dont-report bumps nothing"
+    );
+}
+
+/// JEF-390 ARM A player victim: players skip the dont-report check
+/// (`:3261` gate) and have no threat list (`CanHaveThreatList`,
+/// `Unit.cpp:7483`), so only the execute log (`:3292`, unmodeled)
+/// remains — a silent no-op that keeps `effects_ok` true.
+#[test]
+fn fix_390_effect_taunt_player_victim_noop() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3912);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    map.unit_base_mut(creature)
+        .expect("creature base")
+        .melee_victim = Some(p0);
+    let spell = b7_attack_me_spell();
+    assert!(
+        b7_apply_fix_390(&mut map, p0, p1, &spell),
+        "player victim keeps effects_ok true"
+    );
+    assert!(
+        b7_packets_to(&map.drain_events(), p0, opcode_id::SMSG_CAST_RESULT).is_empty(),
+        "player victim sends no fail packet (no :3261 check)"
+    );
+    assert!(
+        !map.ai.contains_key(&p1),
+        "player victim grows no threat table"
+    );
+}
+
+/// JEF-390 ARM A rowless taunter: the permanent bump seats P0's row
+/// at the live victim's level before the aggro switch runs, so a
+/// taunter with no row still lands at 140 and becomes the victim.
+/// Temp stays 0 — this is `addThreat`, not the aura's temp raise.
+#[test]
+fn fix_390_effect_taunt_rowless_taunter_seats_row() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3913);
+    map.add_threat(creature, p1, 140.0);
+    map.set_current_victim_if_can(creature, p1);
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p1),
+        "precondition: P1 is the live victim"
+    );
+    assert!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.find_reference(p0))
+            .is_none(),
+        "precondition: P0 has no row"
+    );
+    let spell = b7_attack_me_spell();
+    assert!(b7_apply_fix_390(&mut map, p0, creature, &spell));
+    assert_eq!(
+        map.ai.get(&creature).and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        }),
+        Some((140.0, 0.0)),
+        "bump seats a permanent 140 row (temp 0)"
+    );
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p0),
+        "rowless taunter still switches the victim"
+    );
+}
+
+/// JEF-390 ARM A null gates (`SpellEffects.cpp:3256-57`): a missing
+/// caster or victim skips the arm silently with `effects_ok` true.
+/// Absent-player guids reach the arm's own gates (the despawn guard
+/// above only early-returns absent creatures).
+#[test]
+fn fix_390_effect_taunt_absent_units_skip() {
+    let (mut map, creature, p0, _p1) = b7_threat_setup(3914);
+    let spell = b7_attack_me_spell();
+    let absent_victim = ObjectGuid::new(HighGuid::PLAYER, 999_981);
+    assert!(
+        b7_apply_fix_390(&mut map, p0, absent_victim, &spell),
+        "absent victim skips silently"
+    );
+    let absent_caster = ObjectGuid::new(HighGuid::PLAYER, 999_982);
+    let ok = map.apply_effects(
+        absent_caster,
+        absent_caster,
+        60,
+        &spell,
+        creature,
+        None,
+        Some(creature),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    assert!(ok, "absent caster skips silently");
+    let events = map.drain_events();
+    assert!(
+        b7_packets_to(&events, p0, opcode_id::SMSG_CAST_RESULT).is_empty()
+            && b7_packets_to(&events, absent_caster, opcode_id::SMSG_CAST_RESULT).is_empty(),
+        "null gates send nothing"
+    );
+}
+
+/// JEF-390 ARM A U2-YES pin: after an `EffectTaunt` dont-report
+/// return, the spell's remaining effects still execute — the taunt
+/// aura holder lands on the victim (`DoSpellHitOnUnit` loop,
+/// `Spell.cpp:1856-1872`; the aura capture itself is out of scope).
+#[test]
+fn fix_390_effect_taunt_dont_report_still_lands_aura() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3915);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    map.unit_base_mut(creature)
+        .expect("creature base")
+        .melee_victim = Some(p0);
+    let mut spell = SpellEntry {
+        id: 70_015,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::ATTACK_ME,
+        implicit_target_a: 6,
+        ..Default::default()
+    };
+    spell.effects[1] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: mangos_spells::defines::aura::MOD_TAUNT,
+        ..Default::default()
+    };
+    assert!(
+        b7_apply_fix_390(&mut map, p0, creature, &spell),
+        "combined spell keeps effects_ok true"
+    );
+    assert!(
+        !b7_packets_to(&map.drain_events(), p0, opcode_id::SMSG_CAST_RESULT).is_empty(),
+        "dont-report still reports"
+    );
+    assert!(
+        map.aura_holders(creature)
+            .iter()
+            .any(|h| h.spell_id == spell.id),
+        "U2-YES: the aura holder lands after the dont-report return"
+    );
+    assert_eq!(
+        map.ai
+            .get(&creature)
+            .and_then(|ai| ai.threat.current_victim()),
+        Some(p1),
+        "victim still unswitched"
+    );
+}
+
+/// JEF-390 taunt-aura apply: `HandleModTaunt` (`SpellAuras.cpp:3829`) routes
+/// through `TauntApply`, raising the taunter's threat to the live victim's
+/// level via temp threat. RED pre-fix: temp stays 0 (P0 threat stays 40).
+#[test]
+#[ignore = "JEF-390 taunt-aura apply (temp raise): red leg"]
+fn probe_390_taunt_aura_raises_temp() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3902);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    let threat = map
+        .ai
+        .get(&creature)
+        .and_then(|ai| {
+            ai.threat
+                .find_reference(p0)
+                .map(|r| (r.threat(), r.temp_modifier()))
+        })
+        .expect("P0 reference");
+    assert_eq!(
+        threat,
+        (140.0, 100.0),
+        "taunt aura must raise P0 to the live victim's level via 100 temp; \
+         RED pre-fix: (40, 0)"
+    );
+}
+
+/// JEF-390 taunt-aura fade: `TauntFadeOut` (`Unit.cpp:7576`) subtracts
+/// exactly the temp, so intervening damage threat survives the fade. RED
+/// pre-fix: no temp ever raised, so the fade delta is 0 (mid-taunt P0 sits
+/// at 40, not 140).
+#[test]
+#[ignore = "JEF-390 taunt-aura fade (temp restore): red leg"]
+fn probe_390_taunt_fade_restores() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3903);
+    b7_prime_p1_top(&mut map, creature, p0, p1);
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    let threat_of = |map: &Map, target: ObjectGuid| {
+        map.ai
+            .get(&creature)
+            .and_then(|ai| {
+                ai.threat
+                    .find_reference(target)
+                    .map(|r| (r.threat(), r.temp_modifier()))
+            })
+            .expect("threat reference")
+    };
+    // Mid-taunt pin (probe 2's claim, restated: fade math needs temp live).
+    assert_eq!(
+        threat_of(&map, p0),
+        (140.0, 100.0),
+        "mid-taunt P0 must sit at 140 via 100 temp; RED pre-fix: (40, 0)"
+    );
+    // Intervening damage: white 1:1 threat on the post-absorb amount (no
+    // armor or avoidance on this path); de-escalated under half health so
+    // the probe can never kill.
+    let hp = map.unit_value_u32(creature, offsets::UNIT_FIELD_HEALTH);
+    let dmg = (hp - 1).min(30);
+    map.deal_damage(p0, creature, dmg, false);
+    assert!(
+        map.unit_is_alive(creature),
+        "probe damage must be non-lethal"
+    );
+    #[allow(clippy::cast_precision_loss)]
+    let dmg_f = dmg as f32;
+    let (during, _) = threat_of(&map, p0);
+    assert_eq!(
+        during,
+        140.0 + dmg_f,
+        "damage must stack atop the taunted level; RED pre-fix: 40 + dmg"
+    );
+    map.remove_auras_due_to_spell(creature, spell.id);
+    let (after, temp) = threat_of(&map, p0);
+    assert_eq!(temp, 0.0, "fade must clear the temp modifier");
+    assert_eq!(
+        after,
+        40.0 + dmg_f,
+        "fade must land on base + intervening damage"
+    );
+    assert_eq!(
+        during - after,
+        100.0,
+        "fade must subtract exactly the raised temp; RED pre-fix: delta 0"
+    );
+}
+
+/// JEF-390 taunt-first live selection: `SelectHostileTarget`
+/// (`Unit.cpp:7647`) consults `GetTauntTarget` before the threat list, so
+/// the taunter wins even at lower threat. P1 sits strictly above the 130%
+/// far boundary (140 > 1.3 * 100), so without the head the live selection
+/// keeps P1. RED pre-fix: picks P1 (taunt ignored).
+#[test]
+#[ignore = "JEF-390 taunt-first live selection: red leg"]
+fn probe_390_live_select_prefers_taunter() {
+    let (mut map, creature, p0, p1) = b7_threat_setup(3904);
+    map.add_threat(creature, p0, 100.0);
+    map.add_threat(creature, p1, 140.0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p1),
+        "precondition: P1 top"
+    );
+    let spell = b7_taunt_aura_spell();
+    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        Some(p0),
+        "live selection must prefer the taunt holder over higher threat; \
+         RED pre-fix: picks P1"
+    );
+}
+
+/// Evade-suppression scenario: creature C in combat whose only threat row is
+/// a second creature D (same-kind invalidity, EXC-THR-12, so live selection
+/// yields none). With `holder`, a `MOD_TAUNT` aura from a then-killed P0 sits
+/// on C. Drives one AI tick; reports (`in_combat`, `table_kept`).
+fn b7_evade_after_tick(holder: bool) -> (bool, bool) {
+    let (mut map, creature, p0, _p1) = b7_threat_setup(3905);
+    let d = map
+        .summon_creature(BASIC_ENTRY, Position::new(1.0, 0.0, 0.0, 0.0), p0, 0, 0)
+        .expect("summon b7 second creature");
+    map.enter_combat(creature, d);
+    map.add_threat(creature, d, 100.0);
+    assert_eq!(
+        map.get_hostile_target(creature),
+        None,
+        "precondition: same-kind row selects none"
+    );
+    if holder {
+        let spell = b7_taunt_aura_spell();
+        map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+        assert!(
+            map.aura_holders(creature)
+                .iter()
+                .any(|h| h.spell_id == spell.id),
+            "precondition: taunt holder installed"
+        );
+        // The taunter dies: the holder persists (death strips the victim's
+        // own auras, not auras it cast), while taunt-first selection skips
+        // the dead caster — isolating the evade arm from the selection arm.
+        map.kill_unit(p0, None);
+        assert!(
+            map.aura_holders(creature)
+                .iter()
+                .any(|h| h.spell_id == spell.id),
+            "precondition: holder survives caster death"
+        );
+    }
+    map.update_ai(1000);
+    let ai = map.ai.get(&creature).expect("creature ai");
+    (ai.in_combat, ai.threat.find_reference(d).is_some())
+}
+
+/// JEF-390 evade suppression: the `SelectHostileTarget` tail
+/// (`Unit.cpp:7692`) refuses evade while a `MOD_TAUNT` aura is held, even on
+/// none-selection. RED pre-fix: evades (combat dropped, table wiped). The
+/// holder-less control in the same test must still evade.
+#[test]
+#[ignore = "JEF-390 taunt suppresses evade: red leg"]
+fn probe_390_taunt_suppresses_evade() {
+    let (in_combat, kept) = b7_evade_after_tick(true);
+    assert!(
+        in_combat,
+        "taunt holder must suppress evade (stay in combat); RED pre-fix: evades"
+    );
+    assert!(
+        kept,
+        "taunt holder must suppress evade (table kept); RED pre-fix: wiped"
+    );
+    let (control_combat, control_kept) = b7_evade_after_tick(false);
+    assert!(
+        !control_combat,
+        "control: holder-less none-selection must still evade"
+    );
+    assert!(
+        !control_kept,
+        "control: holder-less evade must wipe the table"
     );
 }

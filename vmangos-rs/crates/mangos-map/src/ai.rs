@@ -1700,6 +1700,17 @@ impl Map {
         self.ai.insert(creature, ai);
     }
 
+    /// `setCurrentVictimIfCan(pVictim)`
+    /// (`ThreatManager.cpp:532-538`): remember the victim only
+    /// when an online row exists. No table (or no row) is a
+    /// silent no-op, and no table is created — the C++ read
+    /// side nulls the same way.
+    pub(crate) fn set_current_victim_if_can(&mut self, creature: ObjectGuid, victim: ObjectGuid) {
+        if let Some(ai) = self.ai.get_mut(&creature) {
+            ai.threat.set_current_victim_if_can(victim);
+        }
+    }
+
     /// Full threat add with spell/crit/assist facts
     /// (`ThreatManager.cpp:372` `addThreat`): the spell
     /// entry point for bonus-threat, heal/damage

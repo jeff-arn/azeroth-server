@@ -1545,6 +1545,7 @@ inductive LiveOp where
   | flatEffect (caster victim : Nat) (spell : FlatSpell)
   | execGate (caster victim : Nat) (spell : FlatExecSpell)
   | groupFill (caster : Nat) (roster : List Nat) (radius spellLevel : Nat)
+  | effectTaunt (caster victim : Nat) (alreadyOnCaster : Bool)
 
 def liveOpName : LiveOp → String
   | .hostProbe .. => "host_probe"
@@ -1574,6 +1575,7 @@ def liveOpName : LiveOp → String
   | .flatEffect .. => "flat_effect"
   | .execGate .. => "exec_gate"
   | .groupFill .. => "group_fill"
+  | .effectTaunt .. => "effect_taunt"
 
 def jLiveOpParams : LiveOp → List (String × String)
   | .hostProbe o a t s m =>
@@ -1648,6 +1650,9 @@ def jLiveOpParams : LiveOp → List (String × String)
       [ ("caster", toString c)
       , ("roster", jArr (roster.map toString))
       , ("radius", toString r), ("spelllevel", toString sl) ]
+  | .effectTaunt c v already =>
+      [ ("caster", toString c), ("victim", toString v)
+      , ("already_on_caster", jBool already) ]
 
 structure LiveStep where
   fix : LiveFix
@@ -1670,6 +1675,9 @@ def fixIsCreature (f : LiveFix) (u : Nat) : Bool :=
 
 def fixIsPlayer (f : LiveFix) (u : Nat) : Bool :=
   u ∈ fixUnits f (·.isPlayer)
+
+def fixPresent (f : LiveFix) (u : Nat) : Bool :=
+  u ∈ fixUnits f (·.present)
 
 def fixBasic (f : LiveFix) (u : Nat) : Bool :=
   match f.units.find? (fun x => x.idx = u) with
@@ -1913,6 +1921,12 @@ def runLiveStep (table : ManagerTable) (step : LiveStep) :
   | .groupFill c roster r sl =>
       (jObj [("filled", jArr ((groupFillVerdict f c roster r sl).map toString))],
         table)
+  | .effectTaunt c v already =>
+      (jObj [("reported",
+        jBool (already && fixPresent f c && fixPresent f v))],
+        effectTauntStep host table v c (fixIsCreature f v)
+          (fixAlive f v) (fixPresent f c) already
+          (fixRowPresent f v))
 
 /-! ## Live traces -/
 
@@ -2580,11 +2594,44 @@ def groupFillTraces : List LiveTrace :=
             (LiveOp.groupFill 0 [0, 2] 30 71) ] }
   ]
 
+/-- Effect-taunt live traces (P-THR-9, ARM A): the permanent
+raise plus instant switch, the rowless seat, and the no-op
+gates (no remembered victim, player victim, absent units).
+Every step runs `alreadyOnCaster = false` — the dont-report
+arm is state-identity by theorem
+(`effectTauntStep_of_already`) and packet behavior by the
+`fix_390_effect_taunt_dont_report_*` Rust tests; the harness
+cross-checks the flag against the live melee state and fails
+loudly on any mismatch. -/
+def effectTauntTraces : List LiveTrace :=
+  [ { name := "live-effect-taunt-raise", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
+        , LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
+        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.effectTaunt 0 10 false) ] }
+  , { name := "live-effect-taunt-rowless", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
+        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.effectTaunt 0 10 false) ] }
+  , { name := "live-effect-taunt-no-current", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
+        , LS stdFix (LiveOp.liveAdd 10 0 (40, 1))
+        , LS stdFix (LiveOp.effectTaunt 0 10 false) ] }
+  , { name := "live-effect-taunt-player", steps :=
+        [ LS stdFix (LiveOp.effectTaunt 1 0 false) ] }
+  , { name := "live-effect-taunt-absent-victim", steps :=
+        [ LS stdFix (LiveOp.effectTaunt 0 98 false) ] }
+  , { name := "live-effect-taunt-absent-caster", steps :=
+        [ LS stdFix (LiveOp.liveAdd 10 1 (140, 1))
+        , LS stdFix (LiveOp.selectLive 10)
+        , LS stdFix (LiveOp.effectTaunt 98 10 false) ] }
+  ]
+
 def liveTraces : List LiveTrace :=
   hostAddTraces ++ healAssistTraces ++ damageBonusTraces
     ++ modCritTraces ++ fanoutAuraTraces ++ lifecycleTraces
     ++ liveSelectTraces ++ cthunFlatTraces ++ execGateTraces
-    ++ groupFillTraces
+    ++ groupFillTraces ++ effectTauntTraces
 
 /-! ## Live line assembly -/
 
