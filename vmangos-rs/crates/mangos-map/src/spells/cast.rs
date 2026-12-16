@@ -57,27 +57,6 @@ impl Map {
         if !alive && !options.triggered {
             return fail(self, cast_result::FAILED_CASTER_DEAD);
         }
-        // Cast prevention by loss-of-control flags
-        // (mechanic-immunity and stun-interrupt-flag
-        // nuances unmodeled).
-        {
-            let flags = self.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS);
-            if flags & UNIT_FLAG_STUNNED != 0 {
-                return fail(self, cast_result::FAILED_STUNNED);
-            }
-            if flags & UNIT_FLAG_CONFUSED != 0 {
-                return fail(self, cast_result::FAILED_CONFUSED);
-            }
-            if flags & UNIT_FLAG_FLEEING != 0 {
-                return fail(self, cast_result::FAILED_FLEEING);
-            }
-            if spell.prevention_type == 1 && flags & UNIT_FLAG_SILENCED != 0 {
-                return fail(self, cast_result::FAILED_SILENCED);
-            }
-            if spell.prevention_type == 2 && flags & UNIT_FLAG_PACIFIED != 0 {
-                return fail(self, cast_result::FAILED_PACIFIED);
-            }
-        }
         if !options.skip_known
             && options.cast_item.is_none()
             && !self.player_knows_spell(caster, spell_id)
@@ -166,6 +145,29 @@ impl Map {
                     .max(0.0) as u32;
                 if self.unit_power(caster, spell.power_type) < cost {
                     return fail(self, cast_result::FAILED_NO_POWER);
+                }
+            }
+            // Cast prevention by loss-of-control flags,
+            // post-power (`CheckCasterAuras`,
+            // `Spell.cpp:5856`; triggered casts skip the whole
+            // block, `:5833`). Mechanic-immunity and
+            // stun-interrupt-flag nuances unmodeled.
+            {
+                let flags = self.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS);
+                if flags & UNIT_FLAG_STUNNED != 0 {
+                    return fail(self, cast_result::FAILED_STUNNED);
+                }
+                if flags & UNIT_FLAG_CONFUSED != 0 {
+                    return fail(self, cast_result::FAILED_CONFUSED);
+                }
+                if flags & UNIT_FLAG_FLEEING != 0 {
+                    return fail(self, cast_result::FAILED_FLEEING);
+                }
+                if spell.prevention_type == 1 && flags & UNIT_FLAG_SILENCED != 0 {
+                    return fail(self, cast_result::FAILED_SILENCED);
+                }
+                if spell.prevention_type == 2 && flags & UNIT_FLAG_PACIFIED != 0 {
+                    return fail(self, cast_result::FAILED_PACIFIED);
                 }
             }
         }

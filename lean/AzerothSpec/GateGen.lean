@@ -1215,7 +1215,8 @@ def deadSteps : List StepDef :=
   ]
 
 /-- Batch A, control matrix: each flag, order pins, the
-prevention-type gate, and control-before-GCD (EXC-GAT-3). -/
+prevention-type gate, and cooldown-before-control
+(EXC-GAT-3 CLOSED: step 7 reads 60). -/
 def controlSteps : List StepDef :=
   [ { quietStep with caster := { baseCaster with unitFlags := unitFlagFleeing } }
   , { quietStep with caster := { baseCaster with unitFlags := unitFlagStunned + unitFlagFleeing } }

@@ -12,7 +12,8 @@ Rust and C++ diverge, the divergence stays a named exception
 (EXC-GAT-1..EXC-GAT-34, plus the cooldown-seam pair
 EXC-GATE-7/11 at P-GAT-7) recorded at the exact definition it
 touches; nothing is smoothed toward either side, and order is
-Rust order even where it swaps C++ precedence (GAT-2/3/4).
+Rust order even where it swaps C++ precedence (GAT-2/4;
+GAT-1/3 closed by 405-C1).
 Theorems over this model and the trace comparison against Rust
 are the following slices (JEF-402, JEF-403).
 
@@ -1197,22 +1198,24 @@ def gateDeadCaster (caster : CasterInfo)
     some failedCasterDead
   else none
 
-/-- P-GAT-3 loss-of-control flags (cast.rs:56-73; C++
-`CheckCasterAuras`, Spell.cpp:6688-6697). Flag/code mapping
-MATCH (prevention types SpellDefines.h:197-198, bits
-UnitDefines.h:554-564), checked stun, confuse, flee,
-silence, pacify.
+/-- P-GAT-3 loss-of-control flags (cast.rs:150-172; C++
+`CheckCasterAuras`, Spell.cpp:6688-6697, called at :5856).
+Flag/code mapping MATCH (prevention types
+SpellDefines.h:197-198, bits UnitDefines.h:554-564),
+checked stun, confuse, flee, silence, pacify.
 
-Divergences kept:
-* EXC-GAT-1: runs for triggered casts too (unguarded),
-  where C++ runs it inside the `!triggered` block (:5856).
-  Mechanic-immunity and stun-interrupt nuances are
-  unmodeled in Rust (its own comment, cast.rs:53-55) and
-  stay unmodeled here.
-* EXC-GAT-3: third here, near-last after power in C++. -/
+Divergences closed (405-C1):
+* EXC-GAT-1 CLOSED: skipped for triggered casts — the gate
+  sits inside the `!triggered` block (:5833) as in C++.
+* EXC-GAT-3 CLOSED: runs post-power, adjacent to the power
+  gate (:5851-5856) as in C++. The residual pre-target
+  order rides with power under EXC-GAT-4.
+Mechanic-immunity and stun-interrupt nuances are unmodeled
+in Rust (its own comment) and stay unmodeled here. -/
 def gateLossOfControl (caster : CasterInfo)
-    (s : SpellInfo) : Option Nat :=
-  if hasBit caster.unitFlags unitFlagStunned then
+    (s : SpellInfo) (opts : CastOptions) : Option Nat :=
+  if opts.triggered then none
+  else if hasBit caster.unitFlags unitFlagStunned then
     some failedStunned
   else if hasBit caster.unitFlags unitFlagConfused then
     some failedConfused
@@ -2106,6 +2109,9 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gatePower caster s opts with
   | some code => some code
   | none =>
+  match gateLossOfControl caster s opts with
+  | some code => some code
+  | none =>
   match gateReagents ctx.spellTable caster s opts with
   | some code => some code
   | none =>
@@ -2131,14 +2137,16 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
 /-- Composed cast gate chain (Rust `cast_spell`,
 cast.rs:21-314, verdict half; C++ `prepare` :3458-3550 +
 `CheckCast` :5472-6573). Order verbatim:
-P-GAT-1, 2, 3, 4, 5 (resolve), 6, 7, 8, 9, 10, 11, 12, 13,
+P-GAT-1, 2, 4, 5 (resolve), 6, 7, 8, 9, 3, 10, 11, 12, 13,
 target body (15, 16, 17, 14 with 18), 19, 20, 21. First
 failure wins; `started` means execution begins (OUT).
 
-Precedence exceptions (all kept, none smoothed):
-* EXC-GAT-2/3/4: dead second, control third, and
-  power/reagents/combo before targets, against C++ order
+Precedence exceptions (kept ones, none smoothed):
+* EXC-GAT-2/4: dead second and power/reagents/combo before
+  targets, against C++ order
   cooldown-dead-targets-items-range-power-control.
+  EXC-GAT-1/3 CLOSED by 405-C1: control runs post-power
+  and skips triggered casts, riding with power.
 * EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
   and aura arms with
   no Rust counterpart anywhere in this pipeline (cheat,
@@ -2158,9 +2166,6 @@ def checkCast (ctx : GateContext) (caster : CasterInfo)
   | none => .unknownSpell
   | some r =>
       match gateDeadCaster caster opts with
-      | some code => .failed code
-      | none =>
-      match gateLossOfControl caster r with
       | some code => .failed code
       | none =>
       match gateKnownSpell caster opts with

@@ -181,6 +181,7 @@ full audit on every build.
 
 /-! ## P-GAT-3 loss of control -/
 #print axioms AzerothSpec.Gate.gateLossOfControl_of_stunned
+#print axioms AzerothSpec.Gate.gateLossOfControl_of_triggered
 #print axioms AzerothSpec.Gate.gateLossOfControl_stun_first_pin
 #print axioms AzerothSpec.Gate.gateLossOfControl_confuse_pin
 #print axioms AzerothSpec.Gate.gateLossOfControl_flee_pin
@@ -426,6 +427,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_gcd
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_shapeshift
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_power
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_control
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_reagents
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_combo
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_aura20
@@ -439,7 +441,6 @@ full audit on every build.
 /-! ## Composed pipeline: `checkCast` totality -/
 #print axioms AzerothSpec.Gate.checkCast_unknown_iff
 #print axioms AzerothSpec.Gate.checkCast_failed_of_dead
-#print axioms AzerothSpec.Gate.checkCast_failed_of_control
 #print axioms AzerothSpec.Gate.checkCast_failed_of_known
 #print axioms AzerothSpec.Gate.checkCast_failed_of_slot
 #print axioms AzerothSpec.Gate.checkCast_failed_of_tail
@@ -451,5 +452,5 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkCast_failed_iff
 #print axioms AzerothSpec.Gate.checkCast_started_pin
 #print axioms AzerothSpec.Gate.checkCast_dead_first_pin
-#print axioms AzerothSpec.Gate.checkCast_control_before_known_pin
+#print axioms AzerothSpec.Gate.checkCast_known_before_control_pin
 #print axioms AzerothSpec.Gate.checkCast_reagents_before_target_pin

@@ -60,8 +60,9 @@
 //! Named divergence pins (one exact predicate each, hit lists
 //! asserted non-empty at the end; the Lean model matches the Rust
 //! side of every EXC, so these pin behavior, not divergence):
-//! EXC-GAT-1 (triggered control-flag deny), -2 (dead before GCD),
-//! -3 (control before GCD), -4 (power before targets), -5
+//! EXC-GAT-1 CLOSED (triggered control-flag skip), -2 (dead
+//! before GCD), -3 CLOSED (cooldown before control), -4 (power
+//! before targets), -5
 //! (triggered combo deny), -6 (reactive deadline strict), -7
 //! (live 20% pass with no aura), -8 (behind before targets), -9
 //! (triggered dead pass), -10 (unknown code 145), -11 (LOWLEVEL
@@ -3447,9 +3448,10 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
 
 fn check_pins(ctx: &mut Ctx, step: &Step) {
     let here = here(step);
-    // EXC-GAT-1: triggered casts still fail control flags.
+    // EXC-GAT-1 CLOSED (405-C1): triggered casts skip the
+    // control flags (smoke:6 allows).
     if step.trace == "smoke" && step.idx == 6 {
-        if step.gate != "deny:100" {
+        if step.gate != "allow" || !step.opts.triggered {
             ctx.fail(format!("{here}: EXC-GAT-1: gate {}", step.gate));
         }
         ctx.hit("exc-gat-1", step);
@@ -3461,9 +3463,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-2", step);
     }
-    // EXC-GAT-3: control wins over an active GCD.
+    // EXC-GAT-3 CLOSED (405-C1): cooldown wins over control
+    // (control:7 reads 60).
     if step.trace == "control" && step.idx == 7 {
-        if step.gate != "deny:100" || step.caster.gcd <= step.now {
+        if step.gate != "deny:60" || step.caster.gcd <= step.now {
             ctx.fail(format!("{here}: EXC-GAT-3: gate {}", step.gate));
         }
         ctx.hit("exc-gat-3", step);
@@ -4134,8 +4137,7 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
     if step.trace == "precedence" {
         let want = match step.idx {
             0 => "deny:19",
-            1 => "deny:100",
-            2 => "deny:145",
+            1 | 2 => "deny:145",
             3 | 5 => "deny:97",
             4 | 6 | 7 => "deny:60",
             _ => "allow",
@@ -4405,4 +4407,174 @@ fn lean_gate_traces_match_rust() {
         ctx.fails.len(),
         ctx.fails.join("\n")
     );
+}
+
+// ===== Batch-8a runtime RED legs: JEF-405 gating precedence (EXC-GAT-1/2/3/4/11)
+// (coordinator-triaged, #[ignore]d for fixer adoption). Unit level
+// (`cast_spell`-direct): GAT-1's triggered failure emits no
+// SMSG_CAST_RESULT by construction (`cast.rs:40-45`, EXC-GAT-29), and
+// combo-points have no loopback staging; the DRT already pins the
+// result byte equal to the outcome, so non-triggered legs assert both.
+// Staging mirrors `install_step` exactly (golden trace:step cited per
+// leg). Each asserts FIXED behavior; RED pre-fix matches the golden
+// lean deny code. =====
+
+/// Batch-8a helper: golden duel stance (caster origin facing +X, victim
+/// 5yd out facing back).
+fn park_duel(fix: &mut Fixture, caster: ObjectGuid, victim: ObjectGuid) {
+    fix.map
+        .teleport_unit_within_map(caster, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(victim, Position::new(5.0, 0.0, 10.0, orient(true)));
+}
+
+/// Batch-8a helper: golden known-membership (exactly one spell).
+fn teach_only(fix: &mut Fixture, caster: ObjectGuid, spell: u32) {
+    let player = fix.map.player_mut(caster).expect("caster player");
+    player.deferred.spells.clear();
+    player.deferred.spells.push(SpellRow {
+        spell,
+        active: 1,
+        disabled: 0,
+    });
+}
+
+/// Batch-8a helper: golden class byte (class 1 would route the combo
+/// gate to `BAD_TARGETS`, `cast.rs:215`).
+fn set_class(fix: &mut Fixture, guid: ObjectGuid, class: u8) {
+    fix.map
+        .unit_base_mut(guid)
+        .expect("unit")
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_0, 1, class);
+}
+
+/// Batch-8a helper: `SMSG_CAST_RESULT` bodies from drained events (DRT
+/// pin shape, `check_step`).
+fn cast_result_packets(fix: &mut Fixture) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_CAST_RESULT {
+                out.push(packet.body().to_vec());
+            }
+        }
+    }
+    out
+}
+
+/// JEF-405 GAT-1 (golden smoke:6): a triggered cast from a stunned
+/// caster must be ALLOWED (oracle guards `LoC` with `!m_IsTriggeredSpell`;
+/// Rust `cast.rs:56-73` has no exemption). Staging: flags 0x40000,
+/// triggered=true, 91001. Unit level: triggered failures emit no wire
+/// byte by construction. RED pre-fix: Failed(100).
+#[test]
+fn probe_405_gat1_triggered_stun_allows() {
+    let mut fix = setup(4051);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0x0004_0000, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-1 smoke:6: stun+triggered => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered cast while stunned must allow; RED pre-fix: Failed(100)"
+    );
+    assert!(
+        cast_result_packets(&mut fix).is_empty(),
+        "triggered casts emit no cast-result packet (EXC-GAT-29)"
+    );
+}
+
+/// JEF-405 GAT-3a (golden control:7): a stunned caster with GCD 1500
+/// must fail `NOT_READY` (60) — `LoC` runs near-last, so cooldown fires
+/// first. Staging: flags 0x40000 + gcd + 91001. RED pre-fix: Failed(100)
+/// (`LoC` 3rd).
+#[test]
+fn probe_405_gat3_loc_cooldown_first() {
+    let mut fix = setup(4054);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0x0004_0000, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-3 control:7: stun+gcd => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "stunned caster with live GCD must fail 60 (cooldown first); RED pre-fix: Failed(100)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 60, "wire byte must be 60");
+}
+
+/// JEF-405 GAT-3b (golden precedence:1): a stunned caster casting an
+/// UNKNOWN spell at self must fail UNKNOWN (145) — the known gate runs
+/// before near-last `LoC`. Staging: flags 0x40000 + knows=false + `SelfCast`
+/// + 91001. RED pre-fix: Failed(100).
+#[test]
+fn probe_405_gat3_loc_known_first() {
+    let mut fix = setup(4055);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0x0004_0000, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .spells
+        .clear();
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-3 precedence:1: stun+unknown self => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_UNKNOWN),
+        "stunned unknown self-cast must fail 145 (known first); RED pre-fix: Failed(100)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 145, "wire byte must be 145");
 }
