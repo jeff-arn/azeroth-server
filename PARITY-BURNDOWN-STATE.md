@@ -907,6 +907,247 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   BATCH 6 10/10 LANDED. t1g1+t1gd
   reaped. Awaiting parent 570 review,
   then state closeout commit.
+  BATCH 6 CLOSED: 570 PARENT-PASS,
+  closeout dd845215, parent gate 16/16
+  (3805 thms), PUSHED to origin.
+  BATCH-7 PROPOSAL SENT: 390 split
+  (A/E/BC/D, 4-5 commits) + 572 (1) +
+  532 (3) = 8-9 commits. 535/GAT/LOT
+  deferred to Batch 8. Holding triage
+  spawns for parent approval.
+  BATCH-7 APPROVED (390 split + 572 +
+  532) with conditions a-e. Triage wave
+  spawned at cap 3: triage-390 t1gf
+  (5-arm + BC adjudication + D
+  interplay), triage-572 t1gg (U1
+  speed-source first), triage-532 t1gh
+  (3-arm table). Next: verdicts +
+  runtime legs, then verdicts package
+  to parent before any fixer.
+  triage-532 READY (t1gh, held): all 3
+  arms STILL-REPRODUCES proven, 3
+  commits stand, order 2->3->1. Flags:
+  oracle-cite correction (framing),
+  Arm 1 needs EXC-AUR-1 dose decision,
+  Arm 3 golden gap (new vectors), bogus
+  JEF-498-keeps-amounts comment. 2/3
+  outstanding (390, 572).
+  triage-572 READY (t1gg, held):
+  STILL-REPRODUCES proven, U1 COND
+  PASS (proceed, XZ-reader is fix
+  scope). New defect spotted: swim
+  aura id 107-vs-58 bug (needs parent
+  disposition). U-E2 geometry call
+  open. 1/3 outstanding (390).
+  triage-390 READY (t1gf, held): all 5
+  arms STILL-REPRODUCES proven. BC =
+  ONE commit (derived-query, EMPTY
+  divergence set, 2 conditions). D
+  interplay mapped (391 re-mask,
+  EXC-12 sidestep, GM decision open).
+  Fix order A,E,BC,D = 4 commits.
+  TRIAGE 3/3 COMPLETE. Spawning one
+  serial probe worker (8 red legs),
+  then verdicts + package to parent.
+  RED LEGS 9/9 VERIFIED (worker count
+  9 was right, my 8 a slip): 390x5 +
+  572 + 532x3 all RED as designed,
+  keep-pin green, probes fmt-clean.
+  572 probe drives via public entry
+  (1433 module-private, deviation
+  accepted — behavior identical). One
+  compile repair round-trip (missing
+  None arg). Verdicts posted to all 3
+  issues. Package sent; awaiting GO.
+  BATCH-7 GO (order A,E,BC,D,572,
+  532-2,532-3,532-1) with rulings 1-6.
+  Filed per rulings: JEF-573 swim id,
+  JEF-574 dose path (EXC-AUR-1),
+  JEF-575 allow-set (EXC-AUR-28).
+  fix-390-A spawned next.
+  fix-390-a spawned t1gk (name must be
+  lowercase). 3 filings done (573/574/
+  575).
+  fix-390-a BLOCKED->RULED: brief
+  prescribed effects_ok=false for
+  dont-report, but C++ return is
+  handler-local (loop continues) while
+  Rust false aborts execute_cast
+  (cast.rs:2416). RULING: send
+  DONT_REPORT + skip arm, effects_ok
+  stays true (Life Tap precedent
+  effect_execute.rs:969-977). U2 YES.
+  ARM-A LANDED 630599eb: ATTACK_ME
+  arm + wrapper + 8 thms (Threat
+  222->230, ci.sh repaired
+  in-commit) + 15 golden adds, 0
+  flips. Riders: 4 ignored 390
+  probes ride in threat_trace_tests
+  (all RED); 4 backtick doc lines in
+  evade block, RED preserved.
+  JEF-390 stays open (E/BC/D next).
+  fix-390-e spawned t1gm; t1gk
+  reaped. E READY (t1gm): none-arm
+  gate + callerEvadeStep + 4 thms
+  (234, ci.sh in-commit) + 6 golden
+  adds, 0 flips. Verified: probe+3
+  edges, map 1132/0/9, clippy/fmt,
+  lean 16/16, 7 siblings RED.
+  ARM-E LANDED b5b6f991: none-arm
+  gate + callerEvadeStep + 4 thms
+  (234, ci.sh in-commit) + 6 golden
+  adds, 0 flips. Note posted, parent
+  reported. fix-390-bc spawned t1gn;
+  t1gm reaped. BC READY (t1gn):
+  aura arms + wrappers + 2 steps +
+  17 thms (251, ci.sh in-commit) +
+  12 golden adds, 0 flips. Verified:
+  probes+7 edges, map 1141/0/7,
+  clippy/fmt, lean 16/16, 5
+  siblings RED. Parity HOLDS
+  (capture-only + mirrored evict;
+  aura DRT green, no aura goldens
+  moved). Refresh temp-delta
+  verified real at bodies, deferred
+  to 532-3 as acceptance item (leg
+  is 532-3-safe). Repairs: E-cites
+  in Threat.lean + charm carve-out
+  named substrate-absent. BC LANDED
+  f7b8bdc6: arms + wrappers + 2
+  steps + 17 thms (251) + 12 adds,
+  0 flips. Note posted, parent
+  reported. fix-390-d spawned t1gp;
+  t1gn reaped. Next: harvest D
+  READY, verify (GM substrate call
+  + 391 re-mask named), commit,
+  CLOSE JEF-390 naming 4 commits,
+  report. Parent PASS on BC +
+  532-3 CONDITION: 532-3 must
+  re-pin taunt-temp-on-refresh AND
+  flip the BC refresh edge leg to
+  the full recompute value, else
+  sent back. Carry into 532-3
+  brief as blocking acceptance.
+  D READY (t1gp): head + 7 legs +
+  Lean close (254, ci.sh
+  in-commit), goldens -3/+6 with 2
+  flips analyzed EXACT (taunt win +
+  no-write/dirty pins). GM MIRROR
+  verified correct at bodies
+  (GetTauntTarget->IsValidAttack->
+  IsTargetableBy excludes GMs).
+  RULING: wrapper GM gates
+  (:7550/:7580) LAND in D under
+  ruling-2 mirror directive
+  (predicate exists); follow-up
+  sent to t1gp. READY-2 (t1gp): GM
+  gates first in wrappers + 2 pins
+  + Lean +2 (256, ci.sh
+  in-commit), goldens +4 gm params
+  verdict-identical. Verified: GM
+  placement/polarity, sole callers
+  + pre-gate, pins, 256/256, 2
+  flips exact, cites exact, map
+  1151/0/6, clippy/fmt, lean
+  16/16, 4 siblings RED. D commit
+  D LANDED b1b85409: head + GM
+  mirror + wrapper gates + Lean
+  close (256) + trace swap, 2
+  flips exact. JEF-390 CLOSED
+  (A/E/BC/D named). Parent
+  reported. fix-572 spawned t1gq;
+  t1gp+t1gf reaped. Next: harvest
+  572 READY, verify (U-E2 geometry
+  call + boundary pins), commit,
+  572 READY (t1gq): XZ reader +
+  ability arm + exact 2D port +
+  consts + 7 thms (268, ci.sh
+  in-commit) + P-LOT-33, 0 goldens
+  moved. Verified: oracle order
+  exact, flat_mod residual added,
+  bit-exact 4.97 computed, friendly
+  gate confirmed, 73 cites pair
+  +6 (1 shorthand miss repaired),
+  motion cites exact, P-LOT-33
+  span repaired, probe green, map
+  1152/0/5, clippy/fmt (+entities),
+  lean 16/16, 3 siblings RED. 572
+  commit in flight (1st attempt hit
+  shell quoting, re-sent); then
+  572 LANDED 96cd5980: XZ reader
+  + ability arm + exact 2D + 7
+  thms (268) + P-LOT-33, 0 goldens
+  moved. JEF-572 CLOSED. Parent
+  PASS + reported. fix-532-2
+  spawned t1gr; t1gq+t1gg reaped.
+  532-2 READY (t1gr): held-side scan
+  + new-side APPLY_AURA/NONE minimum
+  + Lean re-sign + 2 thms (281, ci.sh
+  in-commit) + 1 flip id188. Verified:
+  must-trip re-run exact (id188 only),
+  match arms byte-identical, siblings
+  (a)+(c) ignored+RED, probe+3 edges
+  green, map 1156/0/4, lean 16/16
+  (281/281). EXC-AUR-4 NARROWED kept
+  open: area-family new-side presence
+  remainder proven real+reachable at
+  bodies (no C++ area skip before
+  :3390; PARTY routes via effects.rs).
+  FILED JEF-576 for the remainder
+  (owns narrowed EXC-AUR-4, no new EXC
+  name). 532-2 LANDED a8399f37.
+  JEF-532 noted (stays open for arms
+  3+1). Parent reported. fix-532-3
+  spawned t1gs; t1gr reaped.
+  532-3 READY (t1gs): unapply+write
+  fresh+reapply+funnel tail + shared
+  helper + Lean re-sign + 4 thms (285,
+  ci.sh in-commit) + BC leg (40,0) +
+  0 flips 0 adds. Verified: helper is
+  pure extraction (RNG order kept),
+  BC flip exact, probe (c) green,
+  sibling (a) ignored+RED, map
+  1157/0/3, lean 16/16 (285/285).
+  EXC-AUR-5 CLOSED. Residuals
+  (a)-(d) named on JEF-532, not
+  filed (539-R-series class). 532-3
+  LANDED ffd3e6a0. JEF-532 noted
+  (stays open for arm 1). Parent
+  reported. fix-532-1 spawned t1gt;
+  t1gs reaped. 532-1 READY (t1gt):
+  charged-only strip+fall-through +
+  Lean RefreshRoute + 6 thms (291,
+  ci.sh in-commit) + oracle-shaped
+  split (charges green, stack RED /
+  574) + 0 flips 0 adds. Verified:
+  oracle branches at bodies (dose
+  never touches charges — B3-reseed
+  oracle-false proven), strip runs
+  removal funnel, stack leg RED, map
+  1158/0/3, lean 16/16 (291/291),
+  red leg re-proven via stash-revert.
+  EXC-AUR-2 narrowed (charges closed).
+  532-1 LANDED 9185ed64. JEF-532
+  CLOSED (all 3 arms named). Batch 7
+  is 8/8. Parent reported. t1gt+t1gh
+  reaped. Next: state closeout commit
+  on parent instruction, then parent
+  gate + push.
+- BATCH-7 CLOSEOUT (8/8, parent PASS
+  all): 390-A 630599eb + 390-E b5b6f991
+  + 390-BC f7b8bdc6 + 390-D b1b85409
+  (JEF-390 Done; EXC-THR-3 CLOSED) +
+  572 96cd5980 (JEF-572 Done) + 532-2
+  a8399f37 + 532-3 ffd3e6a0 + 532-1
+  9185ed64 (JEF-532 Done; EXC-AUR-5
+  closed, EXC-AUR-2/4 narrowed).
+  Follow-ups filed: JEF-573 (swim),
+  JEF-574 (dose), JEF-575 (allow-set),
+  JEF-576 (area presence). Queue: 175
+  rows = 25 Done + 149 Backlog + 1
+  Duplicate (JEF-567, dup of 566).
+  No live children; tree clean after
+  this commit.
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
@@ -1048,7 +1289,7 @@ Verdicts: `-` = not started.
 | JEF-529 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-13 logsink low; triage pending) | - | - | - | Backlog |
 | JEF-530 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, HON-15 questhonor; triage pending) | - | - | - | Backlog |
 | JEF-531 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-1 dose; triage pending) | - | - | - | Backlog |
-| JEF-532 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-2/4/5 refresh 3 arms; triage pending) | - | - | - | Backlog |
+| JEF-532 | triage-532 / t1gh (held) | 1 READY | STILL-REPRODUCES proven all 3 arms (charges leak + s2 displace + BC overwrite) | RED proven all 3 (probe_532 x3); verdicts posted | fix-532-2 / t1gr (killed) | arm 2 LANDED a8399f37 fix(rust): per-index presence port, 1 flip id188, EXC-AUR-4 narrowed (area remainder -> JEF-576), AuraStack 279->281; arm 3 LANDED ffd3e6a0 fix(rust): refresh recompute + BC leg (40,0), 0 flips, EXC-AUR-5 closed, AuraStack 281->285; arm 1 LANDED 9185ed64 fix(rust): charged-only rebuild, oracle-shaped split (charges green, stack RED/574), 0 flips, EXC-AUR-2 narrowed, AuraStack 285->291; coord-verified all (gates green) | Done |
 | JEF-533 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-3/7/9 coexist 3 arms; triage pending) | - | - | - | Backlog |
 | JEF-534 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-6/8/10/13 excldata 4 arms; triage pending) | - | - | - | Backlog |
 | JEF-535 | exc-sweep / t1b3 | 0 READY | NEW (sweep filing, AUR-11/12/18 veto 3 arms; triage pending) | - | - | - | Backlog |
@@ -1087,6 +1328,12 @@ Verdicts: `-` = not started.
 | JEF-568 | coordinator filing (566-triage finding, Q3) | - | NEW (chase fly-hack cadence :237-244 has no Rust counterpart; 566 is formula-only) | - | future batch | - | Backlog |
 | JEF-569 | coordinator filing (565 aside i, Q4) | - | NEW (melee leeway bonus +2.66yd absent; C++ :10440 vs comment-only Rust) | - | future batch | - | Backlog |
 | JEF-570 | coordinator filing (565 aside ii, Q4) | - | NEW (attack_distance adds 2.0*reach; C++ GetAttackDistance has no reach term; may prove intentional) | - | future batch | - | Backlog |
+| JEF-571 | coordinator filing (DRV-11 systemic aside, Q5) | - | NEW (pet-caster spellmod owner rule; apply_spell_mod misses owner mods) | - | future batch | - | Backlog |
+| JEF-572 | triage-572 / t1gg | 1 READY | STILL-REPRODUCES proven (combat-range via flags arm; speed-source conditional pass) | RED proven (probe_572 snared-but-running discrimination); verdict posted | fix-572 / t1gq (killed) | 96cd5980 fix(rust): XZ reader + ability arm + exact 2D port, 7 thms, 0 goldens moved, Loot cite 261->268; coord-verified: oracle order exact, bit-exact 4.97, map 1152/0/5, lean/ci.sh 16/16 | Done |
+| JEF-573 | coordinator filing (572-triage U1 gap, ruling 4) | - | NEW (swim speed folds aura 107, oracle 58; run gate unaffected) | - | future batch | - | Backlog |
+| JEF-574 | coordinator filing (532 ruling 5) | - | NEW (refresh stack half: EXC-AUR-1 dose build; charges half stays on 532-1) | - | future batch | - | Backlog |
+| JEF-575 | coordinator filing (532 ruling 6) | - | NEW (TRIGGER_SPELL/APPLY_AURA-NONE allow-set; next free EXC-AUR name) | - | future batch | - | Backlog |
+| JEF-576 | coordinator filing (532-2 narrowed remainder) | - | NEW (same-spell area-aura pairs skip presence test; owns narrowed EXC-AUR-4; PARTY reachable) | - | future batch | - | Backlog |
 
 ## By-design kept exceptions (no issue, one line each)
 
