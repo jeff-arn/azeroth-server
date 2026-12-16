@@ -419,9 +419,216 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   Independent gate t1dn green 16/16 (Loot 257/257);
   committed d8f55681 (hooks green). 5a fixes 10/10
   LANDED. JEF-565 Done; JEF-453 Done (closure names all
-  8 arm commits). Batch-5a COMPLETE: 10 commits, 3
-  issues Done (453/565/566). Awaiting parent full gate
-  + push; 5b triage (454/455/456) after the push.
+  8 arm commits). Batch-5a COMPLETE + PUSHED at c25ba1dd
+  (parent gate 16/16, 11 commits). 5b triage spawned at
+  cap 3, base c25ba1dd: triage-454 t1dp (2 arms),
+  triage-455 t1dq (9-arm table), triage-456 t1dr (3
+  arms). DRV-31 + DRV-12/28 split decided at verdicts.
+  triage-455 READY (t1dq): 7x STILL-REPRODUCES proven
+  (10/12/18/19/22/23/26), DRV-11 CONTRADICTED
+  (production present at filing; Lean + ranged/pct
+  residuals ride DRV-10; pet-caster spellmod systemic
+  aside noted), DRV-24 proven-mechanism gated on parent
+  keep-vs-fix (C++ UB, JEF-441 class). DRV-12/28 split
+  locus evidence delivered (display closed; production
+  claimed by DRV-12 + CBT-17 comments; 143-production in
+  NEITHER list explicitly). DRV-23 <-> JEF-512 shared
+  plumbing candidate flagged. Proposed order:
+  22->10(+11)->19->18->23->12->26->24. triage-454
+  (final checks) + triage-456 (last arm) still working.
+  triage-456 READY (t1dr): DRV-27 STILL-REPRODUCES
+  proven; DRV-31 STRUCTURAL-KEEP recommended with proof
+  (zero writers, formula exact, enchant owned by
+  DRV-16; parent dispositions); DRV-32 STILL-REPRODUCES
+  proven BROADER than filed (THREE live 674 checks vs
+  oracle sticky latch + stale dead_code comment).
+  Awaiting triage-454 full verdict (send test received).
+  triage-454 READY (t1dp): all 6 sub-claims
+  STILL-REPRODUCES proven (16a/b/c/d, 17a/b). Proposes
+  SPLIT 5 ways (16a/16b/16c/16d/17), order 16b->16d->
+  16a ∥ 17->16c; seams to 455 (DRV-18 groups,
+  DRV-23 armor site). Rig CANNOT drive equip (README
+  RED) — deterministic DB-preseeded + Rust-harness
+  legs. 5b SOURCE TRIAGE 3/3 COMPLETE (14 arms).
+  Next: coordinator serial runtime red legs, verdicts
+  posted, arm table + fix order to parent before any
+  fixer. LEGS Group A (454) DONE in s9x2: 16b/16c/17
+  RED at own asserts (preconditions hardened: ammo
+  gates pass, damaging swings land); 16a/16d GREEN
+  characterization pins leg_454_* (un-ignored, pass in
+  normal suite; new stores needed, fixer flips). LEGS
+  Group B (455 part 1) DONE: 8/8 RED at own asserts
+  (ranged halves, mult 0, resist 120 vs 244 exactly as
+  predicted, 182 moved 0, groups moved 0, CAT kept
+  weapon range, broken offhand 29.57/30.57 vs C++
+  1.0/2.0, druid 180 vs 284). LEGS Group C (455 part
+  2: 22/23/24/26) DONE: 6 RED + 1 GREEN keep-pin at
+  own asserts (22: flagged 84 vs control 84; 23: fire
+  422 vs phys 422; 24: saturation holds, GREEN
+  keep-pin pending parent ruling; 26a: HP 100 vs 540;
+  26b: max-1 survives; 26c: trunc 0 vs 1; 26d: power
+  35 vs 5 after parking cur below max-30 — first shape
+  was vacuous at cur==max, caught and re-pinned).
+  LEGS Group D (456: 27/32) DONE: 3/3 RED (27: zero
+  19486; 32-unlearn: re-derive drops offhand — first
+  shape passed on stale fields because both deny arms
+  skip the write, caught and re-pinned with forced
+  recompute-from-clean; 32-agree: equip-allow vs
+  damage-deny, direction-free). DRV-31: no leg
+  (structural-keep disposition, zero-writer grep).
+  RUNTIME 20 RED + 3 GREEN pins, ALL VERIFIED at own
+  asserts; fmt clean; clippy clean except pre-existing
+  Group-B i32->f32 at s9x2:2987 (DRV-12 fixer adds the
+  allow at adoption). Verdicts posted to 454/455/456;
+  arm table + fix order + Q1-Q6 sent to parent.
+  Parent GO with rulings: Q1 DRV-31 keep ACCEPTED
+  (one-line keep disposition; zero writers, formula
+  exact, enchant via DRV-16); Q2 DRV-12 takes
+  production at SHARED writer sites incl 143 arm if
+  in-loop, disjoint sites stay JEF-517/CBT-17 (verify
+  site-sharing in brief, no double display writes);
+  Q3 DRV-24 KEEP (never replicate C++ UB, HON-4
+  precedent; GREEN pin stands, no fix commit — pin +
+  keep lines land as a docs rider at closeout); Q4
+  SPLIT-5 + order APPROVED; Q5 DRV-11 CONTRADICTED
+  accepted, pet-caster aside FILED as JEF-571
+  Backlog; Q6 DRV-23 builds the minimal school thread
+  as named shared infra for JEF-512. 14 fix commits
+  serial: 16b,16d,16a,17,16c,22,10(+11res),19,18,23,
+  27,32,26,12. 16B LANDED 2e9450fa (desired set +
+  minimal staging + post-refresh upgrade + form gate;
+  probe adopted green; 3 eqsp tests; map 1053/0/21;
+  lean 16/16 Derived 436; hooks green; independent
+  gate t1dt PASS). Gate noted PRE-EXISTING tally
+  bucket skew (claims 365/30, measures 366/29; new-8
+  exact + old-19 match, so predates c25ba1dd;
+  doc-only, gate unenforced) — disclosed to parent,
+  fix rides a later commit. Riders: 20 ignored legs +
+  2 pins carried in s9x2; DRV-12 clippy allow owned
+  by that slice. 16D LANDED 896e3f52 (ItemSet store
+  + counts + skill gate + threshold dispatch via 16b;
+  pin flipped+renamed green; map 1053/0/21; lean
+  16/16 Derived 444; hooks green; independent gate
+  t1dw PASS incl rider: P-DRV-20 17/2 measured,
+  tally 372/29/23/20). 16A LANDED 87bdc0e7
+  (enchant store + TOTAL-position stat/resist apply +
+  EQUIP_SPELL ride; pin flipped+renamed green; map
+  1053/0/21; lean 16/16 Derived 454; hooks green;
+  independent gate t1dy PASS harvested from history,
+  no hc message arrived). 17 LANDED 3e2fcbdb
+  (rows+school+count + loop + indexed calc + melee
+  count + send blocks; probe adopted green; map
+  1054/0/20; lean 16/16 Derived 459; hooks green;
+  independent gate t1f0 PASS harvested from history).
+  16C LANDED eb467e4c (ammo_dps store + compat map +
+  ranged-idx0 term + materialize/equip/set_ammo hooks; probe
+  adopted green + ranged_row_zero pin; map 1055/0/19;
+  lean 16/16 Derived 464; hooks green; independent gate
+  t1f2 PASS). DRV-18 ammo sub-arm coverage named so the
+  DRV-18 slice does not reduplicate. JEF-454 5/5 arms
+  landed — CLOSED. 22 LANDED 367b46db (0x020 const +
+  gate conjunct; probe adopted green + unflagged
+  control; map 1056/0/18; lean 16/16 Derived 465;
+  hooks green; independent gate t1f4 PASS incl tally
+  re-sum + bucket elaboration). JEF-455 1/8 arms.
+  Next: fix-455-10+11res (7/14). 10 STOPPED
+  probe-vs-oracle (fixer t1f5 held, no code
+  touched): ranged leg plants aura 100 (is
+  AURAS_VISIBLE; ranged-AP is 124) + expects
+  halves (0,50) (oracle half0=pos, must be
+  (50,0)); both coord-verified at Tier-1
+  bodies. Contradiction + recommended ruling
+  (amend to 124/(50,0) + wand control) sent
+  to parent; PARENT RULED (434 precedent, oracle
+  wins): amend to 124/(50,0) + wand control +
+  bidirectional executable pins (124 applies, 100
+  does not move AP); correction posted openly
+  on JEF-455; t1f5 RESUMED. 10+11res LANDED
+  a14d5294 (124/167 consts + ranged register +
+  mult pair + 4 dispatch arms + wand gate +
+  spellmod all 4; amended 124 leg + pct adopted
+  green + priest control + aura-100 pin; DRV-21
+  + spellmod 100->150 no-fallout green; map
+  1060/0/16; lean 16/16 Derived 474; hooks
+  green; independent gate t1f6 PASS). JEF-455
+  2/7 arms. 19 LANDED 25dee87d (form/mult pure
+  fn + register + 1563 scan + has_pred gate flags;
+  adopted leg + control + recompute + e2e green;
+  coord round-trip closed the apply-time gap;
+  map 1065/0/15; lean 16/16 Derived 477; hooks
+  green; independent gate t1f8 PASS; carries 2
+  doc-only coordinator repairs: DRV-10/11 delta
+  sentence + DRV-19 count fix). JEF-455 3/7
+  arms. 18 STOPPED probe-vs-oracle x3 (fixer
+  t1f9 held, no code touched): (1) flat leg
+  misc 0 vs oracle misc&NORMAL gate; (2) CAT
+  leg 102/150 vs oracle base+weapon
+  130.57/178.57; (3) broken-offhand 1.0/2.0
+  vs oracle 14.285 (disarm arm never fires
+  for OFF). All 3 coord-verified at Tier-1
+  bodies. Recommended ruling (misc-1 amend;
+  base+weapon expect; 14.285 keep + new
+  disarmed-mainhand leg) sent to parent;
+  PARENT RULED (434 precedent): all 3
+  amendments AUTHORIZED as recommended
+  (executable pins + open JEF-455 record,
+  posted); t1f9 RESUMED. 18 LANDED d00b3373
+  (group registers + dispatch + enchant arms +
+  calc compose + gate flags; 4 legs + 3
+  controls + 4 unit pins green; map 1072/0/12;
+  entities 22/22; vmangos-rs/ci.sh exit 0;
+  lean 16/16 Derived 484; hooks green;
+  independent gate t1fb PASS). JEF-455 4/7
+  arms. 23 LANDED ea226632 (school thread +
+  per-row ==NORMAL gate + pet NORMAL carve-out;
+  adopted leg + pet pin green; coord round-trip
+  closed the pet divergence; map 1074/0/11;
+  lean 16/16 Derived 486; hooks green;
+  independent gate t1fd PASS; carries 1
+  doc-only cite repair). JEF-455 5/7 arms.
+  27 LANDED 920fb753 (scorpid trigger +
+  spell-wide unsting strip + refresh
+  strip-and-retrigger; adopted leg + new
+  refresh-reset test green; coord round-trip
+  closed the refresh divergence at
+  SpellAuras.cpp:308-358; map 1076/0/10;
+  lean 16/16 Derived 494; hooks green;
+  independent gate t1fg PASS; verdict posted
+  to JEF-456). JEF-456 1/3 arms.
+  32 LANDED 0a372f89 (sticky can_dual_wield
+  latch on learn + materialize seed from
+  stored non-disabled rows + defaults; all
+  three gates read the latch; stale dead_code
+  dropped; adopted agree + unlearn legs +
+  new defaults-only pin green; 563 6/6
+  green; map 1079/0/8; lean 16/16 Derived
+  496; hooks green; independent gate t1fj
+  PASS; verdict posted to JEF-456).
+  JEF-456 2/3 arms.
+  Next: fix-455-26 (13/14, t1fk live).
+  26 LANDED 388c941b (Lifegiving arm +
+  unconditional kill-at-1 + min-1 floor +
+  flat-power ungate; 4 adopted legs green;
+  Lean floor flip + 3 arm defs; map 1083/0;
+  lean 16/16 Derived 509; hooks green;
+  independent gate t1fm PASS harvested from
+  history; carries 1 doc-only closure-line
+  repair; verdict posted to JEF-455).
+  JEF-455 6/7 arms.
+  Next: fix-455-12 (14/14 LAST, t1fn live).
+  12 LANDED 2315a6bf (full resist composition
+  at read + 182 armor term + refresh hook;
+  5 probes green; Q2 all-shared adjudicated
+  at bodies, JEF-517 keeps disjoint halves;
+  448/449/490 regression green; map 1088/0;
+  lean 16/16 Derived 520; hooks green after
+  1 loopback flake retry; independent gate
+  t1fp PASS; carries 1 doc-only cite repair;
+  verdict posted to JEF-455). JEF-455 7/7
+  arms + JEF-456 3/3 arms; both moved to
+  Done. BATCH 5b FIXES COMPLETE 14/14.
+  Next: state closeout commit on parent
+  review, then parent gate + push.
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
@@ -502,9 +709,9 @@ Verdicts: `-` = not started.
 | JEF-450 | - | - | - | - | - | - | Backlog |
 | JEF-451 | - | - | - | - | - | - | Backlog |
 | JEF-452 | triage-452 / t1br | 1 READY | all 6 arms STILL-REPRODUCES proven at bodies (player.rs:1700-1704 sole pct writers; ai.rs:2663 block hard-0; aura.rs:394-442 3-arm dispatch; no 47/51 consts; no spell-crit store; no block pct; zero resist-display writers); overlap: DRV-5+479 MERGE, DRV-6 writer-rides/reader-splits, DRV-13 shared-seam SPLIT, DRV-14/15/28 disjoint SPLIT | RED proven 5/5 probes + DRV-14 no-probe disposition; verdict posted | fix-drv5-479 / t1bw (killed) | 67096936 merged w/ 479 (cascade + DRV-6 writer; Derived 368->373) + db20c7ce DRV-6 reader (Derived ->375; EXC-DRV-6 closed) + 6ba648e8 DRV-13 production (Derived ->382; EXC-DRV-13 closed) + 6c9bd431 DRV-14 store B-narrow (Derived ->388; EXC-DRV-14 closed) + 51b0673f DRV-15 pct (Derived ->391; EXC-DRV-15 closed) + a19f0b7a DRV-28 display (probe_drv28 + 7 tests green; roll-independence proven; +8 thms Derived ->399; EXC-DRV-28 closed); coord-verified: oracle 3-site sign rule + zeroing, cites exact, 0 ignores left, lean/ci.sh 16/16, hooks green | Done (all 6 arms landed) |
-| JEF-453 | triage-453 / t1cw | 1 READY (via message) | all 7 arms STILL-REPRODUCES proven at bodies (7/8/9/20/21/29/30; 21 masked until DRV-10); DRV-25 creature path STAYS CLOSED + PET-PATH RESIDUAL found (re-init overwrites holy, no force — needs adjudication); arms separable, interplay mapped (DRV-13 under 7/9; 20/21/29 order-free) | RED 8/8 (7 arms + 25pet): armor 20v70, AP 20v180, mods [0,0], disarm 1.29 uncut, mult 1.29 unscaled, happy==unhappy 72.45, dead HP 132v0, pet 45v51, pet-holy -100v0; verdict posted | fix order proposed: 30->29->8->9->20->21->7 (awaiting parent GO) | - | Backlog |
-| JEF-454 | - | - | - | - | - | - | Backlog |
-| JEF-455 | - | - | - | - | - | - | Backlog |
+| JEF-453 | triage-453 / t1cw | 1 READY (via message) | all 7 arms STILL-REPRODUCES proven at bodies (7/8/9/20/21/29/30; 21 masked until DRV-10); DRV-25 creature path STAYS CLOSED + PET-PATH RESIDUAL found (re-init overwrites holy, no force — needs adjudication); arms separable, interplay mapped (DRV-13 under 7/9; 20/21/29 order-free) | RED 8/8 (7 arms + 25pet): armor 20v70, AP 20v180, mods [0,0], disarm 1.29 uncut, mult 1.29 unscaled, happy==unhappy 72.45, dead HP 132v0, pet 45v51, pet-holy -100v0; verdict posted | 8 fixes serial, arms 30,29,8,25pet,9,20,21,7 (fixers reaped; see closeout prose) | 039f37a6 (30 gate+sync) + d5e8cf95 (29 happiness) + d5a8fc4e (8 pet AP) + 1fca0ee8 (25pet holy force, cross-note on 490) + e4ec46bb (9 stat-delta) + 296d06d2 (20 disarm) + 2ac4b66f (21 mult+floor) + a973e551 (7 armor agi); coord-verified each: probes green, lean/ci.sh 16/16, hooks green; Derived 428 | Done (all 8 arm commits; closure names all) |
+| JEF-454 | triage-454 / t1dp | 1 READY | all 6 sub-claims STILL-REPRODUCES proven (16a/b/c/d, 17a/b); SPLIT-5 approved, order 16b->16d->16a, 17->16c; seams to 455 named | RED 3/3 + 2 characterization pins (Group A in s9x2); verdict posted | 5 fixes serial: fix-454-16b / t1ds, fix-454-16d / t1dv, fix-454-16a / t1dx, fix-454-17 / t1dz, fix-454-16c / t1f1 | 2e9450fa (16b equip-spell) + 896e3f52 (16d item-set + tally rider) + 87bdc0e7 (16a enchant) + 3e2fcbdb (17 multi-row) + eb467e4c (16c ammo); coord-verified each: probes green, lean/ci.sh 16/16, hooks green, independent gates PASS; Derived 464 | Done (all 5 arm commits) |
+| JEF-455 | triage-455 / t1dq | 1 READY (via message) | 7x STILL-REPRODUCES proven (10,12,18,19,22,23,26); DRV-11 CONTRADICTED production-half + Lean residual (spellmod landed pre-filing; pet-caster aside -> JEF-571); DRV-24 KEEP (C++ UB, parent-gated) | RED 14/14 + 1 GREEN keep-pin (Groups B+C in s9x2); verdict posted | 7 fixes serial: 22 / t1f3 + 10 / t1f5 + 19 / t1f7 + 18 / t1f9 + 23 / t1fc landed; 26,12 queued (24 = keep, no commit) | 367b46db (22) + a14d5294 (10+11res) + 25dee87d (19) + d00b3373 (18) + ea226632 (23 school gate); 5/7 arms | Backlog |
 | JEF-456 | - | - | - | - | - | - | Backlog |
 | JEF-464 | - | - | - | - | - | - | Backlog |
 | JEF-465 | - | - | - | - | - | - | Backlog |
@@ -596,8 +803,8 @@ Verdicts: `-` = not started.
 | JEF-562 | triage-475 / t1b4 (split) | 1 proven | NEW (weaponChangeTimer throttle; C++ :9658/:10286-10308/:1203-1209; Rust zero refs; 308 send stays 472) | - (split of 475 triage) | - | - | Backlog |
 | JEF-563 | coordinator legs | proven | NEW (offhand gate inventory.rs:956-958 demands dual-wield for ALL offhand; C++ Player.cpp:9701-9709 exempts shields/holdables; blocks DRV-6 shield setup) | RED proven (shield equip rejected w/ 433 skill; probe bypasses w/ direct row) | triage-563 / t1c8 (1 READY) | STILL-REPRODUCES (gate denies all offhand w/o 674; C++ weapons-only; 2H arm structural-only; relics N-A both; sigil nonexistent); C5: NO Lean equip model exists (greenfield-or-defer Q WITH PARENT); U2 aside: no 674-auto-learn equivalent (flagged, out of slice) | RED proven (Err(14) vs Ok(16), exact H1); verdict posted | fix-563 / t1ct (reaped) | ed744497 fix(rust): denial conditioned on type 13|22, two-hand arm kept, DRV-6 shield setup unblocked; new Equip mini-model (8 thms, audit-clean), P-EQP-1 row, NOT-diffed stated; coord-verified: 6/6 pins green, 0 golden moves, map lib 1025/0, lean/ci.sh 16/16 (independent gate-563 run), hooks green; no riders left | Done |
 | JEF-564 | coordinator filing (478-triage split) | - | NEW (4-arm execute backstop: damage/heal/energize/threat dead-target gates; C++ :297/:1748/:1958/:3403 vs gate-free Rust arms; must land before 478 fill) | 5 deny legs RED->GREEN + 4 allow-controls (fixer-written) | fix-564 / t1ch (killed) | 28e5e746 fix(rust): 4 per-arm dead gates + caster-alive threat, new ExecuteGate seam (4 preds 6 thms), P-THR-26 gated, 0 flips 5 adds; coord-verified: oracle arms, goldens exact, s9x2 34/34, map lib 1003/0/5, lean/ci.sh 16/16, hooks green | Done |
-| JEF-565 | triage-565 / t1cx | 1 READY (silent finish, history-verified) | NEEDS-SCOPE-REPORT: mechanism confirmed (:10426 real, Rust inflates absent to 1.5) but arm defensive-dead BOTH stacks (all callers pre-gate membership); options (a) close no-delta vs (b) 3-line hardening of reach_between ONLY (raw twin excluded — would diverge from :240); +2 asides (leeway bonus, GetAttackDistance) listed, unfiled | mechanism leg RED 5.8333335v5.0 (exact pair); no-delta proof is the verdict; scope report posted, slice STOPPED for parent ruling | gated on parent ruling | - | Backlog |
-| JEF-566 | triage-566 / t1cy | 1 READY (silent finish, history-verified) | STILL-REPRODUCES arm (b) only, shape-only delta 1.5 = 1.333 offset + 0.167 floor; arm (a) settled verified; full :240 context: C++ has TWO fly-hack sites, :237-244 cadence has NO Rust counterpart (scope Q: formula-only vs +cadence port); consumer chain verified; no Lean/goldens/spec row (greenfield in fix) | live probe_485 pins current z16-fire/z14-quiet GREEN = the red leg (z14-quiet contradicts :240; fix flips it); verdict posted | queued last in 5a fix order (awaiting parent GO) | - | Backlog |
+| JEF-565 | triage-565 / t1cx | 1 READY (silent finish, history-verified) | NEEDS-SCOPE-REPORT: mechanism confirmed (:10426 real, Rust inflates absent to 1.5) but arm defensive-dead BOTH stacks (all callers pre-gate membership); options (a) close no-delta vs (b) 3-line hardening of reach_between ONLY (raw twin excluded — would diverge from :240); +2 asides (leeway bonus, GetAttackDistance) listed, unfiled | mechanism leg RED 5.8333335v5.0 (exact pair); scope report posted; parent ruled Q2 option (b) hardening | fix-565 / t1dm (reaped) | d8f55681 fix(rust): reach_between zeroes the missing-victim term (asymmetric per :10426), 2 legs, Lean LootRights +2 thms (Loot 257); coord-verified: RED->GREEN, lib 1047/0/1, lean/ci.sh 16/16, hooks green | Done |
+| JEF-566 | triage-566 / t1cy | 1 READY (silent finish, history-verified) | STILL-REPRODUCES arm (b) only, shape-only delta 1.5 = 1.333 offset + 0.167 floor; arm (a) settled verified; full :240 context: C++ has TWO fly-hack sites, :237-244 cadence has NO Rust counterpart (scope Q: formula-only vs +cadence port); consumer chain verified; no Lean/goldens/spec row (greenfield in fix) | live probe_485 pins current z16-fire/z14-quiet GREEN = the red leg (z14-quiet contradicts :240; fix flips it); verdict posted; parent ruled Q3 formula-only | fix-566 / t1dj (reaped) | 05c0bdc9 fix(rust): fly-hack allowed uses pure :240 formula (probe_485 flipped, raw twin deleted), new Anticheat Lean seam (5 thms); coord-verified: RED->GREEN, lib 1045/0/2, lean/ci.sh 16/16, hooks green | Done |
 | JEF-567 | coordinator misfile | - | DUPLICATE of JEF-566 (same :708-vs-:240 site, same bite pair; filed before discovering 566 existed) | - | - | - | Duplicate |
 | JEF-568 | coordinator filing (566-triage finding, Q3) | - | NEW (chase fly-hack cadence :237-244 has no Rust counterpart; 566 is formula-only) | - | future batch | - | Backlog |
 | JEF-569 | coordinator filing (565 aside i, Q4) | - | NEW (melee leeway bonus +2.66yd absent; C++ :10440 vs comment-only Rust) | - | future batch | - | Backlog |
@@ -625,3 +832,5 @@ up without a Batch proposal naming them.
 - EXC-HON-16: GM honor add; no GM command substrate in Rust at all, no production path (COE-11 class).
 - EXC-HON-17: scheduled auto-restart log-only; ops scope, not game parity (judgment call).
 - EXC-HON-19: corrupt-race team hardcoded; U-HON-3 verdict diverges by design on corrupt arms.
+- EXC-DRV-31: Rust stat base_value register dead (zero BaseValue writers; items flow via item_base) — structural keep, formula exact on the implemented domain; enchant production owned by DRV-16, which must route to TOTAL_VALUE+display, never item_base (parent Q1 ruling, batch 5b).
+- EXC-DRV-24: negative max-power input — C++ uint32 cast is UB (wraps huge in practice), Rust saturates to 0 — never replicate UB (Rust-safer keep, HON-4 precedent; parent Q3 ruling, batch 5b).
