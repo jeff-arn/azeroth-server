@@ -299,16 +299,18 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkPickpocketTarget_fallthrough_pin
 #print axioms AzerothSpec.Gate.checkPickpocketTarget_failed_pin
 #print axioms AzerothSpec.Gate.checkPickpocketTarget_nonunit_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_na_pin
 #print axioms AzerothSpec.Gate.checkSkinningTarget_unpositioned_pin
 #print axioms AzerothSpec.Gate.checkSkinningTarget_range_pin
 #print axioms AzerothSpec.Gate.checkSkinningTarget_started_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_nonunit_pin
 #print axioms AzerothSpec.Gate.checkSpellLootTarget_insignia_first_pin
 #print axioms AzerothSpec.Gate.checkSpellLootTarget_fallthrough_pin
 
 /-! ## P-GAT-16 resurrect corpse arm -/
 #print axioms AzerothSpec.Gate.gateResurrectCorpse_na_pin
 #print axioms AzerothSpec.Gate.gateResurrectCorpse_missing_pin
-#print axioms AzerothSpec.Gate.gateResurrectCorpse_range_pin
+#print axioms AzerothSpec.Gate.gateResurrectCorpse_range_ignored_pin
 #print axioms AzerothSpec.Gate.gateResurrectCorpse_los_pin
 #print axioms AzerothSpec.Gate.gateResurrectCorpse_pass_pin
 #print axioms AzerothSpec.Gate.gateResurrectCorpse_unit_pin

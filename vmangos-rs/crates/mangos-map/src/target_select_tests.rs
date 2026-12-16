@@ -2010,3 +2010,93 @@ fn probe_409_24min_radius_window_fails() {
         "dest in the (min, min+radius) window must fail 118 (literal IsWithinDist3d)"
     );
 }
+
+/// JEF-409 pin 25-res: resurrect to a corpse 35yd away (clear LOS)
+/// STARTS. C++ `CheckCast` has no resurrect range gate
+/// (`Spell.cpp:5907-5920` is LOS-only; corpse casts carry no
+/// unit target, so `CheckRange` cannot fire). GREEN post-fix
+/// (RED pre-fix: Failed-89).
+#[test]
+fn probe_409_25res_corpse_no_gate() {
+    use mangos_entities::corpse::{Corpse, CorpseAppearance, CorpseType};
+    let mut fix = setup_with_stores(
+        range409_stores(),
+        4096,
+        (200.0, 0.0, 10.0),
+        (0.0, 0.0, 10.0),
+    );
+    let owner = add_second_player(&mut fix.map, 8);
+    fix.map.seed_corpse_counter(1000);
+    let body = Corpse::create(
+        1001,
+        0,
+        0,
+        owner,
+        CorpseType::ResurrectablePvE,
+        Position::new(35.0, 0.0, 10.0, 0.0),
+        &CorpseAppearance::default(),
+        1_800_000_000,
+    );
+    let corpse = body.guid();
+    fix.map.add_corpse(body);
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        61_005,
+        crate::spells::CastTarget::Corpse(corpse),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 25-res: corpse 35yd clear LOS => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Started,
+        "resurrect to a 35yd corpse must start (no gate); RED pre-fix: Failed-89"
+    );
+}
+/// JEF-409 pin 25-skin-B: skinning same-XY Dz=50 fails `OUT_OF_RANGE`
+/// (89). Shape (b): the 3D combat distance (50 >> 5) denies.
+/// GREEN post-fix (RED pre-fix: Started — 2D dist reads 0, then a
+/// fully-staged victim passes `skinning_cast_error`). Triggered=true
+/// skips only the orange RNG roll (`loot.rs:1237`); the range arm is
+/// identical for triggered casts. Victim vitality is
+/// outcome-irrelevant (no alive gate on this path); level 5 keeps
+/// the skill req non-positive with default skill 0.
+#[test]
+fn probe_409_25skinb_vertical_fails() {
+    const UNIT_FLAG_SKINNABLE: u32 = 0x0400_0000; // loot.rs:92
+    let mut fix = setup_with_stores(range409_stores(), 4098, (0.0, 0.0, 60.0), (0.0, 0.0, 10.0));
+    {
+        let values = fix
+            .map
+            .creatures
+            .get_mut(&fix.monster)
+            .expect("victim")
+            .unit
+            .world
+            .object
+            .values_mut();
+        let flags = values.get_u32(offsets::UNIT_FIELD_FLAGS);
+        values.set_u32(offsets::UNIT_FIELD_FLAGS, flags | UNIT_FLAG_SKINNABLE);
+        values.set_u32(offsets::UNIT_FIELD_LEVEL, 5);
+    }
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        8613,
+        crate::spells::CastTarget::Unit(fix.monster),
+        crate::spells::CastOptions {
+            skip_known: true,
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 25-skin-B: same-XY Dz=50 max5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(
+            mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE
+        ),
+        "same-XY Dz=50 skin must fail 89 (3D); RED pre-fix: Started (2D)"
+    );
+}

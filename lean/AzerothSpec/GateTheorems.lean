@@ -1850,14 +1850,20 @@ theorem checkPickpocketTarget_nonunit_pin :
     checkPickpocketTarget fxCtx fxPickSpell .selfCast
       = .failed failedBadTargets := by decide
 
+/-- Skinning branch: non-skinning spells fall through. -/
+theorem checkSkinningTarget_na_pin :
+    checkSkinningTarget fxCtx fxCaster fxSpell (.unit 2)
+      fxSkinVictim false = .fallthrough := by decide
+
 /-- Skinning branch: unpositioned victims fail `BAD_TARGETS`. -/
 theorem checkSkinningTarget_unpositioned_pin :
     checkSkinningTarget fxCtx fxCaster fxSkinSpell (.unit 2)
       { fxSkinVictim with positioned := false } false
       = .failed failedBadTargets := by decide
 
-/-- EXC-GAT-25 (named at `checkSkinningTarget`): the
-Rust-added range arm fails `OUT_OF_RANGE`. -/
+/-- EXC-GAT-25 CLOSED (named at `checkSkinningTarget`):
+the corrected range arm fails `OUT_OF_RANGE` on the
+planted vote. -/
 theorem checkSkinningTarget_range_pin :
     checkSkinningTarget { fxCtx with skinDistExceeds := true }
       fxCaster fxSkinSpell (.unit 2) fxSkinVictim false
@@ -1869,6 +1875,12 @@ theorem checkSkinningTarget_started_pin :
       { fxCtx with skinningSkill := 100, maxSkill := 100 }
       fxCaster fxSkinSpell (.unit 2) fxSkinVictim false
       = .started := by decide
+
+/-- Skinning branch: non-unit targets fail `BAD_TARGETS`. -/
+theorem checkSkinningTarget_nonunit_pin :
+    checkSkinningTarget fxCtx fxCaster fxSkinSpell .selfCast
+      fxSkinVictim false
+      = .failed failedBadTargets := by decide
 
 /-- P-GAT-15 precedence: insignia beats pickpocket failure. -/
 theorem checkSpellLootTarget_insignia_first_pin :
@@ -1902,14 +1914,15 @@ theorem gateResurrectCorpse_missing_pin :
     gateResurrectCorpse fxCtx fxResSpell (.corpse 9)
       = some (some failedBadTargets) := by decide
 
-/-- EXC-GAT-25 (named at `gateResurrectCorpse`): the
-Rust-added range arm fails `OUT_OF_RANGE`. -/
-theorem gateResurrectCorpse_range_pin :
+/-- EXC-GAT-25 CLOSED (named at `gateResurrectCorpse`):
+the deleted range arm's planted votes are ignored — a
+present corpse under clear LOS passes. -/
+theorem gateResurrectCorpse_range_ignored_pin :
     gateResurrectCorpse
       { fxCtx with
         corpseExists := true, corpseRangePositive := true,
         corpseDistExceeds := true } fxResSpell (.corpse 9)
-      = some (some failedOutOfRange) := by decide
+      = some none := by decide
 
 /-- P-GAT-16: blocked LOS fails `LINE_OF_SIGHT`. -/
 theorem gateResurrectCorpse_los_pin :

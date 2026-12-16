@@ -34,8 +34,9 @@ computation, facing angles, and arcs are EXPLICIT predicate
 inputs, read only for their trigger conditions. The unit
 range measurement behind `rangeExceeded`/`distBelowMin` is
 modeled as exact-`Rat` defs below (EXC-GAT-22/23 CLOSED);
-facing, LOS, and dest predicates stay inputs (GAT-24 still
-diverges). The same extraction style carries the other map
+dest geometry is likewise exact defs below (EXC-GAT-24 CLOSED);
+facing and LOS stay inputs. The same extraction style carries
+the other map
 reads the chain
 performs (known-spell, immunity votes, chain-rank vote, item
 counts, script verdict): the holder/DB scans behind them stay
@@ -811,14 +812,14 @@ structure GateContext where
   corpseExists : Bool
   /-- `corpse_los_clear(corpse, caster)` input. -/
   corpseLosClear : Bool
-  /-- Resurrect range positive (`range > 0`,
-  cast.rs:622). -/
+  /-- Resurrect range positive (deleted arm,
+  EXC-GAT-25 CLOSED; golden-echo vote only). -/
   corpseRangePositive : Bool
-  /-- `dist > range` to the corpse predicate input
-  (cast.rs:621-623; GAT-22 class). -/
+  /-- `dist > range` to the corpse (deleted arm,
+  EXC-GAT-25 CLOSED; golden-echo vote only). -/
   corpseDistExceeds : Bool
   /-- `dist > range` to the destination predicate input
-  (cast.rs dest arm; GAT-24). -/
+  (cast.rs dest arm; EXC-GAT-24 CLOSED). -/
   destDistExceeds : Bool
   /-- `point_los_clear(caster, dest + 2)` input. -/
   destLosClear : Bool
@@ -847,8 +848,8 @@ structure GateContext where
   /-- Orange-attempt `irand(skill-25, skill+37)` draw as an
   explicit input (live RNG OUT). -/
   skinTryAgainRoll : Int
-  /-- `dist > range` to the skinning victim predicate
-  input (cast.rs:468-470; GAT-25). -/
+  /-- `dist > max` to the skinning victim predicate
+  input (cast.rs:479-491; EXC-GAT-25 CLOSED). -/
   skinDistExceeds : Bool
   /-- Pickpocket victim is a creature record. -/
   pickCreatureExists : Bool
@@ -1578,14 +1579,18 @@ def checkPickpocketTarget (ctx : GateContext) (s : SpellInfo)
           | none => .fallthrough)
     | _ => .failed failedBadTargets
 
-/-- Skinning branch (cast.rs:441-476). A passing victim
+/-- Skinning branch (cast.rs:448-496). A passing victim
 starts the cast outright (corpses would fail the generic
 alive gate).
 
-Divergences kept:
-* EXC-GAT-25: the range arm (`skinDistExceeds`) is
-  Rust-added with no `CheckCast` counterpart; C++
-  skinning (:6069-6094) has no range gate. -/
+EXC-GAT-25 CLOSED by the 409-25 fix (shape (b),
+diverged counterpart): `skinDistExceeds` is the
+`CheckRange` generic max (`Spell.cpp:6982-7014`) for the
+rangeIndex-12 row (min 0 / max 5) — modded max + strict
+bonus + ability leeway against the 3D combat distance
+(`unitRangeExceeded` over `combatDist`); C++ skinning
+(:6069-6094) carries no range arm of its own. The vote
+stays a planted input (facing/LOS precedent). -/
 def checkSkinningTarget (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
@@ -1605,7 +1610,7 @@ def checkSkinningTarget (ctx : GateContext)
 /-- P-GAT-15 spell-loot dispatch (cast.rs:529-544):
 insignia, then pickpocket, then skinning. Skinning and
 pickpocket otherwise MATCH their C++ arms (see the branch
-defs); GAT-25 and GAT-26 ride here. -/
+defs); EXC-GAT-25 CLOSED, GAT-26 rides here. -/
 def checkSpellLootTarget (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
@@ -1619,15 +1624,17 @@ def checkSpellLootTarget (ctx : GateContext)
         | arm => arm)
   | arm => arm
 
-/-- P-GAT-16 resurrect corpse arm (cast.rs:600-632; C++
+/-- P-GAT-16 resurrect corpse arm (cast.rs:615-640; C++
 Spell.cpp:5907-5920). Corpse resolution and LOS MATCH.
 `none` means the arm did not apply (unit/self shapes keep
 the generic arms).
 
-Divergences kept:
-* EXC-GAT-25: the range arm is Rust-added; C++ resurrect
-  is LOS-only. It is split into its written shape
-  (`range > 0` and the distance predicate input). -/
+EXC-GAT-25 CLOSED by the 409-25 fix: the Rust-added
+range arm is deleted (corpse casts carry no unit target
+and no dest flag, so `CheckRange` cannot fire); the
+`corpseRangePositive`/`corpseDistExceeds` inputs stay in
+the context as golden-echo/driver-cross-check votes only
+and are unread here. -/
 def gateResurrectCorpse (ctx : GateContext) (s : SpellInfo)
     (target : CastTarget) : Option (Option Nat) :=
   if !(hasEffect s effectResurrect
@@ -1636,9 +1643,6 @@ def gateResurrectCorpse (ctx : GateContext) (s : SpellInfo)
     | .corpse _ =>
         some (if !ctx.corpseExists then
           some failedBadTargets
-        else if ctx.corpseRangePositive
-            && ctx.corpseDistExceeds then
-          some failedOutOfRange
         else if !ignoreLineOfSight s && !ctx.corpseLosClear
           then some failedLineOfSight
         else none)

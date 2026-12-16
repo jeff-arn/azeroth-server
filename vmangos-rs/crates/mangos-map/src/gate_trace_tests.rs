@@ -3849,9 +3849,17 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-24", step);
     }
-    // EXC-GAT-25: Rust-added range arms (skin 2-D, corpse).
+    // EXC-GAT-25 CLOSED (409-25): the skin arm keeps its
+    // planted `deny:89` (corrected generic-max measurement);
+    // the deleted corpse range arm falls through to the
+    // wall-LOS `deny:42`.
     if (step.trace == "loot" && step.idx == 6) || (step.trace == "resurrect" && step.idx == 2) {
-        if step.gate != "deny:89" {
+        let want = if step.trace == "loot" {
+            "deny:89"
+        } else {
+            "deny:42"
+        };
+        if step.gate != want {
             ctx.fail(format!("{here}: EXC-GAT-25: gate {}", step.gate));
         }
         ctx.hit("exc-gat-25", step);
@@ -4035,12 +4043,13 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("loot-insignia", step);
     }
-    // Resurrect matrix: pass, missing, range, LOS, unit
-    // fallthroughs, effect-113 shape, dead-unit generic.
+    // Resurrect matrix: pass, missing, range-ignored LOS,
+    // LOS, unit fallthroughs, effect-113 shape, dead-unit
+    // generic.
     if step.trace == "resurrect" {
         let want = match step.idx {
             1 => "deny:10",
-            2 => "deny:89",
+            2 => "deny:42",
             3 => "deny:42",
             7 => "deny:101",
             _ => "allow",

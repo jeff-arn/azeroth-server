@@ -1470,8 +1470,9 @@ def lootSteps : List StepDef :=
   , { quietStep with reqId := 91066, targetKind := 0, victimIdx := 0, victim := selfVictim, stance := { baseStance with victim := none }, ctx := { baseCtx with skinVictimIsCreature := false, pickCreatureExists := false } }
   ]
 
-/-- Batch C, resurrect corpse arm: presence, range, LOS,
-unit fallthrough, effect-113 shape, non-resurrect pass. -/
+/-- Batch C, resurrect corpse arm: presence,
+range-votes-ignored (LOS decides), LOS, unit
+fallthrough, effect-113 shape, non-resurrect pass. -/
 def resurrectSteps : List StepDef :=
   [ { quietStep with reqId := 91067, targetKind := 3, victimIdx := 9, stance := { baseStance with victim := none, corpse := some (5, 0, 10) }, ctx := { baseCtx with corpseExists := true } }
   , { quietStep with reqId := 91067, targetKind := 3, victimIdx := 9, stance := { baseStance with victim := none } }

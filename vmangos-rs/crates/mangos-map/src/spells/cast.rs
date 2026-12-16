@@ -459,21 +459,34 @@ impl Map {
         let CastTarget::Unit(victim) = target else {
             return Some(CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS));
         };
-        let Some(vpos) = self.unit_position(victim) else {
+        if self.unit_position(victim).is_none() {
             return Some(CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS));
+        }
+        // Corrected range arm (EXC-GAT-25 shape (b),
+        // the diverged counterpart of the `CheckRange`
+        // generic max, `Spell.cpp:6982-7014`, for the
+        // rangeIndex-12 row (min 0 / max 5): modded max
+        // + the strict bonus (+1.25 player, +0
+        // creature) + ability leeway, against the 3D
+        // combat distance (reuses `combat_distance`).
+        // Triggered casts keep the arm (pre-existing
+        // residue: triggered runs range).
+        let strict_bonus = if caster.is_player() {
+            STRICT_PLAYER_RANGE_BONUS
+        } else {
+            0.0
         };
-        let cpos = self.unit_position(caster).unwrap_or_default();
-        let range = self.apply_spell_mod(
+        let max_range = self.apply_spell_mod(
             caster,
             spell,
             spellmod::RANGE,
             spell.range_max(&self.stores.spells.tables),
             false,
             Some(applied_mods),
-        ) + self.bounding_radius_of(caster)
-            + self.bounding_radius_of(victim);
-        let dist = ((cpos.x - vpos.x).powi(2) + (cpos.y - vpos.y).powi(2)).sqrt();
-        if dist > range {
+        ) + strict_bonus
+            + self.leeway_bonus_range_ability(caster, victim);
+        let dist = self.combat_distance(caster, victim);
+        if dist > max_range {
             return Some(CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE));
         }
         if let Some(reason) = self.skinning_cast_error(caster, victim, triggered) {
@@ -599,9 +612,13 @@ impl Map {
         {
             return outcome;
         }
-        // Resurrect corpse arm: a corpse target must
-        // resolve to a corpse on this map (range to the
-        // corpse plus the `Spell.cpp:5916` LOS arm).
+        // Resurrect corpse arm (`Spell.cpp:5907-5920`):
+        // a corpse target must resolve to a corpse on
+        // this map, then the LOS arm runs. There is no
+        // range arm: corpse casts carry no unit target
+        // (`setCorpseTarget` touches only the corpse
+        // guid, `Spell.cpp:128`) and no dest flag, so
+        // `CheckRange` cannot fire (EXC-GAT-25 CLOSED).
         // Unit/self shapes keep the generic arms below
         // (the effect itself no-ops on living targets).
         if spell
@@ -610,24 +627,8 @@ impl Map {
             .any(|e| matches!(e.effect, effect::RESURRECT | effect::RESURRECT_NEW))
             && let CastTarget::Corpse(corpse_guid) = target
         {
-            let Some(corpse) = self.corpses.get(&corpse_guid) else {
+            if !self.corpses.contains_key(&corpse_guid) {
                 return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
-            };
-            let corpse_pos = corpse.world.position();
-            let range = self.apply_spell_mod(
-                caster,
-                spell,
-                spellmod::RANGE,
-                spell.range_max(&self.stores.spells.tables),
-                false,
-                Some(applied_mods),
-            ) + self.bounding_radius_of(caster);
-            let Some(cpos) = self.unit_position(caster) else {
-                return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
-            };
-            let dist = ((cpos.x - corpse_pos.x).powi(2) + (cpos.y - corpse_pos.y).powi(2)).sqrt();
-            if range > 0.0 && dist > range {
-                return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
             }
             // Resurrect-corpse LOS (`Spell.cpp:5916`):
             // the corpse must be in LOS of the caster
