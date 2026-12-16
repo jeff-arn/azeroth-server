@@ -661,14 +661,13 @@ fn aggro_range_scan_gated_by_distance() {
 }
 
 /// Attack distance prefers the template detection range
-/// (the didier/mule passive split input): 25.0 plus twice
-/// the combat reach.
+/// (the didier/mule passive split input): 25.0 with no
+/// combat-reach term (the oracle has none).
 #[test]
 fn attack_distance_uses_detection_range() {
     let fx = setup(24, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
-    let reach = fx.map.combat_reach_of(fx.monster);
     let got = fx.map.attack_distance(fx.monster, fx.player);
-    let want = 25.0 + 2.0 * reach;
+    let want = 25.0;
     assert!((got - want).abs() <= f32::EPSILON, "got {got}, want {want}");
 }
 
@@ -1219,5 +1218,26 @@ fn probe_569_leeway_extends_melee_reach() {
     assert!(
         !run(true, true, 2.67, false),
         "leeway boundary: reach+2.67 stays out"
+    );
+}
+
+// PARITY-PROBE JEF-570 (adopted red leg):
+// `GetAttackDistance` has no combat-reach term (`Creature.cpp:2063-2110`:
+// detection range minus level diff, floored, times aggro rate). Rust
+// added `+ 2R` plus a reach floor; both removed.
+#[test]
+fn probe_570_attack_distance_no_reach_term() {
+    let fx = setup(570, (0.0, 0.0, 0.0), (10.0, 0.0, 0.0));
+    let r = fx.map.combat_reach_of(fx.monster);
+    assert!(r > 0.0, "precondition: known reach R={r}");
+    assert_eq!(
+        fx.map.unit_level(fx.monster),
+        fx.map.unit_level(fx.player),
+        "precondition: same level"
+    );
+    let got = fx.map.attack_distance(fx.monster, fx.player);
+    assert!(
+        (got - 25.0).abs() < 1e-6,
+        "attack_distance must be 25.0 without reach term, got {got} (R={r})"
     );
 }

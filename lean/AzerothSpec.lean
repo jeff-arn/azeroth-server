@@ -83,3 +83,6 @@ import AzerothSpec.EquipAxiomAudit
 import AzerothSpec.Anticheat
 import AzerothSpec.AnticheatTheorems
 import AzerothSpec.AnticheatAxiomAudit
+import AzerothSpec.Aggro
+import AzerothSpec.AggroTheorems
+import AzerothSpec.AggroAxiomAudit

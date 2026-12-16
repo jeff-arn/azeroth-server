@@ -1516,7 +1516,8 @@ impl Map {
 
     /// `Creature::GetAttackDistance` (detection range
     /// replaces the formula when set; stealth not
-    /// modeled).
+    /// modeled; no combat-reach term — the oracle
+    /// `Creature.cpp:2063-2110` has none).
     pub(crate) fn attack_distance(&self, creature: ObjectGuid, target: ObjectGuid) -> f32 {
         let Some(c) = self.creatures.get(&creature) else {
             return 0.0;
@@ -1535,7 +1536,7 @@ impl Map {
         } else {
             25.0 - level_diff as f32
         };
-        (distance + 2.0 * self.combat_reach_of(creature)).max(self.combat_reach_of(creature))
+        distance
     }
 
     fn can_initiate_attack(&self, creature: ObjectGuid, target: ObjectGuid) -> bool {

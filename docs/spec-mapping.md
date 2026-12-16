@@ -1829,6 +1829,27 @@ shorthand: `motion.rs` = `mangos-map/src/`.
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
 | P-ACH-1 | fly-hack allowed pure :240 shape motion.rs:712 (`combat_reach_of` + `combat_reach_of` + 5.0, MATCH; `reach_between_raw` deleted) + set-target arm motion.rs:2108 (`push_unreachable_if_flying` post-launch in `chase_set_target_location`, MATCH :237-244; no :235 timer reset in Rust — named, not ported) | TargetedMovementGenerator.cpp:240 (raw+raw+5.0, `GetCombatReach(false)` both endpoints Unit.cpp:10418-10422; :242 `player_z - allowed - 5.0 > dest.z`) | `flyHackAllowed`, `flyHackFires` (`lean/AzerothSpec/Anticheat.lean`; no melee offset, no `ATTACK_DISTANCE` floor; cadence counterpart landed, timing itself unmodeled; placement/exemption/transport residuals named at the file) | `flyHackAllowed_bite_pair` (= 17/2), `flyHackFires_iff` (:242 inequality), `flyHackFires_far`/`edge` (z 16/14 true), `flyHackFires_quiet` (z 12 false) (`AnticheatTheorems.lean`) | clean (`AnticheatAxiomAudit.lean`) | NOT-diffed (no fly-hack-trace generator): 2 Rust probes green (`probe_485_anticheat_allowed_keeps_raw` RED z-14-quiet vs must-fire then green with z-12-quiet leg; `probe_568_set_target_checks_flyhack` RED absent-with-zero-ticks then green), 0 golden flips (no anticheat goldens exist) |
 
+## Creature aggro range (JEF-570)
+
+AI (fixer slice): 1 pin P-AGG-1, 0 divergences
+(detect/detected-range auras + aggro rate + min-5 clamp
++ detection-below-1 zero + disabled-pet/owner-level arms
++ symmetric-vs-one-sided level clamp + caller
+size-factor mismatches all out of slice, named at the
+def and riding the close-note, not numbered
+exceptions). Verdict: ONE mini-model `Aggro.lean`
+(branch equations + outcome pins over caller-side
+facts), 5 theorems, NOT-diffed (no aggro-trace
+generator exists; judged not cheap — the arms are
+pinned by two Rust tests,
+`target_select_tests.rs`
+`probe_570_attack_distance_no_reach_term` /
+`attack_distance_uses_detection_range`, instead). Rust
+shorthand: `ai.rs` = `mangos-map/src/`.
+
+| ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
+| P-AGG-1 | aggro range returns bare `distance` ai.rs:1521-1540 (detection branch :1534-1535 + 25-minus-leveldiff fallback :1537, MATCH; `+ 2R` / `.max(R)` migration drift removed) | Creature.cpp:2063-2110 (no reach term; detection minus leveldif :2085-2092; one-sided floor :2081-2082 vs Rust symmetric :1529-1532 named, untouched) | `attackDistance` (`lean/AzerothSpec/Aggro.lean`; no reach parameter by construction; aura/rate/min-1/zero/pet/clamp/size-factor residuals named at the file) | `attackDistance_of_detection_pos`/`nonpos` (branch equations), `attackDistance_detection_pin` (= 25), `attackDistance_detection_ignores_level` (25 both ways), `attackDistance_fallback_pins` (20/30 slope) (`AggroTheorems.lean`) | clean (`AggroAxiomAudit.lean`) | NOT-diffed (no aggro-trace generator): 2 Rust pins green (`probe_570_attack_distance_no_reach_term` RED 28 vs 25.0 then green + flipped `attack_distance_uses_detection_range`), 0 golden flips (no aggro goldens exist) |
+
 ## Named exceptions
 
 - EXC-1 CLOSED by W2a (JEF-314): victim-IsPet 0.75 factor
