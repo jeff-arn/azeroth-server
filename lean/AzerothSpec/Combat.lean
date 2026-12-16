@@ -132,10 +132,10 @@ deriving DecidableEq
 
 /-- Spell miss result (Rust `spells.rs:208-219`; C++
 `SpellMissInfo`): `none = 0` (hit), `miss = 1`, `resist = 2`,
-`dodge = 3`, `parry = 4`, `block = 5`, `immune = 7` (the byte the
-Rust dispatch pushes, `cast.rs:2099`), `reflect = 11`. `evade` has
-a C++ value but no Rust spell-dispatch producer (EXC-CBT-9); it is
-present so the oracle order can be stated. -/
+`dodge = 3`, `parry = 4`, `block = 5`, `evade = 6` (the byte the
+Rust dispatch pushes for victims in evade mode, `cast.rs:2101`),
+`immune = 7` (the byte the Rust dispatch pushes, `cast.rs:2114`),
+`reflect = 11`. -/
 inductive SpellMiss where
   | none
   | miss
@@ -1375,7 +1375,7 @@ def isReflectableSpell (dmgClass : DmgClass)
 
 /-- Victim reflect chance in percent points: flat
 `REFLECT_SPELLS` (28) sum plus school-masked
-`REFLECT_SPELLS_SCHOOL` (74) sum (Rust `cast.rs:2115-2122`; C++
+`REFLECT_SPELLS_SCHOOL` (74) sum (Rust `cast.rs:2124-2131`; C++
 `Objects/SpellCaster.cpp:200-204`). The school filtering is
 extraction-side, as with every aura sum. -/
 def reflectChance (flatSum schoolSum : Int) : Int :=
@@ -1383,14 +1383,14 @@ def reflectChance (flatSum schoolSum : Int) : Int :=
 
 /-- CBT-13 reflect roll: a reflectable spell cast at another
 unit reflects when the chance is positive and the `Rat` roll in
-`[0, 100)` (Rust `frand01() * 100`, `cast.rs:2119`) falls under
+`[0, 100)` (Rust `frand01() * 100`, `cast.rs:2135`) falls under
 it (C++ `roll_chance_i`, `shared/Util.h:110` — integer roll
 `0..99` under the same integral chance; granularity only,
 EXC-CBT-16). `canReflect` is the call-site permission (C++
 `CanReflect`, `Objects/SpellCaster.cpp:198`; Rust dispatch
 always permits). Self casts never reflect (both). EXC-CBT-15:
 on reflection Rust runs the effect pass on the caster
-unconditionally (`cast.rs:2123-2133`), gameobject casters
+unconditionally (`cast.rs:2132-2142`), gameobject casters
 included, where the C++ chained resolution re-targets through
 a unit caster (`Spells/Spell.cpp:1118-1146`) — retargeting is
 dispatch behavior outside this roll; the `reflect` verdict and
@@ -1427,30 +1427,35 @@ both sides, with no clamp anywhere. -/
 def pushbackResisted (chance : Int) (roll : Nat) : Bool :=
   chance > (roll : Int)
 
-/-- Spell-hit dispatch order, RUST shape (Rust `cast.rs:2090-2167`):
-immunity (other-unit only), then reflection, then by damage
-class — melee/ranged take `meleeResult` unconditionally,
-everything else takes `none` for positive spells and
-`magicResult` otherwise (so `none`-class hostile spells roll
-the magic path). `meleeResult`/`magicResult` are the
+/-- Spell-hit dispatch order, RUST shape (Rust `cast.rs:2094-2184`):
+evading creatures miss first, then immunity (other-unit only),
+then reflection, then by damage class — melee/ranged take
+`meleeResult` unconditionally, everything else takes `none` for
+positive spells and `magicResult` otherwise (so `none`-class
+hostile spells roll the magic path). `evading` folds the
+creature + evade-mode tests (C++ `IsCreature()`, Rust
+`is_in_evade_mode`); `meleeResult`/`magicResult` are the
 `meleeSpellOutcome`/`magicOutcome` verdicts; `reflected` is the
 `reflectOutcome` verdict; `immune` folds the damage/spell
 immunity tests (their sets stay out). C++ order differs
 (`SpellCaster::SpellHitResult`, `Objects/SpellCaster.cpp:167-224`):
 evade, spell immunity, self, target-aware positivity, damage
 immunity, reflect, then class switch with `none` class hitting.
-EXC-CBT-9: no evade input exists in the Rust spell dispatch.
+EXC-CBT-9 CLOSED by the evade-gate fix (was: no evade input in
+the Rust spell dispatch; now the gate runs first per
+`SpellCaster.cpp:169-171`, no self exclusion).
 EXC-CBT-14 (rest): Rust positivity is target-agnostic and is
 only consulted off the melee path, so positive melee spells and
 self-cast melee spells still roll `meleeResult` where C++
 returns `none` before any roll. On reflection the victim's
 entry is `reflect` (the chained caster roll always reads
 `none`, C++ `Spells/Spell.cpp:1136-1139`; Rust records exactly
-that pair, `cast.rs:2131`). -/
-def spellHitDispatch (immune sameUnit positive reflected : Bool)
+that pair, `cast.rs:2147`). -/
+def spellHitDispatch (evading immune sameUnit positive reflected : Bool)
     (dmgClass : DmgClass) (meleeResult magicResult : SpellMiss) :
     SpellMiss :=
-  if !sameUnit && immune then .immune
+  if evading then .evade
+  else if !sameUnit && immune then .immune
   else if reflected then .reflect
   else match dmgClass with
     | .melee => meleeResult

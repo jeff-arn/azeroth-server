@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 734;
+const EXPECTED_VECTORS: u32 = 740;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -3497,6 +3497,10 @@ fn check_dispatch(
         Ok(b) => b,
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
+    let evading = match flag("evading") {
+        Ok(b) => b,
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
     let school_imm = match flag("school_imm") {
         Ok(b) => b,
         Err(err) => return ctx.fail(vec_tag(id, &err)),
@@ -3584,6 +3588,13 @@ fn check_dispatch(
     };
     let want_spell_imm = match get(lean, "spell_imm") {
         Ok(v) => match as_bool(v, "spell_imm") {
+            Ok(b) => b,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_evade = match get(lean, "evade") {
+        Ok(v) => match as_bool(v, "evade") {
             Ok(b) => b,
             Err(err) => return ctx.fail(vec_tag(id, &err)),
         },
@@ -3820,6 +3831,14 @@ fn check_dispatch(
     }
     install_holders(&mut fix.map, victim, &refl28);
     install_holders(&mut fix.map, victim, &refl74);
+    // Evade plant: creature victims take the script flag (player
+    // victims have no AI record, so the plant is a no-op there —
+    // matching the model's creature-only gate either way).
+    if evading {
+        if let Some(ai) = fix.map.ai.get_mut(&victim) {
+            ai.evading = true;
+        }
+    }
     if roll_kind == 2 {
         let in_arc = fix.map.has_in_arc(victim, caster, std::f32::consts::PI);
         if !in_arc {
@@ -3841,6 +3860,13 @@ fn check_dispatch(
         ctx.fail(vec_tag(
             id,
             &format!("spell immune: rust {got_spell_imm} vs lean {want_spell_imm}"),
+        ));
+    }
+    let got_evade = victim.is_creature() && fix.map.is_in_evade_mode(victim);
+    if got_evade != want_evade {
+        ctx.fail(vec_tag(
+            id,
+            &format!("evade: rust {got_evade} vs lean {want_evade}"),
         ));
     }
     let got_positive = spell.is_positive_spell();
@@ -5826,6 +5852,12 @@ fn check_pins(ctx: &mut Ctx) {
         "disp-immune-positive",
         "disp-immune-noimm",
         "disp-melee-noreflect",
+        "disp-evade-magic",
+        "disp-evade-positive",
+        "disp-evade-melee",
+        "disp-evade-beats-immune",
+        "disp-evade-beats-reflect",
+        "disp-evade-player",
         "hc-gates-cantcrit",
         "hc-noclassgate",
         "hc-gates-ignores",
@@ -6340,13 +6372,10 @@ fn run_cast_go(
     (hits, misses)
 }
 
-// PARITY-PROBE JEF-509 (coordinator pre-fix red leg; fixer adopts/extends):
-// evading creatures miss every spell at launch with byte 6
-// (`SpellHitResult`, `SpellCaster.cpp:167-171` — the evade arm runs
-// before immunity, reflect, and the hit rolls). No `SPELL_MISS_EVADE`
-// const exists yet, so the probe asserts the literal 6.
+// PARITY-PROBE JEF-509 (adopted): evading creatures miss every spell
+// at launch with byte 6 (`SpellHitResult`, `SpellCaster.cpp:169-171` —
+// the evade arm runs before immunity, reflect, and the hit rolls).
 #[test]
-#[ignore = "JEF-509 red leg, adopted by the 509 fix"]
 fn probe_509_evade_misses_at_launch() {
     let spell = hostile_magic_spell(70901, 0);
     assert!(!spell.is_positive_spell(), "precondition: hostile spell");
@@ -6360,7 +6389,7 @@ fn probe_509_evade_misses_at_launch() {
     );
     assert_eq!(
         misses,
-        vec![(victim.raw(), 6, None)],
+        vec![(victim.raw(), crate::spells::SPELL_MISS_EVADE, None)],
         "evading victim must miss with byte 6"
     );
     assert_eq!(
@@ -6374,7 +6403,6 @@ fn probe_509_evade_misses_at_launch() {
 // positive auto-hit, so an instant buff on an evading creature misses
 // with byte 6 and applies no aura.
 #[test]
-#[ignore = "JEF-509 red leg, adopted by the 509 fix"]
 fn probe_509_evade_positive_misses() {
     use mangos_spells::defines::{aura, dmg_class, effect, school, target};
     let spell = SpellEntry {
@@ -6405,7 +6433,7 @@ fn probe_509_evade_positive_misses() {
     );
     assert_eq!(
         misses,
-        vec![(victim.raw(), 6, None)],
+        vec![(victim.raw(), crate::spells::SPELL_MISS_EVADE, None)],
         "evading victim must miss with byte 6"
     );
     assert!(

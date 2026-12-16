@@ -350,7 +350,13 @@ behind missing; -5 spell crit wrong aura + missing terms; -6 CLOSED
 the `resist_damage` path, `rd-pen*` vectors; `magic_hit` still
 fixes 0 — no pen input there yet); -7 melee-spell crit absent;
 -8 magic auto-hit gates absent;
--9 spell EVADE gate absent; -10 creature avoidances ignore auras+stun;
+-9 CLOSED by the evade-gate fix (was: spell EVADE gate absent at launch;
+now the gate runs first in the victim loop per `SpellCaster.cpp:169-171`
+— creature + `is_in_evade_mode`, no self exclusion, miss byte 6 —
+with the delayed-landing arm already present; Lean `spellHitDispatch`
+gains the evading input + `spellHitDispatch_evading*` priority pins,
+`dispatch` 19 -> 25 with `disp-evade-*` 6, 19/19 old vectors
+output-invariant); -10 creature avoidances ignore auras+stun;
 -11 melee crit omits victim auras; -12 CLOSED by the 512 fix (was:
 elemental mob melee blockable; now the attacker-school conjunct
 on the shared DRV-23 `melee_damage_school` thread refuses the

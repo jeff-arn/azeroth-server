@@ -1945,8 +1945,8 @@ def pushbackPayloads
 
 def spellMissByte : SpellMiss → Nat
   | .none => 0 | .miss => 1 | .resist => 2 | .dodge => 3
-  | .parry => 4 | .block => 5 | .immune => 7 | .reflect => 11
-  | .evade => 255
+  | .parry => 4 | .block => 5 | .evade => 6 | .immune => 7
+  | .reflect => 11
 
 def dispMeleeVerdict (c : OutCase) : SpellMiss :=
   let (inp, _, _, _, _, _, _) := outModel c
@@ -1985,6 +1985,7 @@ structure DispCase where
   sameUnit : Bool
   castPlayer : Bool
   victPlayer : Bool
+  evading : Bool
   schoolImm : Bool
   mechImm : Bool
   refl28 : List HolderSpec
@@ -2034,7 +2035,10 @@ def dispPayload (c : DispCase)
     else .resist
   let meleeResult := match c.melee with
     | some m => dispMeleeVerdict m | none => .none
-  let dispatch := spellHitDispatch immune c.sameUnit positive
+  -- Evade gate (C++ `IsCreature()`, no self exclusion): the flag
+  -- fires only on creature victims.
+  let evade := c.evading && !c.victPlayer
+  let dispatch := spellHitDispatch evade immune c.sameUnit positive
     reflected c.spell.dmg meleeResult magicResult
   let expectHit := dispatch = .none
   let missByte := if expectHit then 255 else spellMissByte dispatch
@@ -2048,7 +2052,7 @@ def dispPayload (c : DispCase)
       | .melee => 2 | .ranged => 2
       | .magic => if positive then 0 else 1
       | .none => if positive then 0 else 1
-  let rollKind := if immune then 0 else rollKind
+  let rollKind := if immune || evade then 0 else rollKind
   -- Absent nesting is `{}` (the oracle JSON reader has no `null`).
   let meleeIn := match c.melee with
     | some m => let (_, inj, _, _) := outPayload m; inj
@@ -2061,6 +2065,7 @@ def dispPayload (c : DispCase)
       ("same_unit", jBool c.sameUnit),
       ("cast_player", jBool c.castPlayer),
       ("vict_player", jBool c.victPlayer),
+      ("evading", jBool c.evading),
       ("school_imm", jBool c.schoolImm),
       ("mech_imm", jBool c.mechImm),
       ("refl28_holders", jHolders c.refl28),
@@ -2068,7 +2073,8 @@ def dispPayload (c : DispCase)
       ("coinA_lo", jRat c.coinALo), ("coinA_hi", jRat c.coinAHi),
       ("coinB_lo", jRat c.coinBLo), ("coinB_hi", jRat c.coinBHi),
       ("melee", meleeIn)],
-    jObj [("immune", jBool immune), ("dmg_imm", jBool dmgImm),
+    jObj [("immune", jBool immune), ("evade", jBool evade),
+      ("dmg_imm", jBool dmgImm),
       ("spell_imm", jBool spellImm), ("positive", jBool positive),
       ("refl_chance", toString reflChance),
       ("refl_flat28", toString sum28),
@@ -2096,51 +2102,68 @@ def dispCases : List DispCase :=
   let h28 : Int → HolderSpec := (⟨72001, 28, ·, 0⟩)
   let h74 : Int → HolderSpec := (⟨72001, 74, ·, 4⟩)
   let r100 := ([h28 60], [h74 40])
-  [⟨dispMelee, false, true, true, false, false, r100.1, r100.2,
+  [⟨dispMelee, false, true, true, false, false, false, r100.1, r100.2,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 250 "m"),
       ["disp-melee-miss"]⟩,
-    ⟨dispMelee, false, true, true, false, false, noHolders, noHolders,
+    ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 750 "m"),
       ["disp-melee-dodge"]⟩,
-    ⟨dispMelee, false, true, true, false, false, noHolders, noHolders,
+    ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 1250 "m"),
       ["disp-melee-parry"]⟩,
-    ⟨dispMelee, false, true, true, false, false, noHolders, noHolders,
+    ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 5000 "m"),
       ["disp-melee-hit"]⟩,
-    ⟨dispMeleePos, false, true, true, false, false, r100.1, r100.2,
+    ⟨dispMeleePos, false, true, true, false, false, false, r100.1, r100.2,
       0, 100, 0, 100, some (dispMeleeSub dispMeleePos 250 "m"),
       ["disp-melee-positive"]⟩,
-    ⟨dispRanged, false, true, true, false, false, noHolders, noHolders,
+    ⟨dispRanged, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispRanged 250 "m"),
       ["disp-ranged-miss"]⟩,
-    ⟨dispFire, false, true, true, false, false, noHolders, noHolders,
+    ⟨dispFire, false, true, true, false, false, false, noHolders, noHolders,
       0, 90, 0, 100, none, ["disp-magic-hit"]⟩,
-    ⟨dispFire, false, true, true, false, false, noHolders, noHolders,
+    ⟨dispFire, false, true, true, false, false, false, noHolders, noHolders,
       97, 100, 0, 100, none, ["disp-magic-resist"]⟩,
-    ⟨dispFirePos, false, true, true, false, false, r100.1, r100.2,
+    ⟨dispFirePos, false, true, true, false, false, false, r100.1, r100.2,
       0, 100, 0, 100, none, ["disp-magic-positive"]⟩,
-    ⟨dispNone, false, true, true, false, false, r100.1, r100.2,
+    ⟨dispNone, false, true, true, false, false, false, r100.1, r100.2,
       0, 90, 0, 100, none, ["disp-none-hostile"]⟩,
-    ⟨dispNonePos, false, true, true, false, false, r100.1, r100.2,
+    ⟨dispNonePos, false, true, true, false, false, false, r100.1, r100.2,
       0, 100, 0, 100, none, ["disp-none-positive"]⟩,
-    ⟨dispFire, false, true, true, false, false, [h28 20], [h74 10],
+    ⟨dispFire, false, true, true, false, false, false, [h28 20], [h74 10],
       0, 59 / 2, 0, 100, none, ["disp-reflect-yes"]⟩,
-    ⟨dispFire, false, true, true, false, false, [h28 20], [h74 10],
+    ⟨dispFire, false, true, true, false, false, false, [h28 20], [h74 10],
       61 / 2, 100, 0, 90, none, ["disp-reflect-no"]⟩,
-    ⟨dispFire, true, false, false, true, false, noHolders, noHolders,
+    ⟨dispFire, true, false, false, false, true, false, noHolders, noHolders,
       0, 90, 0, 100, none, ["disp-self"]⟩,
-    ⟨dispFire, false, true, false, true, false, noHolders, noHolders,
+    ⟨dispFire, false, true, false, false, true, false, noHolders, noHolders,
       0, 100, 0, 100, none, ["disp-immune-school"]⟩,
-    ⟨dispFireMech7, false, true, false, false, true, noHolders,
+    ⟨dispFireMech7, false, true, false, false, false, true, noHolders,
       noHolders, 0, 100, 0, 100, none, ["disp-immune-mech"]⟩,
-    ⟨dispFirePos, false, true, false, true, false, noHolders,
+    ⟨dispFirePos, false, true, false, false, true, false, noHolders,
       noHolders, 0, 100, 0, 100, none, ["disp-immune-positive"]⟩,
-    ⟨dispFireNoImm, false, true, false, true, false, noHolders,
+    ⟨dispFireNoImm, false, true, false, false, true, false, noHolders,
       noHolders, 0, 90, 0, 100, none, ["disp-immune-noimm"]⟩,
-    ⟨dispMelee, false, true, true, false, false, [h28 60], [h74 40],
+    ⟨dispMelee, false, true, true, false, false, false, [h28 60], [h74 40],
       0, 100, 0, 100, some (dispMeleeSub dispMelee 250 "m"),
-      ["disp-melee-noreflect"]⟩]
+      ["disp-melee-noreflect"]⟩,
+    -- Evade pins (EXC-CBT-9 closed): hostile magic, positive
+    -- auto-hit, and would-hit melee all miss with byte 6 on an
+    -- evading creature; evade beats immunity and reflection; the
+    -- flag on a player victim does not fire (C++ `IsCreature()`).
+    ⟨dispFire, false, true, false, true, false, false, noHolders, noHolders,
+      0, 90, 0, 100, none, ["disp-evade-magic"]⟩,
+    ⟨dispFirePos, false, true, false, true, false, false, noHolders, noHolders,
+      0, 100, 0, 100, none, ["disp-evade-positive"]⟩,
+    ⟨dispMelee, false, true, false, true, false, false, noHolders, noHolders,
+      0, 100, 0, 100, some (dispMeleeSub dispMelee 5000 "m"),
+      ["disp-evade-melee"]⟩,
+    ⟨dispFire, false, true, false, true, true, false, noHolders, noHolders,
+      0, 100, 0, 100, none, ["disp-evade-beats-immune"]⟩,
+    ⟨dispFire, false, true, false, true, false, false, [h28 20], [h74 10],
+      0, 59 / 2, 0, 100, none, ["disp-evade-beats-reflect"]⟩,
+    ⟨dispFire, false, true, true, true, false, false, noHolders, noHolders,
+      0, 90, 0, 100, none, ["disp-evade-player"]⟩]
 
 def dispPayloads : List (String × String × String × List String) :=
   dispCases.map dispPayload

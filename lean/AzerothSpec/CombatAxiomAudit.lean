@@ -266,6 +266,8 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.pushbackResisted_boundary_pins
 
 /-! ## Spell-hit dispatch order (Rust shape) -/
+#print axioms AzerothSpec.Combat.spellHitDispatch_evading
+#print axioms AzerothSpec.Combat.spellHitDispatch_evading_same_unit
 #print axioms AzerothSpec.Combat.spellHitDispatch_immune
 #print axioms AzerothSpec.Combat.spellHitDispatch_immune_beats_reflect
 #print axioms AzerothSpec.Combat.spellHitDispatch_reflected

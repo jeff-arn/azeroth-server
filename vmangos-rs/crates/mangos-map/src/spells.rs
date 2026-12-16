@@ -239,6 +239,10 @@ pub(crate) const SPELL_MISS_RESIST: u8 = 2;
 pub(crate) const SPELL_MISS_DODGE: u8 = 3;
 pub(crate) const SPELL_MISS_PARRY: u8 = 4;
 pub(crate) const SPELL_MISS_BLOCK: u8 = 5;
+/// `SPELL_MISS_EVADE` (`SpellMissInfo`,
+/// `SpellDefines.h:168`): the launch-dispatch miss byte for
+/// victims in evade mode (`SpellCaster.cpp:169-171`).
+pub(crate) const SPELL_MISS_EVADE: u8 = 6;
 /// `SPELL_ATTR_USES_RANGED_SLOT` (`SpellEntry::IsRangedSpell`):
 /// all ranged abilities carry this attributes bit.
 const SPELL_ATTR_USES_RANGED_SLOT: u32 = 0x0000_0002;

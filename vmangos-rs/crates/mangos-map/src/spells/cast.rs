@@ -2092,6 +2092,15 @@ impl Map {
         let mut misses: Vec<(ObjectGuid, u8, Option<u8>)> = Vec::new();
         let mut hit_victims: Vec<ObjectGuid> = Vec::new();
         for victim in &victims {
+            // Evade gate (`SpellCaster::SpellHitResult`,
+            // `SpellCaster.cpp:169-171`): a creature in evade
+            // mode misses every spell at launch, ahead of
+            // immunity, reflection, and the hit rolls, with
+            // no self exclusion.
+            if victim.is_creature() && self.is_in_evade_mode(*victim) {
+                misses.push((*victim, SPELL_MISS_EVADE, None));
+                continue;
+            }
             // Spell-level immunity (take-target miss
             // condition): damage-immune (hostile only)
             // or spell-immune -> immune miss.
