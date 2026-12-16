@@ -65,6 +65,9 @@ const fn ms_i32(ms: u32) -> i32 {
 const BASE_MELEE_RANGE_OFFSET: f32 = 1.333_333_4;
 /// `ATTACK_DISTANCE`: attack distance.
 const ATTACK_DISTANCE: f32 = 5.0;
+/// `LEEWAY_BONUS_RANGE`: melee-leeway bonus
+/// (`ObjectDefines.h:57`).
+const LEEWAY_BONUS_RANGE: f32 = 2.66;
 
 /// Spline-form speed opcodes at 1.12.1.
 const SPLINE_SPEED_OPCODES: [u16; 6] = [
@@ -2739,6 +2742,46 @@ impl Map {
         }
     }
 
+    /// `GetLeewayBonusRange(target, false)`
+    /// (auto-attack arm, `Object.cpp:1752-1772`):
+    /// +2.66 when a player is involved and both
+    /// endpoints are moving but not walking
+    /// (`IsMovingButNotWalking`, `Object.h:649-653`).
+    /// Creature-vs-creature pairs read 0. The speed
+    /// gate (`:1754-1755`) is the ability arm only;
+    /// this arm checks flags alone.
+    fn leeway_bonus_range(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+        if !a.is_player() && !b.is_player() {
+            return 0.0;
+        }
+        let moving = |guid: ObjectGuid| {
+            self.unit_base(guid).is_some_and(|unit| {
+                let flags = unit.world.movement_info.flags;
+                flags.has(MovementFlags::MASK_MOVING)
+                    && !flags.has(MovementFlags::WALK_MODE)
+                    && !flags.has(MovementFlags::BACKWARD)
+            })
+        };
+        if moving(a) && moving(b) {
+            LEEWAY_BONUS_RANGE
+        } else {
+            0.0
+        }
+    }
+
+    /// `a.GetCombatReachToTarget(b, false, 0, false)`
+    /// (leeway arm, `Unit.cpp:10437-10440`): the
+    /// no-leeway composition plus the auto-attack
+    /// leeway bonus, added after the 5.0 floor.
+    /// Only `can_reach_melee` reads this; loot,
+    /// attack-point, and chase-distance readers
+    /// stay on `reach_between` (C++
+    /// `ignoreLeeway=true`: `Player.cpp:15204`,
+    /// `Unit.cpp:10348`, `Unit.cpp:10999`).
+    fn reach_between_with_leeway(&self, a: ObjectGuid, b: ObjectGuid) -> f32 {
+        self.reach_between(a, b) + self.leeway_bonus_range(a, b)
+    }
+
     /// `IsWithinDist(other, dist)` with size factor: 3D
     /// distance minus both bounding radii <= dist.
     pub(crate) fn within_dist(&self, a: ObjectGuid, b: ObjectGuid, dist: f32) -> bool {
@@ -2750,9 +2793,11 @@ impl Map {
     }
 
     /// `CanReachWithMeleeAutoAttack(victim)` (reach only;
-    /// the LOS/arc parts are melee-slice concerns).
+    /// the LOS/arc parts are melee-slice concerns),
+    /// with the auto-attack leeway bonus
+    /// (`Unit.cpp:10452-10457`).
     pub(crate) fn can_reach_melee(&self, a: ObjectGuid, b: ObjectGuid) -> bool {
-        self.within_dist(a, b, self.reach_between(a, b))
+        self.within_dist(a, b, self.reach_between_with_leeway(a, b))
     }
 
     /// `MotionMaster::MoveChase` (creature arm: interrupt

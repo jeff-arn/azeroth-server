@@ -17,7 +17,7 @@ Rust sources:
   `ai.rs:2031-2048`.
 * Swing step: `ai.rs:2797-2857` (offhand presence :2773-2777,
   swing intervals :2781-2792 and :2847-2857).
-* Reach (distance only): `motion.rs:2729-2731`.
+* Reach (distance only): `motion.rs:2799-2801`.
 * Haste recompute: `spells/immunity.rs:463-523`; the aura-apply
   arm that multiplies stored pcts into form base times:
   `spells/aura.rs:1347-1362`.
@@ -241,7 +241,7 @@ structure MeleeInputs where
   (`ai.rs:2811-2818`). -/
   meleeBlocked : Bool
   /-- Victim in melee reach, distance only (`can_reach_melee`,
-  `motion.rs:2729-2731`; EXC-TMR-7: no facing test anywhere on
+  `motion.rs:2799-2801`; EXC-TMR-7: no facing test anywhere on
   this path — C++ rejects out-of-arc swings with
   `ATTACK_RESULT_BAD_FACING`, `Unit.cpp:369-373`). -/
   canReach : Bool

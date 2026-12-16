@@ -140,6 +140,10 @@ exactly `does not depend on any axioms`.
 #print axioms AzerothSpec.Loot.withinLootRange_self
 #print axioms AzerothSpec.Loot.reachBetween_absent_victim_zeroes
 #print axioms AzerothSpec.Loot.reachBetween_present_pair_composes
+#print axioms AzerothSpec.Loot.leewayBonus_grants
+#print axioms AzerothSpec.Loot.leewayBonus_denies_creature_pair
+#print axioms AzerothSpec.Loot.leewayBonus_denies_stationary
+#print axioms AzerothSpec.Loot.reachBetweenLeeway_extends
 #print axioms AzerothSpec.Loot.withinLootXpDist_raid
 #print axioms AzerothSpec.Loot.withinLootXpDist_strict_pin
 #print axioms AzerothSpec.Loot.withinLootXpDist_radii_pin

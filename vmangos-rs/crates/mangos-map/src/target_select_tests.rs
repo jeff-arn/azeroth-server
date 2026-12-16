@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 use mangos_db::character_load::{CharacterLoad, CharacterRow};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
-use mangos_entities::unit::UNIT_STATE_FEIGN_DEATH;
+use mangos_entities::unit::{MOVE_RUN, UNIT_STATE_FEIGN_DEATH};
 use mangos_guid::ObjectGuid;
-use mangos_movement::movement_info::Position;
+use mangos_movement::movement_info::{MovementFlags, Position};
 use mangos_protocol::update_field_table::offsets;
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::reputations::FactionTemplateEntry;
@@ -1141,5 +1141,83 @@ fn probe_565_present_zero_victim_still_floors() {
     assert!(
         (got - want).abs() < f32::EPSILON,
         "present zero-reach victim must still floor to 1.5, got {got}, want {want}"
+    );
+}
+
+// ===== Batch-6 runtime RED legs (coordinator-written, #[ignore]d for fixer
+// adoption). All assert FIXED behavior. =====
+
+/// Melee leeway: two moving endpoints with a
+/// player among them gain +2.66 reach
+/// (`GetLeewayBonusRange`, auto-attack arm is
+/// flags-only). Both players FORWARD at nominal
+/// speed; stationary and creature-pair controls
+/// stay out, with exact-boundary pins at
+/// reach+2.65/+2.67.
+#[test]
+fn probe_569_leeway_extends_melee_reach() {
+    let run = |moving_a: bool, moving_b: bool, extra: f32, creatures: bool| {
+        let infos = test_infos();
+        let stores = Arc::new(tsel_stores());
+        let mut map = Map::new(
+            0,
+            0,
+            MapConfig::default(),
+            Arc::clone(&stores),
+            WorldRng::from_seed(569),
+        );
+        let respawns = RespawnTimes::default();
+        let mut endpoints = Vec::new();
+        for (guid, entry) in [(7u32, MONSTER_ENTRY), (8u32, MONSTER_ENTRY_B)] {
+            if creatures {
+                endpoints.push(summon_at(&mut map, entry, (0.0, 0.0, 0.0)));
+            } else {
+                let player = materialize(guid, &infos);
+                endpoints.push(player.unit.guid());
+                map.add_player(player, &respawns, 1_800_000_000, 0);
+            }
+        }
+        let (a, b) = (endpoints[0], endpoints[1]);
+        let reach = map.reach_between(a, b);
+        let size = map.bounding_radius_of(a) + map.bounding_radius_of(b);
+        map.relocate_unit(a, Position::new(0.0, 0.0, 0.0, 0.0));
+        map.relocate_unit(b, Position::new(size + reach + extra, 0.0, 0.0, 0.0));
+        for (guid, moving) in [(a, moving_a), (b, moving_b)] {
+            let unit = map.unit_base_mut(guid).expect("endpoint");
+            assert!(
+                unit.speed(MOVE_RUN) > 4.97,
+                "precondition: nominal run speed"
+            );
+            if moving {
+                unit.world.movement_info.flags.add(MovementFlags::FORWARD);
+            } else {
+                unit.world
+                    .movement_info
+                    .flags
+                    .remove(MovementFlags::MASK_MOVING);
+            }
+        }
+        map.can_reach_melee(a, b)
+    };
+    assert!(run(true, true, -0.1, false), "control: reach-0.1 connects");
+    assert!(
+        !run(true, false, 1.0, false),
+        "control: stationary endpoint stays out"
+    );
+    assert!(
+        !run(true, true, 1.0, true),
+        "control: creature pair gets no leeway"
+    );
+    assert!(
+        run(true, true, 1.0, false),
+        "leeway must connect two moving players at reach+1.0"
+    );
+    assert!(
+        run(true, true, 2.65, false),
+        "leeway boundary: reach+2.65 connects"
+    );
+    assert!(
+        !run(true, true, 2.67, false),
+        "leeway boundary: reach+2.67 stays out"
     );
 }

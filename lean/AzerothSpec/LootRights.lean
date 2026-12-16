@@ -347,7 +347,7 @@ def distSq3d (a b : Pos) : Rat :=
   distSq2d a b + (a.z - b.z) * (a.z - b.z)
 
 /-- P-LOT-32 per-endpoint melee floor
-(`combat_reach_for_melee`, motion.rs:2698-2700;
+(`combat_reach_for_melee`, motion.rs:2701-2703;
 C++ `GetCombatReach(true)`,
 `Unit.cpp:10418-10422`): raw mirror reach floored
 at 1.5. Exact `Rat` (the `f32`-as-`Rat`
@@ -356,7 +356,7 @@ def flooredReach (raw : Rat) : Rat :=
   if raw < 3 / 2 then 3 / 2 else raw
 
 /-- P-LOT-32 no-leeway reach composition
-(`reach_between`, motion.rs:2728-2741; C++
+(`reach_between`, motion.rs:2731-2743; C++
 `GetCombatReachToTarget` no-leeway arm,
 `Unit.cpp:10426-10432`): floored owner reach +
 victim term + base offset, floored at 5.0. The
@@ -375,6 +375,36 @@ def reachBetween (ownerRaw : Rat) (victimPresent : Bool)
   let victim := if victimPresent then flooredReach victimRaw else 0
   let reach := flooredReach ownerRaw + victim + 4 / 3
   if reach < 5 then 5 else reach
+
+/-- P-LOT-32 melee-leeway bonus (`leeway_bonus_range`,
+motion.rs:2753-2770; C++ `GetLeewayBonusRange`
+auto-attack arm, `Object.cpp:1752-1772`): 2.66 when a
+player is involved and both endpoints are moving but
+not walking (`IsMovingButNotWalking`,
+`Object.h:649-653`); 0 otherwise (creature-vs-creature
+pairs, stationary endpoints). The speed gate
+(`:1754-1755`) is the ability arm only — this arm
+checks flags alone. Each endpoint's moving predicate
+enters as a plain input. Exact `Rat` (the
+`f32`-as-`Rat` convention: the 2.66 bit pattern is
+not modeled bit-exactly). -/
+def leewayBonus (playerInvolved aMoving bMoving : Bool) : Rat :=
+  if playerInvolved && aMoving && bMoving then 133 / 50 else 0
+
+/-- P-LOT-32 with-leeway reach composition
+(`reach_between_with_leeway`, motion.rs:2781-2783;
+C++ `GetCombatReachToTarget` leeway arm,
+`Unit.cpp:10437-10440`): the no-leeway composition
+plus the auto-attack leeway bonus, added after the
+5.0 floor. Only `can_reach_melee` reads this; loot,
+attack-point, and chase-distance readers stay on
+`reachBetween` (C++ `ignoreLeeway=true`,
+`Player.cpp:15204`, `Unit.cpp:10348`,
+`Unit.cpp:10999`). -/
+def reachBetweenLeeway (ownerRaw : Rat) (victimPresent : Bool)
+    (victimRaw : Rat) (playerInvolved aMoving bMoving : Bool) : Rat :=
+  reachBetween ownerRaw victimPresent victimRaw
+    + leewayBonus playerInvolved aMoving bMoving
 
 /-- P-LOT-32 loot range (`within_loot_range`,
 loot.rs:735-745; C++ `Player.cpp:15202-15206`

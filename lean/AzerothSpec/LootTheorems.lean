@@ -1340,6 +1340,34 @@ theorem reachBetween_present_pair_composes :
   unfold reachBetween flooredReach
   norm_num
 
+/-- JEF-569 pin: a player-involved pair with both
+endpoints moving gains the full 2.66 bonus. -/
+theorem leewayBonus_grants :
+    leewayBonus true true true = 133 / 50 := by
+  simp [leewayBonus]
+
+/-- JEF-569 pin: creature-vs-creature pairs get no
+leeway even when both move. -/
+theorem leewayBonus_denies_creature_pair :
+    leewayBonus false true true = 0 := by
+  simp [leewayBonus]
+
+/-- JEF-569 pin: a stationary endpoint denies the
+bonus in either order. -/
+theorem leewayBonus_denies_stationary :
+    leewayBonus true true false = 0 ∧ leewayBonus true false true = 0 := by
+  simp [leewayBonus]
+
+/-- JEF-569 pin: the with-leeway composition adds the
+bonus after the floor — owner 3.0 with a present
+0.0-reach victim reads 35/6 + 133/50 = 637/75 (Rust
+`probe_569_leeway_extends_melee_reach`). -/
+theorem reachBetweenLeeway_extends :
+    reachBetweenLeeway 3 true 0 true true true = 637 / 75 := by
+  unfold reachBetweenLeeway
+  rw [reachBetween_present_pair_composes, leewayBonus_grants]
+  norm_num
+
 /-- Raid maps always share money distance. -/
 theorem withinLootXpDist_raid (d ra rb : Rat) (a b : Pos) :
     withinLootXpDist true d ra rb a b = true := by
