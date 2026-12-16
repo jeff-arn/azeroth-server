@@ -1208,7 +1208,7 @@ JEF-446, gate JEF-447.
 | P-DRV-11 | AP from stats unit.rs:1210-1250 every class arm + druid CAT/BEAR/DIRE/caster + predMult input; unit.rs:403/:537 (mult register) + aura.rs:901-918 (1563 recompute) + :1229 (refresh feed) + :763/:1780/:3046 (has_pred add/remove gate) | StatSystem.cpp:193-306 (EXACT; EXC-DRV-19 CLOSED) | `attackPowerFromStats` (form + predMult inputs) | 12 thms | 12 on [propext, Classical.choice, Quot.sound] | JEF-455 NOT-diffed: `Unit` method over live class/level/stats/form + scanned mult; every class arm pinned by theorems + adopted Rust probes (CAT 284 + ranged-0 leg, no-talent 260 control + caster 180/70 pins, decoy-gated recompute, CAT refresh e2e, apply/remove gate round-trip) |
 | P-DRV-12 | AP fields+total aura.rs:334-444; unit.rs:353-366/:1215-1239 | Unit.cpp:7845-7892/:8137-8162; StatSystem.cpp:308-351 (EXACT; EXC-DRV-10/11 CLOSED) | `applyAttackPowerMod`, `ApState`, `apMultField`, `apModFields`, `totalAttackPower` | 25 thms | 21 on [propext, Classical.choice, Quot.sound], 4 on [propext, Quot.sound] | JEF-446 NOT-diffed: AP buckets/fields over live aura + Player state; totals pinned by theorems. JEF-455: all four AP arms + wand gate + spellmod input landed; aura-100 wrong-id pin + priest control in `s9x2_gap_tests` |
 | P-DRV-13 | min/max damage unit.rs:1415-1512 (groups + form/disarm/offhand/index arms, compose) | StatSystem.cpp:353-446 (EXACT; EXC-DRV-18 CLOSED) + SpellCaster.cpp:1549-1556 (AP multiplier arm) | `calculateMinMaxDamage` | 14 thms | 14 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live AP/weapon/group/form/disarm state; group inputs are extraction inputs (aura dispatch + enchant refresh maintain them); identity shape + group compose + form/disarm/offhand/index-1/pct-floor pinned by theorems + adopted Rust probes (flat-aura +50, CAT base+weapon, broken-offhand, disarmed-mainhand) |
-| P-DRV-14 | offhand gating player.rs:1945-1954 + ai.rs:4304 (spell 674) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553 (STRUCTURAL; U-DRV-1, EXC-DRV-32) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSpellId` | 4 thms | 3 on [propext], 1 on no axioms | JEF-446 NOT-diffed: spell-knowledge reads over the live learned list / bot spellbook; gates pinned by theorems |
+| P-DRV-14 | offhand latch player.rs:553 (field) + :1409/:1561-1565 (seed) + :1581-1582 (learn) + :2818 (damage gate A) + ai.rs:4486 (damage gate B) + inventory.rs:833-834 (equip gate C) + talents.rs:173-176 + world_actor.rs:7124-7125 (learn/create seed) | StatSystem.cpp:345-347; SpellEffects.cpp:2549-2553; Player.cpp:9701-9709 equip + :3758-3767 login re-cast (STRUCTURAL; U-DRV-1, EXC-DRV-32 CLOSED) | `playerOffhandGate`, `botOffhandGate`, `dualWieldSeed`, `dualWieldLatchNext`, `dualWieldSpellId` | 6 thms | 2 on [propext], 4 on no axioms | JEF-446 NOT-diffed: spell-knowledge reads over the live learned list / bot spellbook; gates pinned by theorems. JEF-456: all three gates read the sticky latch (set on 674-learn, seeded at materialize from stored rows + defaults); golden seam stays mitigation-only (zero offhand vectors), still NOT-diffed; pinned by adopted Rust probes (inactive-674 agreement, unlearn-keeps-offhand) + defaults-only pin + theorems |
 | P-DRV-15 | combat pct cascade player.rs:1827-1914 + tables :735-771 (bases, (lvl1,lvl60) lerp /59, 0.04/pt skill deltas, aura totals, parry/block gates; triggers :1022/:1229/:1994/:2046/:2462) + production (dispatch pct arms aura.rs:470-511 + fit aura.rs:562-595 + recompute aura.rs:605-651 + stored totals unit.rs:366-370 + `produced_pct_totals` player.rs:1796-1804) + spell-crit store (update unit.rs:847-909 + `spell_crit_chance` unit.rs:383 + roll damage.rs:2549-2570 + save character_save.rs:279; EXC-DRV-14 CLOSED, CBT-5 inputs kept) + block reader ai.rs:2661-2726 (latch + live shield/Block/broken gates, then the field) | Player.cpp:5187-5273; StatSystem.cpp:505-631; Unit.cpp:2736-2775 (EXACT arms; EXC-DRV-5 CLOSED, EXC-DRV-6 CLOSED w/ sheath + feral-form residuals, EXC-DRV-13 CLOSED w/ crit-weapon residuals (creature half open), U-DRV-1) | `combatPercentages` + `skillDelta`, `CombatPctAuras`, `pctAuraDelta`, `pctAuraAdd`, `blockChanceRead`, `pctClassBase`, `dodgeRate`, `critRate`, `agiInterp`, `spellCritStoreEntry`, `updateSpellCritStore`, `spellCritSaveRead` (EXC-DRV-13 CLOSED, EXC-DRV-14 CLOSED) | 35 thms | 28 on [propext, Classical.choice, Quot.sound], 7 on [propext, Quot.sound] | JEF-446 NOT-diffed, still no golden vectors: live cascade pinned by targeted Rust tests (probe_drv5 adopted + drv5_level_up/agi_equip/defense_gain/aura_totals) + block reader pinned by targeted Rust tests (probe_drv6 adopted + 6 drv6_* gating arms) + production pinned by targeted Rust tests (probe_drv13 adopted + 7 drv13_* arms: parry/block/crit land, restricted fit + crit split, remove clears, refresh preserves) + spell-crit store pinned by targeted Rust tests (save-bytes leg + raw-int roll leg, both RED-before; 8 store/refresh arms; 52-dispatch apply/remove; combat DRT 51 crit vectors replay through the store, goldens byte-identical) + theorems |
 | P-DRV-16 | block value ai.rs:2735-2756 (player (flat+str/20-1)*pct; creature lvl/2+str/20; read fix :2767-2773) + production (dispatch 150 arm aura.rs:516-527 + route :355 + recompute :665-667 + stored total unit.rs:380 + const defines.rs:273; has_pct gate untouched — oracle refreshes nothing for this group) | Player.cpp:5178-5185; Creature.h:229-232 (EXACT; EXC-DRV-15 CLOSED) | `PlayerStats.playerBlockValue`; `CreatureStats.creatureBlockValue` | 10 thms | 10 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: Map method over the live unit (player flat + stat reads + pct register); formulas pinned by theorems (pct identity + pct mono + read-fix pin) + targeted Rust tests (probe_drv15 adopted + exact-multiply 29->31 + remove-restores + creature read-fix pin 60/100->35) |
 | P-DRV-17 | level-up player.rs:2366-2443 (`give_level`: gains :2382-2407, creates re-base, reported :2433-2440; refill gate :2013-2020; pet sync pets.rs:1257-1275 via xp.rs:254-261) | Player.cpp:3195-3251 (STRUCTURAL; EXC-DRV-30 CLOSED) | `levelUpHealthGain`, `levelUpManaGain`, `reportedManaGain`, `levelUpStatGain`, `levelUpHealthRefill`, `levelUpPowerRefill`, `levelUpPetSyncLevel` | 13 thms | 5 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound], 3 on [propext], 4 on no axioms | JEF-453 NOT-diffed: level-up over live class-level rows + create values + live pet state (golden seam is mitigation-only; no level-up DRT); gains + alive-gated HP refill + ungated power refill + SUMMON-always/HUNTER-cap sync pinned by theorems + adopted Rust probes (dead-HP, SUMMON sync, powers-refill + hunter-cap controls) |
@@ -1383,8 +1383,10 @@ ranges scale x5/4 HAPPY / x3/4 UNHAPPY at
 (was: level-up refill/sync absent; now the HP refill
 is alive-gated and pet levels sync SUMMON-always /
 HUNTER-cap); -31 base_value register dead
-(`totalStatValue`); -32 dual-wield 674 sources disagree
-(`botOffhandGate` vs `playerOffhandGate`).
+(`totalStatValue`); -32 CLOSED by the DRV-32 fix
+(was: dual-wield 674 sources disagree; now the sticky
+latch feeds all three gates, seeded from stored rows +
+defaults, proved agreeing).
 
 Unresolved: U-DRV-1 spell IDs 3127/674 [JEF-335 verdict JEF-471: stays open as data check (no DBC/DB in tree; stickiness census + materialize-once proven); mechanism sides owned by EXC-DRV-5/JEF-479 + EXC-DRV-32]; U-DRV-2 pet create oracle [verdict: refinement RESOLVED by the DRV-8 fix — Rust computes the C++ post-update value (2*str-20/entry-416) directly at init and refresh; closed with EXC-DRV-8]; U-DRV-3 power-type [verdict: SPLIT — non-pet 3-arm PIN; non-mana-pet ENERGY/RAGE gap filed JEF-489]; U-DRV-4 holy_res scan [verdict: WITNESS + filed JEF-490 — entry 35013 holy_res=-100 bites EXC-DRV-25 live, no data machine needed]; U-DRV-5 skill-value bodies CBT-owned
 (extraction inputs) [JEF-335 verdict: owned elsewhere, CBT seam]; U-DRV-6 mana regen out of scope [JEF-335 verdict: retired-superseded, JEF-334 regen seam landed]; U-DRV-7
@@ -1467,12 +1469,12 @@ theorems + numeric divergence pins, and the four kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv23*`,
 `excDrv25*`) carried as closure pins by the
 448/490/453/DRV-23 fixes; no new exception opened.
-Tally check: 494 theorems ==
-494 audit prints (both directions, same source order)
+Tally check: 496 theorems ==
+496 audit prints (both directions, same source order)
 == audited theorems; 414 on [propext, Classical.choice,
-Quot.sound], 30 on [propext, Quot.sound], 25 on [propext],
-25 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 494
+Quot.sound], 30 on [propext, Quot.sound], 24 on [propext],
+28 axiom-free; no `sorryAx`, nothing outside the
+allowlist; per-pin allocations in the table sum to 496
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
@@ -1514,7 +1516,12 @@ scorpid trigger/strip model beside the unchanged
 routing gate (no existing proof touched: the `decide`
 pins evaluate the new defs directly, and the shared
 `drv_eval` macro is untouched — its unfold list sits
-at the parse recursion cliff), net +8. Zero
+at the parse recursion cliff), net +8. The DRV-32
+delta (-1 propext, +3 axiom-free) collapses the
+offhand gate model to the sticky latch (the disagree
+pins replaced by the agreement pin; no existing proof
+touched: the iff pair and the no-weapon pin re-signed
+at identical statements, buckets unchanged), net +2. Zero
 sorry/admit/native_decide/axiom declarations; `lake build`
 green, 6514 jobs (6510 base + 4). New-file warning
 inventory for the JEF-447 pin: DerivedTheorems carries

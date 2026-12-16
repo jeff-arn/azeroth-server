@@ -150,6 +150,11 @@ const SKILL_UNARMED: u32 = 162;
 /// in the worktree — so the proxy stays until that check
 /// lands; the mechanism side is this cascade).
 const PARRY_PASSIVE_SPELL: u32 = 3127;
+/// Dual-wield passive spell id, the dual-wield latch source
+/// (U-DRV-1: same open spell-data check as
+/// `PARRY_PASSIVE_SPELL`; the latch mechanism below is the
+/// closed side, EXC-DRV-32).
+pub const DUAL_WIELD_SPELL: u32 = 674;
 /// Feral forms (`SharedDefines.h:1437-1444`): the
 /// `SHAPESHIFT_FLAG_DONT_USE_WEAPON` subset of
 /// `Unit::IsNoWeaponShapeShift`, whose weapon skill reads
@@ -533,6 +538,19 @@ pub struct Player {
     /// the oracle latch.
     pub can_parry: bool,
     pub can_block: bool,
+    /// `m_canDualWield` (`Player.h:1462`): the dual-wield latch.
+    /// C++ sets it from `EffectDualWield`
+    /// (`SpellEffects.cpp:2549-2553`) and never unsets it (the
+    /// sole `SetCanDualWield` call passes `true`; the login
+    /// path re-casts stored non-disabled passives via the
+    /// `AddSpell` tail, `Player.cpp:3758-3767`). Rust sets it
+    /// on `DUAL_WIELD_SPELL` learn and seeds it at materialize
+    /// from stored rows plus race/class defaults (defaults
+    /// are never stored, so created characters would
+    /// otherwise never see a learn event). A set flag never
+    /// clears; unlearning the spell keeps dual-wield, exactly
+    /// like the oracle. EXC-DRV-32.
+    pub can_dual_wield: bool,
     pub deferred: DeferredLoad,
     /// Battleground queue/instance state, seeded from
     /// `deferred.bg_data` at materialize.
@@ -1342,6 +1360,7 @@ impl Player {
             has_offhand_weapon: false,
             can_parry: false,
             can_block: false,
+            can_dual_wield: false,
             saved: SavedBaseline {
                 spells: load.spells.clone(),
                 skills: load.skills.clone(),
@@ -1382,6 +1401,17 @@ impl Player {
                 pets: std::mem::take(&mut load.pets),
             },
         };
+        // Dual-wield latch seed, before any refresh reads it: a
+        // stored non-disabled 674 restores the latch however its
+        // `active` flag reads (the C++ login re-cast does not
+        // consult `active`), and race/class defaults seed it for
+        // characters that know 674 without a stored row.
+        player.can_dual_wield = Self::dual_wield_seed(
+            &player.deferred.spells,
+            inputs
+                .infos
+                .default_spells(u32::from(row.race), u32::from(row.class)),
+        );
         player.init_identity_values(&load, inputs);
         player.load_skill_fields(inputs);
         player.init_position(&load, &create_info, inputs);
@@ -1521,6 +1551,20 @@ fn parse_u32_words(data: &str) -> Vec<u32> {
 const PLAYER_MAX_SKILLS: usize = 127;
 
 impl Player {
+    /// Dual-wield latch seed shared by materialize and the
+    /// create path: a stored non-disabled 674 row restores the
+    /// latch (the C++ login re-cast ignores `active`,
+    /// `Player.cpp:3758-3767`), and race/class defaults grant
+    /// it to characters with no stored row (defaults are never
+    /// stored). EXC-DRV-32.
+    #[must_use]
+    pub fn dual_wield_seed(spells: &[SpellRow], defaults: &[u32]) -> bool {
+        spells
+            .iter()
+            .any(|s| s.spell == DUAL_WIELD_SPELL && s.disabled == 0)
+            || defaults.contains(&DUAL_WIELD_SPELL)
+    }
+
     /// Learn-spell bookkeeping: record the spell in the runtime
     /// spell set (`deferred.spells`, persisted by the save
     /// diff as a `character_spell` insert).
@@ -1530,6 +1574,13 @@ impl Player {
     /// cast-time learn effects run
     /// [`Player::update_spell_trained_skills`]).
     pub fn learn_spell(&mut self, spell_id: u32) -> bool {
+        // Dual-wield latch (`EffectDualWield` is set-only):
+        // learning 674 sets `can_dual_wield`, even on a
+        // re-learn (idempotent, like the C++ re-cast on
+        // re-activation, `Player.cpp:3596-3600`).
+        if spell_id == DUAL_WIELD_SPELL {
+            self.can_dual_wield = true;
+        }
         if self.deferred.spells.iter().any(|r| r.spell == spell_id) {
             return false;
         }
@@ -2723,8 +2774,9 @@ impl Player {
     }
 
     /// Weapon base ranges + attack times, then attack-power/damage
-    /// for both arms (offhand only with the dual-wield passive 674
-    /// and an offhand weapon).
+    /// for both arms (offhand only with the dual-wield latch
+    /// and an offhand weapon, `CanDualWield() &&
+    /// HaveOffhandWeapon()`, `StatSystem.cpp:345-347`).
     fn apply_weapon_state(&mut self, bonuses: &EquippedBonuses) {
         self.unit.base_weapon_damage = bonuses.weapon_damage;
         self.unit.weapon_damage_school = bonuses.weapon_damage_school;
@@ -2763,11 +2815,7 @@ impl Player {
         }
         let (min_d, max_d) = self.unit.calculate_min_max_damage(0);
         let (rmin_d, rmax_d) = self.unit.calculate_min_max_damage(2);
-        let dual_wield = self
-            .deferred
-            .spells
-            .iter()
-            .any(|s| s.spell == 674 && s.active != 0);
+        let dual_wield = self.can_dual_wield;
         let offhand = if dual_wield && bonuses.has_offhand_weapon {
             Some(self.unit.calculate_min_max_damage(1))
         } else {

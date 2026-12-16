@@ -15,6 +15,7 @@
 //! - Recorded deviation S19g: no pet reagent return on the reset unsummon
 //!   (as in `taxi.rs`).
 
+use mangos_entities::player::DUAL_WIELD_SPELL;
 use mangos_guid::ObjectGuid;
 use mangos_protocol::buffer::PacketWriter;
 use mangos_protocol::opcode_table::opcode_id;
@@ -166,6 +167,14 @@ impl Map {
     /// bookkeeping subset). Returns true when the
     /// spell was newly learned ( `learning`).
     pub(crate) fn learn_spell_full(&mut self, guid: ObjectGuid, spell_id: u32) -> bool {
+        // Dual-wield latch on every 674 learn, including the
+        // already-known early return below (knowing 674 always
+        // implies the latch, like the C++ passive re-cast).
+        if spell_id == DUAL_WIELD_SPELL
+            && let Some(entry) = self.players.get_mut(&guid)
+        {
+            entry.player.can_dual_wield = true;
+        }
         if self.player_knows_spell(guid, spell_id) {
             return false;
         }

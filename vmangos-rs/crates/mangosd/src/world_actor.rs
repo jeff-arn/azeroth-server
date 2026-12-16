@@ -7116,7 +7116,13 @@ impl World {
         let owner = load.row.guid;
         let infos = &self.deps.world_stores.player_infos;
         let prototypes = &self.deps.world_stores.item_prototypes;
-        let can_dual_wield = infos.default_spells(race, class).contains(&674);
+        // Starting-item placement reads the same dual-wield
+        // seed the materialize latch uses (stored rows plus
+        // defaults; EXC-DRV-32). At first login the stored
+        // list is empty, so this equals the old defaults-only
+        // read.
+        let can_dual_wield =
+            Player::dual_wield_seed(&load.spells, infos.default_spells(race, class));
         let items: Vec<_> = infos.create_items(race, class).to_vec();
         for item in items {
             let Some(proto) = prototypes.get(item.item_id) else {

@@ -164,6 +164,14 @@ impl PlayerInfos {
         self.create_items = items;
     }
 
+    /// Test constructor companion: injects default-spell
+    /// rows into a [`from_maps_for_tests`](Self::from_maps_for_tests)
+    /// store.
+    #[doc(hidden)]
+    pub fn set_create_spells_for_tests(&mut self, spells: HashMap<(u32, u32), Vec<u32>>) {
+        self.create_spells = spells;
+    }
+
     #[must_use]
     pub fn max_player_level(&self) -> u32 {
         self.max_player_level

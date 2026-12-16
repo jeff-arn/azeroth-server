@@ -4478,13 +4478,12 @@ impl Map {
     /// ranges and the current AP factor (AP-scale
     /// arm). Players take the player arm instead
     /// (stored weapon ranges and total attack power;
-    /// offhand only with the dual-wield passive and
+    /// offhand only with the dual-wield latch and
     /// an offhand weapon, melee AP mods never touch
     /// ranged).
-    #[allow(dead_code)] // generated accessor; lane uses direct match
     pub(crate) fn refresh_weapon_damage_fields(&mut self, guid: ObjectGuid) {
         if let Some(entry) = self.players.get(&guid) {
-            let offhand = entry.player.has_offhand_weapon && self.bot_knows_spell(guid, 674);
+            let offhand = entry.player.has_offhand_weapon && entry.player.can_dual_wield;
             let Some(u) = self.unit_base_mut(guid) else {
                 return;
             };
@@ -4588,7 +4587,7 @@ mod tests {
     use std::sync::Arc;
 
     use mangos_db::character_load::{
-        CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow, SpellRow,
+        CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
     };
     use mangos_entities::creature::{Creature, CreatureRates, DisplayResolver, SpawnRng};
     use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
@@ -5200,17 +5199,16 @@ mod tests {
             .insert_for_tests(offhand_563_weapon_proto());
         let (mut map, guid) = drv_probe_map(stores);
         seed_563_skill(&mut map, guid, 43);
-        map.players
-            .get_mut(&guid)
-            .expect("player")
-            .player
-            .deferred
-            .spells
-            .push(SpellRow {
-                spell: 674,
-                active: 1,
-                disabled: 0,
-            });
+        // Learn through the production path so the dual-wield
+        // latch sets (EXC-DRV-32); a pushed row would bypass it.
+        assert!(
+            map.players
+                .get_mut(&guid)
+                .expect("player")
+                .player
+                .learn_spell(674),
+            "fixture must newly learn dual-wield (674)"
+        );
         let player = map.players.get(&guid).expect("player").player.clone();
         let proto = offhand_563_weapon_proto();
         let got = map.can_equip_item(&player, NULL_SLOT, &proto, None, false);

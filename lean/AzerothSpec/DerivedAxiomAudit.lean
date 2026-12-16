@@ -273,7 +273,9 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.calculateMinMaxDamageAmmo_probe_pins
 #print axioms AzerothSpec.Derived.playerOffhandGate_iff
 #print axioms AzerothSpec.Derived.botOffhandGate_iff
-#print axioms AzerothSpec.Derived.offhandGates_disagree_pins
+#print axioms AzerothSpec.Derived.offhandGates_agree
+#print axioms AzerothSpec.Derived.dualWieldSeed_pins
+#print axioms AzerothSpec.Derived.dualWieldLatchNext_sticky_pins
 #print axioms AzerothSpec.Derived.offhandGates_no_weapon
 #print axioms AzerothSpec.Derived.pctClassBase_table
 #print axioms AzerothSpec.Derived.dodgeRate_table

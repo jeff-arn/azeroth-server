@@ -68,9 +68,9 @@ def schoolHoly : Nat := 1
 /-- `EQUIPMENT_SLOT_END` (Rust `player.rs:66`). -/
 def equipmentSlotEnd : Nat := 19
 
-/-- Dual-wield passive spell id (Rust literal `674` at
-`player.rs:1945-1949` and `ai.rs:4253`; C++ mechanism
-`EffectDualWield`, `SpellEffects.cpp:2549-2553`).
+/-- Dual-wield passive spell id (Rust `DUAL_WIELD_SPELL`,
+`player.rs:157`; C++ mechanism `EffectDualWield`,
+`SpellEffects.cpp:2549-2553`).
 U-DRV-1: the id itself is unverified — no spell DBC or
 world DB is in the worktree; the C++ flag mechanism is
 verified. P-DRV-14. -/
@@ -1307,27 +1307,46 @@ def calculateMinMaxDamageAmmo (totalAp attackTimeMs
     (weaponMax + term) totalValue totalPct totalPhys level
     form disarmed offhandUsable att index
 
-/-- P-DRV-14 player-side offhand gate: the dual-wield
-passive in the LEARNED spell list and an offhand weapon
-(Rust `apply_weapon_state`, `player.rs:1945-1954`; C++
+/-- P-DRV-14 player-side offhand gate: the sticky dual-wield
+latch and an offhand weapon (Rust `apply_weapon_state`
+reads `Player.can_dual_wield`, `player.rs:2818`; C++
 `CanDualWield() && HaveOffhandWeapon()`,
 `StatSystem.cpp:345-347` — STRUCTURAL, id U-DRV-1).
-EXC-DRV-32 rides at `botOffhandGate`. -/
-def playerOffhandGate (learned674 hasOffhand : Bool) :
+EXC-DRV-32 CLOSED by the DRV-32 fix: every Rust gate reads
+the same latch. -/
+def playerOffhandGate (latch hasOffhand : Bool) :
     Bool :=
-  learned674 && hasOffhand
+  latch && hasOffhand
 
-/-- P-DRV-14 bot-side offhand gate: the same passive in
-the BOT spellbook and the retained offhand flag (Rust
-`refresh_weapon_damage_fields`, `ai.rs:4253`).
-EXC-DRV-32 (named here): the two 674 checks read
-different spell-knowledge sources (learned list vs bot
-spellbook), so the player refresh and the bot refresh
-can disagree on the same unit; both gates are modeled
-separately and neither is smoothed into the other. -/
-def botOffhandGate (botKnows674 hasOffhandWeapon : Bool) :
+/-- P-DRV-14 bot-side offhand gate: the same latch with the
+retained offhand flag (Rust
+`refresh_weapon_damage_fields`, `ai.rs:4486`; the equip
+gate reads the same latch, `inventory.rs:833-834`).
+EXC-DRV-32 CLOSED (named here): the fix replaced the two
+divergent 674 spell-knowledge reads (learned list vs bot
+spellbook, which could disagree on the same unit) with
+the one sticky latch. -/
+def botOffhandGate (latch hasOffhandWeapon : Bool) :
     Bool :=
-  hasOffhandWeapon && botKnows674
+  hasOffhandWeapon && latch
+
+/-- P-DRV-14 latch seed: a stored non-disabled 674 row or a
+race/class default 674 (Rust `Player::dual_wield_seed`,
+`player.rs:1561-1565`, run at materialize, `:1409`, and at
+the create grant, `world_actor.rs:7124-7125`; C++ restores
+the latch on login by re-casting stored non-disabled
+passives, `Player.cpp:3758-3767`, ignoring `active`). -/
+def dualWieldSeed (learned674 defaults674 : Bool) : Bool :=
+  learned674 || defaults674
+
+/-- P-DRV-14 latch step: a 674 learn sets the latch;
+anything else (including unlearn) keeps it (Rust
+`Player::learn_spell`, `player.rs:1581-1582`, and
+`learn_spell_full`, `talents.rs:173-176`; C++
+`EffectDualWield` is set-only,
+`SpellEffects.cpp:2549-2553`, zero unset sites). -/
+def dualWieldLatchNext (latch learn674 : Bool) : Bool :=
+  latch || learn674
 
 /-- Dodge/crit class base additions (Rust
 `pct_class_base`, `player.rs:735-747`; the C++ adds live

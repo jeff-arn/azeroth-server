@@ -827,10 +827,11 @@ impl Map {
             .is_some_and(|p| p.inventory_type == 17)
     }
 
-    /// Whether the player can dual wield (dual-wield
-    /// spell 674).
+    /// Whether the player can dual wield (the sticky
+    /// dual-wield latch, `CanDualWield()`,
+    /// `Player.cpp:9701-9709`). EXC-DRV-32.
     fn can_dual_wield(player: &Player) -> bool {
-        player.deferred.spells.iter().any(|s| s.spell == 674)
+        player.can_dual_wield
     }
 
     /// Equip-slot search.

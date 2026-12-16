@@ -848,7 +848,16 @@ fn setup_with(
     inventory: Vec<InventoryRow>,
     tune: impl FnOnce(&mut WorldStores),
 ) -> Fixture {
-    let infos = test_infos();
+    setup_with_infos(seed, caster_class, inventory, &test_infos(), tune)
+}
+
+fn setup_with_infos(
+    seed: u64,
+    caster_class: u8,
+    inventory: Vec<InventoryRow>,
+    infos: &PlayerInfos,
+    tune: impl FnOnce(&mut WorldStores),
+) -> Fixture {
     let mut stores = s9x2_stores();
     tune(&mut stores);
     let stores = Arc::new(stores);
@@ -857,7 +866,7 @@ fn setup_with(
         ..MapConfig::default()
     };
     let mut map = Map::new(0, 0, config, Arc::clone(&stores), WorldRng::from_seed(seed));
-    let player = materialize(7, caster_class, &infos, inventory, &stores.item_prototypes);
+    let player = materialize(7, caster_class, infos, inventory, &stores.item_prototypes);
     let caster_guid = player.unit.guid();
     map.add_player(
         player,
@@ -4660,7 +4669,8 @@ fn probe_456_scorpid_refresh_resets_19486() {
 }
 
 #[test]
-#[ignore = "JEF-456 DRV-32 red leg: re-derive after unlearn drops offhand (C++ latch restores)"]
+// JEF-456 DRV-32, adopted: re-derive after unlearn restores offhand
+// (C++ sticky latch, zero unset sites).
 fn probe_456_unlearn_keeps_offhand() {
     let proto = b5b_offhand_proto();
     let Fixture {
@@ -4714,7 +4724,8 @@ fn probe_456_unlearn_keeps_offhand() {
 }
 
 #[test]
-#[ignore = "JEF-456 DRV-32 red leg: equip gate and damage gates disagree on inactive 674"]
+// JEF-456 DRV-32, adopted: equip gate and damage gates agree on
+// inactive 674 (all three read the sticky latch).
 fn probe_456_equip_damage_agree() {
     // Phase 1: the equip gate (Gate C) on an inactive-674 row.
     let proto = b5b_offhand_proto();
@@ -4766,5 +4777,64 @@ fn probe_456_equip_damage_agree() {
     assert_eq!(
         allowed, fields_set,
         "equip gate ({allowed}) and damage gates ({fields_set}) must agree on inactive 674 (direction-free: the fix picks the latch rule)"
+    );
+}
+
+// JEF-456 DRV-32: 674 in race/class defaults with no learned row
+// seeds the latch at materialize, so the equip gate and both
+// damage gates allow together (the pre-fix divergence input:
+// Gate A denied while Gate B wrote).
+#[test]
+fn probe_456_defaults_only_agree() {
+    let proto = b5b_offhand_proto();
+    let mut infos = test_infos();
+    infos.set_create_spells_for_tests(HashMap::from([((1, 1), vec![674])]));
+    // Phase 1: the equip gate (Gate C) with defaults-only 674.
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with_infos(123, 1, Vec::new(), &infos, |_| {});
+    {
+        let player = &mut map.players.get_mut(&caster).expect("player").player;
+        assert!(
+            !player.deferred.spells.iter().any(|r| r.spell == 674),
+            "precondition: no learned 674 row"
+        );
+        assert!(
+            player.can_dual_wield,
+            "precondition: defaults 674 must seed the latch at materialize"
+        );
+        player.deferred.skills.push(SkillRow {
+            skill: 43,
+            value: 300,
+            max: 300,
+        });
+    }
+    let player = map.players.get(&caster).expect("player").player.clone();
+    let allowed = map.can_equip_item(&player, 16, &proto, None, false).is_ok();
+    // Phase 2: the damage gates (A + B) with the offhand worn.
+    let Fixture {
+        mut map, caster, ..
+    } = setup_with_infos(
+        124,
+        1,
+        vec![b5b_row(B5B_OFFHAND_PROTO, 502, 0, 16)],
+        &infos,
+        |stores| {
+            stores.item_prototypes.insert_for_tests(proto.clone());
+        },
+    );
+    assert!(
+        map.players
+            .get(&caster)
+            .expect("player")
+            .player
+            .can_dual_wield,
+        "precondition: defaults 674 must seed the latch at materialize"
+    );
+    b5b_refresh_weapons(&mut map, caster);
+    let fields_set = b5b_min_offhand(&mut map, caster) > 0.0;
+    assert!(
+        allowed && fields_set,
+        "defaults-only 674 must allow at every gate (equip {allowed}, damage {fields_set})"
     );
 }

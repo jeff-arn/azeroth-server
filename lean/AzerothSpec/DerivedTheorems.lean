@@ -298,7 +298,8 @@ macro "drv_eval" : tactic =>
     attackPowerField, totalAttackPower, weaponRangeOf,
     attackTimeOf, calculateMinMaxDamage, ammoDamageTerm,
     calculateMinMaxDamageAmmo, playerOffhandGate,
-    botOffhandGate, pctClassBase, dodgeRate, critRate,
+    botOffhandGate, dualWieldSeed, dualWieldLatchNext,
+    pctClassBase, dodgeRate, critRate,
     agiInterp, skillDelta, combatPercentages, playerBlockValue,
     levelUpHealthGain, levelUpManaGain, reportedManaGain,
     levelUpStatGain, levelUpHealthRefill, levelUpPowerRefill,
@@ -3176,32 +3177,45 @@ theorem calculateMinMaxDamageAmmo_probe_pins :
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-14: the player offhand gate is exactly
-learned-674 AND an offhand weapon. -/
+latch AND an offhand weapon. -/
 theorem playerOffhandGate_iff (k w : Bool) :
     playerOffhandGate k w = true ↔ k = true ∧ w = true := by
   simp [playerOffhandGate]
 
 /-- P-DRV-14: the bot offhand gate is exactly
-offhand-weapon AND bot-knows-674. -/
+offhand-weapon AND latch. -/
 theorem botOffhandGate_iff (k w : Bool) :
     botOffhandGate k w = true ↔ w = true ∧ k = true := by
   simp [botOffhandGate]
 
-/-- EXC-DRV-32 (modeled Rust side pinned, not closed):
-the two 674 checks read different spell-knowledge
-sources, so on the same unit with an offhand weapon
-the player gate can pass while the bot gate fails —
-and conversely. Neither gate is smoothed into the
-other. -/
-theorem offhandGates_disagree_pins :
-    playerOffhandGate true true = true ∧
-      botOffhandGate false true = false ∧
-        playerOffhandGate false true = false ∧
-          botOffhandGate true true = true := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
+/-- EXC-DRV-32 CLOSED by the DRV-32 fix: both damage gates
+read the same sticky latch, so on the same unit they
+always agree (the equip gate reads the same latch too,
+`inventory.rs:833-834`). -/
+theorem offhandGates_agree (latch w : Bool) :
+    playerOffhandGate latch w = botOffhandGate latch w := by
+  cases latch <;> cases w <;> rfl
+
+/-- The materialize seed grants the latch from either a
+stored row or the race/class defaults. -/
+theorem dualWieldSeed_pins :
+    dualWieldSeed true true = true ∧
+      dualWieldSeed true false = true ∧
+        dualWieldSeed false true = true ∧
+          dualWieldSeed false false = false := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> rfl
+
+/-- The latch sets on learn and never clears: unlearn keeps
+a set latch, and a clear latch stays clear without a learn. -/
+theorem dualWieldLatchNext_sticky_pins :
+    dualWieldLatchNext true false = true ∧
+      dualWieldLatchNext false true = true ∧
+        dualWieldLatchNext false false = false ∧
+          dualWieldLatchNext true true = true := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> rfl
 
 /-- Without an offhand weapon both gates fail,
-whatever either knowledge source says. -/
+whatever the latch says. -/
 theorem offhandGates_no_weapon (k : Bool) :
     playerOffhandGate k false = false ∧
       botOffhandGate k false = false := by
