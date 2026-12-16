@@ -417,7 +417,8 @@ structure SavableRow where
   caster : Nat
   /-- Holder spell id. -/
   spell : Nat
-  /-- Holder stack (1 outside `setStackAmount`, EXC-AUR-1). -/
+  /-- Holder stack (1 outside `setStackAmount` and the
+  dose arm; EXC-AUR-1 closed). -/
   stack : Nat
   /-- Effect-presence mask (`effectMaskOf`). -/
   effectMask : Nat

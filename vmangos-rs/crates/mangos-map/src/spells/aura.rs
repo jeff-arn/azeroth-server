@@ -3583,26 +3583,244 @@ impl Map {
         }
     }
 
-    /// Set-stack-amount, reduced: set the holder's
-    /// stack count and rewrite its aura slot (stack
-    /// byte). Modifier magnitude does not scale by
-    /// stack in this aura system yet (global stacking
-    /// gap; amounts are rescaled in the aura handlers
-    /// elsewhere) — recorded remainder.
+    /// Scripted set-stack-amount (C++
+    /// `SpellAuraHolder::SetStackAmount`,
+    /// `SpellAuras.cpp:6812-6850`, via
+    /// `set_aura_stack_at`): the FIRST holder of the
+    /// spell takes `stack` with the oracle rescale
+    /// (per-effect amount = new stack x per-dose from
+    /// the held base points) and the clock restore
+    /// when the new stack covers the old. No match
+    /// leaves the victim untouched. An unknown spell
+    /// proto keeps the legacy stack+slot write (no
+    /// rescale inputs); holders are always built from
+    /// a proto, so that arm is defensive-dead.
     pub(crate) fn set_aura_stack_amount(&mut self, victim: ObjectGuid, spell_id: u32, stack: u32) {
-        let landed = self.unit_base_mut(victim).and_then(|unit| {
-            let holder = unit.auras.iter_mut().find(|h| h.spell_id == spell_id)?;
-            holder.stack = stack.max(1);
+        let index = self
+            .unit_base(victim)
+            .and_then(|unit| unit.auras.iter().position(|h| h.spell_id == spell_id));
+        let Some(index) = index else {
+            return;
+        };
+        let Some(spell) = self.stores.spells.get(spell_id).cloned() else {
+            let landed = self.unit_base_mut(victim).and_then(|unit| {
+                let holder = unit.auras.get_mut(index)?;
+                holder.stack = stack.max(1);
+                let snapshot = holder.clone();
+                Self::write_aura_slot(unit, &snapshot, false);
+                Some(())
+            });
+            if landed.is_some() {
+                self.refresh_derived_stats(victim);
+                // Dose change on the victim: VS has no stack wire field,
+                // but the pass rebuilds the countdown from the live holder.
+                self.vs_dirty.insert(victim);
+            }
+            return;
+        };
+        self.set_aura_stack_at(victim, index, &spell, stack);
+    }
+
+    /// Dose/stack write with the oracle rescale (C++
+    /// `SpellAuraHolder::SetStackAmount`,
+    /// `SpellAuras.cpp:6812-6850`): the holder at
+    /// `index` takes `stack` (floored at 1) with its
+    /// slot rewritten (`UpdateAuraApplication`,
+    /// `:6824`). When the stack moves, each held
+    /// effect rescales to `new_stack x per-dose`
+    /// (`:6826-6842`), the per-dose value recomputed
+    /// from the HELD base points through
+    /// `fresh_aura_amounts` (the arm-3 helper: base
+    /// calc + Done snapshot + AP spellmod), with
+    /// unapply + reapply around the rewrite in the
+    /// refresh arm's shape (oracle reapplies per
+    /// effect `:6835-6840`; whole-holder here, net
+    /// identical for the additive modifiers) and only
+    /// changed amounts rewritten. Held base points
+    /// are never rewritten (`:6830` reads them,
+    /// `:6838` writes the amount only), so the next
+    /// dose reseeds from the same per-dose values.
+    /// When the new stack covers the old (`:6819`),
+    /// the clock restores from max (`RefreshHolder`,
+    /// `:6847-6849`) — including the at-cap no-op
+    /// dose, whose amounts ride untouched. Proc
+    /// charges are never written (`SetStackAmount`
+    /// has no `m_procCharges` store; charges ride the
+    /// dose by oracle design). No apply-time
+    /// (oracle keeps `m_applyTime`), no Sting
+    /// re-trigger (refresh-only), no timer touch
+    /// (JEF-498's).
+    // One oracle-shaped sequence (unapply, write,
+    // reapply, funnel tail): splitting it would obscure
+    // the `SetStackAmount` mirror, like the refresh arm.
+    #[allow(clippy::too_many_lines)]
+    fn set_aura_stack_at(
+        &mut self,
+        victim: ObjectGuid,
+        index: usize,
+        spell: &SpellEntry,
+        stack: u32,
+    ) {
+        let new_stack = stack.max(1);
+        let old = self
+            .unit_base(victim)
+            .and_then(|unit| unit.auras.get(index).cloned());
+        let Some(old) = old else {
+            return;
+        };
+        let changed = new_stack != old.stack;
+        // Per-dose values from the HELD base points,
+        // computed before the unapply below (the
+        // refresh arm's order). No spellmod recording:
+        // the dose deletes the newcomer before it ever
+        // applies, so nothing is consumed anew.
+        let caster_level = self.unit_level(old.caster);
+        let held_bp: [Option<i32>; 3] =
+            core::array::from_fn(|i| old.effects[i].as_ref().map(|eff| eff.base_points));
+        let per_dose =
+            self.fresh_aura_amounts(spell, old.caster, victim, caster_level, held_bp, None);
+        // Unapply the old modifiers (C++
+        // `ApplyModifier(false)`, `:6837`): the register
+        // core, then the threat arms (total-threat
+        // reset, taunt fade) in removal-funnel order.
+        if changed {
+            let pct_fit = self.pct_aura_fit(victim, &old);
+            let dmg_fit = self.dmg_aura_fit(victim, &old);
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::aura_effect_apply(unit, &old, false, pct_fit, dmg_fit);
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let old_threat: Vec<f32> = old
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
+                .map(|e| e.amount as f32)
+                .collect();
+            for amount in old_threat {
+                self.total_threat_aura_fanout(victim, old.caster, amount, false);
+            }
+            let old_taunts = old
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TAUNT)
+                .count();
+            for _ in 0..old_taunts {
+                self.taunt_aura_fade(victim, old.caster);
+            }
+        }
+        // Write the new stack, the rescaled amounts,
+        // and the restored clock in place (C++ `:6823`
+        // + `:6838` + `RefreshHolder`).
+        let slot = self.unit_base_mut(victim).and_then(|unit| {
+            let holder = unit.auras.get_mut(index)?;
+            holder.stack = new_stack;
+            if changed {
+                for (i, slot_state) in holder.effects.iter_mut().enumerate() {
+                    if let Some(eff_state) = slot_state
+                        && let Some(dose) = per_dose[i]
+                    {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let rescaled = (i64::from(dose) * i64::from(new_stack))
+                            .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                            as i32;
+                        if rescaled != eff_state.amount {
+                            eff_state.amount = rescaled;
+                        }
+                    }
+                }
+            }
+            if new_stack >= old.stack {
+                holder.duration_ms = holder.max_duration_ms;
+            }
+            let slot = holder.slot;
             let snapshot = holder.clone();
             Self::write_aura_slot(unit, &snapshot, false);
-            Some(())
+            Some(slot)
         });
-        if landed.is_some() {
-            self.refresh_derived_stats(victim);
-            // Dose change on the victim: VS has no stack wire field,
-            // but the pass rebuilds the countdown from the live holder.
-            self.vs_dirty.insert(victim);
+        let Some(slot) = slot else {
+            return;
+        };
+        let new = self
+            .unit_base(victim)
+            .and_then(|unit| unit.auras.get(index).cloned());
+        let Some(new) = new else {
+            return;
+        };
+        // Reapply the rescaled modifiers (C++
+        // `ApplyModifier(true)`, `:6839`).
+        let dmg_fit = self.dmg_aura_fit(victim, &new);
+        if changed {
+            let pct_fit = self.pct_aura_fit(victim, &new);
+            if let Some(unit) = self.unit_base_mut(victim) {
+                Self::aura_effect_apply(unit, &new, true, pct_fit, dmg_fit);
+            }
+            #[allow(clippy::cast_precision_loss)]
+            let new_threat: Vec<f32> = new
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TOTAL_THREAT)
+                .map(|e| e.amount as f32)
+                .collect();
+            for amount in new_threat {
+                self.total_threat_aura_fanout(victim, old.caster, amount, true);
+            }
+            let new_taunts = new
+                .effects
+                .iter()
+                .flatten()
+                .filter(|e| e.aura_type == aura_type::MOD_TAUNT)
+                .count();
+            for _ in 0..new_taunts {
+                self.taunt_aura_apply(victim, old.caster);
+            }
         }
+        // Funnel tail on the dosed holder (the refresh
+        // arm's gates). No health/power rescale across
+        // the swap (C++ `lockStats`).
+        let has_ap = Self::holder_has_ap_mod(&new);
+        let has_disarm = new
+            .effects
+            .iter()
+            .flatten()
+            .any(|e| e.aura_type == aura_type::MOD_DISARM);
+        let has_dmg = Self::holder_has_dmg_mod(&new);
+        let has_soc = dmg_fit.soc
+            && new
+                .effects
+                .iter()
+                .flatten()
+                .any(|e| e.aura_type == aura_type::MOD_ATTACKSPEED);
+        let has_stat = Self::holder_has_stat_mod(&new);
+        let has_health_energy = Self::holder_has_health_energy_mod(&new);
+        let has_pct = Self::holder_has_pct_mod(&new);
+        let has_pred = self.predatory_strikes_amount(&new).is_some();
+        let has_armor = Self::holder_has_resist_armor_mod(&new);
+        self.refresh_disarm_flag(victim);
+        if has_stat || has_health_energy || has_pct || has_pred || has_armor {
+            self.refresh_derived_stats(victim);
+        }
+        if has_disarm {
+            self.recompute_damage_aura_totals(victim);
+        }
+        if has_ap || has_disarm || has_dmg || has_soc {
+            self.refresh_weapon_damage_fields(victim);
+        }
+        if new_stack >= old.stack {
+            self.send_aura_duration(victim, slot, new.max_duration_ms);
+        }
+        // Dose resets the holder clock: the recipient's VS
+        // countdown restarts from full (design §7.4 cadence).
+        self.vs_dirty.insert(victim);
+        self.refresh_display(victim);
+        self.refresh_immune_state(victim);
+        self.refresh_attack_speed(victim);
+        self.refresh_skill_bonuses(victim);
+        self.refresh_speed(victim);
+        self.refresh_cc_flags(victim);
+        self.refresh_ghost_flag(victim);
     }
 
     /// Removes auras due to spell (no cancelable gate;
@@ -4312,14 +4530,36 @@ impl Map {
         // below (proto value through the
         // charges spellmod). Strip the pair
         // and fall through to the add path.
-        // Stacking spells keep the in-place
-        // refresh (the EXC-AUR-1 dose path is
-        // JEF-574's; the allow-set is
-        // JEF-575's — neither is touched
-        // here).
+        // Stacking spells dose below (the
+        // EXC-AUR-1 dose gate; the allow-set is
+        // JEF-575's — untouched here).
         if refresh_index.is_some() && spell.proc_charges != 0 && spell.stack_amount == 0 {
             self.remove_aura_by_caster_spell(victim, spell.id, caster);
             refresh_index = None;
+        }
+        // Same-caster stacking reapply: the dose branch
+        // (C++ `Unit::AddSpellAuraHolder`,
+        // `Unit.cpp:3361-3367`). `CanBeRefreshedBy`
+        // refuses stacking holders
+        // (`SpellAuras.cpp:388`), so C++ doses the held
+        // stack instead of refreshing — `ModStackAmount`
+        // capped at `StackAmount`
+        // (`SpellAuras.cpp:6798-6800`), the new holder
+        // deleted (`Unit.cpp:3365-3366`). The early
+        // return below is that deletion: a dose never
+        // falls through to the chain/exclusivity/add
+        // paths. Charged-only spells never reach here
+        // (stripped above); cross-caster ALLOW_STACK
+        // dosing is JEF-533's.
+        if spell.stack_amount != 0
+            && let Some(index) = refresh_index
+            && let Some(held) = self
+                .unit_base(victim)
+                .and_then(|unit| unit.auras.get(index).map(|h| h.stack))
+        {
+            let capped = held.saturating_add(1).min(spell.stack_amount);
+            self.set_aura_stack_at(victim, index, spell, capped);
+            return;
         }
         if let Some(index) = refresh_index {
             // Same-caster refresh (C++
@@ -4333,8 +4573,10 @@ impl Map {
             // refresh, and only where the reapply builds
             // one too (`:310-312`) — and slot, stack,
             // periods, timers, and script state ride along
-            // (stacks are the EXC-AUR-1 remainder, JEF-574;
-            // timers the EXC-TMR-21 remainder).
+            // (stacking spells dose above and
+            // charged-only rebuild below, so only plain
+            // reapplies reach here; timers the
+            // EXC-TMR-21 remainder).
             // Charged-only spells never reach here: the
             // branch above strips the pair so the reapply
             // rebuilds fresh (EXC-AUR-2 charges half

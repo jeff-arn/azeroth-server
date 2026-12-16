@@ -113,6 +113,9 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_none_of_no_match
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_length
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_first_only_pin
+#print axioms AzerothSpec.StackGate.doseHeld_pin
+#print axioms AzerothSpec.StackGate.doseHeld_at_cap_pin
+#print axioms AzerothSpec.StackGate.doseFirstHeld_pins
 #print axioms AzerothSpec.StackGate.refreshRoute_eq_dose
 #print axioms AzerothSpec.StackGate.refreshRoute_eq_rebuild
 #print axioms AzerothSpec.StackGate.refreshRoute_eq_inPlace
@@ -135,6 +138,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.setStackAmount_pins
 #print axioms AzerothSpec.StackGate.setStackAmount_length
 #print axioms AzerothSpec.StackGate.setStackAmount_of_no_match
+#print axioms AzerothSpec.StackGate.setStackAmount_no_restore_on_decrease_pin
 #print axioms AzerothSpec.StackGate.splitRemove_survivor_mem
 #print axioms AzerothSpec.StackGate.splitRemove_removed_mem
 #print axioms AzerothSpec.StackGate.splitRemove_lengths
@@ -185,6 +189,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.refreshFirstHeld_some_of_mem
 #print axioms AzerothSpec.StackGate.gateStep_of_refresh
 #print axioms AzerothSpec.StackGate.gateStep_of_charged_rebuild
+#print axioms AzerothSpec.StackGate.gateStep_of_dose
 #print axioms AzerothSpec.StackGate.gateStep_of_buff_block
 #print axioms AzerothSpec.StackGate.stackGate_eq
 #print axioms AzerothSpec.StackGate.gateStep_landed_shape

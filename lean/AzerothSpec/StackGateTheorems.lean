@@ -14,13 +14,16 @@ is established by the following golden-trace slice, not by extra
 assumptions in this file. The audit for every theorem below lives
 in `AzerothSpec.AuraStackAxiomAudit` (`#print axioms`).
 
-Named exceptions `EXC-AUR-1..19, 25` stay named at their
+Named exceptions `EXC-AUR-3..19, 25` stay named at their
 model definitions and are never closed here. Where a theorem
-pins one — refresh always with stack 1 (EXC-AUR-1), elixirs
-never classified (EXC-AUR-13) — it asserts the modeled Rust
-side only and says so. EXC-AUR-23 (no slot/debuff-limit
-eviction) is closed: the scan still reports the null slot on
-a full input, but callers evict first (`limitEvict_pins`).
+pins one — elixirs never classified (EXC-AUR-13) — it
+asserts the modeled Rust side only and says so. EXC-AUR-1
+(no dose) and EXC-AUR-2 (refresh gates) are closed:
+stacking reapplies dose (`doseHeld_pin`,
+`gateStep_of_dose`), and the gate consults both shape
+fields. EXC-AUR-23 (no slot/debuff-limit eviction) is
+closed: the scan still reports the null slot on a full
+input, but callers evict first (`limitEvict_pins`).
 -/
 namespace AzerothSpec.StackGate
 
@@ -1183,8 +1186,8 @@ theorem refreshFirstHeld_length {hs out : List Held}
             simp [this]
 
 /-- First-match pin: with two holders of the pair only the first
-refreshes (EXC-AUR-1: no dose lands on either — both stacks stay
-1). -/
+refreshes (in-place only — the stacking shape doses through
+`doseFirstHeld` instead). -/
 theorem refreshFirstHeld_first_only_pin :
     refreshFirstHeld
         [{ mkHeld 42 9 with slot := 1 },
@@ -1194,6 +1197,42 @@ theorem refreshFirstHeld_first_only_pin :
           [some ⟨Aura.auraPeriodicDamage, 99, 0, 0, 0, 0⟩] with
           slot := 1 },
             { mkHeld 42 9 with slot := 2 }] := by
+  decide
+
+/-- Dose pin: the stack rises by one, the clock restores
+from max, effects and every other field ride along. -/
+theorem doseHeld_pin :
+    doseHeld (mkHeld 5 1) 5 =
+      { mkHeld 5 1 with
+        base := ⟨5, 1, 1000, 1000,
+          [some ⟨Aura.auraPeriodicDamage, 10, 0, 100, 100, 0⟩]⟩,
+        stack := 2 } := by
+  decide
+
+/-- Dose pin at cap: the stack holds, the clock still
+restores. -/
+theorem doseHeld_at_cap_pin :
+    doseHeld { mkHeld 5 1 with stack := 5 } 5 =
+      { mkHeld 5 1 with
+        base := ⟨5, 1, 1000, 1000,
+          [some ⟨Aura.auraPeriodicDamage, 10, 0, 100, 100, 0⟩]⟩,
+        stack := 5 } := by
+  decide
+
+/-- First-match dose pin: with two holders of the pair
+only the first doses; a wrong spell or caster leaves the
+list unchanged. -/
+theorem doseFirstHeld_pins :
+    doseFirstHeld
+        [{ mkHeld 5 1 with slot := 1 }, { mkHeld 5 1 with slot := 2 }]
+        5 1 5 =
+      [{ mkHeld 5 1 with
+          base := ⟨5, 1, 1000, 1000,
+            [some ⟨Aura.auraPeriodicDamage, 10, 0, 100, 100, 0⟩]⟩,
+          slot := 1, stack := 2 },
+       { mkHeld 5 1 with slot := 2 }] ∧
+    doseFirstHeld [mkHeld 5 1] 6 1 5 = [mkHeld 5 1] ∧
+    doseFirstHeld [mkHeld 5 1] 5 2 5 = [mkHeld 5 1] := by
   decide
 
 /-- Routing: a nonzero stack amount takes the dose branch,
@@ -1267,7 +1306,7 @@ theorem freshHeld_of_all_absent (hs : List Held) (v c : Nat)
 /-- A built fresh holder: timer fields from `Aura.newHolder`,
 positivity from the spell, cancelable adds NO_AURA_CANCEL, the
 slot from `allocSlot` over surviving slots, and stack exactly 1
-(EXC-AUR-1 pin: no apply path raises it). -/
+(fresh lands at 1; the dose arm raises only on reapply). -/
 theorem freshHeld_fields {hs : List Held} {v c : Nat}
     {ch : List ChainNode} {s : SpellInfo}
     {d : Int} {effs : List (Option Aura.EffectState)} {held : Held}
@@ -1325,8 +1364,8 @@ theorem freshHeld_limit_fields {hs : List Held} {v c : Nat}
       subst h
       exact ⟨rfl, rfl, rfl⟩
 
-/-- EXC-AUR-1 pin: the fixture fresh holder lands at stack 1 in
-slot 0, positive and cancelable. -/
+/-- Fresh-construction pin: the fixture fresh holder lands at
+stack 1 in slot 0, positive and cancelable. -/
 theorem freshHeld_pin :
     freshHeld [] 7 7 [] buffR1 (some 500)
         [some ⟨Aura.auraPeriodicDamage, 10, 0, 100, 100, 0⟩]
@@ -1424,23 +1463,45 @@ theorem presentEffectSlots_pins :
 theorem setStackAmount_nil (sid stack : Nat) :
     setStackAmount [] sid stack = [] := rfl
 
-/-- A matching head takes the new stack, floored at 1. -/
+/-- A matching head takes the new stack, floored at 1,
+restoring its clock from max when the new stack covers
+the old. -/
 theorem setStackAmount_head_match {h : Held} {rest : List Held}
     {stack : Nat} :
     setStackAmount (h :: rest) h.base.spellId stack =
-      { h with stack := max stack 1 } :: rest := by
+      ({ h with
+        base :=
+          if max stack 1 >= h.stack then
+            { h.base with durationMs := h.base.maxDurationMs }
+          else h.base
+        stack := max stack 1 } :: rest) := by
   simp [setStackAmount]
 
-/-- First-holder-only pin, with the floor at 1: writing 0 leaves
-stack 1, and the second holder of the spell is untouched. -/
+/-- First-holder-only pin, with the floor at 1: writing 3
+restores the clock, writing 0 leaves stack 1 (the floored
+write still covers, so the clock restores too), and the
+second holder of the spell is untouched. -/
 theorem setStackAmount_pins :
     setStackAmount
         [{ mkHeld 5 1 with slot := 1 }, { mkHeld 5 1 with slot := 2 }]
         5 3 =
-      [{ mkHeld 5 1 with slot := 1, stack := 3 },
+      [{ mkHeld 5 1 with
+          base := ⟨5, 1, 1000, 1000,
+            [some ⟨Aura.auraPeriodicDamage, 10, 0, 100, 100, 0⟩]⟩,
+          slot := 1, stack := 3 },
        { mkHeld 5 1 with slot := 2 }] ∧
-    setStackAmount [mkHeld 5 1] 5 0 = [mkHeld 5 1] ∧
+    setStackAmount [mkHeld 5 1] 5 0 =
+      [{ mkHeld 5 1 with
+        base := ⟨5, 1, 1000, 1000,
+          [some ⟨Aura.auraPeriodicDamage, 10, 0, 100, 100, 0⟩]⟩ }] ∧
     setStackAmount [mkHeld 5 1] 6 3 = [mkHeld 5 1] := by
+  decide
+
+/-- A write down keeps the held clock: the new stack does
+not cover the old, so only the stack moves. -/
+theorem setStackAmount_no_restore_on_decrease_pin :
+    setStackAmount [{ mkHeld 5 1 with stack := 3 }] 5 1 =
+      [{ mkHeld 5 1 with stack := 1 }] := by
   decide
 
 /-- Set-stack preserves the holder count. -/
@@ -2052,17 +2113,19 @@ theorem refreshFirstHeld_some_of_mem {hs : List Held}
         · obtain ⟨out, hout⟩ := ih hmem
           exact ⟨y :: out, by simp [hout]⟩
 
-/-- Refresh precedence: a held pair refreshes and nothing else
-runs — except the charged-only shape, which rebuilds
-(`gateStep_of_charged_rebuild`). -/
+/-- Refresh precedence: a held pair of a plain spell
+refreshes in place and nothing else runs — except the
+charged-only shape, which rebuilds
+(`gateStep_of_charged_rebuild`), and the stacking shape,
+which doses (`gateStep_of_dose`). -/
 theorem gateStep_of_refresh {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {caster : Nat}
     {new : SpellInfo} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (h : refreshFirstHeld hs new.id caster d fx = some out)
-    (hRoute : refreshRoute new ≠ .rebuild) :
+    (hRoute : refreshRoute new = .inPlace) :
     gateStep store chains hs caster new d fx = (.refresh, out) := by
-  simp [gateStep, h]
+  simp [gateStep, h, hRoute]
 
 /-- Charged-only precedence: a held pair of a charged-only
 spell rebuilds through `rebuildRefresh` under the same
@@ -2075,6 +2138,22 @@ theorem gateStep_of_charged_rebuild {store : List SpellInfo}
     (hRoute : refreshRoute new = .rebuild) :
     gateStep store chains hs caster new d fx =
       (.refresh, rebuildRefresh hs new caster d fx) := by
+  simp [gateStep, h, hRoute]
+
+/-- Stacking precedence: a held pair of a stacking spell
+doses through `doseFirstHeld` under the same `refresh`
+verdict (the pair persists with a full clock and an
+empty removed list, which is exactly what the DRT
+inference reads as `refresh`). -/
+theorem gateStep_of_dose {store : List SpellInfo}
+    {chains : List ChainNode} {hs : List Held} {caster : Nat}
+    {new : SpellInfo} {out : List Held} {d : Int}
+    {fx : List (Option Aura.EffectState)}
+    (h : refreshFirstHeld hs new.id caster d fx = some out)
+    (hRoute : refreshRoute new = .dose) :
+    gateStep store chains hs caster new d fx =
+      (.refresh,
+        doseFirstHeld hs new.id caster new.stackAmount) := by
   simp [gateStep, h, hRoute]
 
 /-- A higher held buff rank blocks before any removal: holders
@@ -2680,7 +2759,8 @@ theorem applyAura_landed_no_conflict {store : List SpellInfo}
 
 /-- A landed application without eviction grows the holder
 list by exactly one over the gate survivors, and the
-appended holder is the new pair at stack 1 (EXC-AUR-1). -/
+appended holder is the new pair at stack 1 (fresh lands
+at 1; dose only on reapply). -/
 theorem applyAura_landed_length_stack {store : List SpellInfo}
     {chains : List ChainNode} {hs : List Held} {victim caster : Nat}
     {alive : Bool}

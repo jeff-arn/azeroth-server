@@ -89,9 +89,9 @@ open AzerothSpec.Gen
 /-- Buff rank chain. -/
 def B1 : Nat := 9301
 def B2 : Nat := 9302
-/-- Buff carrying nonzero StackAmount/procCharges (EXC-AUR-2
-stack half: the both-shape reapply still refreshes in place
-via the unbuilt dose branch; the charges half is closed). -/
+/-- Buff carrying nonzero StackAmount/procCharges (the
+both-shape reapply doses; EXC-AUR-1 and EXC-AUR-2 both
+closed). -/
 def B3 : Nat := 9303
 /-- Damage DoT chain (EXC-AUR-7 same-caster coexist). -/
 def D1 : Nat := 9310
@@ -647,14 +647,15 @@ def traces : List TraceDef :=
       steps :=
         [ step VICTIM_PLAYER .sync
         -- EXC-AUR-5 CLOSED (refresh recompute): the odd
-        -- stack still rides (EXC-AUR-1); max now takes the
+        -- stack still rides on a non-stacking reapply
+        -- (correct in-place behavior); max now takes the
         -- fresh value (equal here, so no flip).
         , fab VICTIM_PLAYER B1 CASTER_B 0 true true 5 500 1000
             [fx1 auraModStat, none, none]
         , ap VICTIM_PLAYER CASTER_B B1 1000
-        -- EXC-AUR-2 stack half: the both-shape B3 reapply
-        -- still refreshes in place (dose branch unbuilt,
-        -- JEF-574); charged-only would rebuild.
+        -- EXC-AUR-1/EXC-AUR-2 CLOSED (dose): the
+        -- both-shape B3 reapply doses 1->2 under the
+        -- refresh verdict; charged-only would rebuild.
         , fab VICTIM_PLAYER B3 CASTER_C 1 true true 1 500 1000
             [fx1 auraModStat, none, none]
         , ap VICTIM_PLAYER CASTER_C B3 1000 ] }

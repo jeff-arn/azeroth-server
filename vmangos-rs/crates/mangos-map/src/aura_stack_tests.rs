@@ -1927,7 +1927,8 @@ fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid
             "{here}: reconstructed removed {removed:?} != golden {want_pairs:?}"
         ));
     }
-    // New holders land with stack 1 (EXC-AUR-1 dose pin).
+    // New holders land with stack 1 (fresh lands at 1; the dose
+    // only fires on reapply).
     if step.landed {
         let fresh = post.iter().find(|h| {
             h.spell_id == step.spell
@@ -2664,13 +2665,16 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
             ctx.pin("EXC-AUR-19", step);
             ctx.pin("EXC-AUR-25", step);
         }
-        ("apply-refresh", 1) => ctx.pin("EXC-AUR-1", step),
-        ("apply-refresh", 3) => ctx.pin("EXC-AUR-1", step),
+        // EXC-AUR-1 + EXC-AUR-2 stack half closed by the
+        // dose fix (was pinned at `apply-refresh` s1/s3 +
+        // `apply-refresh-fab` s2/s4): plain reapplies still
+        // refresh in place with the stack riding, and the
+        // fab-s4 both-shape reapply now doses 1->2 under
+        // the refresh verdict.
         // EXC-AUR-5 closed by the JEF-532 refresh fix
         // (recompute through unapply/reapply): the odd
-        // stack still rides (EXC-AUR-1).
-        ("apply-refresh-fab", 2) => ctx.pin("EXC-AUR-1", step),
-        ("apply-refresh-fab", 4) => ctx.pin("EXC-AUR-2", step),
+        // stack still rides on a non-stacking reapply.
+        ("apply-refresh-fab", 4) => ctx.pin("dose-shape", step),
         ("apply-partial", 2) => ctx.pin("EXC-AUR-4", step),
         ("apply-food", 5) => ctx.pin("EXC-AUR-6", step),
         ("apply-food", 8) => ctx.pin("EXC-AUR-13", step),
@@ -2833,8 +2837,8 @@ fn aura_stacking_trace_diff() {
         "P-AUR-14",
         "P-AUR-15",
         "P-AUR-16",
-        "EXC-AUR-1",
-        "EXC-AUR-2",
+        // EXC-AUR-1 closed by the dose fix (stacking reapplies dose).
+        // EXC-AUR-2 closed (charges half by the JEF-532 fix, stack half by the dose fix).
         "EXC-AUR-3",
         "EXC-AUR-4",
         // EXC-AUR-5 closed by the JEF-532 refresh fix (recompute).
@@ -2864,6 +2868,7 @@ fn aura_stacking_trace_diff() {
         "displace-shape",
         "fresh-shape",
         "block-shape",
+        "dose-shape",
     ] {
         let hits = ctx.pins.get(pin).map_or(0, Vec::len);
         if hits == 0 {
@@ -3026,8 +3031,8 @@ fn fix_463_mod_regen_is_periodic() {
 // #[ignore]d for fixer adoption). Leg (a) SPLIT by parent ruling 5:
 // the CHARGES half (`probe_532_refresh_charges_reseed`, adopted green
 // by the arm-1 fix) pins the charged-only remove+re-add; the STACK half
-// (`probe_532_refresh_stack_doses`, still ignored+RED under JEF-574)
-// pins the unbuilt dose path. The split is oracle-shaped, not just
+// (`probe_532_refresh_stack_doses`, adopted green by the dose fix)
+// pins the dose path. The split is oracle-shaped, not just
 // organizational: C++ routes a both-shape reapply (B3) down the dose
 // branch (`Unit.cpp:3361-3367`), where charges ride along untouched
 // (`SetStackAmount` never writes `m_procCharges`), so reseeding is
@@ -3100,13 +3105,17 @@ fn probe_532_refresh_charges_reseed() {
 
 /// JEF-532 refresh (a/stack): reapplying a stacking spell from the same
 /// caster doses the stack (C++ `ModStackAmount`, `Unit.cpp:3361-3367`).
-/// B3 carries both shapes (`stack_amount` 5, `proc_charges` 3); only
-/// the dose is asserted here — charges ride along on the dose path by
-/// oracle design (`SetStackAmount` never touches `m_procCharges`), and
-/// reseeding is pinned by the charges leg above. Still ignored+RED:
-/// the dose path is the deferred `DoseStack` submodel (JEF-574).
+/// B3 carries both shapes (`stack_amount` 5, `proc_charges` 3): the dose
+/// caps at 5, rescales each effect to `new_stack x per-dose` from the
+/// held base points, restores the clock from max, and leaves charges
+/// untouched (`SetStackAmount` never writes `m_procCharges` — charges
+/// ride the dose by oracle design, and reseeding stays pinned by the
+/// charges leg above). Adopted green by the dose fix (EXC-AUR-1 +
+/// EXC-AUR-2 stack half closed). RED pre-fix: stack stays 1.
+// One scenario, three legs (dose + cap + charges-ride):
+// splitting it would triple the B3 setup, not the coverage.
 #[test]
-#[ignore = "JEF-574 refresh dose: red leg (stack half of 532-a)"]
+#[allow(clippy::too_many_lines)]
 fn probe_532_refresh_stack_doses() {
     let mut fix = setup();
     let victim = fix.guids[0];
@@ -3123,14 +3132,76 @@ fn probe_532_refresh_stack_doses() {
         false,
         false,
     );
-    {
+    let per_dose = {
         let holders = fix.map.aura_holders(victim);
         assert_eq!(holders.len(), 1, "precondition: one holder lands");
         assert_eq!(
             holders[0].stack, 1,
             "precondition: first apply seats stack 1"
         );
+        assert_eq!(
+            holders[0].proc_charges, 3,
+            "precondition: first apply seeds charges"
+        );
+        let amount = holders[0].effects[0].as_ref().expect("effect").amount;
+        assert_eq!(amount, 10, "precondition: B3 per-dose 10 (bp 10, no mods)");
+        amount
+    };
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    {
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
+        assert_eq!(
+            holders[0].stack, 2,
+            "reapply of a stacking spell must dose to 2; RED pre-fix: stays 1"
+        );
+        let eff = holders[0].effects[0].as_ref().expect("effect");
+        assert_eq!(eff.amount, per_dose * 2, "dose must rescale to 2x per-dose");
+        assert_eq!(
+            eff.base_points, per_dose,
+            "dose must not rewrite held base points"
+        );
+        assert_eq!(
+            holders[0].proc_charges, 3,
+            "charges ride the dose untouched"
+        );
+        assert_eq!(
+            holders[0].duration_ms, holders[0].max_duration_ms,
+            "dose restores the clock from max"
+        );
     }
+    // Drive to cap: each reapply doses one more stack and rescales.
+    for (stack, mult) in [(3u32, 3i32), (4, 4), (5, 5)] {
+        fix.map.apply_spell_aura(
+            caster,
+            &spell,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(holders[0].stack, stack, "reapply must dose to {stack}");
+        assert_eq!(
+            holders[0].effects[0].as_ref().expect("effect").amount,
+            per_dose * mult,
+            "dose to {stack} must rescale to {stack}x per-dose"
+        );
+    }
+    // Spend the clock and a charge (simulated state setup); the
+    // at-cap dose restores the clock but touches neither stack
+    // nor charges.
+    fix.map.unit_base_mut(victim).expect("victim base").auras[0].duration_ms = 1;
+    fix.map.unit_base_mut(victim).expect("victim base").auras[0].proc_charges = 1;
     fix.map.apply_spell_aura(
         caster,
         &spell,
@@ -3141,10 +3212,24 @@ fn probe_532_refresh_stack_doses() {
         false,
     );
     let holders = fix.map.aura_holders(victim);
-    assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
     assert_eq!(
-        holders[0].stack, 2,
-        "reapply of a stacking spell must dose to 2; RED until JEF-574"
+        holders.len(),
+        1,
+        "at-cap reapply must not duplicate the holder"
+    );
+    assert_eq!(holders[0].stack, 5, "at-cap dose must hold the stack at 5");
+    assert_eq!(
+        holders[0].effects[0].as_ref().expect("effect").amount,
+        per_dose * 5,
+        "at-cap dose must leave amounts untouched"
+    );
+    assert_eq!(
+        holders[0].duration_ms, holders[0].max_duration_ms,
+        "at-cap dose must still restore the clock"
+    );
+    assert_eq!(
+        holders[0].proc_charges, 1,
+        "at-cap dose must leave spent charges alone"
     );
 }
 

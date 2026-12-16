@@ -398,7 +398,7 @@ caster reachability [verdict: PIN unreachable-by-construction].
 
 Inventory JEF-345 (t17m): 16 pins P-AUR-1..16, 26 divergences EXC-AUR-1..26.
 Verdict: submodels (StackGate verdict pipeline + mode-indexed RemovalFunnel;
-DoseStack only if EXC-AUR-1 is later fixed). R = aura.rs unless noted.
+DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
 | P-AUR-1 | same-spell diff-caster channeled skip :2233-2235 | Unit.cpp:3378-3380 | `AzerothSpec.StackGate.scanOne` (same-spell arm) via `stackGate`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_channeled` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-channeled` s1-2: cross-caster channeled pair lands fresh+fresh. Finding: match. |
@@ -418,13 +418,17 @@ DoseStack only if EXC-AUR-1 is later fixed). R = aura.rs unless noted.
 | P-AUR-15 | spec classification entry.rs:1308-1456 | SpellEntry.cpp:13-169 | `AzerothSpec.StackGate.spellSpecific` + `specificByFamily` + `SpellSpecific`/`specificCode` (`lean/AzerothSpec/StackGate.lean`) | `spellSpecific_*_pins`, `specificByFamily_ne_elixir`, `spellSpecific_ne_elixir`, `specificCode_injective` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | Classification observed through displacement in `apply-classes`: tracker/warlock/mage-armor/elemshield/poly per-target, sting/curse/aspect/shout/judgement/aura per-caster + sting cross-caster coexist, neghaste weak/strong. Finding: match. |
 | P-AUR-16 | single-target save filter :150-207 | Unit.cpp:3974-3988 | `AzerothSpec.RemovalFunnel.savable`/`savableRows` + `singleTargetShape` + `effectMaskOf` (`lean/AzerothSpec/RemovalFunnel.lean`) | `savable_eq`, `savable_*_pins`, `savableRows_*`, `singleTargetShape_iff`, `effectMaskOf_*` (`RemovalFunnelTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `save-rows` s10: 3 rows; own/other-caster, passive, channeled, sight, mask, and unknown-spell arms all exercised. Finding: match. |
 
-Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1 no
-stack-on-self/dose (refresh always, stack=1); -2 refresh ignores
-the StackAmount gate, and the procCharges gate is CLOSED by the
-JEF-532 charges fix (charged-only reapply strips the pair and
-rebuilds fresh, reseeding charges; goldens 0 flips 0 adds,
-probe-pinned; the stack half stays open with EXC-AUR-1 under
-JEF-574); -3 ALLOW_STACK treated as separate holders;
+Aura named exceptions (JEF-345; never silent drift): EXC-AUR-1
+CLOSED by the dose fix (same-caster stacking reapply doses:
+stack +1 capped at StackAmount, per-effect rescale to
+new_stack x per-dose, clock restored from max; goldens 1
+flip (`apply-refresh-fab` s4 stack 1->2) 0 adds,
+probe-pinned); -2 CLOSED (procCharges half by the JEF-532
+charges fix — charged-only reapply strips the pair and
+rebuilds fresh, reseeding charges — plus the StackAmount
+half by the dose fix; the gate consults both fields;
+goldens 0 flips 0 adds on the charges half, probe-pinned);
+-3 ALLOW_STACK treated as separate holders;
 -4 same-spell presence narrowed by the JEF-532 fix: held-side scanned,
 new-side APPLY_AURA-only (area family still skips); -5 CLOSED by the
 JEF-532 refresh fix (same-caster refresh recomputes fresh
@@ -446,12 +450,15 @@ apply displacement absent (save filter heuristic); -26 interrupt-strip
 drops proc/stealth/invis guards.
 
 DRT pins (JEF-348 golden steps; every pin asserted non-empty by the
-Rust test): -1 `apply-refresh` s1/s3 + `apply-refresh-fab` s2, plus a
-fresh-stack-1 assertion on every landed apply; -2 narrowed:
-`apply-refresh-fab` s4 still pins the both-shape B3 reapply
-refreshing in place (dose remainder, JEF-574), while the
-charges half is `probe_532_refresh_charges_reseed`
-(0 flips 0 adds); -3 `apply-separate` s4; -4 `apply-partial`
+Rust test): -1 CLOSED (was `apply-refresh` s1/s3 +
+`apply-refresh-fab` s2; the fresh-stack-1 assertion on every
+landed apply stays — fresh holders still land at 1, the
+dose only fires on reapply); -2 CLOSED and rewritten as
+the dose pin: `apply-refresh-fab` s4 doses the both-shape
+B3 reapply 1->2 under the `refresh` verdict (charges ride
+untouched), pinned by `probe_532_refresh_stack_doses` with
+at-cap and charges-ride legs (1 flip 0 adds); -3
+`apply-separate` s4; -4 `apply-partial`
 s2 (now fresh: the effect-less held holder coexists); -5
 CLOSED (`probe_532_refresh_takes_fresh_values` +
 `fix_390_taunt_refresh_no_refire` full value; 0 flips 0 adds); -6

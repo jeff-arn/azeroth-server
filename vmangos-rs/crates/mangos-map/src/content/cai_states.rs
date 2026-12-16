@@ -5936,9 +5936,10 @@ impl Map {
                 );
             }
         }
-        // `set_stack_amount` (and the landing stack of the
-        // cast loop above, which the Rust refresh path does
-        // not increment).
+        // `set_stack_amount`: the cast loop above doses
+        // toward `needed` when the spell stacks (plain
+        // refresh otherwise); the stomp governs the
+        // end-state stack either way.
         self.set_aura_stack_amount(hakkar, ZG_SPELL_HAKKAR_POWER, needed);
     }
 
