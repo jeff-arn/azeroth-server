@@ -1551,8 +1551,9 @@ def doneStackPayloads : List (String × String × String × String) :=
           [fxHolder aModDamageDone 4 70]) with stack := n })
 
 /-- `damage_done`: the DOT/DAMAGE mod sandwich (flat, pct,
-composed), the dot-op swap pair, op mismatch, the non-player
-subject skip (EXC-COE-8), and the zero-base pct skip pair. -/
+composed), the dot-op swap pair, op mismatch, the
+plain-creature subject skip (EXC-COE-8 closed; the arm
+stays a pin), and the zero-base pct skip pair. -/
 def doneModPayloads : List (String × String × String × String) :=
   let modH (op : Nat) (flat pct : Int) : List HolderFx :=
     [mkHolder 101
@@ -2303,7 +2304,8 @@ def modPayload (c : ModCase) :
       s.spellFamilyFlags c.op baseZero c.applied
   ("map", "apply_spell_mod", jModCase c,
     jObj [("out",
-        jRat (moddedValue c.subjectPlayer
+        jRat (moddedValue
+          (modSubjectOfPlayer c.subjectPlayer)
           (ignoresCasterModifiers s) sums
           (f32ToRat c.base.bits))),
       ("echo",
@@ -3068,8 +3070,8 @@ def pmodCase (auraProc : Nat) (owner other : UnitFx)
     scanModSums sources owner.holders 0 0x1 spellmodChanceOfSuccess
       (base == 0) none
   let modded :=
-    moddedValue owner.player (auraEx3 &&& 0x2000_0000 != 0)
-      sums base
+    moddedValue (modSubjectOfPlayer owner.player)
+      (auraEx3 &&& 0x2000_0000 != 0) sums base
   ⟨"proc_modded", 10001, auraProc, pfDealMeleeSwing,
     ex2CooldownBit, 0, 0x1, auraEx3, "none", false,
     pfDealMeleeSwing, 0,
@@ -3093,7 +3095,8 @@ def pmodPayload (c : ProcCase) :
 
 /-- `proc_modded`: flat and pct CHANCE_OF_SUCCESS mods move the
 threshold (pinned both sides), the creature-owner skip
-(EXC-COE-8), and the ex3 skip. -/
+(EXC-COE-8 closed; the arm stays a pin), and the ex3
+skip. -/
 def pmodPayloads : List (String × String × String × String) :=
   let other := mkUnitFx false
   let modH (flat pct : Int) : List HolderFx :=
@@ -3175,11 +3178,116 @@ def ladderPctPayloads :
         ({ owner with offTime := t1500, pct := c1_5 }) other []
         false)]
 
+/-! ## Map-side vectors: `apply_spell_mod` subject kinds -/
+
+/-- One direct spell-mod subject case (EXC-COE-8 close):
+the subject kind, whether its owner is on the map, and
+the OWNER's holders (subjects never carry scanned
+holders on this path). -/
+structure ModSubjectCase where
+  spell : SpellFx
+  op : Nat
+  base : F32Input
+  subject : ModSubject
+  ownerPresent : Bool
+  ownerHolders : List HolderFx
+  sources : List SourceFx
+  dropCharge : Bool
+  applied : Option (List (Nat × Nat))
+
+def jModSubjectKind : ModSubject → String
+  | .player => jStr "player"
+  | .pet => jStr "pet"
+  | .totem => jStr "totem"
+  | .creature => jStr "creature"
+  | .summon => jStr "summon"
+
+def jModSubjectCase (c : ModSubjectCase) : String :=
+  jObj [("spell", jSpellFx c.spell), ("op", toString c.op),
+    ("base", jFloat c.base),
+    ("subject", jModSubjectKind c.subject),
+    ("owner_present", jBool c.ownerPresent),
+    ("owner_auras", jArr (c.ownerHolders.map jHolderFx)),
+    ("sources", jArr (c.sources.map jSourceFx)),
+    ("drop", jBool c.dropCharge),
+    ("applied",
+      jMaybe (c.applied.map fun l =>
+        jArr (l.map fun (id, i) =>
+          jObj [("spell", toString id),
+            ("eff", toString i)])))]
+
+def modSubjectPayload (c : ModSubjectCase) :
+    (String × String × String × String) :=
+  let s := c.spell.spell
+  let baseZero := f32ToRat c.base.bits == 0
+  let sums :=
+    scanModSums c.sources c.ownerHolders s.spellFamilyName
+      s.spellFamilyFlags c.op baseZero c.applied
+  -- Pets and totems resolve only to a present owner (Rust
+  -- `spell_mod_owner`); an absent owner reads as a plain
+  -- creature, and summons never resolve.
+  let resolves : Bool :=
+    match c.subject with
+    | .player => true
+    | .pet | .totem => c.ownerPresent
+    | .creature | .summon => false
+  let effSubject : ModSubject :=
+    if resolves then c.subject else .creature
+  let drops :=
+    if resolves then
+      scanDrops c.sources c.ownerHolders s.spellFamilyName
+        s.spellFamilyFlags c.op baseZero c.applied
+    else []
+  ("map", "apply_spell_mod_subject", jModSubjectCase c,
+    jObj [("out",
+        jRat (moddedValue effSubject
+          (ignoresCasterModifiers s) sums
+          (f32ToRat c.base.bits))),
+      ("echo",
+        jObj [("sums", jModSums sums),
+          ("resolves", jBool resolves),
+          ("drops",
+            jArr (drops.map fun (id, i) =>
+              jObj [("spell", toString id),
+                ("eff", toString i)]))])])
+
+/-- `apply_spell_mod_subject`: pet flat/pct/drop arms, the
+pet ex3 gate-order arm, the totem flat arm, the
+never-redirecting summon arm, and the absent-owner
+fallback arm. Appended after `ladderPctPayloads` so
+existing ids never shift. -/
+def modSubjectPayloads :
+    List (String × String × String × String) :=
+  let base : ModSubjectCase :=
+    ⟨fxFlagged, spellmodDamage, c100_0, .pet, true, [],
+      [srcFull 101], false, none⟩
+  let ex3spell :=
+    mkSpellFx 1 2 0 0 0x2000_0000 0 1 60 0 0 0 0x1 dmgClassMagic 0 7 9
+      row3000 dur0
+      (mkEffFx effectSchoolDamage cneg1_0 25 0 0 0 c1_0, effZero,
+        effZero)
+  let hFlat : List HolderFx :=
+    [mkHolder 101 [mkAuraFx aAddFlat 0 10 0]]
+  let hPct : List HolderFx :=
+    [mkHolder 101 [mkAuraFx aAddPct 0 50 0]]
+  let hDrop : List HolderFx :=
+    [mkHolder 101 [mkAuraFx aAddFlat 0 10 1]]
+  [modSubjectPayload { base with ownerHolders := hFlat },
+    modSubjectPayload { base with ownerHolders := hPct },
+    modSubjectPayload
+      { base with ownerHolders := hDrop, dropCharge := true, applied := some [] },
+    modSubjectPayload { base with ownerHolders := hFlat, spell := ex3spell },
+    modSubjectPayload { base with subject := .totem, ownerHolders := hFlat },
+    modSubjectPayload { base with subject := .summon, ownerHolders := hFlat },
+    modSubjectPayload
+      { base with ownerHolders := hFlat, ownerPresent := false }]
+
 def mapPayloads : List (String × String × String × String) :=
   donePayloads ++ takenPayloads ++ meleePayloads
     ++ healDonePayloads ++ healTakenPayloads ++ modPayloads
     ++ routePayloads ++ ladderPayloads ++ wrathPayloads
     ++ omenPayloads ++ pmodPayloads ++ ladderPctPayloads
+    ++ modSubjectPayloads
 
 def allPayloads : List (String × String × String × String) :=
   spellsPayloads ++ mapPayloads

@@ -1101,16 +1101,18 @@ impl Map {
                 chance = speed as f32 * s.ppm_rate / 600.0;
             }
         }
-        if self.players.contains_key(&owner) {
-            chance = self.apply_spell_mod(
-                owner,
-                aura_spell,
-                spellmod::CHANCE_OF_SUCCESS,
-                chance,
-                false,
-                None,
-            );
-        }
+        // `GetSpellModOwner` (`UnitAuraProcHandler.cpp:477-479`):
+        // pet/totem owners read their player owner's
+        // chance mods; the choke leaves anything else
+        // at base.
+        chance = self.apply_spell_mod(
+            owner,
+            aura_spell,
+            spellmod::CHANCE_OF_SUCCESS,
+            chance,
+            false,
+            None,
+        );
         if self.spell_rng().frand01() * 100.0 >= chance {
             return (false, spe, true);
         }

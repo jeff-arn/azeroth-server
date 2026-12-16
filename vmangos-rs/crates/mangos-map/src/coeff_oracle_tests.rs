@@ -28,6 +28,10 @@
 //!   charge ledger: exactly the golden `drops` burn one charge
 //!   each (with the `0 -> -1` exhausted marker), every other mod
 //!   holder is untouched.
+//! * `apply_spell_mod_subject` is the owner-resolution twin:
+//!   the subject kind (pet/totem/summon/...) reads the owner's
+//!   holders through `spell_mod_owner`, drops land on the owner,
+//!   and non-resolving subjects pin `out` at base.
 //! * Proc families (`proc_ladder`, `proc_wrath`, `proc_omen`,
 //!   `proc_modded`) compare the observed 3-way verdict exactly:
 //!   `ok` = the positive instant trigger lands on the owner and
@@ -84,7 +88,7 @@ use crate::procs::ProcRaiseCtx;
 use crate::stores::WorldStores;
 
 /// Expected map-side golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: usize = 237;
+const EXPECTED_VECTORS: usize = 244;
 
 /// Fixture spell ids (all outside golden id space).
 const TRIGGER_ID: u32 = 20001;
@@ -105,6 +109,8 @@ const GUID_VICTIM: u32 = 9;
 const GUID_OWNER: u32 = 10;
 const GUID_OTHER: u32 = 11;
 const GUID_PET_OWNER: u32 = 12;
+/// Well-formed but never added (absent-owner subject vectors).
+const GUID_ABSENT_OWNER: u32 = 13;
 
 /// `TARGET_UNIT` implicit target.
 const TARGET_UNIT: u32 = 25;
@@ -1756,6 +1762,234 @@ fn check_apply_spell_mod(
     assert_eq!(dropped, golden_drops, "{what}: drops");
 }
 
+#[allow(clippy::cast_precision_loss)] // echo sums are screened small
+#[allow(clippy::too_many_lines)] // one subject vector per call shape
+fn check_apply_spell_mod_subject(
+    input: &BTreeMap<String, Json>,
+    lean: &BTreeMap<String, Json>,
+    infos: &mangos_world_data::player_info::PlayerInfos,
+    id: u32,
+    what: &str,
+) {
+    let spell_map = obj(input, "spell");
+    let spell = parse_spell(spell_map, -1, 0, &format!("{what} spell"));
+    let op = as_u32(get_int(input, "op"), &format!("{what} op"));
+    let base = parse_float(obj(input, "base"), &format!("{what} base"));
+    let drop = get_bool(input, "drop");
+    let applied_map = obj(input, "applied");
+    let kind = get_str(input, "subject").to_owned();
+    let owner_present = get_bool(input, "owner_present");
+    let mut stores = WorldStores::empty();
+    install_dbc_rows(&mut stores, spell_map, &format!("{what} spell"));
+    for (i, source_json) in arr(input, "sources").iter().enumerate() {
+        install_source(
+            &mut stores,
+            as_map(source_json, &format!("{what} src{i}")),
+            &format!("{what} src{i}"),
+        );
+    }
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: CREATURE_CASTER,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        level_min: 60,
+        level_max: 60,
+        creature_type: 7,
+        rank: 0,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    let mut map = Map::new(
+        0,
+        0,
+        test_config(),
+        Arc::new(stores),
+        WorldRng::from_seed(u64::from(id) + 1),
+    );
+    let bystander = spawn_bystander(&mut map, infos);
+    let owner_guid = if owner_present {
+        let player = materialize(GUID_OWNER, infos);
+        let guid = player.unit.guid();
+        map.add_player(player, &RespawnTimes::default(), 1_800_000_000, NOW_MS);
+        guid
+    } else {
+        materialize(GUID_ABSENT_OWNER, infos).unit.guid()
+    };
+    let pos = map.unit_position(bystander).expect("positioned");
+    let subject = match kind.as_str() {
+        "player" => owner_guid,
+        "pet" => {
+            let pet = map
+                .summon_creature(CREATURE_CASTER, pos, bystander, 0, 0)
+                .expect("summon subject");
+            map.pets.insert(
+                pet,
+                PetState {
+                    owner: owner_guid,
+                    pet_number: 1,
+                    pet_type: PET_TYPE_SUMMON,
+                    created_by_spell: 0,
+                    react_state: 0,
+                    command_state: 0,
+                    commanded_victim: None,
+                    action_bar: [(0, 0); 10],
+                    spells: Vec::new(),
+                    teach_spells: Vec::new(),
+                    loyalty_points: 0,
+                    training_points: 0,
+                    reset_talents_cost: 0,
+                    reset_talents_time: 0,
+                    enabled: true,
+                },
+            );
+            pet
+        }
+        "totem" => {
+            let totem = map
+                .summon_creature(CREATURE_CASTER, pos, bystander, 0, 0)
+                .expect("summon subject");
+            map.totems.insert(
+                totem,
+                TotemState {
+                    owner: owner_guid,
+                    slot: None,
+                    totem_spell_id: 0,
+                    active: true,
+                    duration_ms: None,
+                    victim: ObjectGuid::EMPTY,
+                },
+            );
+            totem
+        }
+        "summon" => map
+            .summon_creature(CREATURE_CASTER, pos, owner_guid, 0, 0)
+            .expect("summon subject"),
+        "creature" => map
+            .summon_creature(CREATURE_CASTER, pos, bystander, 0, 0)
+            .expect("summon subject"),
+        unknown => panic!("{what}: unknown subject {unknown:?}"),
+    };
+    // Owner holders install on the owner unit when present; an
+    // absent owner's holders exist only as unscanned echo inputs
+    // (pinned via `out`, which must equal base).
+    if owner_present {
+        for (i, holder_json) in arr(input, "owner_auras").iter().enumerate() {
+            push_holder(
+                &mut map,
+                owner_guid,
+                owner_guid,
+                as_map(holder_json, &format!("{what} holder{i}")),
+                &format!("{what} holder{i}"),
+            );
+        }
+    }
+    let _ = map.drain_events();
+    // Drops land on the holder unit (the owner when present).
+    let holder_unit = if owner_present { owner_guid } else { subject };
+    let before: Vec<(u32, u8, i32)> = map
+        .aura_holders(holder_unit)
+        .iter()
+        .flat_map(|holder| {
+            holder.effects.iter().enumerate().filter_map(|(i, eff)| {
+                eff.filter(|state| {
+                    state.aura_type == aura_type::ADD_FLAT_MODIFIER
+                        || state.aura_type == aura_type::ADD_PCT_MODIFIER
+                })
+                .map(|state| {
+                    (
+                        holder.spell_id,
+                        u8::try_from(i).expect("eff idx"),
+                        state.mod_charges,
+                    )
+                })
+            })
+        })
+        .collect();
+    let echo = obj(lean, "echo");
+    let sums = obj(echo, "sums");
+    let flat = as_i32(get_int(sums, "flat"), &format!("{what} flat")) as f32;
+    let pct = as_i32(get_int(sums, "pct"), &format!("{what} pct")) as f32;
+    let expected = spell_mod_apply(base, flat, pct);
+    let mut ledger: Vec<(u32, u8)> = if get_bool(applied_map, "some") {
+        arr(applied_map, "v")
+            .iter()
+            .map(|entry| {
+                let entry_map = as_map(entry, &format!("{what} applied"));
+                (
+                    as_u32(get_int(entry_map, "spell"), &format!("{what} spell")),
+                    as_u32(get_int(entry_map, "eff"), &format!("{what} eff")) as u8,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let has_ledger = get_bool(applied_map, "some");
+    let out = if has_ledger {
+        map.apply_spell_mod(subject, &spell, op, base, drop, Some(&mut ledger))
+    } else {
+        map.apply_spell_mod(subject, &spell, op, base, drop, None)
+    };
+    // Non-resolving subjects never scan, and ex3 spells never
+    // scan: the echo sums are unscanned inputs there, pinned
+    // only via `out` (which must equal base — if a gate
+    // vanished, `out` would move).
+    let resolves = get_bool(echo, "resolves");
+    if resolves && spell.attributes_ex3 & 0x2000_0000 == 0 {
+        assert_close_f32(out, expected, &format!("{what}: sums"));
+    }
+    assert_close(out, parse_rat(obj(lean, "out")), &format!("{what}: out"));
+    // Exactly the golden drops burn one charge each.
+    let drops = arr(echo, "drops");
+    let after: Vec<(u32, u8, i32)> = map
+        .aura_holders(holder_unit)
+        .iter()
+        .flat_map(|holder| {
+            holder.effects.iter().enumerate().filter_map(|(i, eff)| {
+                eff.filter(|state| {
+                    state.aura_type == aura_type::ADD_FLAT_MODIFIER
+                        || state.aura_type == aura_type::ADD_PCT_MODIFIER
+                })
+                .map(|state| {
+                    (
+                        holder.spell_id,
+                        u8::try_from(i).expect("eff idx"),
+                        state.mod_charges,
+                    )
+                })
+            })
+        })
+        .collect();
+    assert_eq!(before.len(), after.len(), "{what}: holder count");
+    let mut dropped: Vec<(u32, u8)> = Vec::new();
+    for ((spell_id, eff_idx, old), (_, _, new)) in before.iter().zip(after.iter()) {
+        if old == new {
+            continue;
+        }
+        let want = if *old == 1 { -1 } else { old - 1 };
+        assert_eq!(*new, want, "{what}: drop ({spell_id}, {eff_idx})");
+        dropped.push((*spell_id, *eff_idx));
+    }
+    let mut golden_drops: Vec<(u32, u8)> = drops
+        .iter()
+        .map(|entry| {
+            let entry_map = as_map(entry, &format!("{what} drop"));
+            (
+                as_u32(get_int(entry_map, "spell"), &format!("{what} spell")),
+                as_u32(get_int(entry_map, "eff"), &format!("{what} eff")) as u8,
+            )
+        })
+        .collect();
+    dropped.sort_unstable();
+    golden_drops.sort_unstable();
+    assert_eq!(dropped, golden_drops, "{what}: drops");
+}
+
 // Proc scenes.
 
 /// Proc-spell kind (golden `proc`).
@@ -2341,6 +2575,9 @@ fn coeff_oracle_vectors_map() {
             "heal_done" => check_heal_done(&input, &lean, &infos, id, &what),
             "heal_taken" => check_heal_taken(&input, &lean, &infos, id, &what),
             "apply_spell_mod" => check_apply_spell_mod(&input, &lean, &infos, id, &what),
+            "apply_spell_mod_subject" => {
+                check_apply_spell_mod_subject(&input, &lean, &infos, id, &what);
+            }
             "route_direct" => check_route_direct(&input, &lean, &infos, id, &what),
             "route_snapshot_damage" => {
                 check_route_snapshot_damage(&input, &lean, &infos, id, &what);
@@ -2356,4 +2593,426 @@ fn coeff_oracle_vectors_map() {
         }
     }
     assert_eq!(count, EXPECTED_VECTORS, "map vector count");
+}
+
+// ===== Batch-6 runtime RED legs (coordinator-written, #[ignore]d for fixer
+// adoption). All assert FIXED behavior. =====
+
+/// Batch-6 mod-owner scene: owner player P holding one flat spellmod
+/// holder, pet creature E owned by P, and plain creature C. Returns the
+/// map, (P, E, C), and the cast spell.
+// Small spellmod-op enum values cast to i32 for holder fields; no wrap possible.
+#[allow(clippy::cast_possible_wrap)]
+fn mod_owner_scene(charges: i32) -> (Map, (ObjectGuid, ObjectGuid, ObjectGuid), SpellEntry) {
+    const SOURCE_ID: u32 = 71001;
+    const SPELL_ID: u32 = 71002;
+    const PET_ENTRY: u32 = 71003;
+    const GUID_P: u32 = 20;
+    let infos = test_infos();
+    let mut stores = WorldStores::empty();
+    let mut source = SpellEntry {
+        id: SOURCE_ID,
+        spell_family_name: 0,
+        ..Default::default()
+    };
+    source.effects[0].item_type = 1;
+    stores.spells.spells.insert(SOURCE_ID, source);
+    let spell = SpellEntry {
+        id: SPELL_ID,
+        spell_family_name: 0,
+        spell_family_flags: 1,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(SPELL_ID, spell.clone());
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: PET_ENTRY,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        level_min: 60,
+        level_max: 60,
+        creature_type: 1,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    let mut map = Map::new(
+        0,
+        0,
+        test_config(),
+        Arc::new(stores),
+        WorldRng::from_seed(571),
+    );
+    let bystander = spawn_bystander(&mut map, &infos);
+    let player = materialize(GUID_P, &infos);
+    let p = player.unit.guid();
+    map.add_player(player, &RespawnTimes::default(), 1_800_000_000, NOW_MS);
+    let pos = map.unit_position(bystander).expect("positioned");
+    let e = map
+        .summon_creature(PET_ENTRY, pos, bystander, 0, 0)
+        .expect("summon pet");
+    let c = map
+        .summon_creature(PET_ENTRY, pos, bystander, 0, 0)
+        .expect("summon plain");
+    map.pets.insert(
+        e,
+        PetState {
+            owner: p,
+            pet_number: 1,
+            pet_type: PET_TYPE_SUMMON,
+            created_by_spell: 0,
+            react_state: 0,
+            command_state: 0,
+            commanded_victim: None,
+            action_bar: [(0, 0); 10],
+            spells: Vec::new(),
+            teach_spells: Vec::new(),
+            loyalty_points: 0,
+            training_points: 0,
+            reset_talents_cost: 0,
+            reset_talents_time: 0,
+            enabled: true,
+        },
+    );
+    let mut holder = AuraHolder::new(SOURCE_ID, p, 60, -1, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::ADD_FLAT_MODIFIER,
+        amount: 10,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spellmod::DAMAGE as i32,
+        mod_charges: charges,
+    });
+    map.unit_base_mut(p).expect("owner base").auras.push(holder);
+    let _ = map.drain_events();
+    (map, (p, e, c), spell)
+}
+
+// PARITY-PROBE JEF-571 (adopted): pets use their owner's
+// spellmods (`GetSpellModOwner`). Owner P holds a +10 flat
+// `SPELLMOD_DAMAGE` mod (family 0, mask 1); pet E must read it.
+#[test]
+fn probe_571_pet_uses_owner_mods() {
+    let (mut map, (p, e, c), spell) = mod_owner_scene(0);
+    let owner = map.apply_spell_mod(p, &spell, spellmod::DAMAGE, 100.0, false, None);
+    assert_close_f32(owner, 110.0, "control: owner reads own mod");
+    let plain = map.apply_spell_mod(c, &spell, spellmod::DAMAGE, 100.0, false, None);
+    assert_close_f32(plain, 100.0, "control: plain creature unmodded");
+    let pet = map.apply_spell_mod(e, &spell, spellmod::DAMAGE, 100.0, false, None);
+    assert_close_f32(pet, 110.0, "pet must read owner mods");
+}
+
+// PARITY-PROBE JEF-571 charge leg (adopted): a charge-dropping
+// pet-subject call burns the OWNER's mod charge (1 -> -1
+// exhausted marker).
+#[test]
+fn probe_571_charge_drop_on_owner() {
+    let (mut map, (p, e, _c), spell) = mod_owner_scene(1);
+    let mut ledger: Vec<(u32, u8)> = Vec::new();
+    let _ = map.apply_spell_mod(e, &spell, spellmod::DAMAGE, 100.0, true, Some(&mut ledger));
+    let charges = map
+        .aura_holders(p)
+        .iter()
+        .flat_map(|h| h.effects.iter().flatten())
+        .filter(|state| state.aura_type == aura_type::ADD_FLAT_MODIFIER)
+        .map(|state| state.mod_charges)
+        .collect::<Vec<_>>();
+    assert_eq!(charges, vec![-1], "owner charge must drop to -1");
+}
+
+// JEF-571 fix: per-op owner-resolution pins across subject kinds.
+
+/// All 26 spellmod ops wired at the `apply_spell_mod` call sites.
+const MOD_571_OPS: [u32; 26] = [
+    spellmod::DAMAGE,
+    spellmod::DURATION,
+    spellmod::THREAT,
+    spellmod::ATTACK_POWER,
+    spellmod::CHARGES,
+    spellmod::RANGE,
+    spellmod::RADIUS,
+    spellmod::CRITICAL_CHANCE,
+    spellmod::ALL_EFFECTS,
+    spellmod::NOT_LOSE_CASTING_TIME,
+    spellmod::CASTING_TIME,
+    spellmod::COOLDOWN,
+    spellmod::SPEED,
+    spellmod::COST,
+    spellmod::CRIT_DAMAGE_BONUS,
+    spellmod::RESIST_MISS_CHANCE,
+    spellmod::JUMP_TARGETS,
+    spellmod::CHANCE_OF_SUCCESS,
+    spellmod::ACTIVATION_TIME,
+    spellmod::EFFECT_PAST_FIRST,
+    spellmod::GLOBAL_COOLDOWN,
+    spellmod::DOT,
+    spellmod::HASTE,
+    spellmod::SPELL_BONUS_DAMAGE,
+    spellmod::MULTIPLE_VALUE,
+    spellmod::RESIST_DISPEL_CHANCE,
+];
+
+/// Subject kinds for the 571 all-ops scene.
+struct ModSubjects571 {
+    owner: ObjectGuid,
+    pet: ObjectGuid,
+    totem: ObjectGuid,
+    plain: ObjectGuid,
+    summon: ObjectGuid,
+    stray_pet: ObjectGuid,
+}
+
+// Small spellmod-op enum values cast to i32 for holder fields; no wrap possible.
+#[allow(clippy::cast_possible_wrap)]
+#[allow(clippy::too_many_lines)] // one scene for all six subject kinds
+fn mod_owner_scene_kinds() -> (Map, ModSubjects571, SpellEntry) {
+    const SOURCE_ID: u32 = 71001;
+    const SPELL_ID: u32 = 71002;
+    const PET_ENTRY: u32 = 71003;
+    const GUID_P: u32 = 20;
+    const GUID_ABSENT: u32 = 21;
+    let infos = test_infos();
+    let mut stores = WorldStores::empty();
+    let mut source = SpellEntry {
+        id: SOURCE_ID,
+        spell_family_name: 0,
+        ..Default::default()
+    };
+    source.effects[0].item_type = 1;
+    stores.spells.spells.insert(SOURCE_ID, source);
+    let spell = SpellEntry {
+        id: SPELL_ID,
+        spell_family_name: 0,
+        spell_family_flags: 1,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(SPELL_ID, spell.clone());
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(vec![CreatureInfo {
+        entry: PET_ENTRY,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        level_min: 60,
+        level_max: 60,
+        creature_type: 1,
+        ..Default::default()
+    }]);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
+    let mut map = Map::new(
+        0,
+        0,
+        test_config(),
+        Arc::new(stores),
+        WorldRng::from_seed(571),
+    );
+    let bystander = spawn_bystander(&mut map, &infos);
+    let player = materialize(GUID_P, &infos);
+    let owner_guid = player.unit.guid();
+    map.add_player(player, &RespawnTimes::default(), 1_800_000_000, NOW_MS);
+    // Well-formed but never added: the stray pet's absent owner.
+    let absent = materialize(GUID_ABSENT, &infos).unit.guid();
+    let pos = map.unit_position(bystander).expect("positioned");
+    let pet = map
+        .summon_creature(PET_ENTRY, pos, bystander, 0, 0)
+        .expect("summon pet");
+    let totem = map
+        .summon_creature(PET_ENTRY, pos, bystander, 0, 0)
+        .expect("summon totem base");
+    let plain = map
+        .summon_creature(PET_ENTRY, pos, bystander, 0, 0)
+        .expect("summon plain");
+    // Player-summoned temp summon: summoner holds mods, but
+    // summons never redirect.
+    let summon = map
+        .summon_creature(PET_ENTRY, pos, owner_guid, 0, 0)
+        .expect("summon summon");
+    let stray = map
+        .summon_creature(PET_ENTRY, pos, bystander, 0, 0)
+        .expect("summon stray");
+    for (guid, owner) in [(pet, owner_guid), (stray, absent)] {
+        map.pets.insert(
+            guid,
+            PetState {
+                owner,
+                pet_number: 1,
+                pet_type: PET_TYPE_SUMMON,
+                created_by_spell: 0,
+                react_state: 0,
+                command_state: 0,
+                commanded_victim: None,
+                action_bar: [(0, 0); 10],
+                spells: Vec::new(),
+                teach_spells: Vec::new(),
+                loyalty_points: 0,
+                training_points: 0,
+                reset_talents_cost: 0,
+                reset_talents_time: 0,
+                enabled: true,
+            },
+        );
+    }
+    map.totems.insert(
+        totem,
+        TotemState {
+            owner: owner_guid,
+            slot: None,
+            totem_spell_id: 0,
+            active: true,
+            duration_ms: None,
+            victim: ObjectGuid::EMPTY,
+        },
+    );
+    // One flat +10 holder per op on the owner (family 0, mask 1).
+    for op in MOD_571_OPS {
+        let mut holder = AuraHolder::new(SOURCE_ID, owner_guid, 60, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::ADD_FLAT_MODIFIER,
+            amount: 10,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: op as i32,
+            mod_charges: 0,
+        });
+        map.unit_base_mut(owner_guid)
+            .expect("owner base")
+            .auras
+            .push(holder);
+    }
+    let _ = map.drain_events();
+    (
+        map,
+        ModSubjects571 {
+            owner: owner_guid,
+            pet,
+            totem,
+            plain,
+            summon,
+            stray_pet: stray,
+        },
+        spell,
+    )
+}
+
+#[test]
+fn spellmod_571_pet_subject_all_ops() {
+    let (mut map, subjects, spell) = mod_owner_scene_kinds();
+    for op in MOD_571_OPS {
+        let owner = map.apply_spell_mod(subjects.owner, &spell, op, 100.0, false, None);
+        assert_close_f32(
+            owner,
+            110.0,
+            &format!("control op {op}: owner reads own mod"),
+        );
+        let pet = map.apply_spell_mod(subjects.pet, &spell, op, 100.0, false, None);
+        assert_close_f32(pet, 110.0, &format!("pet must read owner mod for op {op}"));
+    }
+}
+
+#[test]
+fn spellmod_571_totem_subject_all_ops() {
+    let (mut map, subjects, spell) = mod_owner_scene_kinds();
+    for op in MOD_571_OPS {
+        let totem = map.apply_spell_mod(subjects.totem, &spell, op, 100.0, false, None);
+        assert_close_f32(
+            totem,
+            110.0,
+            &format!("totem must read owner mod for op {op}"),
+        );
+    }
+}
+
+#[test]
+fn spellmod_571_creature_subject_all_ops_base() {
+    let (mut map, subjects, spell) = mod_owner_scene_kinds();
+    for op in MOD_571_OPS {
+        let plain = map.apply_spell_mod(subjects.plain, &spell, op, 100.0, false, None);
+        assert_close_f32(
+            plain,
+            100.0,
+            &format!("plain creature unmodded for op {op}"),
+        );
+    }
+}
+
+#[test]
+fn spellmod_571_summon_subject_all_ops_base() {
+    let (mut map, subjects, spell) = mod_owner_scene_kinds();
+    for op in MOD_571_OPS {
+        let summon = map.apply_spell_mod(subjects.summon, &spell, op, 100.0, false, None);
+        assert_close_f32(
+            summon,
+            100.0,
+            &format!("player-summoned summon never redirects for op {op}"),
+        );
+    }
+}
+
+#[test]
+fn spellmod_571_absent_owner_pet_all_ops_base() {
+    let (mut map, subjects, spell) = mod_owner_scene_kinds();
+    for op in MOD_571_OPS {
+        let stray = map.apply_spell_mod(subjects.stray_pet, &spell, op, 100.0, false, None);
+        assert_close_f32(
+            stray,
+            100.0,
+            &format!("owner-absent pet falls back to base for op {op}"),
+        );
+    }
+}
+
+#[test]
+fn spellmod_571_remove_exhausted_redirects_to_owner() {
+    let (mut map, subjects, _spell) = mod_owner_scene_kinds();
+    // Exhaust every owner holder (all share the scene source
+    // id), then remove through the pet subject: the owner's
+    // holders must go.
+    let before = map.aura_holders(subjects.owner).len();
+    assert_eq!(before, MOD_571_OPS.len(), "owner holder count");
+    map.unit_base_mut(subjects.owner)
+        .expect("owner base")
+        .auras
+        .iter_mut()
+        .for_each(|holder| {
+            // Production talent mods are cancelable
+            // (`aura.rs`); the scene default is not.
+            holder.cancelable = true;
+            holder
+                .effects
+                .iter_mut()
+                .flatten()
+                .for_each(|state| state.mod_charges = -1);
+        });
+    map.remove_exhausted_spell_mods(subjects.pet, &[(71001, 0)]);
+    assert!(
+        map.aura_holders(subjects.owner).is_empty(),
+        "exhausted owner holder removed via pet subject"
+    );
+}
+
+#[test]
+fn spellmod_571_dead_owner_pet_and_totem_read_mods() {
+    use mangos_entities::unit::DeathState;
+    let (mut map, subjects, spell) = mod_owner_scene_kinds();
+    map.unit_base_mut(subjects.owner)
+        .expect("owner base")
+        .death_state = DeathState::Dead;
+    assert!(
+        !map.unit_is_alive(subjects.owner),
+        "owner must read dead for the no-alive-requirement pin"
+    );
+    let pet = map.apply_spell_mod(subjects.pet, &spell, spellmod::DAMAGE, 100.0, false, None);
+    assert_close_f32(pet, 110.0, "pet reads dead owner mods");
+    let totem = map.apply_spell_mod(subjects.totem, &spell, spellmod::DAMAGE, 100.0, false, None);
+    assert_close_f32(totem, 110.0, "totem reads dead owner mods");
 }

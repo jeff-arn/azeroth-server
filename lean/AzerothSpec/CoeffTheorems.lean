@@ -47,10 +47,11 @@ Centerpieces, per the slice brief:
   when the rate is positive, composed through the
   dealer-side aura ladder arm.
 
-Named exceptions stay named, except EXC-COE-4, which the
-fixed PPM speed read closes. Where Rust and the C++
-oracle diverge (EXC-COE-1..EXC-COE-3, EXC-COE-5,
-EXC-COE-6, EXC-COE-8..EXC-COE-10), the theorems pin the
+Named exceptions stay named, except EXC-COE-4 and
+EXC-COE-8, which the fixed PPM speed read and the
+owner-resolved spell-mod gate close. Where Rust and the
+C++ oracle diverge (EXC-COE-1..EXC-COE-3, EXC-COE-5,
+EXC-COE-6, EXC-COE-9, EXC-COE-10), the theorems pin the
 modeled Rust side only and say so at the theorem: the
 channeled infinite-duration base (EXC-COE-1, contrast
 pin against the unapplied C++ contrast definition), the
@@ -58,8 +59,9 @@ absent Seal of Righteousness arm (EXC-COE-2), the chain
 arm dead at its wired caller (EXC-COE-3), the fixed PPM
 speed decode with its no-auto-pass pin (EXC-COE-4,
 closed) and the missing de-haste and ranged field
-(EXC-COE-5, EXC-COE-6), the pet-owner spell-mod gap
-(EXC-COE-8), the proto school mask (EXC-COE-9), and the
+(EXC-COE-5, EXC-COE-6), the owner-resolved spell-mod
+gate (EXC-COE-8, closed), the proto school mask
+(EXC-COE-9), and the
 absent paladin fallthrough (EXC-COE-10). The item and
 enchant ladders are
 EXC-COE-7: they have no Rust runtime until JEF-436
@@ -168,7 +170,8 @@ macro "coe_eval" : tactic =>
     effectPenaltyStep, truncRatToNat, ratTrunc, ratFloor,
     ptOt, isChanneled, bitTest, isAreaEffectTarget,
     isPeriodicAuraName, levelPenalty, spellModApply,
-    moddedValue, ignoresCasterModifiers, effectAt,
+    moddedValue, subjectReadsMods, modSubjectOfPlayer,
+    ignoresCasterModifiers, effectAt,
     schoolMask, isMeleeDamageClass, excCoe1CppChanneledBase,
     bonusCoefficientColumn, customCoefficient, chainScale,
     sealOfRighteousnessGate, excCoe2SealOfRighteousnessCoeff,
@@ -467,31 +470,47 @@ theorem spellModApply_mono_base {a b : Rat} (h : a ≤ b)
   apply mul_le_mul_of_nonneg_right _ hpct
   linarith
 
-/-- EXC-COE-8 (pet casters/owners miss spell-mods; named,
-not closed): a non-player subject gets the base value,
-never the owner-resolved mods C++ would apply. -/
-theorem excCoe8_moddedValue_nonplayer (ignores : Bool)
+/-- EXC-COE-8 CLOSED (pet/totem casters read owner
+mods): a plain-creature subject gets the base value. -/
+theorem excCoe8_fixed_moddedValue_creature
+    (ignores : Bool) (mods : ModSums) (base : Rat) :
+    moddedValue .creature ignores mods base = base := by
+  simp [moddedValue, subjectReadsMods]
+
+/-- EXC-COE-8 CLOSED: a temp-summon subject likewise
+gets the base value (never redirects). -/
+theorem excCoe8_fixed_moddedValue_summon (ignores : Bool)
     (mods : ModSums) (base : Rat) :
-    moddedValue false ignores mods base = base := by
-  simp [moddedValue]
+    moddedValue .summon ignores mods base = base := by
+  simp [moddedValue, subjectReadsMods]
+
+/-- EXC-COE-8 CLOSED: pet and totem subjects take the
+(owner-scanned) mods. -/
+theorem excCoe8_fixed_moddedValue_pet_totem
+    (mods : ModSums) (base : Rat) :
+    moddedValue .pet false mods base =
+        spellModApply base mods.totalFlat mods.totalPct ∧
+      moddedValue .totem false mods base =
+        spellModApply base mods.totalFlat mods.totalPct := by
+  simp [moddedValue, subjectReadsMods]
 
 /-- The ignore-caster-modifiers bit drops the mods. -/
-theorem moddedValue_ignores (subjectIsPlayer : Bool)
+theorem moddedValue_ignores (subject : ModSubject)
     (mods : ModSums) (base : Rat) :
-    moddedValue subjectIsPlayer true mods base = base := by
+    moddedValue subject true mods base = base := by
   simp [moddedValue]
 
 /-- A player subject on a normal spell takes the mods. -/
 theorem moddedValue_player (mods : ModSums) (base : Rat) :
-    moddedValue true false mods base =
+    moddedValue .player false mods base =
       spellModApply base mods.totalFlat mods.totalPct := by
-  simp [moddedValue]
+  simp [moddedValue, subjectReadsMods]
 
 /-- Zero mods are the identity through the gate either
 way. -/
-theorem moddedValue_zero_mods (subjectIsPlayer ignores : Bool)
-    (base : Rat) :
-    moddedValue subjectIsPlayer ignores ⟨0, 0⟩ base = base := by
+theorem moddedValue_zero_mods (subject : ModSubject)
+    (ignores : Bool) (base : Rat) :
+    moddedValue subject ignores ⟨0, 0⟩ base = base := by
   unfold moddedValue
   split_ifs
   · exact spellModApply_zero base
@@ -500,10 +519,11 @@ theorem moddedValue_zero_mods (subjectIsPlayer ignores : Bool)
 /-- The modded value is monotone in the base under a
 non-negative percent factor. -/
 theorem moddedValue_mono {a b : Rat} (h : a ≤ b)
-    (subjectIsPlayer ignores : Bool) (mods : ModSums)
+    (subject : ModSubject) (ignores : Bool)
+    (mods : ModSums)
     (hpct : (0 : Rat) ≤ 100 + (mods.totalPct : Rat)) :
-    moddedValue subjectIsPlayer ignores mods a ≤
-      moddedValue subjectIsPlayer ignores mods b := by
+    moddedValue subject ignores mods a ≤
+      moddedValue subject ignores mods b := by
   unfold moddedValue
   split_ifs
   · exact spellModApply_mono_base h _ _ hpct
@@ -2105,10 +2125,10 @@ theorem spellBonusWithCoeffs_sandwich_pins :
           true ⟨0, 10⟩ = 55 := by
   coe_eval
 
-/-- EXC-COE-8 at the combine (named, not closed): with a
-non-player mod subject the SPELL_BONUS_DAMAGE mods are
-dropped wholesale — any two mod bundles agree. -/
-theorem excCoe8_spellBonusWithCoeffs_nonplayer
+/-- EXC-COE-8 CLOSED at the combine: with a
+plain-creature mod subject the SPELL_BONUS_DAMAGE mods
+are dropped wholesale — any two mod bundles agree. -/
+theorem excCoe8_fixed_spellBonusWithCoeffs_creature
     (s : CoeffSpell) (row : Option CastTimeRow)
     (dc : Option Int) (eff : Nat) (total benefit : Rat)
     (dot donePart : Bool) (m1 m2 : ModSums) :
@@ -2117,9 +2137,9 @@ theorem excCoe8_spellBonusWithCoeffs_nonplayer
       spellBonusWithCoeffs s row dc eff total benefit dot
         donePart false m2 := by
   unfold spellBonusWithCoeffs
-  simp only []
-  rw [excCoe8_moddedValue_nonplayer,
-    excCoe8_moddedValue_nonplayer]
+  simp only [modSubjectOfPlayer]
+  rw [excCoe8_fixed_moddedValue_creature,
+    excCoe8_fixed_moddedValue_creature]
 
 /-- The ignore-caster-modifiers bit likewise makes the
 sandwich mods irrelevant. -/
@@ -3141,7 +3161,8 @@ theorem auraProcRolls_eq (chance : Rat) (owner : Bool)
     (ignores : Bool) (mods : ModSums) (roll : Rat) :
     auraProcRolls chance owner ignores mods roll =
       rollChanceF
-        (moddedValue owner ignores mods chance) roll := rfl
+        (moddedValue (modSubjectOfPlayer owner) ignores
+          mods chance) roll := rfl
 
 /-- Zero mods make the aura roll the bare ladder roll. -/
 theorem auraProcRolls_zero_mods (chance roll : Rat)
@@ -3150,13 +3171,15 @@ theorem auraProcRolls_zero_mods (chance roll : Rat)
       rollChanceF chance roll := by
   rw [auraProcRolls_eq, moddedValue_zero_mods]
 
-/-- EXC-COE-8 at the aura roll (named, not closed): a
-non-player owner drops CHANCE_OF_SUCCESS wholesale. -/
-theorem excCoe8_auraProcRolls_nonplayer (chance roll : Rat)
-    (ignores : Bool) (m1 m2 : ModSums) :
+/-- EXC-COE-8 CLOSED at the aura roll: a
+plain-creature owner drops CHANCE_OF_SUCCESS wholesale. -/
+theorem excCoe8_fixed_auraProcRolls_creature
+    (chance roll : Rat) (ignores : Bool)
+    (m1 m2 : ModSums) :
     auraProcRolls chance false ignores m1 roll =
       auraProcRolls chance false ignores m2 roll := by
-  simp only [auraProcRolls_eq, excCoe8_moddedValue_nonplayer]
+  simp only [auraProcRolls_eq, modSubjectOfPlayer,
+    excCoe8_fixed_moddedValue_creature]
 
 /-- The +5 flat sandwich moves the roll boundary from
 10 to 15, inclusive-fail at the new edge. -/
@@ -3301,7 +3324,7 @@ theorem excCoe7_enchant_table_arm {rate : Rat}
     (h : rate ≠ 0) (amount delay : Nat) (ignores : Bool)
     (mods : ModSums) :
     enchantProcChance rate amount delay ignores mods =
-      moddedValue true ignores mods
+      moddedValue .player ignores mods
         (ppmProcChance delay rate) := by
   unfold enchantProcChance
   rw [ite_eq_left (by simp [h])]
@@ -3311,7 +3334,7 @@ no amount, the enchant ladder defaults to 1 PPM. -/
 theorem excCoe7_enchant_default (delay : Nat)
     (ignores : Bool) (mods : ModSums) :
     enchantProcChance 0 0 delay ignores mods =
-      moddedValue true ignores mods
+      moddedValue .player ignores mods
         (ppmProcChance delay 1) := by
   unfold enchantProcChance
   simp

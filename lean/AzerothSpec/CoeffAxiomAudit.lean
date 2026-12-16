@@ -36,7 +36,9 @@ source order.
 #print axioms AzerothSpec.Coeff.spellModApply_flat
 #print axioms AzerothSpec.Coeff.spellModApply_pct
 #print axioms AzerothSpec.Coeff.spellModApply_mono_base
-#print axioms AzerothSpec.Coeff.excCoe8_moddedValue_nonplayer
+#print axioms AzerothSpec.Coeff.excCoe8_fixed_moddedValue_creature
+#print axioms AzerothSpec.Coeff.excCoe8_fixed_moddedValue_summon
+#print axioms AzerothSpec.Coeff.excCoe8_fixed_moddedValue_pet_totem
 #print axioms AzerothSpec.Coeff.moddedValue_ignores
 #print axioms AzerothSpec.Coeff.moddedValue_player
 #print axioms AzerothSpec.Coeff.moddedValue_zero_mods
@@ -189,7 +191,7 @@ source order.
 #print axioms AzerothSpec.Coeff.spellBonusWithCoeffs_default
 #print axioms AzerothSpec.Coeff.spellBonusWithCoeffs_template_boundary_pins
 #print axioms AzerothSpec.Coeff.spellBonusWithCoeffs_sandwich_pins
-#print axioms AzerothSpec.Coeff.excCoe8_spellBonusWithCoeffs_nonplayer
+#print axioms AzerothSpec.Coeff.excCoe8_fixed_spellBonusWithCoeffs_creature
 #print axioms AzerothSpec.Coeff.spellBonusWithCoeffs_mods_irrelevant_of_ignores
 #print axioms AzerothSpec.Coeff.excCoe3_chain_dead_at_caller_pin
 #print axioms AzerothSpec.Coeff.spellBonusWithCoeffs_soc_pin
@@ -276,7 +278,7 @@ source order.
 #print axioms AzerothSpec.Coeff.auraProcChance_nonneg
 #print axioms AzerothSpec.Coeff.auraProcRolls_eq
 #print axioms AzerothSpec.Coeff.auraProcRolls_zero_mods
-#print axioms AzerothSpec.Coeff.excCoe8_auraProcRolls_nonplayer
+#print axioms AzerothSpec.Coeff.excCoe8_fixed_auraProcRolls_creature
 #print axioms AzerothSpec.Coeff.auraProcRolls_sandwich_pins
 #print axioms AzerothSpec.Coeff.wrathGateOk_iff
 #print axioms AzerothSpec.Coeff.wrath_of_wrong_id

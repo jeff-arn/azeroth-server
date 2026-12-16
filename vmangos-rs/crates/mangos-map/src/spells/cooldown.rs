@@ -563,6 +563,33 @@ impl Map {
         }
     }
 
+    /// `Unit::GetSpellModOwner` (`Unit.cpp:9067-9082`):
+    /// players read their own mods; pet and totem
+    /// casters read their player owner's. Temp
+    /// summons and charmed units never redirect (the
+    /// C++ checks the pet/totem subtype only), and
+    /// there is no alive requirement (`FindPlayer`
+    /// finds dead owners too). A pet/totem whose
+    /// owner is absent from the players map falls
+    /// back to the raw caster, which the players
+    /// gate turns into the base value.
+    fn spell_mod_owner(&self, caster: ObjectGuid) -> ObjectGuid {
+        if self.players.contains_key(&caster) {
+            return caster;
+        }
+        if let Some(owner) = self.pets.get(&caster).map(|state| state.owner)
+            && self.players.contains_key(&owner)
+        {
+            return owner;
+        }
+        if let Some(owner) = self.totems.get(&caster).map(|state| state.owner)
+            && self.players.contains_key(&owner)
+        {
+            return owner;
+        }
+        caster
+    }
+
     pub(crate) fn apply_spell_mod(
         &mut self,
         caster: ObjectGuid,
@@ -572,6 +599,9 @@ impl Map {
         drop_charge: bool,
         applied: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
+        // Pet/totem casters read their owner's mods
+        // (see `spell_mod_owner`).
+        let caster = self.spell_mod_owner(caster);
         // SPELL_ATTR_EX3_IGNORE_CASTER_MODIFIERS.
         if !self.players.contains_key(&caster) || spell.attributes_ex3 & 0x2000_0000 != 0 {
             return base;
@@ -689,6 +719,9 @@ impl Map {
         caster: ObjectGuid,
         applied: &[(u32, u8)],
     ) {
+        // Exhausted charges live on the mod owner:
+        // pet/totem casts burn the owner's holder.
+        let caster = self.spell_mod_owner(caster);
         let mut sources: Vec<u32> = Vec::new();
         for (source, _) in applied {
             if !sources.contains(source) {

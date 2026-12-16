@@ -173,7 +173,7 @@ def spellBonusWithCoeffs (s : CoeffSpell)
     let coeff1 :=
       customCoefficient s coeff0 donePart 1 none
     let coeff2 :=
-      moddedValue modSubjectIsPlayer
+      moddedValue (modSubjectOfPlayer modSubjectIsPlayer)
         (ignoresCasterModifiers s) bonusDamageMods
         (coeff1 * 100) / 100
     total + benefit * coeff2 * penalty
@@ -333,7 +333,7 @@ def spellDamageBonusDone (s : CoeffSpell)
     let mods :=
       if inp.dot then inp.dotMods else inp.damageMods
     let out1 :=
-      moddedValue inp.casterIsPlayer
+      moddedValue (modSubjectOfPlayer inp.casterIsPlayer)
         (ignoresCasterModifiers s) mods out0
     if out1 > 0 then out1 else 0
 
@@ -512,7 +512,7 @@ def spellHealingBonusDone (s : CoeffSpell)
     let mods :=
       if inp.dot then inp.dotMods else inp.damageMods
     let out1 :=
-      moddedValue inp.casterIsPlayer
+      moddedValue (modSubjectOfPlayer inp.casterIsPlayer)
         (ignoresCasterModifiers s) mods out0
     if out1 < 0 then 0 else out1
 

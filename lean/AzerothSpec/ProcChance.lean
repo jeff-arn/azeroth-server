@@ -216,12 +216,10 @@ def auraProcChance (spe : Option ProcEventLite)
 /-- P-COE-34 chance-of-success step plus roll: the
 SPELLMOD_CHANCE_OF_SUCCESS sandwich runs AFTER the
 ladder selects the chance and BEFORE the roll (Rust
-`procs.rs:1104-1116`; C++
-`UnitAuraProcHandler.cpp:477-487`). Rust double-gates
-on playerhood (the call-site test plus the gate inside
-`apply_spell_mod`) with the C++ `GetSpellModOwner`
-outcome for players only; the pet-owner half of that
-resolution is EXC-COE-8 at `CoeffCore.moddedValue`.
+`procs.rs`; C++
+`UnitAuraProcHandler.cpp:477-487`). Rust resolves the
+owner through the C++ `GetSpellModOwner` outcome
+(EXC-COE-8 closed at `CoeffCore.moddedValue`).
 The ALWAYS_PROC cheat after the mod (`UnitAuraProc
 Handler.cpp:480-481`) has no Rust counterpart and stays
 out (U-COE-4). -/
@@ -229,8 +227,8 @@ def auraProcRolls (chance : Rat) (ownerIsPlayer :
     Bool) (ignoresCasterMods : Bool) (mods : ModSums)
     (roll : Rat) : Bool :=
   rollChanceF
-    (moddedValue ownerIsPlayer ignoresCasterMods mods
-      chance)
+    (moddedValue (modSubjectOfPlayer ownerIsPlayer)
+      ignoresCasterMods mods chance)
     roll
 
 /-- The three proc-check outcomes (C++
@@ -337,6 +335,6 @@ def enchantProcChance (tablePpmRate : Rat)
       ppmProcChance weaponDelayMs tablePpmRate
     else if amount != 0 then (amount : Rat)
     else ppmProcChance weaponDelayMs 1
-  moddedValue true ignoresCasterMods mods base
+  moddedValue .player ignoresCasterMods mods base
 
 end AzerothSpec.ProcChance

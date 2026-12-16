@@ -270,22 +270,44 @@ def spellModApply (base : Rat) (flat pct : Int) : Rat :=
   base + ((base + (flat : Rat)) * (pct : Rat) / 100 +
     (flat : Rat))
 
-/-- One modded value with the players-only gate of
-`apply_spell_mod` (Rust `cooldown.rs:574-576`): a
-non-player subject, or a spell with the
+/-- Spell-mod subject kinds (`Unit::GetSpellModOwner`,
+`Unit.cpp:9067-9082`; Rust `spell_mod_owner`,
+`cooldown.rs`): players read their own mods; pets and
+totems read their player owner's; plain creatures and
+temp summons read none. -/
+inductive ModSubject where
+  | player
+  | pet
+  | totem
+  | creature
+  | summon
+deriving DecidableEq, Repr
+
+/-- Whether the subject reads (owner-resolved) mods. -/
+def subjectReadsMods : ModSubject → Bool
+  | .player | .pet | .totem => true
+  | .creature | .summon => false
+
+/-- Legacy playerhood bool to subject kind, for fixtures
+that only know player vs plain creature. -/
+def modSubjectOfPlayer : Bool → ModSubject
+  | true => .player
+  | false => .creature
+
+/-- One modded value with the owner-resolved gate of
+`apply_spell_mod` (Rust `cooldown.rs`): a subject that
+reads no mods, or a spell with the
 ignore-caster-modifiers bit, gets the base value back.
-EXC-COE-8: C++ reaches the mod through
+EXC-COE-8 CLOSED: C++ reaches the mod through
 `GetSpellModOwner()` (`Unit.cpp:9067-9082`), which
-resolves pet and totem casters to their player owner, so
+resolves pet and totem casters to their player owner, and
+Rust now resolves the same way before the gate, so
 pet-cast spells take the owner's SPELL_BONUS_DAMAGE and
-CHANCE_OF_SUCCESS mods there; Rust passes the raw subject
-(`damage.rs:225`, `procs.rs:1104`) and the non-player gate
-drops them. Totem damage is unaffected (both sides
-delegate to the owner first, P-COE-24). -/
-def moddedValue (subjectIsPlayer : Bool)
+CHANCE_OF_SUCCESS mods. -/
+def moddedValue (subject : ModSubject)
     (ignoresCasterMods : Bool) (mods : ModSums)
     (base : Rat) : Rat :=
-  if subjectIsPlayer && !ignoresCasterMods then
+  if subjectReadsMods subject && !ignoresCasterMods then
     spellModApply base mods.totalFlat mods.totalPct
   else base
 
