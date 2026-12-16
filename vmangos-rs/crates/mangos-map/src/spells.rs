@@ -255,8 +255,15 @@ pub(crate) const ATTR_EX3_ALWAYS_HIT: u32 = 0x0004_0000;
 /// off hand (`GetWeaponAttackType`,
 /// `SpellEntry.cpp:431`).
 pub(crate) const ATTR_EX3_REQUIRES_OFFHAND_WEAPON: u32 = 0x0100_0000;
-/// `SPELL_ATTR_EX4_IGNORE_RESISTANCES`.
-const ATTR_EX4_IGNORE_RESISTANCES: u32 = 0x0000_0001;
+/// `SPELL_ATTR_EX4_IGNORE_RESISTANCES`
+/// (`SpellDefines.h:933`): custom flag, absent from
+/// the 1.12 DBCs — set via `spell_mod` to make a spell
+/// unresistable.
+pub(crate) const ATTR_EX4_IGNORE_RESISTANCES: u32 = 0x0000_0001;
+/// `CREATURE_STATIC_FLAG_NO_SPELL_DEFENSE`
+/// (`CreatureDefines.h:114`, `static_flags1`): the
+/// creature cannot resist spells — magic auto-hits.
+pub(crate) const STATIC_FLAG_NO_SPELL_DEFENSE: u32 = 0x0000_8000;
 /// `SPELL_ATTR_NO_AURA_CANCEL` (Attributes bit 31).
 const ATTR_NO_AURA_CANCEL: u32 = 0x8000_0000;
 /// `SPELL_ATTR_COOLDOWN_ON_EVENT` (Attributes bit 25).

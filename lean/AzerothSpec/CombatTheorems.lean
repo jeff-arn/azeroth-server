@@ -2091,64 +2091,94 @@ theorem pushbackResisted_boundary_pins :
 /-- Evading victims miss every spell first, whatever else fires:
 immunity, reflection, and the damage-class arms are unreachable
 under the evade gate. -/
-theorem spellHitDispatch_evading (i s p r : Bool) (c : DmgClass)
-    (m g : SpellMiss) :
-    spellHitDispatch true i s p r c m g = .evade := by
+theorem spellHitDispatch_evading (i s p r : Bool) (a e d : Bool)
+    (c : DmgClass) (m g : SpellMiss) :
+    spellHitDispatch true i s p r a e d c m g = .evade := by
   simp [spellHitDispatch]
 
 /-- No self exclusion on the evade gate: an evading self-cast
 still misses, unlike the immunity arm. -/
 theorem spellHitDispatch_evading_same_unit (i p r : Bool)
-    (c : DmgClass) (m g : SpellMiss) :
-    spellHitDispatch true i true p r c m g = .evade := by
+    (a e d : Bool) (c : DmgClass) (m g : SpellMiss) :
+    spellHitDispatch true i true p r a e d c m g = .evade := by
   simp [spellHitDispatch]
 
 /-- Immunity against another unit is decided second, after the
 evade gate. -/
-theorem spellHitDispatch_immune (p r : Bool) (c : DmgClass)
-    (m g : SpellMiss) :
-    spellHitDispatch false true false p r c m g = .immune := by
+theorem spellHitDispatch_immune (p r : Bool) (a e d : Bool)
+    (c : DmgClass) (m g : SpellMiss) :
+    spellHitDispatch false true false p r a e d c m g = .immune := by
   simp [spellHitDispatch]
 
 /-- Immunity beats reflection when both fire against another
 unit. -/
-theorem spellHitDispatch_immune_beats_reflect (p : Bool) (c : DmgClass)
-    (m g : SpellMiss) :
-    spellHitDispatch false true false p true c m g = .immune := by
+theorem spellHitDispatch_immune_beats_reflect (p : Bool)
+    (a e d : Bool) (c : DmgClass) (m g : SpellMiss) :
+    spellHitDispatch false true false p true a e d c m g = .immune := by
   simp [spellHitDispatch]
 
 /-- Reflection is decided third, before any damage-class roll. -/
-theorem spellHitDispatch_reflected (s p : Bool) (c : DmgClass)
-    (m g : SpellMiss) :
-    spellHitDispatch false false s p true c m g = .reflect := by
+theorem spellHitDispatch_reflected (s p : Bool) (a e d : Bool)
+    (c : DmgClass) (m g : SpellMiss) :
+    spellHitDispatch false false s p true a e d c m g = .reflect := by
   simp [spellHitDispatch]
 
-/-- Self-cast immunity does not short-circuit: a hostile magic
-self-cast with the immunity input set still takes the magic
-result. -/
-theorem spellHitDispatch_immune_same_unit (m g : SpellMiss) :
-    spellHitDispatch false true true false false .magic m g = g := by
+/-- Self-cast immunity does not short-circuit: the immunity
+input is ignored for self casts, which auto-hit via the self
+arm. -/
+theorem spellHitDispatch_immune_same_unit (a e d : Bool)
+    (m g : SpellMiss) :
+    spellHitDispatch false true true false false a e d .magic m g
+      = .none := by
   simp [spellHitDispatch]
 
 /-- EXC-CBT-14 on the dispatch: melee and ranged classes take
-the melee result unconditionally — target-agnostic positivity is
-never consulted on that arm, so a positive melee spell still
-rolls where the oracle would return a hit outright. Pinned as
-modeled. -/
-theorem spellHitDispatch_melee_positive (s : Bool) (m g : SpellMiss) :
-    spellHitDispatch false false s true false .melee m g = m ∧
-      spellHitDispatch false false s true false .ranged m g = m := by
+the melee result unconditionally against another unit —
+target-agnostic positivity is never consulted on that arm, so
+a positive melee spell still rolls where the oracle would
+return a hit outright. Pinned as modeled. (Self-cast melee
+now hits via the self arm.) -/
+theorem spellHitDispatch_melee_positive (a e d : Bool)
+    (m g : SpellMiss) :
+    spellHitDispatch false false false true false a e d .melee m g = m ∧
+      spellHitDispatch false false false true false a e d .ranged m g = m := by
   refine ⟨?_, ?_⟩ <;> simp [spellHitDispatch]
 
-/-- The remaining arms: magic and none-class spells take a hit
-when positive and the magic result when hostile — hostile
-none-class spells roll the magic path in Rust, pinned as
-modeled. -/
-theorem spellHitDispatch_magic_and_none (s : Bool) (m g : SpellMiss) :
-    spellHitDispatch false false s true false .magic m g = .none ∧
-      spellHitDispatch false false s false false .magic m g = g ∧
-        spellHitDispatch false false s true false .none m g = .none ∧
-          spellHitDispatch false false s false false .none m g = g := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [spellHitDispatch]
+/-- Self casts always hit (C++ `:179-180`): once evade,
+immunity, and reflection are quiet, `sameUnit` takes `none`
+for every damage class without consulting any roll. -/
+theorem spellHitDispatch_self (p : Bool) (a e d : Bool)
+    (c : DmgClass) (m g : SpellMiss) :
+    spellHitDispatch false false true p false a e d c m g = .none := by
+  simp [spellHitDispatch]
+
+/-- `none`-class spells always hit (C++ `:215-216`): the class
+arm takes `none` for hostile and positive alike. -/
+theorem spellHitDispatch_none_class (p : Bool) (a e d : Bool)
+    (m g : SpellMiss) :
+    spellHitDispatch false false false p false a e d .none m g = .none := by
+  simp [spellHitDispatch]
+
+/-- The EXC-CBT-8 magic gates (C++ `:496-504`, in oracle order):
+a hostile magic spell takes `none` against a dead victim, with
+`IGNORE_RESISTANCES` set, or against a `NO_SPELL_DEFENSE`
+creature. -/
+theorem spellHitDispatch_magic_gates (e d : Bool) (m g : SpellMiss) :
+    spellHitDispatch false false false false false false e d .magic m g
+        = .none ∧
+      spellHitDispatch false false false false false true true d .magic m g
+        = .none ∧
+        spellHitDispatch false false false false false true e true .magic m g
+          = .none := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp [spellHitDispatch]
+
+/-- The remaining magic arms: positive magic takes a hit, and
+hostile magic with every gate quiet takes the magic result. -/
+theorem spellHitDispatch_magic_positive_and_rolls (m g : SpellMiss) :
+    spellHitDispatch false false false true false true false false .magic m g
+        = .none ∧
+      spellHitDispatch false false false false false true false false .magic m g
+        = g := by
+  refine ⟨?_, ?_⟩ <;> simp [spellHitDispatch]
 
 end AzerothSpec.Combat

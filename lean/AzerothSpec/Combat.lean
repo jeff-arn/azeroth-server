@@ -1049,13 +1049,16 @@ def magicHitChance100 (inp : MagicHitInputs) : Int :=
 /-- Magic hit outcome: resist exactly when the roll falls in the
 miss width `10000 - hit100` (C++ `MagicSpellHitResult`,
 `Objects/SpellCaster.cpp:493-514`, roll `irand(0, 10000)` —
-inclusive, `10001` values; Rust `cast.rs:2158-2166` rolls the
-continuous percent instead, EXC-CBT-16). EXC-CBT-8: C++ never
-rolls against dead victims, `IGNORE_RESISTANCES` spells, or
-`NO_SPELL_DEFENSE` creatures (:496-504); the Rust magic path has
-none of those gates, so neither does this definition (the
-positive/self handling lives in `spellHitDispatch`).
-EXC-CBT-18: no per-effect mechanic roll follows a hit in Rust. -/
+inclusive, `10001` values; Rust `cast.rs:2220-2222` rolls the
+continuous percent instead, EXC-CBT-16). EXC-CBT-8 CLOSED: the
+dead/`IGNORE_RESISTANCES`/`NO_SPELL_DEFENSE` gates (C++
+:496-504) run pre-roll in the Rust magic arm
+(`cast.rs:2200-2219`) and are modeled as the
+`victimAlive`/`ignoreResist`/`noDefense` inputs of
+`spellHitDispatch`; this definition stays the pure :506-513
+roll (the positive/self handling lives in `spellHitDispatch`
+too). EXC-CBT-18: no per-effect mechanic roll follows a hit in
+Rust. -/
 def magicOutcome (hit100 : Int) (roll : Nat) : SpellMiss :=
   if (roll : Int) < 10000 - hit100 then .resist else .none
 
@@ -1427,40 +1430,56 @@ both sides, with no clamp anywhere. -/
 def pushbackResisted (chance : Int) (roll : Nat) : Bool :=
   chance > (roll : Int)
 
-/-- Spell-hit dispatch order, RUST shape (Rust `cast.rs:2094-2184`):
+/-- Spell-hit dispatch order, RUST shape (Rust `cast.rs:2094-2230`):
 evading creatures miss first, then immunity (other-unit only),
-then reflection, then by damage class — melee/ranged take
-`meleeResult` unconditionally, everything else takes `none` for
-positive spells and `magicResult` otherwise (so `none`-class
-hostile spells roll the magic path). `evading` folds the
-creature + evade-mode tests (C++ `IsCreature()`, Rust
-`is_in_evade_mode`); `meleeResult`/`magicResult` are the
+then reflection, then self casts, then by damage class —
+melee/ranged take `meleeResult` unconditionally, `none` class
+takes `none`, and magic takes `none` for positive spells, for
+dead victims, for `IGNORE_RESISTANCES` spells, and for
+`NO_SPELL_DEFENSE` creatures, else `magicResult`.
+`evading` folds the creature + evade-mode tests (C++
+`IsCreature()`, Rust `is_in_evade_mode`);
+`meleeResult`/`magicResult` are the
 `meleeSpellOutcome`/`magicOutcome` verdicts; `reflected` is the
-`reflectOutcome` verdict; `immune` folds the damage/spell
-immunity tests (their sets stay out). C++ order differs
+`reflectOutcome` verdict (which already excludes self casts —
+the input contract, as with the immunity fold); `immune` folds
+the damage/spell immunity tests (their sets stay out).
+`victimAlive`/`ignoreResist`/`noDefense` are the EXC-CBT-8
+gates. C++ order differs
 (`SpellCaster::SpellHitResult`, `Objects/SpellCaster.cpp:167-224`):
 evade, spell immunity, self, target-aware positivity, damage
 immunity, reflect, then class switch with `none` class hitting.
 EXC-CBT-9 CLOSED by the evade-gate fix (was: no evade input in
 the Rust spell dispatch; now the gate runs first per
 `SpellCaster.cpp:169-171`, no self exclusion).
+EXC-CBT-8 CLOSED by the magic auto-hit fix (was: no
+dead/`IGNORE_RESISTANCES`/`NO_SPELL_DEFENSE` gates on the Rust
+magic path and no `none`-class/self arms at dispatch; now the
+gates run pre-roll in C++ order per
+`SpellCaster.cpp:493-504`, `none` class hits per `:215-216`,
+and self casts hit per `:179-180`).
 EXC-CBT-14 (rest): Rust positivity is target-agnostic and is
-only consulted off the melee path, so positive melee spells and
-self-cast melee spells still roll `meleeResult` where C++
-returns `none` before any roll. On reflection the victim's
-entry is `reflect` (the chained caster roll always reads
-`none`, C++ `Spells/Spell.cpp:1136-1139`; Rust records exactly
-that pair, `cast.rs:2147`). -/
+only consulted off the melee path, so positive melee spells
+still roll `meleeResult` where C++ returns `none` before any
+roll. On reflection the victim's entry is `reflect` (the
+chained caster roll always reads `none`, C++
+`Spells/Spell.cpp:1136-1139`; Rust records exactly that pair,
+`cast.rs:2147`). -/
 def spellHitDispatch (evading immune sameUnit positive reflected : Bool)
+    (victimAlive ignoreResist noDefense : Bool)
     (dmgClass : DmgClass) (meleeResult magicResult : SpellMiss) :
     SpellMiss :=
   if evading then .evade
   else if !sameUnit && immune then .immune
   else if reflected then .reflect
+  else if sameUnit then .none
   else match dmgClass with
     | .melee => meleeResult
     | .ranged => meleeResult
-    | .magic => if positive then .none else magicResult
-    | .none => if positive then .none else magicResult
+    | .magic =>
+      if positive then .none
+      else if !victimAlive || ignoreResist || noDefense then .none
+      else magicResult
+    | .none => .none
 
 end AzerothSpec.Combat

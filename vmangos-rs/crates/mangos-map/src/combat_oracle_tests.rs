@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 740;
+const EXPECTED_VECTORS: u32 = 745;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -3509,6 +3509,14 @@ fn check_dispatch(
         Ok(b) => b,
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
+    let victim_alive = match flag("victim_alive") {
+        Ok(b) => b,
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let no_defense = match flag("no_defense") {
+        Ok(b) => b,
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
     let refl28 = match get(inj, "refl28_holders") {
         Ok(v) => match as_arr(v, "refl28_holders") {
             Ok(items) => match parse_holders(items, "refl28_holders") {
@@ -3839,6 +3847,20 @@ fn check_dispatch(
             ai.evading = true;
         }
     }
+    // EXC-CBT-8 plants (after the health pin so death lands on
+    // the pinned pools): dead victims via the production kill
+    // path, `NO_SPELL_DEFENSE` via the creature static flags.
+    // `IGNORE_RESISTANCES` rides the spell echo's ex4 bit.
+    if !victim_alive {
+        fix.map.kill_unit(victim, Some(caster));
+    }
+    if no_defense {
+        fix.map
+            .creature_mut(victim)
+            .expect("no-defense victim is a creature")
+            .info
+            .static_flags1 = crate::spells::STATIC_FLAG_NO_SPELL_DEFENSE;
+    }
     if roll_kind == 2 {
         let in_arc = fix.map.has_in_arc(victim, caster, std::f32::consts::PI);
         if !in_arc {
@@ -3867,6 +3889,23 @@ fn check_dispatch(
         ctx.fail(vec_tag(
             id,
             &format!("evade: rust {got_evade} vs lean {want_evade}"),
+        ));
+    }
+    let got_alive = fix.map.unit_is_alive(victim);
+    if got_alive != victim_alive {
+        ctx.fail(vec_tag(
+            id,
+            &format!("victim alive: rust {got_alive} vs lean {victim_alive}"),
+        ));
+    }
+    let got_no_defense = fix
+        .map
+        .creature(victim)
+        .is_some_and(|c| c.info.static_flags1 & crate::spells::STATIC_FLAG_NO_SPELL_DEFENSE != 0);
+    if got_no_defense != no_defense {
+        ctx.fail(vec_tag(
+            id,
+            &format!("no defense: rust {got_no_defense} vs lean {no_defense}"),
         ));
     }
     let got_positive = spell.is_positive_spell();
@@ -5858,6 +5897,11 @@ fn check_pins(ctx: &mut Ctx) {
         "disp-evade-beats-immune",
         "disp-evade-beats-reflect",
         "disp-evade-player",
+        "disp-dead-victim",
+        "disp-ignore-resist",
+        "disp-no-defense",
+        "disp-none-missband",
+        "disp-self-missband",
         "hc-gates-cantcrit",
         "hc-noclassgate",
         "hc-gates-ignores",
@@ -6321,7 +6365,6 @@ fn cast_probe_scene(seed: u64, spell: SpellEntry) -> (Fixture, ObjectGuid, Objec
 }
 
 /// Drive one instant cast at `victim` and decode the GO verdict lists.
-// Shared 509/508 helper; the verdict-tuple shape is intentional.
 #[allow(clippy::type_complexity)]
 fn run_cast_go(
     fix: &mut Fixture,
@@ -6329,9 +6372,22 @@ fn run_cast_go(
     victim: ObjectGuid,
     spell_id: u32,
 ) -> (Vec<u64>, Vec<(u64, u8, Option<u8>)>) {
+    run_cast_go_at(fix, caster, CastTarget::Unit(victim), spell_id)
+}
+
+/// Drive one instant cast at an explicit `CastTarget` and decode the GO
+/// verdict lists (the `SelfCast` shape pins self-cast dispatch).
+// Shared 509/508 helper; the verdict-tuple shape is intentional.
+#[allow(clippy::type_complexity)]
+fn run_cast_go_at(
+    fix: &mut Fixture,
+    caster: ObjectGuid,
+    target: CastTarget,
+    spell_id: u32,
+) -> (Vec<u64>, Vec<(u64, u8, Option<u8>)>) {
     let cast = ActiveCast {
         spell_id,
-        target: CastTarget::Unit(victim),
+        target,
         remaining_ms: 0,
         total_ms: 0,
         triggered: true,
@@ -6450,7 +6506,6 @@ fn probe_509_evade_positive_misses() {
 // The coin is seeded into the would-be-miss band (frand01 ~0.99 vs 96%
 // hit), so pre-fix the GO carries a RESIST miss.
 #[test]
-#[ignore = "JEF-508 red leg, adopted by the 508 fix"]
 fn probe_508_dead_victim_autohit() {
     let spell = hostile_magic_spell(70801, 0);
     let (mut fix, caster, victim) = cast_probe_scene(50801, spell.clone());
@@ -6476,7 +6531,6 @@ fn probe_508_dead_victim_autohit() {
 // PARITY-PROBE JEF-508 ex4 leg: `IGNORE_RESISTANCES` spells auto-hit
 // (same oracle site). Same would-be-miss coin.
 #[test]
-#[ignore = "JEF-508 red leg, adopted by the 508 fix"]
 fn probe_508_ignore_resist_autohit() {
     let spell = hostile_magic_spell(70802, 1);
     let (mut fix, caster, victim) = cast_probe_scene(50802, spell.clone());
@@ -6500,7 +6554,6 @@ fn probe_508_ignore_resist_autohit() {
 // PARITY-PROBE JEF-508 static-flag leg: `NO_SPELL_DEFENSE` (0x8000)
 // creatures auto-hit (same oracle site). Same would-be-miss coin.
 #[test]
-#[ignore = "JEF-508 red leg, adopted by the 508 fix"]
 fn probe_508_no_defense_autohit() {
     let spell = hostile_magic_spell(70803, 0);
     let (mut fix, caster, victim) = cast_probe_scene(50803, spell.clone());
@@ -6524,4 +6577,115 @@ fn probe_508_no_defense_autohit() {
         "no-defense victim must auto-hit, got hits {hits:?} misses {misses:?}"
     );
     assert!(misses.is_empty(), "no miss on a no-defense victim");
+}
+
+// PARITY-PROBE JEF-508 sub-item A (NONE-class non-positive): C++
+// auto-hits `SPELL_DAMAGE_CLASS_NONE` at dispatch
+// (`SpellCaster.cpp:215-216`) without consulting the magic roll.
+// Same would-be-miss coin as the 508 legs.
+#[test]
+fn probe_508_none_class_autohit() {
+    use mangos_spells::defines::dmg_class;
+    let mut spell = hostile_magic_spell(70804, 0);
+    spell.dmg_class = dmg_class::NONE;
+    assert!(
+        !spell.is_positive_spell(),
+        "precondition: hostile NONE-class spell"
+    );
+    let (mut fix, caster, victim) = cast_probe_scene(50804, spell.clone());
+    assert_eq!(
+        fix.map
+            .magic_hit_chance(caster, victim, &spell, None)
+            .to_bits(),
+        96.0f32.to_bits(),
+        "precondition: 96% hit pins the trap"
+    );
+    fix.map.rng = WorldRng::from_seed(seed_for_coin(97.0, 100.0));
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert_eq!(
+        hits,
+        vec![victim.raw()],
+        "NONE-class victim must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss on a NONE-class cast");
+}
+
+/// Sub-item B shape: magic-class periodic-damage aura applied to the
+/// caster (Hellfire self-tick shape): non-positive via the
+/// `UNIT_CASTER` arm, self-targeted through `SelfCast`.
+fn self_harm_magic_spell(id: u32) -> SpellEntry {
+    use mangos_spells::defines::{aura, dmg_class, effect, school, target};
+    SpellEntry {
+        id,
+        school: school::FIRE,
+        dmg_class: dmg_class::MAGIC,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::APPLY_AURA,
+                apply_aura_name: aura::PERIODIC_DAMAGE,
+                implicit_target_a: target::UNIT_CASTER,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+// PARITY-PROBE JEF-508 sub-item B (self-cast non-positive magic):
+// C++ auto-hits `pVictim == this` at dispatch
+// (`SpellCaster.cpp:179-180`) before any roll. The UNIT_CASTER
+// target routes the caster into the victim loop; the same
+// would-be-miss coin must never be consulted.
+#[test]
+fn probe_508_self_cast_autohit() {
+    let spell = self_harm_magic_spell(70805);
+    assert!(
+        !spell.is_positive_spell(),
+        "precondition: non-positive self-harm spell"
+    );
+    let (mut fix, caster, _victim) = cast_probe_scene(50805, spell.clone());
+    assert_eq!(
+        fix.map
+            .magic_hit_chance(caster, caster, &spell, None)
+            .to_bits(),
+        96.0f32.to_bits(),
+        "precondition: 96% hit pins the trap"
+    );
+    fix.map.rng = WorldRng::from_seed(seed_for_coin(97.0, 100.0));
+    let (hits, misses) = run_cast_go_at(&mut fix, caster, CastTarget::SelfCast, spell.id);
+    assert_eq!(
+        hits,
+        vec![caster.raw()],
+        "self cast must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss on a self cast");
+}
+
+// PARITY-PROBE JEF-508 control: an alive victim against an
+// ex4-clean spell still rolls — the would-be-miss coin resists
+// both before and after the fix (guards against over-gating).
+#[test]
+fn probe_508_alive_victim_still_rolls() {
+    let spell = hostile_magic_spell(70806, 0);
+    let (mut fix, caster, victim) = cast_probe_scene(50806, spell.clone());
+    assert!(fix.map.unit_is_alive(victim), "precondition: victim alive");
+    assert_eq!(
+        fix.map
+            .magic_hit_chance(caster, victim, &spell, None)
+            .to_bits(),
+        96.0f32.to_bits(),
+        "precondition: 96% hit pins the trap"
+    );
+    fix.map.rng = WorldRng::from_seed(seed_for_coin(97.0, 100.0));
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert!(hits.is_empty(), "control must not hit, got {hits:?}");
+    assert_eq!(
+        misses,
+        vec![(victim.raw(), 2, None)],
+        "control must resist, got {misses:?}"
+    );
 }

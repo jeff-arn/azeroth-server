@@ -273,4 +273,7 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.spellHitDispatch_reflected
 #print axioms AzerothSpec.Combat.spellHitDispatch_immune_same_unit
 #print axioms AzerothSpec.Combat.spellHitDispatch_melee_positive
-#print axioms AzerothSpec.Combat.spellHitDispatch_magic_and_none
+#print axioms AzerothSpec.Combat.spellHitDispatch_self
+#print axioms AzerothSpec.Combat.spellHitDispatch_none_class
+#print axioms AzerothSpec.Combat.spellHitDispatch_magic_gates
+#print axioms AzerothSpec.Combat.spellHitDispatch_magic_positive_and_rolls

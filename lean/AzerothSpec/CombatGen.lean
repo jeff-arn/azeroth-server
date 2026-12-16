@@ -1979,6 +1979,9 @@ def dispNone : CombatSpell :=
 def dispNonePos : CombatSpell :=
   ⟨71409, .none, 2, 0, 0, 0, 0, 0, 0, 0, 8, 1, 4, 0,
     [eff 2 0 25 0]⟩
+def dispFireEx4 : CombatSpell :=
+  ⟨71410, .magic, 2, 0, 0, 0, 0, 1, 0, 0, 8, 1, 2, 0,
+    [eff 2 0 25 0]⟩
 
 structure DispCase where
   spell : CombatSpell
@@ -1996,6 +1999,8 @@ structure DispCase where
   coinBHi : Rat
   melee : Option OutCase
   pins : List String
+  victimAlive : Bool
+  noDefense : Bool
 
 def dispPayload (c : DispCase)
     : (String × String × String × List String) :=
@@ -2038,8 +2043,13 @@ def dispPayload (c : DispCase)
   -- Evade gate (C++ `IsCreature()`, no self exclusion): the flag
   -- fires only on creature victims.
   let evade := c.evading && !c.victPlayer
+  -- EXC-CBT-8 gates: victim-alive and no-defense are case
+  -- inputs; ignore-resist rides the spell's ex4 bit (Rust
+  -- `ATTR_EX4_IGNORE_RESISTANCES`, `SpellDefines.h:933`).
+  let ignoreResist := c.spell.ex4 &&& 1 ≠ 0
   let dispatch := spellHitDispatch evade immune c.sameUnit positive
-    reflected c.spell.dmg meleeResult magicResult
+    reflected c.victimAlive ignoreResist c.noDefense c.spell.dmg
+    meleeResult magicResult
   let expectHit := dispatch = .none
   let missByte := if expectHit then 255 else spellMissByte dispatch
   let reflectByte := if dispatch = .reflect then 0 else 255
@@ -2068,6 +2078,8 @@ def dispPayload (c : DispCase)
       ("evading", jBool c.evading),
       ("school_imm", jBool c.schoolImm),
       ("mech_imm", jBool c.mechImm),
+      ("victim_alive", jBool c.victimAlive),
+      ("no_defense", jBool c.noDefense),
       ("refl28_holders", jHolders c.refl28),
       ("refl74_holders", jHolders c.refl74),
       ("coinA_lo", jRat c.coinALo), ("coinA_hi", jRat c.coinAHi),
@@ -2104,66 +2116,82 @@ def dispCases : List DispCase :=
   let r100 := ([h28 60], [h74 40])
   [⟨dispMelee, false, true, true, false, false, false, r100.1, r100.2,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 250 "m"),
-      ["disp-melee-miss"]⟩,
+      ["disp-melee-miss"], true, false⟩,
     ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 750 "m"),
-      ["disp-melee-dodge"]⟩,
+      ["disp-melee-dodge"], true, false⟩,
     ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 1250 "m"),
-      ["disp-melee-parry"]⟩,
+      ["disp-melee-parry"], true, false⟩,
     ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 5000 "m"),
-      ["disp-melee-hit"]⟩,
+      ["disp-melee-hit"], true, false⟩,
     ⟨dispMeleePos, false, true, true, false, false, false, r100.1, r100.2,
       0, 100, 0, 100, some (dispMeleeSub dispMeleePos 250 "m"),
-      ["disp-melee-positive"]⟩,
+      ["disp-melee-positive"], true, false⟩,
     ⟨dispRanged, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispRanged 250 "m"),
-      ["disp-ranged-miss"]⟩,
+      ["disp-ranged-miss"], true, false⟩,
     ⟨dispFire, false, true, true, false, false, false, noHolders, noHolders,
-      0, 90, 0, 100, none, ["disp-magic-hit"]⟩,
+      0, 90, 0, 100, none, ["disp-magic-hit"], true, false⟩,
     ⟨dispFire, false, true, true, false, false, false, noHolders, noHolders,
-      97, 100, 0, 100, none, ["disp-magic-resist"]⟩,
+      97, 100, 0, 100, none, ["disp-magic-resist"], true, false⟩,
     ⟨dispFirePos, false, true, true, false, false, false, r100.1, r100.2,
-      0, 100, 0, 100, none, ["disp-magic-positive"]⟩,
+      0, 100, 0, 100, none, ["disp-magic-positive"], true, false⟩,
     ⟨dispNone, false, true, true, false, false, false, r100.1, r100.2,
-      0, 90, 0, 100, none, ["disp-none-hostile"]⟩,
+      0, 90, 0, 100, none, ["disp-none-hostile"], true, false⟩,
     ⟨dispNonePos, false, true, true, false, false, false, r100.1, r100.2,
-      0, 100, 0, 100, none, ["disp-none-positive"]⟩,
+      0, 100, 0, 100, none, ["disp-none-positive"], true, false⟩,
     ⟨dispFire, false, true, true, false, false, false, [h28 20], [h74 10],
-      0, 59 / 2, 0, 100, none, ["disp-reflect-yes"]⟩,
+      0, 59 / 2, 0, 100, none, ["disp-reflect-yes"], true, false⟩,
     ⟨dispFire, false, true, true, false, false, false, [h28 20], [h74 10],
-      61 / 2, 100, 0, 90, none, ["disp-reflect-no"]⟩,
+      61 / 2, 100, 0, 90, none, ["disp-reflect-no"], true, false⟩,
     ⟨dispFire, true, false, false, false, true, false, noHolders, noHolders,
-      0, 90, 0, 100, none, ["disp-self"]⟩,
+      0, 90, 0, 100, none, ["disp-self"], true, false⟩,
     ⟨dispFire, false, true, false, false, true, false, noHolders, noHolders,
-      0, 100, 0, 100, none, ["disp-immune-school"]⟩,
+      0, 100, 0, 100, none, ["disp-immune-school"], true, false⟩,
     ⟨dispFireMech7, false, true, false, false, false, true, noHolders,
-      noHolders, 0, 100, 0, 100, none, ["disp-immune-mech"]⟩,
+      noHolders, 0, 100, 0, 100, none, ["disp-immune-mech"], true, false⟩,
     ⟨dispFirePos, false, true, false, false, true, false, noHolders,
-      noHolders, 0, 100, 0, 100, none, ["disp-immune-positive"]⟩,
+      noHolders, 0, 100, 0, 100, none, ["disp-immune-positive"], true, false⟩,
     ⟨dispFireNoImm, false, true, false, false, true, false, noHolders,
-      noHolders, 0, 90, 0, 100, none, ["disp-immune-noimm"]⟩,
+      noHolders, 0, 90, 0, 100, none, ["disp-immune-noimm"], true, false⟩,
     ⟨dispMelee, false, true, true, false, false, false, [h28 60], [h74 40],
       0, 100, 0, 100, some (dispMeleeSub dispMelee 250 "m"),
-      ["disp-melee-noreflect"]⟩,
+      ["disp-melee-noreflect"], true, false⟩,
     -- Evade pins (EXC-CBT-9 closed): hostile magic, positive
     -- auto-hit, and would-hit melee all miss with byte 6 on an
     -- evading creature; evade beats immunity and reflection; the
     -- flag on a player victim does not fire (C++ `IsCreature()`).
     ⟨dispFire, false, true, false, true, false, false, noHolders, noHolders,
-      0, 90, 0, 100, none, ["disp-evade-magic"]⟩,
+      0, 90, 0, 100, none, ["disp-evade-magic"], true, false⟩,
     ⟨dispFirePos, false, true, false, true, false, false, noHolders, noHolders,
-      0, 100, 0, 100, none, ["disp-evade-positive"]⟩,
+      0, 100, 0, 100, none, ["disp-evade-positive"], true, false⟩,
     ⟨dispMelee, false, true, false, true, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 5000 "m"),
-      ["disp-evade-melee"]⟩,
+      ["disp-evade-melee"], true, false⟩,
     ⟨dispFire, false, true, false, true, true, false, noHolders, noHolders,
-      0, 100, 0, 100, none, ["disp-evade-beats-immune"]⟩,
+      0, 100, 0, 100, none, ["disp-evade-beats-immune"], true, false⟩,
     ⟨dispFire, false, true, false, true, false, false, [h28 20], [h74 10],
-      0, 59 / 2, 0, 100, none, ["disp-evade-beats-reflect"]⟩,
+      0, 59 / 2, 0, 100, none, ["disp-evade-beats-reflect"], true, false⟩,
     ⟨dispFire, false, true, true, true, false, false, noHolders, noHolders,
-      0, 90, 0, 100, none, ["disp-evade-player"]⟩]
+      0, 90, 0, 100, none, ["disp-evade-player"], true, false⟩,
+    -- Magic auto-hit gates (EXC-CBT-8 closed): dead victims,
+    -- `IGNORE_RESISTANCES` spells, and `NO_SPELL_DEFENSE`
+    -- creatures take `none` with the magic coin in the
+    -- would-be-miss band (`magic_verdict` resists, dispatch
+    -- hits). `none`-class hostile spells and self casts ride
+    -- the same trap through their own dispatch arms.
+    ⟨dispFire, false, true, false, false, false, false, noHolders, noHolders,
+      97, 100, 0, 100, none, ["disp-dead-victim"], false, false⟩,
+    ⟨dispFireEx4, false, true, false, false, false, false, noHolders, noHolders,
+      97, 100, 0, 100, none, ["disp-ignore-resist"], true, false⟩,
+    ⟨dispFire, false, true, false, false, false, false, noHolders, noHolders,
+      97, 100, 0, 100, none, ["disp-no-defense"], true, true⟩,
+    ⟨dispNone, false, true, false, false, false, false, noHolders, noHolders,
+      97, 100, 0, 100, none, ["disp-none-missband"], true, false⟩,
+    ⟨dispFire, true, false, false, false, false, false, noHolders, noHolders,
+      97, 100, 0, 100, none, ["disp-self-missband"], true, false⟩]
 
 def dispPayloads : List (String × String × String × List String) :=
   dispCases.map dispPayload

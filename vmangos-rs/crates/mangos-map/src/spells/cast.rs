@@ -2149,6 +2149,24 @@ impl Map {
                     continue;
                 }
             }
+            // Self casts always hit
+            // (`SpellCaster::SpellHitResult`,
+            // `SpellCaster.cpp:179-180`): the oracle
+            // returns `SPELL_MISS_NONE` for
+            // `pVictim == this` before positivity,
+            // damage immunity, reflection, and the
+            // class switch, for every damage class. It
+            // sits here (after the immunity and
+            // reflection arms, which already skip self
+            // victims) rather than at the loop top so
+            // the evade gate keeps its C++ first
+            // position; the skipped arms are no-ops
+            // for self victims either way.
+            if *victim == caster {
+                hits.push(*victim);
+                hit_victims.push(*victim);
+                continue;
+            }
             if spell_meleedamage(spell.dmg_class) {
                 // `MeleeSpellHitResult`
                 // (`SpellCaster.cpp:375`): miss,
@@ -2167,10 +2185,38 @@ impl Map {
                         misses.push((*victim, miss, None));
                     }
                 }
+            } else if spell.dmg_class == dmg_class::NONE {
+                // `SPELL_DAMAGE_CLASS_NONE` auto-hits
+                // (`SpellCaster::SpellHitResult`,
+                // `SpellCaster.cpp:215-216`): the class
+                // switch returns `SPELL_MISS_NONE`
+                // without consulting the magic roll.
+                hits.push(*victim);
+                hit_victims.push(*victim);
             } else if spell_is_positive_for_target(&spell) {
                 hits.push(*victim);
                 hit_victims.push(*victim);
             } else {
+                // Magic auto-hit gates
+                // (`SpellCaster::MagicSpellHitResult`,
+                // `SpellCaster.cpp:493-504`, in oracle
+                // order): dead victims (skinning and
+                // friends), `IGNORE_RESISTANCES`
+                // spells (custom flag, absent from the
+                // 1.12 DBCs), and `NO_SPELL_DEFENSE`
+                // creatures never roll.
+                let no_spell_defense = victim.is_creature()
+                    && self
+                        .creature(*victim)
+                        .is_some_and(|c| c.info.static_flags1 & STATIC_FLAG_NO_SPELL_DEFENSE != 0);
+                if !self.unit_is_alive(*victim)
+                    || spell.attributes_ex4 & ATTR_EX4_IGNORE_RESISTANCES != 0
+                    || no_spell_defense
+                {
+                    hits.push(*victim);
+                    hit_victims.push(*victim);
+                    continue;
+                }
                 let hit_chance =
                     self.magic_hit_chance(caster, *victim, &spell, Some(&mut cast.applied_mods));
                 let roll = self.spell_rng().frand01() * 100.0;

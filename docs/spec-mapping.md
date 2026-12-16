@@ -349,7 +349,15 @@ behind missing; -5 spell crit wrong aura + missing terms; -6 CLOSED
 (penetration aura 123 now summed live into the resist chance on
 the `resist_damage` path, `rd-pen*` vectors; `magic_hit` still
 fixes 0 — no pen input there yet); -7 melee-spell crit absent;
--8 magic auto-hit gates absent;
+-8 CLOSED by the magic auto-hit fix (was: dead/`IGNORE_RESISTANCES`/
+`NO_SPELL_DEFENSE` gates absent on the magic path, `none`-class and
+self casts rolled; now the gates run pre-roll in C++ order per
+`SpellCaster.cpp:493-504`, `none` class hits per `:215-216`, self
+casts hit per `:179-180`; Lean `spellHitDispatch` gains the
+victimAlive/ignoreResist/noDefense inputs +
+`spellHitDispatch_magic_gates`/`_self`/`_none_class` pins,
+`dispatch` 25 -> 30 with 5 miss-band trap vectors, 25/25 old
+vectors output-invariant);
 -9 CLOSED by the evade-gate fix (was: spell EVADE gate absent at launch;
 now the gate runs first in the victim loop per `SpellCaster.cpp:169-171`
 — creature + `is_in_evade_mode`, no self exclusion, miss byte 6 —
