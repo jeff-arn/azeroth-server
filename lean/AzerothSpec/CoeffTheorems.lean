@@ -195,7 +195,8 @@ macro "coe_eval" : tactic =>
     auraPeriodicDamage, auraDummy, auraModConfuse,
     auraPeriodicHeal, auraModStun, auraModRoot,
     auraModDecreaseSpeed, auraPeriodicLeech,
-    auraPeriodicHealthFunnel, dmgClassNone, dmgClassMagic,
+    auraPeriodicHealthFunnel, auraModIncreaseSwimSpeed,
+    dmgClassNone, dmgClassMagic,
     dmgClassMelee, dmgClassRanged, familyMage,
     familyPaladin, familyShaman, attrPassive, channeledMask,
     attrEx3IgnoreCasterModifiers, attrEx4IgnoreTaken,
@@ -543,6 +544,12 @@ theorem effect_aura_id_pins :
                 auraModRoot = 26 ∧ auraModDecreaseSpeed = 33 ∧
                   auraPeriodicLeech = 53 ∧
                     auraPeriodicHealthFunnel = 62 := by
+  coe_eval
+
+/-- P-COE-36: the swim-speed aura id the `refresh_speed`
+swim fold keys on, pinned. -/
+theorem auraModIncreaseSwimSpeed_pin :
+    auraModIncreaseSwimSpeed = 58 := by
   coe_eval
 
 /-- P-COE-21: damage-class ids, pinned and pairwise

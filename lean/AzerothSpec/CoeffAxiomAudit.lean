@@ -44,6 +44,7 @@ source order.
 #print axioms AzerothSpec.Coeff.moddedValue_zero_mods
 #print axioms AzerothSpec.Coeff.moddedValue_mono
 #print axioms AzerothSpec.Coeff.effect_aura_id_pins
+#print axioms AzerothSpec.Coeff.auraModIncreaseSwimSpeed_pin
 #print axioms AzerothSpec.Coeff.dmgClass_pins
 #print axioms AzerothSpec.Coeff.family_pins
 #print axioms AzerothSpec.Coeff.spellmod_attr_pins

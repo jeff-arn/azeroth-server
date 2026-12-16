@@ -94,6 +94,11 @@ the fourth apply-time snapshot aura (P-COE-35 routing in
 `AzerothSpec.BonusCombine`). -/
 def auraPeriodicHealthFunnel : Nat := 62
 
+/-- `aura::MOD_INCREASE_SWIM_SPEED` (Rust `defines.rs:195`;
+C++ `SPELL_AURA_MOD_INCREASE_SWIM_SPEED`,
+`SpellAuraDefines.h:196`). P-COE-36. -/
+def auraModIncreaseSwimSpeed : Nat := 58
+
 /-- `dmg_class::NONE` (Rust `defines.rs:532`; C++
 `SPELL_DAMAGE_CLASS_NONE`, `SpellDefines.h:188`). P-COE-21. -/
 def dmgClassNone : Nat := 0

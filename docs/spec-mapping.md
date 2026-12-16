@@ -1062,7 +1062,7 @@ speed reads the `f32` field bits as ms), unresolved
 U-COE-1..5. JEF-335 JEF-471 adds EXC-COE-11 (ALWAYS_PROC
 GM-cheat substrate unmodeled: C++ 0x080 flag + GM command +
 3 bypasses, zero Rust counterpart incl. no cheat-option
-substrate — verdict only, no production path, no issue). Verdict: shared atoms + 3 families —
+substrate — verdict only, no production path, no issue). JEF-573 adds P-COE-36 (swim-speed aura id pin: `aura::MOD_INCREASE_SWIM_SPEED` 58, oracle `SpellAuraDefines.h:196`). Verdict: shared atoms + 3 families —
 `CoeffCore` (entry-side pure math) + `BonusCombine`
 (Done/Taken x Damage/Heal, melee Taken, custom dispatch)
 + `ProcChance` (aura vs item vs enchant ladders); DRT is
@@ -1113,6 +1113,7 @@ Theorems JEF-427, DRT JEF-428, gate JEF-429.
 | P-COE-33 | Omen of Clarity PRC:843-854 | UnitAuraProcHandler.cpp:306-316 | `omenOfClarityPreSection` (flat 10, spells fail unrolled) | `omen_coverage`, `omen_spell_failed_unrolled` (spell events fail without consuming a roll), `omen_melee_pins` (flat-10 boundary) | clean (`CoeffAxiomAudit.lean`) | GREEN (JEF-428): 6 `proc_omen` vectors vs real raise — spell events fail unrolled, flat-10 roll both sides |
 | P-COE-34 | CHANCE_OF_SUCCESS position PRC:1104-1113 | UnitAuraProcHandler.cpp:477-482 | `auraProcRolls` (EXC-COE-8 closed: owner-resolved) | `auraProcRolls_eq`, `auraProcRolls_zero_mods`, `auraProcRolls_sandwich_pins`, `excCoe8_fixed_auraProcRolls_creature` (EXC-COE-8 closed at the roll; creature arm stays a pin) | clean (`CoeffAxiomAudit.lean`) | GREEN (JEF-428): 8 `proc_modded` vectors vs real raise — modded chance, creature/ex3 no-scan twins, sums probed |
 | P-COE-35 | routing EFF:1796-1814, AUR:2541-2573, DMG:947-979 | (dispatch shape; C++ call sites per arm) | `directDamageBonus`, `applySnapshotDamageDone`/`applySnapshotHealingDone`, `snapshotRoute`, `periodicTickBonus` | `directDamageBonus_eq`, `directDamageBonus_pin`, `applySnapshotDamageDone_eq`, `applySnapshotHealingDone_eq`, `applySnapshot_pins`, `snapshotRoute_*` (`snapshotRoute_melee`, `snapshotRoute_damage`, `snapshotRoute_heal`, `snapshotRoute_other`, `snapshotRoute_pins`), `periodicTickBonus_melee`, `periodicTickBonus_magic`, `periodicTickBonus_pins` (forced dot drops the weapon-based test: tick 100, not 115) | clean (`CoeffAxiomAudit.lean`) | GREEN (JEF-428): 13 route vectors vs real combine compositions — direct chain, snapshot forcing, tick arm selection |
+| P-COE-36 | swim aura id DEF:195 + swim fold `refresh_speed` `spells/aura.rs:3304` | `SPELL_AURA_MOD_INCREASE_SWIM_SPEED` SpellAuraDefines.h:196; routed SpellAuras.cpp:122 `HandleAuraModIncreaseSwimSpeed` :3887-3894 `UpdateSpeed(MOVE_SWIM)` | `auraModIncreaseSwimSpeed` (`lean/AzerothSpec/CoeffCore.lean`) | `auraModIncreaseSwimSpeed_pin` (58 pinned) in `lean/AzerothSpec/CoeffTheorems.lean` | clean (`CoeffAxiomAudit.lean`) | JEF-573 probe-pinned (`probe_573_swim_aura58_multiplies` x1.5 / `probe_573_swim_aura107_ignores` flat vs real `refresh_speed`); id-only, no golden vectors |
 
 Coefficient named exceptions (JEF-425; never silent drift;
 each is named at its exact definition): EXC-COE-1 channeled

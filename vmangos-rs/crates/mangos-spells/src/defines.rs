@@ -192,7 +192,7 @@ pub mod aura {
     pub const MOD_TOTAL_STAT_PERCENTAGE: u32 = 137;
     pub const MOD_INCREASE_SPEED: u32 = 31;
     pub const MOD_DECREASE_SPEED: u32 = 33;
-    pub const MOD_INCREASE_SWIM_SPEED: u32 = 107;
+    pub const MOD_INCREASE_SWIM_SPEED: u32 = 58;
     pub const MOD_SPEED_ALWAYS: u32 = 129;
     pub const MOD_MOUNTED_SPEED_ALWAYS: u32 = 130;
     pub const MOD_SPEED_NOT_STACK: u32 = 171;

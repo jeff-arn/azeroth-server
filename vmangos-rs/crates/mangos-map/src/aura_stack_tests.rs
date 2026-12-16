@@ -3417,3 +3417,81 @@ fn fix_532_same_caster_refresh_unchanged() {
         "reapply must reset the clock full"
     );
 }
+/// JEF-573 swim id (a): aura 58 (`SPELL_AURA_MOD_INCREASE_SWIM_SPEED`,
+/// `SpellAuraDefines.h:196`) +50 must multiply swim (`speed_rate[3]`).
+/// B1-clone with only the aura name + bp changed, seated through
+/// `apply_spell_aura` => `add_aura_holder` => `refresh_speed`
+/// (`aura.rs:2227`). Creature victim: `set_speed_rate` writes
+/// `speed_rate` directly only for non-players (players stage a
+/// FORCE/ACK pending change, `motion.rs:3284`), so a player victim
+/// would read a vacuous unchanged rate. RED pre-fix: swim unchanged
+/// (Rust matches 107).
+#[test]
+fn probe_573_swim_aura58_multiplies() {
+    let mut fix = setup();
+    let victim = fix.guids[1];
+    let caster = fix.guids[2];
+    let base =
+        fix.map.unit_base(victim).expect("victim").speed_rate[mangos_entities::unit::MOVE_SWIM];
+    let mut swim = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    swim.effects[0].apply_aura_name = 58;
+    swim.effects[0].base_points = 50;
+    fix.map.apply_spell_aura(
+        caster,
+        &swim,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "precondition: holder lands");
+    let amount = holders[0].effects[0]
+        .as_ref()
+        .expect("effect state built")
+        .amount;
+    let got =
+        fix.map.unit_base(victim).expect("victim").speed_rate[mangos_entities::unit::MOVE_SWIM];
+    eprintln!("573a aura58: amount={amount} base={base} swim={got}");
+    assert_eq!(amount, 50, "precondition: bp 50 seats amount 50");
+    assert!(
+        (got - base * 1.5).abs() < 1e-4,
+        "aura 58 +50 must multiply swim x1.5 (base {base}); RED pre-fix: unchanged at {got}"
+    );
+}
+
+/// JEF-573 swim id (b): aura 107 (`SPELL_AURA_ADD_FLAT_MODIFIER`,
+/// `SpellAuraDefines.h:245`) is not swim and must leave `speed_rate[3]`
+/// unchanged. Creature victim (see the (a) leg: players stage speed via
+/// the pending queue). RED pre-fix: swim multiplied (Rust matches 107
+/// as swim).
+#[test]
+fn probe_573_swim_aura107_ignores() {
+    let mut fix = setup();
+    let victim = fix.guids[1];
+    let caster = fix.guids[2];
+    let base =
+        fix.map.unit_base(victim).expect("victim").speed_rate[mangos_entities::unit::MOVE_SWIM];
+    let mut other = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    other.effects[0].apply_aura_name = 107;
+    other.effects[0].base_points = 50;
+    fix.map.apply_spell_aura(
+        caster,
+        &other,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "precondition: holder lands");
+    let got =
+        fix.map.unit_base(victim).expect("victim").speed_rate[mangos_entities::unit::MOVE_SWIM];
+    eprintln!("573b aura107: base={base} swim={got}");
+    assert!(
+        (got - base).abs() < 1e-6,
+        "aura 107 must not touch swim (base {base}); RED pre-fix: multiplied to {got}"
+    );
+}
