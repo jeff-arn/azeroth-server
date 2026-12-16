@@ -872,8 +872,10 @@ def traces : List TraceDef :=
   , { name := "apply-partial", victim := VICTIM_PLAYER,
       steps :=
         [ step VICTIM_PLAYER .sync
-        -- EXC-AUR-4: the held holder carries no MOD_STAT
-        -- effect, yet the same-spell buff still replaces it.
+        -- EXC-AUR-4 (narrowed): the held holder carries no
+        -- MOD_STAT effect, so the same-spell buff coexists
+        -- with it (held-side presence gates the replace
+        -- test); the area-family remainder stays open.
         , fab VICTIM_PLAYER B1 CASTER_C 0 true true 1 1000 1000
             [none, none, none]
         , ap VICTIM_PLAYER CASTER_B B1 1000 ] }

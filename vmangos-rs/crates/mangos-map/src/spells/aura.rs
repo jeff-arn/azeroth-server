@@ -322,8 +322,10 @@ impl Map {
         self.send_to_player(target, packet);
     }
 
-    /// Slot update-field writes.
-    fn write_aura_slot(unit: &mut UnitBase, holder: &AuraHolder, remove: bool) {
+    /// Slot update-field writes. `pub(crate)` for the aura-stack
+    /// DRT: fabricated holders land through this write so the
+    /// post-limit slot scan sees their slots.
+    pub(crate) fn write_aura_slot(unit: &mut UnitBase, holder: &AuraHolder, remove: bool) {
         let slot = holder.slot;
         if slot == NULL_AURA_SLOT || slot >= MAX_AURAS {
             return;
@@ -3743,8 +3745,11 @@ impl Map {
             }
         };
         // Snapshot the victim's holders: the loop below
-        // removes through `&mut self`.
-        let held: Vec<(u32, ObjectGuid, bool)> = self
+        // removes through `&mut self`. Per-index effect
+        // presence rides along for the same-spell
+        // presence test (C++ `foundHolder->m_auras[i]`,
+        // `Unit.cpp:3390`).
+        let held: Vec<(u32, ObjectGuid, bool, [bool; 3])> = self
             .aura_holders(victim)
             .iter()
             .map(|holder| {
@@ -3755,14 +3760,19 @@ impl Map {
                     .is_some_and(|proto| {
                         proto.attributes & (ATTR_PASSIVE | ATTR_DO_NOT_DISPLAY) != 0
                     });
-                (holder.spell_id, holder.caster, passive)
+                let present = [
+                    holder.effects[0].is_some(),
+                    holder.effects[1].is_some(),
+                    holder.effects[2].is_some(),
+                ];
+                (holder.spell_id, holder.caster, passive, present)
             })
             .collect();
         // Conflicting pairs are (spell, caster), so a
         // same-spell holder from another caster survives
         // a per-caster displacement.
         let mut remove: Vec<(u32, ObjectGuid)> = Vec::new();
-        for (held_id, held_caster, held_passive) in &held {
+        for (held_id, held_caster, held_passive, held_fx) in &held {
             if *held_id == spell.id {
                 // Same spell, other caster (same-caster
                 // applications refreshed above).
@@ -3779,8 +3789,22 @@ impl Map {
                     continue;
                 }
                 let mut replace = false;
-                for eff in &spell.effects {
+                for (i, eff) in spell.effects.iter().enumerate() {
+                    // Presence per effect index (C++
+                    // `Unit.cpp:3390`): the held holder must
+                    // carry the effect and the new holder must
+                    // build one there. The new holder is built
+                    // after this scan, so new-side presence is
+                    // the construct-guard minimum (an
+                    // `APPLY_AURA` effect with a non-`NONE`
+                    // aura name).
+                    if !held_fx[i] {
+                        continue;
+                    }
                     if eff.effect != effect::APPLY_AURA {
+                        continue;
+                    }
+                    if eff.apply_aura_name == aura_type::NONE {
                         continue;
                     }
                     match eff.apply_aura_name {

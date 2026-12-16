@@ -856,6 +856,22 @@ def isRankReplacementShaped (spell : SpellInfo) : Bool :=
     eff.effect = effectApplyAura && isPositiveEffect spell i
       && !rankShapePeriodicAuras.contains eff.applyAuraName)
 
+/-- Which of the new spell's effect slots build holder
+effects (Rust construct loop filter): APPLY_AURA,
+APPLY_AREA_AURA_PARTY, and PERSISTENT_AREA_AURA slots with a
+nonzero aura type, as a slot-index list. The amounts inside
+those effects are AU-seam snapshot state; the gate needs
+only which slots are present (the all-absent suppression in
+`Aura.newHolder`). Lives ahead of `sameSpellReplaces`,
+which reads it for new-side presence. -/
+def presentEffectSlots (spell : SpellInfo) : List Nat :=
+  [0, 1, 2].filter (fun i =>
+    let eff := effectAt spell i
+    (eff.effect = effectApplyAura
+      || eff.effect = effectApplyAreaAuraParty
+      || eff.effect = effectPersistentAreaAura)
+      && eff.applyAuraName ≠ 0)
+
 /-- Same-spell cross-caster stacking types (Rust same-spell
 arm match, aura.rs:2247-2258): an `APPLY_AURA` effect with one
 of these aura types never makes the new application replace
@@ -869,27 +885,41 @@ def dotStackAuras : List Nat :=
    Aura.auraPowerBurnMana, auraChannelDeathItem]
 
 /-- P-AUR-3: same-spell different-caster replace test (Rust
-aura.rs:2242-2267; C++ Unit.cpp:3396-3415): the new spell
+aura.rs:3789-3829; C++ Unit.cpp:3396-3415): the new spell
 replaces the held holder exactly when some `APPLY_AURA`
 effect falls outside the stacking list — non-periodic buff
 and debuff shapes replace, damage-over-time shapes stack per
 caster (P-AUR-10 is this test returning false with no other
 gate firing). PERIODIC_ENERGIZE replaces only while the
-AttributesEx3 DoT-stacking bit is clear.
+AttributesEx3 DoT-stacking bit is clear. Both sides must be
+present at the scanned index (C++ Unit.cpp:3390): the held
+holder carries the effect (`heldFx`) and the new holder
+builds one there (the construct-guard shape over
+`APPLY_AURA` effects — the new holder itself is built after
+the scan, so this side reads the proto).
 
-EXC-AUR-4 (kept): only the NEW spell's effects are scanned;
-C++ also requires the held holder to actually carry the
-effect, a presence test Rust drops — a held holder whose
-matching effect is absent (partial holder) is still replaced
-here. EXC-AUR-9 (kept): PERIODIC_HEAL is on the stacking
-list, so a same-spell HoT from another caster coexists even
-though the 1.x HoT-per-target promotion (`hasHot`) governs
-chained different-spell HoTs. EXC-AUR-17 (kept): the
+EXC-AUR-4 (kept, narrowed): held-side presence is scanned,
+and new-side presence covers the `APPLY_AURA` family — but
+the area-aura family (`APPLY_AREA_AURA_PARTY`,
+`PERSISTENT_AREA_AURA`) skips the scan, so a cross-caster
+same-spell area effect always coexists where C++ would
+replace a presence-holding pair. EXC-AUR-9 (kept):
+PERIODIC_HEAL is on the stacking list, so a same-spell HoT
+from another caster coexists even though the 1.x
+HoT-per-target promotion (`hasHot`) governs chained
+different-spell HoTs. EXC-AUR-17 (kept): the
 channel-death-item skip tests the NEW spell's effects only;
 there is no held-side skip for a held death-item aura. -/
-def sameSpellReplaces (spell : SpellInfo) : Bool :=
-  spell.effects.any (fun eff =>
-    if eff.effect ≠ effectApplyAura then false
+def sameSpellReplaces (spell : SpellInfo)
+    (heldFx : List (Option Aura.EffectState)) : Bool :=
+  [0, 1, 2].any (fun i =>
+    let heldPresent := match heldFx[i]? with
+      | some (some _) => true
+      | _ => false
+    let eff := effectAt spell i
+    let newPresent := (presentEffectSlots spell).contains i
+      && eff.effect = effectApplyAura
+    if !heldPresent || !newPresent then false
     else if dotStackAuras.contains eff.applyAuraName then false
     else if eff.applyAuraName = Aura.auraPeriodicEnergize then
       !hasBit spell.attributesEx3 attrEx3DotStackingRule
@@ -1258,21 +1288,6 @@ def reallot (held : Held) (survivors : List Held) : Held :=
   let taken := survivors.map fun h => h.slot
   { held with slot := allocSlot held.positive taken }
 
-/-- Which of the new spell's effect slots build holder
-effects (Rust construct loop filter, aura.rs:2530-2545):
-APPLY_AURA, APPLY_AREA_AURA_PARTY, and PERSISTENT_AREA_AURA
-slots with a nonzero aura type, as a slot-index list. The
-amounts inside those effects are AU-seam snapshot state; the
-gate needs only which slots are present (the all-absent
-suppression in `Aura.newHolder`). -/
-def presentEffectSlots (spell : SpellInfo) : List Nat :=
-  [0, 1, 2].filter (fun i =>
-    let eff := effectAt spell i
-    (eff.effect = effectApplyAura
-      || eff.effect = effectApplyAreaAuraParty
-      || eff.effect = effectPersistentAreaAura)
-      && eff.applyAuraName ≠ 0)
-
 /-- Fresh holder construction (Rust `AuraHolder::new` via
 `apply_spell_aura` + the `add_aura_holder` limit stamp;
 mangos-entities aura.rs): positivity is `isPositiveSpell`,
@@ -1503,7 +1518,7 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
     else if hasBit newSpell.custom
         (customAllowStackBetweenCaster
           ||| customSeparateAuraPerCaster) then .allows []
-    else if sameSpellReplaces newSpell then
+    else if sameSpellReplaces newSpell h.base.effects then
       .allows [(newSpell.id, heldCaster)]
     else .allows []
   else match lookupSpell store heldId with
@@ -1552,12 +1567,13 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
 /-- The exclusivity scan over all held holders in holder
 order (Rust `exclusivity_allows`, aura.rs:2158-2342): the
 first blocking holder decides, and pairs collected before it
-are discarded. Rust snapshots `(spell, caster, passive)`
-before the loop because displacements mutate through
-`&mut self` afterwards; the pure scan reads the same fields
-from the list it is given, which the caller has already
-stripped of chain lowers — matching Rust, whose snapshot is
-taken after those removals. -/
+are discarded. Rust snapshots `(spell, caster, passive,
+per-index effect presence)` before the loop because
+displacements mutate through `&mut self` afterwards; the
+pure scan reads the same fields from the list it is given,
+which the caller has already stripped of chain lowers —
+matching Rust, whose snapshot is taken after those
+removals. -/
 def exclusivityScan (store : List SpellInfo)
     (chains : List ChainNode) (caster : Nat)
     (newSpell : SpellInfo) : List Held → ScanResult

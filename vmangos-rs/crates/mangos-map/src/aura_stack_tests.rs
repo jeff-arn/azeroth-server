@@ -1688,6 +1688,11 @@ fn push_fabricated(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: Object
         ctx.fail(format!("{here}: victim missing"));
         return;
     };
+    // A fabricated holder occupies its slot like a landed one:
+    // the post-limit slot scan reads update-values (C++
+    // `_AddSpellAuraHolder`, `SpellAuras.cpp:6607-6631`), so a
+    // fab that skips this write leaves its slot allocatable.
+    Map::write_aura_slot(&mut *unit, &holder, false);
     unit.auras.push(holder);
 }
 
@@ -3015,4 +3020,337 @@ fn fix_463_mod_regen_is_periodic() {
         ..live
     };
     assert!(!other.is_periodic(), "non-listed types stay non-periodic");
+}
+
+// ===== Batch-7 runtime RED legs: JEF-532 aura refresh (coordinator-triaged,
+// #[ignore]d for fixer adoption). All assert FIXED behavior and FAIL on
+// current code: the same-caster refresh arm is clock-only
+// (`aura.rs` refresh block), so stacks never dose, spent charges never
+// reseed, and max duration plus amounts never take fresh values. =====
+
+/// JEF-532 refresh (a): reapplying a stacking spell from the same caster
+/// doses the stack, and recasting a charged spell reseeds spent charges.
+/// B3 carries both shapes (`stack_amount` 5, `proc_charges` 3). RED
+/// pre-fix: stack stays 1 and charges stay 0 (clock-only refresh).
+#[test]
+#[ignore = "JEF-532 refresh (a) stack+charges: red leg"]
+fn probe_532_refresh_stack_and_charges() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let spell = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
+    assert_eq!(spell.stack_amount, 5, "precondition: B3 stacks");
+    assert_eq!(spell.proc_charges, 3, "precondition: B3 charged");
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    {
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(holders.len(), 1, "precondition: one holder lands");
+        assert_eq!(
+            holders[0].stack, 1,
+            "precondition: first apply seats stack 1"
+        );
+        assert_eq!(
+            holders[0].proc_charges, 3,
+            "precondition: first apply seeds charges"
+        );
+    }
+    // Spend the charges (simulated state setup: the defect is recast
+    // behavior, not the spend path).
+    fix.map.unit_base_mut(victim).expect("victim base").auras[0].proc_charges = 0;
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
+    assert_eq!(
+        holders[0].stack, 2,
+        "reapply of a stacking spell must dose to 2; RED pre-fix: stays 1"
+    );
+    assert_eq!(
+        holders[0].proc_charges, 3,
+        "recast must reseed spent charges; RED pre-fix: stays 0"
+    );
+}
+
+/// JEF-532 refresh (c): reapplying under a changed duration mod or changed
+/// base points takes the fresh max duration and fresh amounts (the
+/// triage-refuted `JEF-498-keeps-amounts` comment claims otherwise).
+/// SUPP (family 8) with a fabricated +50% DURATION mod from DMOD.
+/// RED pre-fix: max stays 1000 and amounts stay 10.
+#[test]
+#[ignore = "JEF-532 refresh (c) fresh duration+amounts: red leg"]
+fn probe_532_refresh_takes_fresh_values() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let spell = fix
+        .map
+        .stores
+        .spells
+        .get(SUPP)
+        .cloned()
+        .expect("SUPP fixture");
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    {
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(holders.len(), 1, "precondition: one holder lands");
+        assert_eq!(
+            holders[0].max_duration_ms, 1000,
+            "precondition: unmodded max 1000"
+        );
+        assert_eq!(
+            holders[0].effects[0].as_ref().expect("effect").amount,
+            10,
+            "precondition: base amount 10"
+        );
+    }
+    // Changed duration mod: +50% DURATION pct mod on the caster (fabricated
+    // holder, mirroring the DRT's mod-on step: DMOD family 8 mask 0x1).
+    {
+        let level = fix.map.unit_level(caster);
+        let mut holder = AuraHolder::new(DMOD, caster, level, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::ADD_PCT_MODIFIER,
+            amount: 50,
+            base_points: 50,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: duration_op(),
+            mod_charges: 0,
+        });
+        fix.map
+            .unit_base_mut(caster)
+            .expect("caster base")
+            .auras
+            .push(holder);
+    }
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    {
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
+        assert_eq!(
+            holders[0].max_duration_ms, 1500,
+            "reapply under a changed duration mod must take the fresh max; \
+             RED pre-fix: keeps 1000"
+        );
+        assert_eq!(
+            holders[0].duration_ms, 1500,
+            "fresh max must also reset the clock full"
+        );
+    }
+    // Changed base points: recast with bp 99 must refresh amounts too.
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(99), None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(
+        holders[0].effects[0].as_ref().expect("effect").amount,
+        99,
+        "reapply with changed bp must take fresh amounts; RED pre-fix: keeps 10"
+    );
+}
+
+/// JEF-532 refresh (b): a cross-caster same-spell buff coexists with an
+/// effect-less held holder instead of displacing it. The held holder is
+/// built effect-less by direct construction + push (the DRT's
+/// fabricated-holder precedent: the apply path's construct guard never
+/// builds one, so this bypasses apply by design). RED pre-fix: 1 holder
+/// (the held one is displaced). Adopted green by the arm-2 fix
+/// (held-effect presence in the same-spell scan).
+#[test]
+fn probe_532_refresh_cross_caster_coexists() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let spell = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    {
+        let level = fix.map.unit_level(caster_a);
+        let holder = AuraHolder::new(B1, caster_a, level, -1, true, false);
+        assert!(
+            holder.effects.iter().all(Option::is_none),
+            "precondition: held holder is effect-less"
+        );
+        fix.map
+            .unit_base_mut(victim)
+            .expect("victim base")
+            .auras
+            .push(holder);
+    }
+    fix.map.apply_spell_aura(
+        caster_b,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    let same: Vec<ObjectGuid> = holders
+        .iter()
+        .filter(|h| h.spell_id == B1)
+        .map(|h| h.caster)
+        .collect();
+    assert_eq!(
+        same.len(),
+        2,
+        "cross-caster same-spell buff must coexist with an effect-less held holder; RED pre-fix: 1 (displaced)"
+    );
+    assert!(
+        same.contains(&caster_a) && same.contains(&caster_b),
+        "both casters' holders must survive"
+    );
+}
+
+/// JEF-532 arm 2 edge: a presence-holding same-spell buff still
+/// displaces cross-caster (the C++ switch arms run once presence
+/// holds on both sides). Guard leg: green before and after.
+#[test]
+fn fix_532_presence_holding_samespell_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let spell = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    for caster in [caster_a, caster_b] {
+        fix.map.apply_spell_aura(
+            caster,
+            &spell,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+    }
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "second caster must displace the first");
+    assert_eq!(
+        holders[0].caster, caster_b,
+        "the newcomer's holder must survive"
+    );
+}
+
+/// JEF-532 arm 2 edge: a new same-spell application whose only
+/// aura effect is `NONE` coexists (the new holder builds nothing
+/// there, so the C++ presence test skips the index and the held
+/// holder stands). RED pre-fix: the held holder is displaced and
+/// nothing lands, leaving 0 holders.
+#[test]
+fn fix_532_none_aura_new_spell_coexists() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let spell = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    fix.map.apply_spell_aura(
+        caster_a,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: held holder lands with presence"
+    );
+    let mut none_spell = spell;
+    none_spell.effects[0].apply_aura_name = aura_type::NONE;
+    fix.map.apply_spell_aura(
+        caster_b,
+        &none_spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(
+        holders.len(),
+        1,
+        "NONE-aura newcomer must leave the held holder standing"
+    );
+    assert_eq!(
+        holders[0].caster, caster_a,
+        "the held caster's holder must survive"
+    );
+}
+
+/// JEF-532 arm 2 edge: the same-caster same-spell path still
+/// refreshes in place (it returns before the exclusivity scan,
+/// so the presence change cannot touch it). Guard leg: green
+/// before and after.
+#[test]
+fn fix_532_same_caster_refresh_unchanged() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let spell = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.unit_base_mut(victim).expect("victim base").auras[0].duration_ms = 100;
+    fix.map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
+    assert_eq!(
+        holders[0].duration_ms, holders[0].max_duration_ms,
+        "reapply must reset the clock full"
+    );
 }

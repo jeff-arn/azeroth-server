@@ -62,7 +62,7 @@
 #         `AzerothSpec/TimerAxiomAudit.lean`, 333 theorems over five
 #         theorems files and four namespaces;
 #         `AzerothSpec/CombatAxiomAudit.lean`, 218 theorems;
-#         `AzerothSpec/AuraStackAxiomAudit.lean`, 279 theorems over
+#         `AzerothSpec/AuraStackAxiomAudit.lean`, 281 theorems over
 #         two theorems files and two namespaces;
 #         `AzerothSpec/LootAxiomAudit.lean`, 268 theorems;
 #         `AzerothSpec/SrpAxiomAudit.lean`, 191 theorems;

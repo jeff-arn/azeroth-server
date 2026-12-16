@@ -74,6 +74,19 @@ enemy target), the P-AUR-10 coexistence shape. -/
 def dotSpell : SpellInfo :=
   baseSpell 200 [aaEffEnemy Aura.auraPeriodicDamage 10]
 
+/-- Fixture: a present held effect slot. The AU-seam state
+content is irrelevant to the gate; only presence matters. -/
+def fxHeld : Aura.EffectState := ⟨auraModStat, 0, 0, 0, 0, 0⟩
+
+/-- Fixture: held effects with every slot present. -/
+def heldAllPresent : List (Option Aura.EffectState) :=
+  [some fxHeld, some fxHeld, some fxHeld]
+
+/-- Fixture: held effects with no slot present (a partial /
+effect-less holder). -/
+def heldAllAbsent : List (Option Aura.EffectState) :=
+  [none, none, none]
+
 /-- Fixture: weak snare (MOD_DECREASE_SPEED -30). -/
 def snareWeak : SpellInfo :=
   baseSpell 300 [aaEffEnemy auraModDecreaseSpeed (-30)]
@@ -960,25 +973,29 @@ theorem dotStackAuras_record :
   decide
 
 /-- P-AUR-3 pins: a DoT shape does not replace another caster's
-holder; a buff shape does; a non-aura effect alone does not. -/
+holder; a buff shape does; a non-aura effect alone does not.
+Held effects are all present, so shape alone decides. -/
 theorem sameSpellReplaces_pins :
-    sameSpellReplaces dotSpell = false ∧
-    sameSpellReplaces buffR1 = true ∧
+    sameSpellReplaces dotSpell heldAllPresent = false ∧
+    sameSpellReplaces buffR1 heldAllPresent = true ∧
     sameSpellReplaces
-      (baseSpell 1 [⟨effectHeal, 0, 0, 0, targetUnitCaster, 0, 0⟩]) =
+      (baseSpell 1 [⟨effectHeal, 0, 0, 0, targetUnitCaster, 0, 0⟩])
+      heldAllPresent =
       false ∧
-    sameSpellReplaces (baseSpell 1 []) = false := by
+    sameSpellReplaces (baseSpell 1 []) heldAllPresent = false := by
   decide
 
 /-- P-AUR-3 energize gate: PERIODIC_ENERGIZE replaces only
 while the AttributesEx3 DoT-stacking bit is clear. -/
 theorem sameSpellReplaces_energize_pins :
     sameSpellReplaces
-      (baseSpell 1 [aaEffEnemy Aura.auraPeriodicEnergize 10]) =
+      (baseSpell 1 [aaEffEnemy Aura.auraPeriodicEnergize 10])
+      heldAllPresent =
       true ∧
     sameSpellReplaces
       ({ baseSpell 1 [aaEffEnemy Aura.auraPeriodicEnergize 10] with
-        attributesEx3 := attrEx3DotStackingRule }) = false := by
+        attributesEx3 := attrEx3DotStackingRule })
+      heldAllPresent = false := by
   decide
 
 /-- EXC-AUR-17 pin (modeled Rust side): the channel-death-item
@@ -986,7 +1003,26 @@ skip reads the NEW spell's effects — such a spell never
 replaces. -/
 theorem sameSpellReplaces_death_item_pin :
     sameSpellReplaces
-      (baseSpell 1 [aaEffEnemy auraChannelDeathItem 10]) = false := by
+      (baseSpell 1 [aaEffEnemy auraChannelDeathItem 10])
+      heldAllPresent = false := by
+  decide
+
+/-- EXC-AUR-4 presence pins: a buff shape coexists with an
+effect-less held holder (no index holds on both sides), and
+presence must align per index — held presence away from the
+new effect still coexists. -/
+theorem sameSpellReplaces_held_absent_pins :
+    sameSpellReplaces buffR1 heldAllAbsent = false ∧
+    sameSpellReplaces buffR1 [none, some fxHeld, none] =
+      false := by
+  decide
+
+/-- EXC-AUR-4 new-side pin: an `APPLY_AURA` effect with the
+`NONE` (0) aura name builds no new-holder effect, so it
+coexists even against a presence-holding held holder. -/
+theorem sameSpellReplaces_none_new_pin :
+    sameSpellReplaces (baseSpell 1 [aaEff 0 10 0])
+      heldAllPresent = false := by
   decide
 
 /-- `triggersOf` keeps nonzero trigger spells in slot order. -/
@@ -1502,7 +1538,7 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
     (hCust : hasBit new.custom
       (customAllowStackBetweenCaster |||
         customSeparateAuraPerCaster) = false)
-    (hRep : sameSpellReplaces new = true) :
+    (hRep : sameSpellReplaces new h.base.effects = true) :
     scanOne store chains caster new h =
       .allows [(new.id, h.base.caster)] := by
   simp [scanOne, hId, hCaster, hCh, hCust, hRep]
@@ -1517,7 +1553,7 @@ theorem scanOne_same_spell_stacks {store : List SpellInfo}
     (hCust : hasBit new.custom
       (customAllowStackBetweenCaster |||
         customSeparateAuraPerCaster) = false)
-    (hRep : sameSpellReplaces new = false) :
+    (hRep : sameSpellReplaces new h.base.effects = false) :
     scanOne store chains caster new h = .allows [] := by
   simp [scanOne, hId, hCaster, hCh, hCust, hRep]
 
