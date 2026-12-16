@@ -97,6 +97,14 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.applyStatAuraToGroup_80
 #print axioms AzerothSpec.Derived.applyStatAuraToGroup_137
 #print axioms AzerothSpec.Derived.applyStatAuraToGroup_pin
+#print axioms AzerothSpec.Derived.scorpidTalentPct_table
+#print axioms AzerothSpec.Derived.scorpidStaminaCut_rank2_pin
+#print axioms AzerothSpec.Derived.scorpidStaminaCut_trunc_pin
+#print axioms AzerothSpec.Derived.scorpidStaminaCut_zero
+#print axioms AzerothSpec.Derived.scorpidStingTriggers_eq
+#print axioms AzerothSpec.Derived.scorpidStingTriggers_pins
+#print axioms AzerothSpec.Derived.scorpidUnstingStrips_eq
+#print axioms AzerothSpec.Derived.scorpidUnstingStrips_pins
 #print axioms AzerothSpec.Derived.applyStatBuffMod_of_pos_apply
 #print axioms AzerothSpec.Derived.applyStatBuffMod_of_pos_remove
 #print axioms AzerothSpec.Derived.applyStatBuffMod_of_nonpos_apply

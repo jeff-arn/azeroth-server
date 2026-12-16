@@ -43,12 +43,12 @@ use mangos_db::character_load::{
 use mangos_entities::PET_TYPE_SUMMON;
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
-use mangos_entities::unit::{STAT_AGILITY, STAT_STRENGTH, UnitBase};
+use mangos_entities::unit::{STAT_AGILITY, STAT_STAMINA, STAT_STRENGTH, UnitBase};
 use mangos_guid::ObjectGuid;
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
 use mangos_spells::defines::{aura as aura_type, dmg_class, effect, power, school, spellmod};
-use mangos_spells::entry::{SpellEffectData, SpellEntry, SpellThreatEntry};
+use mangos_spells::entry::{DurationEntry, SpellEffectData, SpellEntry, SpellThreatEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::item_prototype::{ItemPrototype, ItemPrototypes, ItemSpell};
 use mangos_world_data::player_info::{
@@ -4479,7 +4479,6 @@ fn b5b_refresh_weapons(map: &mut Map, guid: ObjectGuid) {
 }
 
 #[test]
-#[ignore = "JEF-456 DRV-27 red leg: Scorpid Sting never triggers 19486"]
 fn probe_456_scorpid_casts_19486() {
     let Fixture {
         mut map,
@@ -4547,6 +4546,117 @@ fn probe_456_scorpid_casts_19486() {
         amount, 20,
         "rank-2 talent must remove 20% of 100 stamina (fix adapts if the custom-cast stores the value elsewhere)"
     );
+}
+
+fn b5b_apply_bp0(
+    map: &mut Map,
+    caster: ObjectGuid,
+    spell: &SpellEntry,
+    victim: ObjectGuid,
+    bp0: i32,
+) {
+    map.apply_spell_aura(
+        caster,
+        spell,
+        victim,
+        None,
+        [Some(bp0), None, None],
+        false,
+        false,
+    );
+}
+
+#[test]
+fn probe_456_scorpid_refresh_resets_19486() {
+    // DRV-27 refresh round-trip (coordinator-ordered):
+    // a re-cast sting strips 19486 and re-casts it at
+    // full duration (C++ `Aura::Refresh`
+    // unapply/reapply, `SpellAuras.cpp:344-350`).
+    const STING_19486_DUR_IDX: u32 = 77;
+    const STING_19486_DUR_MS: i32 = 20_000;
+    let mut sting = b5b_aura_entry(
+        B5B_SCORPID_STING_SPELL,
+        aura_type::MOD_STAT,
+        i32::try_from(STAT_STRENGTH).expect("stat fits i32"),
+    );
+    sting.spell_family_name = 9;
+    sting.spell_family_flags = 1 << 15;
+    let scripts = b5b_aura_entry(
+        B5B_OVERRIDE_SCRIPTS_SPELL,
+        aura_type::OVERRIDE_CLASS_SCRIPTS,
+        2389,
+    );
+    let mut stamina = b5b_aura_entry(
+        19486,
+        aura_type::MOD_STAT,
+        i32::try_from(STAT_STAMINA).expect("stat fits i32"),
+    );
+    stamina.attributes = 0x0400_0000; // SPELL_ATTR_AURA_IS_DEBUFF
+    stamina.duration_index = STING_19486_DUR_IDX;
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup_with(123, 1, Vec::new(), |stores| {
+        stores.spells.spells.insert(19486, stamina.clone());
+        stores.spells.tables.durations.insert(
+            STING_19486_DUR_IDX,
+            DurationEntry {
+                duration: STING_19486_DUR_MS,
+                duration_per_level: 0,
+                max_duration: STING_19486_DUR_MS,
+            },
+        );
+    });
+    b5b_apply_bp0(&mut map, caster, &scripts, caster, 1);
+    b5b_apply_bp0(&mut map, caster, &sting, victim, 100);
+    let holders = map.aura_holders(victim);
+    let triggered: Vec<_> = holders.iter().filter(|h| h.spell_id == 19486).collect();
+    assert_eq!(triggered.len(), 1, "sting must trigger one 19486");
+    assert_eq!(
+        (triggered[0].duration_ms, triggered[0].max_duration_ms),
+        (STING_19486_DUR_MS, STING_19486_DUR_MS),
+        "triggered 19486 must land at full finite duration"
+    );
+    map.update_auras(5_000);
+    let ticked = map
+        .aura_holders(victim)
+        .iter()
+        .find(|h| h.spell_id == 19486)
+        .expect("19486 survives the tick")
+        .duration_ms;
+    assert_eq!(
+        ticked,
+        STING_19486_DUR_MS - 5_000,
+        "tick must run the 19486 clock down"
+    );
+    // Re-cast the sting: the refresh arm resets the
+    // 19486 clock to full (strip + re-trigger).
+    b5b_apply_bp0(&mut map, caster, &sting, victim, 100);
+    let holders = map.aura_holders(victim);
+    assert_eq!(
+        holders
+            .iter()
+            .filter(|h| h.spell_id == B5B_SCORPID_STING_SPELL)
+            .count(),
+        1,
+        "re-cast must refresh, not stack, the sting"
+    );
+    let triggered: Vec<_> = holders.iter().filter(|h| h.spell_id == 19486).collect();
+    assert_eq!(triggered.len(), 1, "refresh must leave one 19486");
+    assert_eq!(
+        (triggered[0].duration_ms, triggered[0].max_duration_ms),
+        (STING_19486_DUR_MS, STING_19486_DUR_MS),
+        "re-cast sting must reset 19486 to full duration"
+    );
+    let amount = triggered[0]
+        .effects
+        .iter()
+        .flatten()
+        .next()
+        .expect("19486 effect")
+        .amount;
+    assert_eq!(amount, 20, "re-triggered cut keeps the held rank-2 amount");
 }
 
 #[test]

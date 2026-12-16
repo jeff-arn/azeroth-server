@@ -89,6 +89,18 @@ use mangos_entities::unit::{
 
 /// `STAT_STAMINA` as an aura miscvalue.
 const STAT_STAMINA_I32: i32 = 2;
+/// `STAT_STRENGTH` as an aura miscvalue
+/// (`SharedDefines.h:141`).
+const STAT_STRENGTH_I32: i32 = 0;
+/// `CF_HUNTER_SCORPID_STING` bit 15
+/// (`SpellClassMask.h:256`, CM0 00008000). The
+/// Improved-Scorpid-Sting branch keys on this mask
+/// bit alone (`IsFitToFamilyMask`, no family-name
+/// check, `SpellEntry.h:697`).
+const SCORPID_STING_FAMILY_MASK: u64 = 1 << 15;
+/// Triggered stamina-cut spell of the Improved
+/// Scorpid Sting branch (`SpellAuras.cpp:4548`).
+const SCORPID_STING_STAMINA_SPELL: u32 = 19486;
 
 /// Map-coordinate clamp: half size minus 0.5; the grid
 /// size is the f32 literal 533.33333.
@@ -245,6 +257,8 @@ const ATTR_EX4_IGNORE_RESISTANCES: u32 = 0x0000_0001;
 const ATTR_NO_AURA_CANCEL: u32 = 0x8000_0000;
 /// `SPELL_ATTR_COOLDOWN_ON_EVENT` (Attributes bit 25).
 const ATTR_COOLDOWN_ON_EVENT: u32 = 0x0200_0000;
+/// `SPELL_ATTR_AURA_IS_DEBUFF` (Attributes bit 26).
+const ATTR_AURA_IS_DEBUFF: u32 = 0x0400_0000;
 /// `SPELL_ATTR_NOT_SHAPESHIFT` (Attributes bit 16).
 const ATTR_NOT_SHAPESHIFT: u32 = 0x0001_0000;
 /// `SPELL_ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED` (bit 19).

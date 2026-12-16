@@ -1197,7 +1197,7 @@ JEF-446, gate JEF-447.
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
 | P-DRV-1 | `apply_percent_mod_float_var` unit.rs:275-283 (-100->-99.99, mul/div) | `ApplyPercentModFloatVar` Util.h:167-172 (EXACT) | `AzerothSpec.DerivedCore.applyPercentModFloatVar` (`lean/AzerothSpec/DerivedCore.lean`) | 15 thms | 15 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: pure free fn but JEF-446 scopes vectors to mitigation (P-DRV-22..27); register math covered by theorems |
 | P-DRV-2 | `total_stat_value` unit.rs:836-846 (total_pct<=0->0; ((create+item_base+base_value)*base_pct+total_value)*total_pct) | `GetTotalStatValue` Unit.cpp:7990-8004 (EXACT modulo input mapping; EXC-DRV-31) | `totalStatValue` + `StatModGroup`, `handleStatModifier` (`DerivedCore.lean`) | 19 thms | 18 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-446 NOT-diffed: `Unit` method over live registers + item base; no pure-callable unit this slice |
-| P-DRV-3 | stat aura routing aura.rs:423-514 (29 misc -2..4 TotalValue+display; 80 players-only misc -1..4 BasePct no display; 137 misc -1..4 TotalPct+percent display) | SpellAuras.cpp:4507-4566/4568-4585/4616-4644 (EXACT minus EXC-DRV-27) | `statAuraApplies`, `statAuraKind`, `applyStatAuraToGroup`, `statAuraDisplay` (`DerivedCore.lean`) | 16 thms | 7 on [propext, Classical.choice, Quot.sound], 9 on [propext] | JEF-446 NOT-diffed: aura routing over live holder state; extraction inputs explicit, dispatch by code pin |
+| P-DRV-3 | stat aura routing aura.rs:423-514 (29 misc -2..4 TotalValue+display; 80 players-only misc -1..4 BasePct no display; 137 misc -1..4 TotalPct+percent display) + scorpid call sites :3864-3928 (trigger) + :3332-3341 (unsting strip) + :4000-4021 (refresh re-fire) + spells.rs:92-103 (family/STR consts) | SpellAuras.cpp:4507-4566/4568-4585/4616-4644 (EXACT; EXC-DRV-27 CLOSED) | `statAuraApplies`, `statAuraKind`, `applyStatAuraToGroup`, `statAuraDisplay`, `scorpidTalentPct`, `scorpidStaminaCut`, `scorpidStingTriggers`, `scorpidUnstingStrips` (`DerivedCore.lean`) | 24 thms | 9 on [propext, Classical.choice, Quot.sound], 11 on [propext], 4 on no axioms | JEF-446 NOT-diffed: aura routing over live holder state; extraction inputs explicit, dispatch by code pin; DRV-27 branch over live Map (talent scan + triggered apply + spell-wide strip), pinned by adopted Rust probe probe_456_scorpid_casts_19486 (RED 0 vs 1 holders, GREEN one 19486 cutting 20) + refresh probe probe_456_scorpid_refresh_resets_19486 (RED 15000 vs 20000, GREEN full reset) + theorems |
 | P-DRV-4 | display halves aura.rs:353-364/:367-379; load seed player.rs:1883-1891 | Player.h:1538-1543; Player.cpp:6989-7006 (EXACT) | `applyStatBuffMod`, `applyStatPercentBuffMod` (`DerivedCore.lean`); seed halves in `EquippedBonuses.posStat/negStat` | 8 thms | 8 on [propext, Classical.choice, Quot.sound] | JEF-446 NOT-diffed: display halves over live Player state + item-split seed; halves pinned by theorems |
 | P-DRV-5 | `stat()` u32->float unit.rs:796-802 | `GetStat` Unit.h:390 (EXACT) | `statRead` (`DerivedCore.lean`) | 3 thms | 2 on [propext, Classical.choice, Quot.sound], 1 on [propext, Quot.sound] | JEF-446 NOT-diffed: `Unit::stat` method over the live stat word; one-line read, no harness this slice |
 | P-DRV-6 | item accumulation player.rs:636-731 (equip/broken/zero skips, types 0/1/3/4/5/6/7, armor, block, 6 resists, class-2 weapon routing) + equip-spell dispatch player.rs:895-923 (desired trigger-1 set), :2019 + :2087-2137 (minimal-holder reconcile at materialize + refresh), aura.rs:764-872 (map post-refresh: validity + form gate + upgrade via the funnels), inventory.rs:1106-1108 (post-refresh call) + set-threshold dispatch player.rs:904-944 (per-set counts), :964-1001 (desired set both arms), :2196 (skills-fed reconcile call), aura.rs:814-819 (skills snapshot into the shared desired set), item_set.rs (ItemSet DBC store nested in ItemPrototypes), main.rs:2142-2180 + :2960 (ItemSet.dbc boot load + install) + enchant dispatch player.rs:950-1007 (7-slot per-row effects), :1126-1153 (desired set enchant arm), :2336-2353 (refresh display delta), :3571-3581 (all-slot parse), unit.rs:967-977 (TOTAL-position composition), item_enchantment.rs (SpellItemEnchantment DBC store nested in ItemPrototypes), main.rs:2183-2230 + :3014 (SpellItemEnchantment.dbc boot load + install) + weapon-row loop player.rs:933-945 (reset/break-zero-max/floor-1), :2574-2577 (rows/school/count to unit), unit.rs:428-437 (rows/school/count stores), :1238-1256 (indexed calc, AP-term zero past row 0), ai.rs:2920-3037 (melee count loop + feral clamp + schools), :3512-3545 (send count + per-row schools) + ammo arm player.rs:820-828 (compat map), :2381-2449 (ammo-DPS recompute + early-out), :2304 (materialize seed) + :2469 (equip hook), unit.rs:445 (ammo store), :1267 (ranged-idx0 term), inventory.rs:1870 + :1944 (set_ammo remove/set refresh) | Player.cpp:6916-6923/:6968-7135; ItemPrototype.h:29-35 (STRUCTURAL; EXC-DRV-16a/16b/16c/16d/17 CLOSED) + :7228-7319 (equip-spell apply/remove/form gate, EXACT modulo desired-set dedup) + Item.cpp:32-137 (set add/remove/count/skill gate/thresholds, EXACT modulo recompute-vs-event skill re-read + cross-set dedup) + Player.cpp:11665-11815 (enchant all-slot/stat/damage arms incl DAMAGE per-hand + TOTEM Rockbiter, EXACT modulo recompute-vs-event display delta; the DRV-18 seam CLOSED by the DRV-18 fix) + :7044-7070 (weapon rows/count/floor, EXACT) + Unit.cpp:1319-1349 (count loop incl feral clamp, EXACT modulo DRV-23 armor gate + unmodeled per-row immunity) + :2420-2458 (indexed roll, EXACT modulo the pre-existing row-0 clamp order; the DRV-18 TOTAL/phys seam CLOSED by the DRV-18 fix) + :4542-4554 (send count/school, EXACT) + :7596-7618 (ammo DPS recompute, EXACT modulo recompute-vs-event refresh + load-gate convergence) + :7620-7651 (compat map, EXACT) + StatSystem.cpp:431-435 (ranged-idx0 ammo term, EXACT; the DRV-18 ammo sub-arm, covered here) | `AzerothSpec.PlayerStats.equippedBonusesOf` + `ItemRow`, `applyItemStat`, `weaponAttackSlot`, `equipSpellsDesired`, `addEquipSpell`, `reconcileEquipSpells`, `stanceVetoes`, `setPieceCount`, `equipSpellsDesiredFull`, `sortSetsById`, `enchantBonusesOf`, `totalStatValueExtra`, `equipSpellsDesiredAll`, `liveDamageRows`, `setWeaponRows`, `attackerStateShape`, `ammoCompatible`, `ammoDpsOf`, `ammoDamageTerm`, `calculateMinMaxDamageAmmo` (`lean/AzerothSpec/PlayerStats.lean`) | 55 thms | 46 on [propext, Classical.choice, Quot.sound], 3 on [propext, Quot.sound], 1 on [propext], 5 on no axioms | JEF-454 NOT-diffed: dispatch over the live prototype table + equip/broken state + live holders; rows + allowed set are extraction inputs; desired-set gates/dedup + reconcile end-state + veto arm pinned by theorems + adopted Rust probes (equip-spell dispatch + real-holder/stat, unequip-remove/restore, form-gate) + set thresholds over the live set table + skill rows (counts + gates + sorted dispatch + cross-arm dedup pinned by theorems + adopted Rust pin leg_454_set_threshold_dispatches: 2pc grant + real upgrade + 1pc drop) + enchants over the live enchant table + row-text ids (gates + TOTAL-position + display split + Kings-additivity + cross-arm dedup pinned by theorems + adopted Rust pin leg_454_enchant_stats_apply: proto+enchant total + pos seed + EQUIP_SPELL stage) + weapon rows over the live prototype damage table (loop break + floor + per-row schools + count + send shape pinned by theorems + adopted Rust probe probe_454_multirow_count_school: count 2 + schools [0, 2] + indexed-calc unit pin) + ammo over the live ammo id + ranged slot + prototype table (compat + avg + idx0 gating pinned by theorems + adopted Rust probe probe_454_ammo_applies: bow+arrow moves ranged + ranged-idx0 unit pin) |
@@ -1365,8 +1365,13 @@ proved equal to the C++ contrast
 JEF-453 DRV-25pet fix — `init_pet_stats_for_level` forces
 holy to `0` at `petResistanceField`, proved equal to the
 same contrast); -26 increase-HP/power specials
-(`preservePercentTrunc`); -27 Scorpid branch deferred
-(`statAuraApplies`); -28 CLOSED by the DRV-28 fix
+(`preservePercentTrunc`); -27 CLOSED by the DRV-27 fix
+(was: Scorpid branch deferred; now the sting-family
+strength leg triggers 19486 with the ranked
+2388/2389/2390 -> 10/20/30 cut at the apply call site
+and unsting strips 19486 spell-wide, pinned by the
+trigger/strip pins + the adopted Rust probe); -28
+CLOSED by the DRV-28 fix
 (was: resist display stores unwritten; now the 22/101/143
 dispatch arms write the pos/neg halves per the oracle sign
 rule and materialize zeroes them, roll path untouched);
@@ -1462,12 +1467,12 @@ theorems + numeric divergence pins, and the four kept
 contrasts (`excDrv3*`, `excDrv21*`, `excDrv23*`,
 `excDrv25*`) carried as closure pins by the
 448/490/453/DRV-23 fixes; no new exception opened.
-Tally check: 486 theorems ==
-486 audit prints (both directions, same source order)
-== audited theorems; 412 on [propext, Classical.choice,
-Quot.sound], 30 on [propext, Quot.sound], 23 on [propext],
-21 axiom-free; no `sorryAx`, nothing outside the
-allowlist; per-pin allocations in the table sum to 486
+Tally check: 494 theorems ==
+494 audit prints (both directions, same source order)
+== audited theorems; 414 on [propext, Classical.choice,
+Quot.sound], 30 on [propext, Quot.sound], 25 on [propext],
+25 axiom-free; no `sorryAx`, nothing outside the
+allowlist; per-pin allocations in the table sum to 494
 exactly (shared substrate allocated by primary consumer:
 floor/trunc-integer -> P-DRV-7, trunc-nat -> P-DRV-10,
 round -> P-DRV-19, clamp + armor-curve helpers ->
@@ -1503,7 +1508,13 @@ re-elaborates the melee site on the school-gated step
 `of_applies`/`of_not`, both triple through the
 armor-formula unfold; the kept contrast stays
 axiom-free; the site pin re-signed, bucket unchanged)
-and adds the bypass pin, net +2 triple. Zero
+and adds the bypass pin, net +2 triple. The DRV-27
+delta (+2 triple, +2 propext, +4 axiom-free) adds the
+scorpid trigger/strip model beside the unchanged
+routing gate (no existing proof touched: the `decide`
+pins evaluate the new defs directly, and the shared
+`drv_eval` macro is untouched — its unfold list sits
+at the parse recursion cliff), net +8. Zero
 sorry/admit/native_decide/axiom declarations; `lake build`
 green, 6514 jobs (6510 base + 4). New-file warning
 inventory for the JEF-447 pin: DerivedTheorems carries

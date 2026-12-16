@@ -1115,10 +1115,11 @@ theorem statAuraDisplay_table :
   refine ⟨?_, ?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-3 aura-29 gate: misc in [-2, 4] and matching
-the stat. EXC-DRV-27 (modeled Rust side pinned, not
-closed): the C++ Scorpid Sting override branch is
-deferred in Rust, so this gate — with no spell-id input
-— is the whole modeled surface. -/
+the stat. EXC-DRV-27 CLOSED by the DRV-27 fix: the
+C++ Scorpid Sting override branch now lives at the
+Rust call sites and is modeled at
+`scorpidStingTriggers` below — this gate, with no
+spell-id input, is unchanged. -/
 theorem statAuraApplies_29 (m : Int) (p : Bool) (s : Nat) :
     statAuraApplies 29 m p s
       = ((-2 ≤ m && m ≤ 4) && statMatches m s) := by
@@ -1226,6 +1227,64 @@ theorem applyStatAuraToGroup_pin :
       (applyStatAuraToGroup statModGroupDefault 29 0 true 0
         10 true).basePct = 1 := by
   refine ⟨?_, ?_⟩ <;> drv_eval
+
+/-- Scorpid talent-rank table: 2388/2389/2390 map to
+10/20/30, anything else to 0 (EXC-DRV-27 closure). -/
+theorem scorpidTalentPct_table :
+    scorpidTalentPct 2388 = 10 ∧ scorpidTalentPct 2389 = 20 ∧
+      scorpidTalentPct 2390 = 30 ∧ scorpidTalentPct 0 = 0 := by
+  decide
+
+/-- Rank-2 pin: 20% of 100 cuts 20 (the adopted Rust
+probe's numbers). -/
+theorem scorpidStaminaCut_rank2_pin :
+    scorpidStaminaCut 100 20 = 20 := by
+  decide
+
+/-- Truncation pin: 20% of -99 cuts -19
+(truncate-toward-zero, not floor). -/
+theorem scorpidStaminaCut_trunc_pin :
+    scorpidStaminaCut (-99) 20 = -19 := by
+  decide
+
+/-- Zero arms: a zero amount or a zero pct cuts 0. -/
+theorem scorpidStaminaCut_zero :
+    scorpidStaminaCut 0 20 = 0 ∧ scorpidStaminaCut 100 0 = 0 := by
+  decide
+
+/-- Trigger gate equation: sting-family bit, strength
+misc, nonzero ranked cut. -/
+theorem scorpidStingTriggers_eq (flags : Nat) (m : Int)
+    (pct : Nat) (amt : Int) :
+    scorpidStingTriggers flags m pct amt
+      = (flags &&& 32768 != 0 && m = 0
+        && scorpidStaminaCut amt pct != 0) := by
+  simp [scorpidStingTriggers]
+
+/-- Trigger pins: the full sting plus rank-2 talent
+fires; wrong family, wrong misc, missing talent, and
+zero-cut arms do not. -/
+theorem scorpidStingTriggers_pins :
+    scorpidStingTriggers 32768 0 20 100 = true ∧
+      scorpidStingTriggers 0 0 20 100 = false ∧
+        scorpidStingTriggers 32768 2 20 100 = false ∧
+          scorpidStingTriggers 32768 0 0 100 = false ∧
+            scorpidStingTriggers 32768 0 20 1 = false := by
+  decide
+
+/-- Unsting strip equation: sting-family strength legs
+strip 19486 spell-wide. -/
+theorem scorpidUnstingStrips_eq (flags : Nat) (m : Int) :
+    scorpidUnstingStrips flags m
+      = (flags &&& 32768 != 0 && m = 0) := by
+  simp [scorpidUnstingStrips]
+
+/-- Unsting strip pins. -/
+theorem scorpidUnstingStrips_pins :
+    scorpidUnstingStrips 32768 0 = true ∧
+      scorpidUnstingStrips 0 0 = false ∧
+        scorpidUnstingStrips 32768 2 = false := by
+  decide
 
 /-- P-DRV-4 flat display, positive amount on apply:
 the positive half grows, the negative half is kept. -/

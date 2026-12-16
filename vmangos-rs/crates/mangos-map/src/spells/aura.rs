@@ -603,8 +603,11 @@ impl Map {
     /// Aura stat-mod register writes (dispatch is the
     /// derived-stat refresh in the add/remove
     /// wrappers). The Scorpid Sting
-    /// override-class-script branch is deferred with
-    /// spell mods. The avoidance/crit percent arms
+    /// override-class-script branch lives at the
+    /// add/remove call sites (the trigger helper plus
+    /// the unsting strip — the dispatch drops the
+    /// holder and has no map/caster context). The
+    /// avoidance/crit percent arms
     /// (47/49/51/52) maintain the `pct_aura_*` totals
     /// the percentage cascade reads, and the
     /// block-value percent arm (150) maintains the
@@ -3312,6 +3315,30 @@ impl Map {
                     .iter()
                     .flatten()
                     .any(|e| e.aura_type == aura_type::MOD_ATTACKSPEED);
+            // Improved Scorpid Sting unsting
+            // (`:4551-4552`), before the stat unapply
+            // like the C++ branch: the sting holder is
+            // already extracted, so the strip is
+            // index-safe here. The C++ `except` arg is
+            // the sting holder itself, which never
+            // matches a 19486 holder
+            // (`Unit.cpp:3914-3927` skips only
+            // `iter->second == except`) — so C++ strips
+            // ALL 19486 on unsting, and the plain
+            // spell-wide removal is the exact port.
+            // Store-backed fit (the SoC precedent):
+            // crafted store-absent stings skip the
+            // strip.
+            if holder.effects.iter().flatten().any(|eff| {
+                eff.aura_type == aura_type::MOD_STAT && eff.misc_value == STAT_STRENGTH_I32
+            }) && self
+                .stores
+                .spells
+                .get(holder.spell_id)
+                .is_some_and(|source| source.spell_family_flags & SCORPID_STING_FAMILY_MASK != 0)
+            {
+                self.remove_auras_due_to_spell(victim, SCORPID_STING_STAMINA_SPELL);
+            }
             if let Some(unit) = self.unit_base_mut(victim) {
                 Self::aura_effect_apply(unit, &holder, false, pct_fit, dmg_fit);
                 Self::write_aura_slot(unit, &holder, true);
@@ -3778,6 +3805,129 @@ impl Map {
         }
     }
 
+    /// Fallback 19486 entry when the spell store has
+    /// no row (tests / partial stores): a `MOD_STAT`
+    /// stamina leg driven by the custom base-points-0
+    /// value. The stamina shape is inferred from the
+    /// oracle's `staminaToRemove` custom value
+    /// (`SpellAuras.cpp:4524-4548`); the debuff bit
+    /// lands the holder negative. Default duration
+    /// reads permanent, which is behaviorally exact
+    /// while the real 19486 outlasts the sting: every
+    /// sting removal strips 19486 first, so the
+    /// overhang never manifests (residual: a real
+    /// 19486 shorter than its sting would expire early
+    /// in C++; no spell DBC in tree to check).
+    fn scorpid_stamina_entry() -> SpellEntry {
+        SpellEntry {
+            id: SCORPID_STING_STAMINA_SPELL,
+            attributes: ATTR_AURA_IS_DEBUFF,
+            effects: [
+                mangos_spells::entry::SpellEffectData {
+                    effect: effect::APPLY_AURA,
+                    apply_aura_name: aura_type::MOD_STAT,
+                    misc_value: STAT_STAMINA_I32,
+                    ..Default::default()
+                },
+                mangos_spells::entry::SpellEffectData::default(),
+                mangos_spells::entry::SpellEffectData::default(),
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// Improved Scorpid Sting trigger
+    /// (`Aura::HandleAuraModStat`,
+    /// `SpellAuras.cpp:4517-4553`): a landed
+    /// sting-family `MOD_STAT`/strength effect reads the
+    /// CASTER's override-class-scripts talent (misc
+    /// 2388/2389/2390 map to 10/20/30 pct, first match
+    /// wins, `:4531-4546`) and casts 19486 with the
+    /// ranked cut of the strength amount as the custom
+    /// base-points-0 value (`:4547-4548`). Runs at the
+    /// apply call site — the stat callee drops the
+    /// holder and has no map/caster context — reading
+    /// the passed entry, so crafted (store-absent)
+    /// stings trigger. No-op when the sting no longer
+    /// holds (limit eviction removes the newcomer
+    /// before apply, `Unit.cpp:3495-3521`), when no
+    /// strength leg landed, when the caster holds no
+    /// ranked talent (a gone caster scans empty, the
+    /// `GetCaster` null arm, `:4522`), or when the
+    /// ranked cut truncates to 0 (`:4547`). The
+    /// refresh arm strips 19486 and re-runs this
+    /// helper (C++ `Aura::Refresh` unapplies and
+    /// reapplies, `SpellAuras.cpp:344-350`), so a
+    /// re-cast resets the 19486 duration at the held
+    /// amount. The login path restores the persisted
+    /// 19486 row directly instead of re-triggering
+    /// (net state equal: triggered holders save).
+    fn scorpid_sting_trigger(
+        &mut self,
+        victim: ObjectGuid,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+    ) {
+        if spell.spell_family_flags & SCORPID_STING_FAMILY_MASK == 0 {
+            return;
+        }
+        // The landed sting holder carries the post-mod
+        // strength amount (`m_modifier.m_amount` at
+        // apply); first matching leg wins (one cast per
+        // apply — a second cast would only refresh).
+        let amount = self.unit_base(victim).and_then(|unit| {
+            unit.auras.iter().find_map(|holder| {
+                if holder.spell_id != spell.id || holder.caster != caster {
+                    return None;
+                }
+                holder.effects.iter().flatten().find_map(|eff| {
+                    (eff.aura_type == aura_type::MOD_STAT && eff.misc_value == STAT_STRENGTH_I32)
+                        .then_some(eff.amount)
+                })
+            })
+        });
+        let Some(amount) = amount else {
+            return;
+        };
+        let holders = self.aura_holders(caster);
+        let pct = holders
+            .iter()
+            .flat_map(|holder| holder.effects.iter().flatten())
+            .find_map(|eff| {
+                if eff.aura_type != aura_type::OVERRIDE_CLASS_SCRIPTS {
+                    return None;
+                }
+                match eff.misc_value {
+                    2388 => Some(10),
+                    2389 => Some(20),
+                    2390 => Some(30),
+                    _ => None,
+                }
+            });
+        let Some(pct) = pct else {
+            return;
+        };
+        let stamina_to_remove = amount * pct / 100;
+        if stamina_to_remove == 0 {
+            return;
+        }
+        let triggered = self
+            .stores
+            .spells
+            .get(SCORPID_STING_STAMINA_SPELL)
+            .cloned()
+            .unwrap_or_else(Self::scorpid_stamina_entry);
+        self.apply_spell_aura(
+            caster,
+            &triggered,
+            victim,
+            None,
+            [Some(stamina_to_remove), None, None],
+            true,
+            false,
+        );
+    }
+
     #[allow(
         clippy::too_many_lines,
         clippy::needless_range_loop,
@@ -3847,6 +3997,28 @@ impl Map {
             // Refresh resets the holder clock: the recipient's VS
             // countdown restarts from full (design §7.4 cadence).
             self.vs_dirty.insert(victim);
+            // Sting refresh re-fires the Scorpid branch:
+            // C++ `Aura::Refresh` unapplies and reapplies
+            // with the new modifiers
+            // (`SpellAuras.cpp:344-350`), so a re-cast
+            // strips 19486 and re-casts it at full
+            // duration (amounts stay held per
+            // JEF-498-keeps-amounts).
+            let sting_refreshed = spell.spell_family_flags & SCORPID_STING_FAMILY_MASK != 0
+                && self.unit_base(victim).is_some_and(|unit| {
+                    unit.auras.iter().any(|holder| {
+                        holder.spell_id == spell.id
+                            && holder.caster == caster
+                            && holder.effects.iter().flatten().any(|eff| {
+                                eff.aura_type == aura_type::MOD_STAT
+                                    && eff.misc_value == STAT_STRENGTH_I32
+                            })
+                    })
+                });
+            if sting_refreshed {
+                self.remove_auras_due_to_spell(victim, SCORPID_STING_STAMINA_SPELL);
+                self.scorpid_sting_trigger(victim, caster, spell);
+            }
             return;
         }
 
@@ -4111,6 +4283,9 @@ impl Map {
             .map(|e| e.aura_type)
             .collect();
         self.add_aura_holder(victim, holder);
+        // Improved Scorpid Sting trigger (the C++ cast
+        // fires during apply, `SpellAuras.cpp:4548`).
+        self.scorpid_sting_trigger(victim, caster, spell);
         self.apply_immunity_purges(victim, spell);
         if victim.is_creature() {
             for aura_type_id in applied_types {

@@ -253,11 +253,14 @@ misc `-2..4`, aura 80 is players-only with misc
 `-1..4`, aura 137 takes misc `-1..4`; inside the range
 the misc must match the stat (Rust `aura.rs:431-468` —
 EXACT incl. ranges and the players-only gate).
-EXC-DRV-27 (named here): the C++ Scorpid Sting 19486
-override-class-script branch (`SpellAuras.cpp:4518-4549`)
-is deferred in Rust (`aura.rs:415-417`), so no input to
-this gate can express it; the modeled gate is the Rust
-gate without that branch. -/
+EXC-DRV-27 CLOSED by the DRV-27 fix (was: the C++
+Scorpid Sting 19486 override-class-script branch
+deferred, no input to this gate able to express it;
+now the branch lives at the Rust add/remove call
+sites and is modeled at `scorpidTalentPct`,
+`scorpidStaminaCut`, `scorpidStingTriggers`, and
+`scorpidUnstingStrips` below — this gate itself is
+unchanged, the branch is a parallel side effect). -/
 def statAuraApplies (auraType : Nat) (miscValue : Int)
     (isPlayer : Bool) (stat : Nat) : Bool :=
   let inRange : Bool :=
@@ -301,6 +304,60 @@ def statAuraDisplay (auraType : Nat) : DisplayEffect :=
   if auraType = auraModStat then .buff
   else if auraType = auraModTotalStatPercentage then .percentBuff
   else .none
+
+/-- Improved Scorpid Sting talent-rank map (Rust
+`scorpid_sting_trigger`, `spells/aura.rs`; C++
+`SpellAuras.cpp:4531-4542`): the caster's first
+override-class-scripts misc in 2388/2389/2390 selects
+10/20/30 pct; anything else selects 0 (no ranked
+talent). The first-match scan over the live holders
+is a map-layer extraction; this definition is the
+pure per-misc map. P-DRV-3; EXC-DRV-27 CLOSED. -/
+def scorpidTalentPct (misc : Int) : Nat :=
+  if misc = 2388 then 10
+  else if misc = 2389 then 20
+  else if misc = 2390 then 30
+  else 0
+
+/-- Improved Scorpid Sting stamina cut: `amount * pct /
+100` with C++/Rust truncate-toward-zero division
+(`SpellAuras.cpp:4532/4536/4540`; Rust i32 `/`), via
+the magnitude form (exact: truncation is symmetric in
+the sign). P-DRV-3; EXC-DRV-27 CLOSED. -/
+def scorpidStaminaCut (amount : Int) (pct : Nat) : Int :=
+  let mag : Nat := amount.natAbs * pct / 100
+  if amount < 0 then -(mag : Int) else (mag : Int)
+
+/-- Improved Scorpid Sting trigger gate (Rust
+`scorpid_sting_trigger`, `spells/aura.rs`;
+`SpellAuras.cpp:4518-4548`): the sting-family mask
+bit (`CF_HUNTER_SCORPID_STING`, bit 15 = 32768,
+`SpellClassMask.h:256` — mask only, no family-name
+check) with a strength misc (`STAT_STRENGTH = 0`)
+and a nonzero ranked cut casts 19486.
+`familyFlags` is the entry word; the landed-holder
+and eviction arms are map-layer extractions. The
+cut conjunct is the `:4547` zero guard: a missing
+talent, a zero amount, or a truncation to zero all
+cut 0 and skip the cast. P-DRV-3; EXC-DRV-27
+CLOSED. -/
+def scorpidStingTriggers (familyFlags : Nat) (miscValue : Int)
+    (talentPct : Nat) (amount : Int) : Bool :=
+  familyFlags &&& 32768 != 0 && miscValue = 0
+    && scorpidStaminaCut amount talentPct != 0
+
+/-- Improved Scorpid Sting unsting strip predicate
+(Rust remove funnel, `spells/aura.rs`;
+`SpellAuras.cpp:4551-4552`): removing a
+sting-family strength leg strips 19486 spell-wide —
+the C++ `except` arg is the sting holder itself,
+which never matches a 19486 holder
+(`Unit.cpp:3914-3927`), so the plain spell-wide
+removal is the exact port. P-DRV-3; EXC-DRV-27
+CLOSED. -/
+def scorpidUnstingStrips (familyFlags : Nat)
+    (miscValue : Int) : Bool :=
+  familyFlags &&& 32768 != 0 && miscValue = 0
 
 /-- P-DRV-4 flat display half: a positive amount lands
 in the positive half, anything else (including `0`) in
