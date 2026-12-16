@@ -932,27 +932,43 @@ def composedStatField (create itemBase : Rat)
     (g : StatModGroup) : Int :=
   playerStatField (totalStatValue create itemBase g)
 
+/-- P-DRV-8 aura-182 intellect armor term: live
+intellect times the NORMAL-masked 182 amounts in
+hundredths (Rust `resist_of_stat_armor`,
+`player.rs`; C++ `StatSystem.cpp:131-139` — EXC-DRV-12
+CLOSED). The per-effect amounts are extraction inputs
+(holder scan + `& NORMAL` gate); the factored sum is
+exactly the per-effect loop in `Rat` (Rust folds in
+`f32`, agreeing except sub-ulp boundary truncations).
+Players only, like both implementations. -/
+def resistOfStatArmor (intellect : Rat)
+    (amounts : List Int) : Rat :=
+  intellect * (amounts.map (fun (a : Int) => (a : Rat))).sum / 100
+
 /-- P-DRV-8 player armor field: truncating
-`armorBase + agility * 2` with the POST-WRITE agility
-field value (Rust `player.rs:1892-1894`; C++
+`armorBase + agility * 2 +` the 182 intellect term,
+with the POST-WRITE agility field value (Rust
+`apply_stat_bonuses`, `player.rs`; C++
 `Player::UpdateArmor`, `StatSystem.cpp:127-146` —
-MATCH at identity). EXC-DRV-12 (named here): C++ adds
-the aura-182 intellect-percent dynamic term and routes
-through the full resistance group; Rust has no 182
-input and no group, so both agree only at identity
-groups and no 182 aura. -/
-def playerArmorField (armorBase agility : Rat) : Int :=
-  truncRatToInt (armorBase + agility * 2)
+EXACT; EXC-DRV-12 CLOSED). -/
+def playerArmorField (armorBase agility intellect : Rat)
+    (statAmounts : List Int) : Int :=
+  truncRatToInt
+    (armorBase + agility * 2
+      + resistOfStatArmor intellect statAmounts)
 
 /-- P-DRV-9 player resistance field: holy writes `0`,
 every other school writes the truncating item base
-(Rust `player.rs:1895-1904`; C++
-`StatSystem.cpp:116-125` — MATCH at identity).
-EXC-DRV-12 (named here): the C++ resistance aura slots
-83 BASE_VALUE, 142 BASE_PCT, 101 TOTAL_PCT
-(`SpellAuras.cpp:4452-4489`) are unmodeled — Rust folds
-only aura 22 at read (see `Mitigation`), so this field
-never sees them. EXC-DRV-28 CLOSED by the DRV-28
+(Rust `apply_stat_bonuses`, `player.rs`; C++
+`StatSystem.cpp:116-125` — EXACT as a write).
+EXC-DRV-12 CLOSED by the DRV-12 fix (was: the C++
+resistance aura slots 83 BASE_VALUE, 142 BASE_PCT, 101
+TOTAL_PCT (`SpellAuras.cpp:4452-4489`) plus 143
+exclusive-max (`:4372-4418`) were unmodeled; now all
+four slots compose at the `unit_resistance` read —
+`Mitigation.composedResistRead` — while this field
+write stays aura-free, exactly like Rust).
+EXC-DRV-28 CLOSED by the DRV-28
 fix (was: the C++ resist buff-mod display stores
 (`Player.h:1546-1549`) were never written in Rust; now
 the 22/101/143 dispatch arms write them per the oracle

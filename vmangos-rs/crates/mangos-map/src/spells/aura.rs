@@ -560,10 +560,10 @@ impl Map {
     /// `field += change` through `ApplyModSignedFloatValue`,
     /// `Object.cpp:1217-1221`). The oracle writes the
     /// total-resist `change`, which equals the aura amount
-    /// with no interacting pct/base production — true for
-    /// every current Rust input (resist value production
-    /// is EXC-CBT-17 scope and folds type 22 at read, so
-    /// the flat arm is exact; the pct/exclusive arms record
+    /// only with no interacting pct/base production
+    /// (resist value production folds all four slots at
+    /// read — EXC-DRV-12 — so the flat arm is exact at
+    /// identity pct slots; the pct/exclusive arms record
     /// the stated magnitude until totals exist to diff).
     /// Display only: no registers, so add/remove needs no
     /// refresh gate (the type-150 precedent).
@@ -614,7 +614,8 @@ impl Map {
     /// register the block-value reader multiplies. The
     /// resistance arms (22/101/143) write the resist
     /// display halves only — no value production, no
-    /// refresh gate (EXC-CBT-17 owns the roll path);
+    /// refresh gate (value production folds at the
+    /// `unit_resistance` read — EXC-DRV-12);
     /// `pct_fit` carries
     /// the holder's precomputed weapon-fit flags (the
     /// dispatch runs under a mutable unit borrow, so
@@ -862,6 +863,20 @@ impl Map {
                     | aura_type::MOD_TOTAL_STAT_PERCENTAGE
             )
         })
+    }
+
+    /// Resist-armor presence for the derived-stat refresh
+    /// gate: aura 182 recalculates armor on apply/remove
+    /// (C++ `HandleAuraModResistenceOfStatPercent`,
+    /// `SpellAuras.cpp:4649-4664`), so the holder must
+    /// re-run the player armor write, which recomputes
+    /// the intellect term from the live holders.
+    fn holder_has_resist_armor_mod(holder: &AuraHolder) -> bool {
+        holder
+            .effects
+            .iter()
+            .flatten()
+            .any(|e| e.aura_type == aura_type::MOD_RESISTANCE_OF_STAT_PERCENT)
     }
 
     /// Pct-mod presence for the derived-stat refresh gate.
@@ -2005,6 +2020,7 @@ impl Map {
         let has_health_energy = Self::holder_has_health_energy_mod(&holder);
         let has_pct = Self::holder_has_pct_mod(&holder);
         let has_pred = self.predatory_strikes_amount(&holder).is_some();
+        let has_armor = Self::holder_has_resist_armor_mod(&holder);
         let hp_before = if has_stat && self.hp_ratio_preserve(&holder) {
             self.unit_base_mut(victim)
                 .filter(|u| u.is_alive())
@@ -2149,7 +2165,7 @@ impl Map {
         // arm reads it (the oracle sets the flag, then updates
         // damage, `SpellAuras.cpp:3427/:3436`).
         self.refresh_disarm_flag(victim);
-        if has_stat || has_health_energy || has_pct || has_pred {
+        if has_stat || has_health_energy || has_pct || has_pred || has_armor {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
                 && max > 0
@@ -3290,6 +3306,7 @@ impl Map {
         let mut has_stat = false;
         let mut has_pct = false;
         let mut has_pred = false;
+        let mut has_armor = false;
         let mut hp_before = None;
         let peek = self.unit_base_mut(victim).and_then(|u| {
             u.auras.get(index).map(|h| {
@@ -3396,6 +3413,7 @@ impl Map {
             has_health_energy = Self::holder_has_health_energy_mod(&holder);
             has_pct = Self::holder_has_pct_mod(&holder);
             has_pred = self.predatory_strikes_amount(&holder).is_some();
+            has_armor = Self::holder_has_resist_armor_mod(&holder);
             // Script on-before-apply (apply=false)
             // before the unapply handlers.
             self.aura_script_on_before_apply(victim, &mut holder, false, mode);
@@ -3456,7 +3474,7 @@ impl Map {
         // arm reads it (the oracle clears the flag, then updates
         // damage, `SpellAuras.cpp:3417/:3436`).
         self.refresh_disarm_flag(victim);
-        if has_stat || has_health_energy || has_pct || has_pred {
+        if has_stat || has_health_energy || has_pct || has_pred || has_armor {
             self.refresh_derived_stats(victim);
             if let Some((cur, max)) = hp_before
                 && max > 0

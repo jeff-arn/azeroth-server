@@ -2281,13 +2281,32 @@ impl Map {
 
     pub(crate) fn unit_resistance(&self, guid: ObjectGuid, school_id: u32) -> i32 {
         let index = offsets::UNIT_FIELD_RESISTANCES + school_id as u16;
-        // `MOD_RESISTANCE` auras fold in at read (the
-        // client resistance field is not refreshed
-        // with them in this subset; recorded).
+        // Resist auras fold in at read (the client
+        // resistance field is not refreshed with them
+        // in this subset; recorded): the full
+        // `GetTotalResistanceValue` composition
+        // (`Unit.cpp:8006-8033`) over the field, which
+        // stands in for create (plus items, auras
+        // unfolded). `((field + base83) * base_pct142 +
+        // total22 + excl143) * total_pct101`, with the
+        // `TOTAL_PCT <= 0 -> 0` floor (`:8010-8011`).
         let field = i32::from_ne_bytes(self.unit_value_u32(guid, index).to_ne_bytes());
-        let aura_sum =
-            self.total_aura_modifier(guid, aura_type::MOD_RESISTANCE, Some(1 << school_id));
-        Self::clamp_resistance_read(field, aura_sum)
+        let mask: i32 = 1 << school_id;
+        let base = self.total_aura_modifier(guid, aura_type::MOD_BASE_RESISTANCE, Some(mask));
+        let base_pct =
+            self.total_aura_pct_guarded(guid, aura_type::MOD_BASE_RESISTANCE_PCT, Some(mask));
+        let total = self.total_aura_modifier(guid, aura_type::MOD_RESISTANCE, Some(mask))
+            + self.exclusive_resist_modifier(guid, mask);
+        let total_pct =
+            self.total_aura_pct_guarded(guid, aura_type::MOD_RESISTANCE_PCT, Some(mask));
+        if total_pct <= 0.0 {
+            return 0;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let composed = ((field + base) as f32 * base_pct + total as f32) * total_pct;
+        #[allow(clippy::cast_possible_truncation)]
+        let trunc = composed as i32;
+        Self::clamp_resistance_read(field, trunc.saturating_sub(field))
     }
 
     /// Total aura modifier: sum of holder effect
@@ -2345,6 +2364,63 @@ impl Map {
             })
             .map(|e| (100.0 + e.amount as f32) / 100.0)
             .product()
+    }
+
+    /// Guarded aura percent product: every holder effect
+    /// amount runs through
+    /// `apply_percent_mod_float_var` (the `-100 -> -99.99`
+    /// guard, `Util.h:167-172`), exactly the oracle's
+    /// per-application `BASE_PCT`/`TOTAL_PCT` update
+    /// (`HandleStatModifier`, `Unit.cpp:7908-7911`).
+    /// Unlike `total_aura_multiplier`, a lone `-100`
+    /// yields the near-zero factor, never exactly `0`.
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn total_aura_pct_guarded(
+        &self,
+        guid: ObjectGuid,
+        aura_type_id: u32,
+        misc_mask: Option<i32>,
+    ) -> f32 {
+        let mut product = 1.0f32;
+        for effect in self
+            .aura_holders(guid)
+            .iter()
+            .flat_map(|h| h.effects.iter().flatten())
+            .filter(|e| {
+                e.aura_type == aura_type_id && misc_mask.is_none_or(|mask| e.misc_value & mask != 0)
+            })
+        {
+            apply_percent_mod_float_var(&mut product, effect.amount as f32, true);
+        }
+        product
+    }
+
+    /// Exclusive-max resist `TOTAL_VALUE` under one school
+    /// mask: the largest bonus plus the largest malus over
+    /// aura-143 effects carrying the school bit, the rest
+    /// dropped (`HandleAuraModResistanceExclusive`,
+    /// `SpellAuras.cpp:4388-4399`: `bonusMax`/`malusMax`
+    /// from `0`, per-effect extremes). Read-time max is
+    /// the fixed point of the oracle's apply/remove swap
+    /// (`:4402-4411`).
+    pub(crate) fn exclusive_resist_modifier(&self, guid: ObjectGuid, misc_mask: i32) -> i32 {
+        let mut bonus = 0;
+        let mut malus = 0;
+        for effect in self
+            .aura_holders(guid)
+            .iter()
+            .flat_map(|h| h.effects.iter().flatten())
+            .filter(|e| {
+                e.aura_type == aura_type::MOD_RESISTANCE_EXCLUSIVE && e.misc_value & misc_mask != 0
+            })
+        {
+            if effect.amount > bonus {
+                bonus = effect.amount;
+            } else if effect.amount < malus {
+                malus = effect.amount;
+            }
+        }
+        bonus + malus
     }
 
     /// Total threat modifier for `hated`

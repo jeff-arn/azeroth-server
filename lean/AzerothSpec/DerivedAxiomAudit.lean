@@ -199,6 +199,10 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.playerArmorField_eq
 #print axioms AzerothSpec.Derived.playerArmorField_after_stat_write_pin
 #print axioms AzerothSpec.Derived.playerArmorField_mono
+#print axioms AzerothSpec.Derived.resistOfStatArmor_probe_pin
+#print axioms AzerothSpec.Derived.resistOfStatArmor_nil
+#print axioms AzerothSpec.Derived.playerArmorField_182_pin
+#print axioms AzerothSpec.Derived.playerArmorField_identity_amounts
 #print axioms AzerothSpec.Derived.playerResistanceField_holy
 #print axioms AzerothSpec.Derived.playerResistanceField_other
 #print axioms AzerothSpec.Derived.playerResistanceField_pins
@@ -465,6 +469,13 @@ theorem-count == print-count in both directions.
 #print axioms AzerothSpec.Derived.executeTakesTriggered_iff
 #print axioms AzerothSpec.Derived.executeTakesTriggered_pins
 #print axioms AzerothSpec.Derived.rustResistanceRead_eq
+#print axioms AzerothSpec.Derived.resistPctProduct_nil
+#print axioms AzerothSpec.Derived.resistPctProduct_guarded_pin
+#print axioms AzerothSpec.Derived.exclusiveResistMax_nil
+#print axioms AzerothSpec.Derived.exclusiveResistMax_pins
+#print axioms AzerothSpec.Derived.composedResistRead_probe_pin
+#print axioms AzerothSpec.Derived.composedResistRead_floor_pins
+#print axioms AzerothSpec.Derived.composedResistRead_identity
 #print axioms AzerothSpec.Derived.rustCasterSkillMax_eq
 #print axioms AzerothSpec.Derived.skillFloor_bounds
 #print axioms AzerothSpec.Derived.skillFloor_pins

@@ -244,6 +244,60 @@ def excDrv3CppClampedResistance (create : Rat)
       + g.totalValue) * g.totalPct
   if value < 0 && create ≥ 0 then 0 else value
 
+/-- DRV-12 guarded percent product over one aura slot's
+amounts: each amount runs through
+`applyPercentModFloatVar` on apply (Rust
+`total_aura_pct_guarded`, `damage.rs`; C++
+`HandleStatModifier` PCT arms, `Unit.cpp:7908-7911` —
+EXACT, including the `-100 -> -99.99` guard). -/
+def resistPctProduct (amounts : List Int) : Rat :=
+  amounts.foldl
+    (fun acc (a : Int) =>
+      applyPercentModFloatVar acc (a : Rat) true)
+    1
+
+/-- DRV-12 exclusive-max `TOTAL_VALUE` over one school's
+143 amounts: largest bonus plus largest malus, the rest
+dropped (Rust `exclusive_resist_modifier`, `damage.rs`;
+C++ `bonusMax`/`malusMax` scan,
+`SpellAuras.cpp:4388-4399` — EXACT; the read-time max is
+the fixed point of the oracle's apply/remove swap,
+`:4402-4411`). -/
+def exclusiveResistMax (amounts : List Int) : Int :=
+  let bonus := amounts.foldl (fun acc a => max acc a) 0
+  let malus := amounts.foldl (fun acc a => min acc a) 0
+  bonus + malus
+
+/-- DRV-12 composed resist read: the full
+`GetTotalResistanceValue` composition over the stored
+field plus the four aura slots (Rust `unit_resistance`,
+`damage.rs`; C++ `Unit.cpp:8006-8033` — EXC-DRV-12
+CLOSED). `((field + base83) * basePct + total22 +
+excl143) * totalPct`, truncated, with the `TOTAL_PCT ≤
+0 → 0` floor (`:8010-8011`) before the patch-1.9 clamp
+(JEF-448: raw `< 0` zeroes unless the field — standing
+in for create — is itself negative). At identity slots
+this agrees with `rustResistanceRead`; the C++ group
+contrast is `excDrv3CppClampedResistance`. The 182
+intellect term reaches armor through the FIELD
+(`PlayerStats.playerArmorField`), never this read. The
+per-effect amounts are extraction inputs (holder scan +
+school-bit gate); `Rat` is exact where Rust folds in
+`f32` (same float-idealization class as the armor
+term). -/
+def composedResistRead (field base83 : Int)
+    (basePct142 totalPct101 : List Int) (total22 : Int)
+    (excl143 : List Int) : Int :=
+  if resistPctProduct totalPct101 ≤ 0 then 0
+  else
+    let raw :=
+      truncRatToInt
+        ((((field + base83 : Int) : Rat)
+          * resistPctProduct basePct142
+            + ((total22 + exclusiveResistMax excl143 : Int) : Rat))
+          * resistPctProduct totalPct101)
+    if raw < 0 && field ≥ 0 then 0 else raw
+
 /-- Rust caster skill-max divisor input: raw caster
 level times 5 (Rust `damage.rs:2230`,
 `(unit_level(caster) * 5).max(100)` with the max inside

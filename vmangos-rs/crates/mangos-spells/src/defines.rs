@@ -305,16 +305,44 @@ pub mod aura {
     /// block-value pct register by the aura dispatch
     /// (`HandleShieldBlockValue`, `SpellAuras.cpp:5520`).
     pub const MOD_SHIELD_BLOCKVALUE_PCT: u32 = 150;
+    /// `SPELL_AURA_MOD_BASE_RESISTANCE`
+    /// (`SpellAuraDefines.h:221`): resist `BASE_VALUE`
+    /// arm, no display (`HandleModBaseResistance`,
+    /// `SpellAuras.cpp:4475-4487`); folds at the
+    /// `unit_resistance` read (EXC-DRV-12 CLOSED).
+    pub const MOD_BASE_RESISTANCE: u32 = 83;
     /// `SPELL_AURA_MOD_RESISTANCE_PCT`
-    /// (`SpellAuraDefines.h:239`): resist `TOTAL_PCT` arm;
-    /// the dispatch writes the display halves only
-    /// (resist value production is EXC-CBT-17 scope).
+    /// (`SpellAuraDefines.h:239`): resist `TOTAL_PCT` arm
+    /// (`HandleModResistancePercent`,
+    /// `SpellAuras.cpp:4452-4473`); the dispatch writes
+    /// the display halves (EXC-DRV-28) and the guarded
+    /// product folds at the `unit_resistance` read
+    /// (EXC-DRV-12 CLOSED).
     pub const MOD_RESISTANCE_PCT: u32 = 101;
+    /// `SPELL_AURA_MOD_BASE_RESISTANCE_PCT`
+    /// (`SpellAuraDefines.h:280`): resist `BASE_PCT`
+    /// arm, no display
+    /// (`HandleAuraModBaseResistancePercent`,
+    /// `SpellAuras.cpp:4489-4501`); the guarded product
+    /// folds at the `unit_resistance` read (EXC-DRV-12
+    /// CLOSED).
+    pub const MOD_BASE_RESISTANCE_PCT: u32 = 142;
     /// `SPELL_AURA_MOD_RESISTANCE_EXCLUSIVE`
     /// (`SpellAuraDefines.h:281`): exclusive-max resist
-    /// arm; the dispatch writes the display halves only
-    /// (resist value production is EXC-CBT-17 scope).
+    /// `TOTAL_VALUE` arm
+    /// (`HandleAuraModResistanceExclusive`,
+    /// `SpellAuras.cpp:4372-4418`); the dispatch writes
+    /// the display halves (EXC-DRV-28) and the per-school
+    /// max folds at the `unit_resistance` read
+    /// (EXC-DRV-12 CLOSED).
     pub const MOD_RESISTANCE_EXCLUSIVE: u32 = 143;
+    /// `SPELL_AURA_MOD_RESISTANCE_OF_STAT_PERCENT`
+    /// (`SpellAuraDefines.h:320`): intellect-percent
+    /// armor term, NORMAL-mask only
+    /// (`StatSystem.cpp:131-139`; EXC-DRV-12 CLOSED).
+    /// Players only, like the oracle handler
+    /// (`SpellAuras.cpp:4651`).
+    pub const MOD_RESISTANCE_OF_STAT_PERCENT: u32 = 182;
     /// `SPELL_AURA_MOD_HIT_CHANCE` (`SpellAuraDefines.h:192`):
     /// weapon-based hit bonus (the oracle filters by
     /// equipped-weapon fit; wired on the melee-spell

@@ -37,7 +37,7 @@ use mangos_movement::movement_info::{Position, is_valid_map_coord};
 use mangos_protocol::update_data::ObjectUpdateFlags;
 use mangos_protocol::update_field_table::{PLAYER_END, offsets};
 use mangos_protocol::update_fields::TypeMask;
-use mangos_spells::defines::effect;
+use mangos_spells::defines::{aura as aura_type, effect};
 use mangos_spells::entry::{SkillLineAbilityEntry, SpellStore};
 use mangos_world_data::item_enchantment::{
     ITEM_ENCHANTMENT_TYPE_DAMAGE, ITEM_ENCHANTMENT_TYPE_EQUIP_SPELL,
@@ -2712,6 +2712,34 @@ impl Player {
         self.unit.set_max_power(power, max);
     }
 
+    /// Aura-182 intellect armor term: live intellect times
+    /// each NORMAL-masked `MOD_RESISTANCE_OF_STAT_PERCENT`
+    /// amount in hundredths, recomputed at every refresh
+    /// (C++ `Player::UpdateArmor`, `StatSystem.cpp:131-139`;
+    /// the oracle's `misc == NORMAL` trigger guard plus
+    /// error log, `SpellAuras.cpp:4654-4660`, collapses to
+    /// the sum loop's `& NORMAL` gate here because the
+    /// recompute has no per-apply trigger). Players only:
+    /// the oracle handler returns early for non-players
+    /// (`:4651`), and this write is the player write.
+    fn resist_of_stat_armor(&self) -> f32 {
+        const NORMAL_MASK: i32 = 1; // `SPELL_SCHOOL_MASK_NORMAL`
+        let intellect = self.unit.stat(STAT_INTELLECT);
+        let mut term = 0.0f32;
+        for holder in &self.unit.auras {
+            for eff in holder.effects.iter().flatten() {
+                if eff.aura_type == aura_type::MOD_RESISTANCE_OF_STAT_PERCENT
+                    && eff.misc_value & NORMAL_MASK != 0
+                {
+                    #[allow(clippy::cast_precision_loss)]
+                    let pct = eff.amount as f32 * 0.01;
+                    term += intellect * pct;
+                }
+            }
+        }
+        term
+    }
+
     /// The derived-stat writes from the accumulated item bonuses
     /// composed with the aura stat registers: stat totals, armor,
     /// and resistances (holy is written 0). Enchant terms compose
@@ -2757,7 +2785,8 @@ impl Player {
         #[allow(clippy::cast_possible_truncation)] // Precision loss is inherent to the truncation
         let armor = (bonuses.armor_base
             + bonuses.armor_enchant
-            + self.unit.stat(STAT_AGILITY) * 2.0) as i32;
+            + self.unit.stat(STAT_AGILITY) * 2.0
+            + self.resist_of_stat_armor()) as i32;
         self.unit.set_armor(armor);
         for school in 1..MAX_SPELL_SCHOOL {
             #[allow(clippy::cast_possible_truncation)]

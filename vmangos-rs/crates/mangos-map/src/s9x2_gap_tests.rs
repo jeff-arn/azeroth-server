@@ -2956,6 +2956,8 @@ const B5B_PREDATORY_ICON_DECOY_SPELL: u32 = 91_316;
 const B5B_PREDATORY_TYPE_DECOY_SPELL: u32 = 91_317;
 const B5B_PREDATORY_TRIGGER_SPELL: u32 = 91_318;
 const B5B_PREDATORY_CAT_SPELL: u32 = 91_319;
+const B5B_RESIST_FLOOR_SPELL: u32 = 91_333;
+const B5B_RESIST_EXCL_SPELL: u32 = 91_334;
 
 fn b5b_aura_entry(id: u32, aura_name: u32, misc: i32) -> SpellEntry {
     SpellEntry {
@@ -3160,7 +3162,8 @@ fn probe_455_aura100_moves_no_ap() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-12 red leg: resist slots 83/142/101 ignored at read"]
+// Adopted JEF-455 DRV-12 leg: the read composes all
+// four aura slots over the field.
 fn probe_455_resist_slots_compose() {
     let Fixture {
         mut map,
@@ -3177,9 +3180,9 @@ fn probe_455_resist_slots_compose() {
         .set_i32(offsets::UNIT_FIELD_RESISTANCES + 2, 100);
     for (id, aura_name, amount) in [
         (B5B_RESIST_SPELL, aura_type::MOD_RESISTANCE, 20),
-        (B5B_RESIST_SPELL + 1, 83, 30),
-        (B5B_RESIST_SPELL + 2, 142, 10),
-        (B5B_RESIST_SPELL + 3, 101, 50),
+        (B5B_RESIST_SPELL + 1, aura_type::MOD_BASE_RESISTANCE, 30),
+        (B5B_RESIST_SPELL + 2, aura_type::MOD_BASE_RESISTANCE_PCT, 10),
+        (B5B_RESIST_SPELL + 3, aura_type::MOD_RESISTANCE_PCT, 50),
     ] {
         let spell = b5b_aura_entry(id, aura_name, 1 << 2);
         map.apply_spell_aura(
@@ -3197,7 +3200,8 @@ fn probe_455_resist_slots_compose() {
 }
 
 #[test]
-#[ignore = "JEF-455 DRV-12 red leg: intellect armor term absent"]
+// Adopted JEF-455 DRV-12 leg: the armor field write
+// adds the 182 intellect term at refresh.
 fn probe_455_intellect_armor_term() {
     let Fixture {
         mut map, caster, ..
@@ -3212,7 +3216,11 @@ fn probe_455_intellect_armor_term() {
                 .get_i32(offsets::UNIT_FIELD_RESISTANCES),
         )
     };
-    let spell = b5b_aura_entry(B5B_INT_ARMOR_SPELL, 182, 1);
+    let spell = b5b_aura_entry(
+        B5B_INT_ARMOR_SPELL,
+        aura_type::MOD_RESISTANCE_OF_STAT_PERCENT,
+        1,
+    );
     map.apply_spell_aura(
         caster,
         &spell,
@@ -3245,6 +3253,195 @@ fn probe_455_intellect_armor_term() {
         (moved - intellect * 0.5).abs() < 1.0,
         "182 +50% must add int*0.5 armor (int {intellect}), moved {}",
         armor_after - armor_before
+    );
+}
+
+#[test]
+fn probe_455_resist_total_pct_floor() {
+    // DRV-12 control (JEF-455): TOTAL_PCT <= 0 zeroes the
+    // read (`Unit.cpp:8010-8011`). The boundary plant
+    // (-100) zeroes via the guarded near-zero factor; the
+    // vulnerable-victim plant (-150 on a negative field)
+    // pins the floor itself — un-floored it would read
+    // +25, and the 1.9 clamp passes negatives through on
+    // a vulnerable field, so only the floor gives 0.
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(120, 1, Vec::new());
+    map.creatures
+        .get_mut(&victim)
+        .expect("victim")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_i32(offsets::UNIT_FIELD_RESISTANCES + 2, 100);
+    let spell = b5b_aura_entry(
+        B5B_RESIST_FLOOR_SPELL,
+        aura_type::MOD_RESISTANCE_PCT,
+        1 << 2,
+    );
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(-100), None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        map.unit_resistance(victim, 2),
+        0,
+        "101 -100% must zero the read"
+    );
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(121, 1, Vec::new());
+    map.creatures
+        .get_mut(&victim)
+        .expect("victim")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_i32(offsets::UNIT_FIELD_RESISTANCES + 2, -50);
+    let spell = b5b_aura_entry(
+        B5B_RESIST_FLOOR_SPELL,
+        aura_type::MOD_RESISTANCE_PCT,
+        1 << 2,
+    );
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(-150), None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        map.unit_resistance(victim, 2),
+        0,
+        "101 -150% on a vulnerable field must floor at 0, not +25"
+    );
+}
+
+#[test]
+fn probe_455_resist_exclusive_max() {
+    // DRV-12 (JEF-455): aura 143 is exclusive-max per
+    // school (`SpellAuras.cpp:4388-4411`): the largest
+    // bonus and the largest malus apply, the rest drop.
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(122, 1, Vec::new());
+    map.creatures
+        .get_mut(&victim)
+        .expect("victim")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_i32(offsets::UNIT_FIELD_RESISTANCES + 2, 100);
+    for (id, amount) in [(B5B_RESIST_EXCL_SPELL, 30), (B5B_RESIST_EXCL_SPELL + 1, 50)] {
+        let spell = b5b_aura_entry(id, aura_type::MOD_RESISTANCE_EXCLUSIVE, 1 << 2);
+        map.apply_spell_aura(
+            caster,
+            &spell,
+            victim,
+            None,
+            [Some(amount), None, None],
+            false,
+            false,
+        );
+    }
+    assert_eq!(
+        map.unit_resistance(victim, 2),
+        150,
+        "143 max bonus wins: 100 + max(30, 50)"
+    );
+    let spell = b5b_aura_entry(
+        B5B_RESIST_EXCL_SPELL + 2,
+        aura_type::MOD_RESISTANCE_EXCLUSIVE,
+        1 << 2,
+    );
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        victim,
+        None,
+        [Some(-20), None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        map.unit_resistance(victim, 2),
+        130,
+        "143 max malus coexists: 100 + 50 - 20"
+    );
+}
+
+#[test]
+fn probe_455_intellect_armor_refresh_hook() {
+    // DRV-12 (JEF-455): the 182 armor term lands on
+    // apply and lifts on remove with no manual refresh
+    // (C++ recalculates armor in the 182 handler,
+    // `SpellAuras.cpp:4663`).
+    let Fixture {
+        mut map, caster, ..
+    } = setup(123, 1, Vec::new());
+    let armor_before = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    let spell = b5b_aura_entry(
+        B5B_INT_ARMOR_SPELL,
+        aura_type::MOD_RESISTANCE_OF_STAT_PERCENT,
+        1,
+    );
+    map.apply_spell_aura(
+        caster,
+        &spell,
+        caster,
+        None,
+        [Some(50), None, None],
+        false,
+        false,
+    );
+    let armor_after = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    assert!(
+        armor_after > armor_before,
+        "182 apply must move the armor field without a manual refresh: {armor_before} -> {armor_after}"
+    );
+    map.remove_auras_due_to_spell(caster, B5B_INT_ARMOR_SPELL);
+    let armor_restored = map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .get_i32(offsets::UNIT_FIELD_RESISTANCES);
+    assert_eq!(
+        armor_restored, armor_before,
+        "182 remove must restore the armor field"
     );
 }
 

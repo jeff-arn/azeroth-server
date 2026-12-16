@@ -2281,13 +2281,13 @@ theorem composedStatField_pins :
   refine ⟨?_, ?_, ?_⟩ <;> drv_eval
 
 /-- P-DRV-8: the armor field truncates
-`armorBase + agility * 2`. EXC-DRV-12 (modeled Rust
-side pinned, not closed): no aura-182 intellect term
-and no resistance group reach this write — the two
-inputs shown are all it can see. -/
-theorem playerArmorField_eq (armorBase agility : Rat) :
-    playerArmorField armorBase agility
-      = truncRatToInt (armorBase + agility * 2) := rfl
+`armorBase + agility * 2 +` the 182 intellect term
+(EXC-DRV-12 CLOSED by the DRV-12 fix). -/
+theorem playerArmorField_eq (armorBase agility intellect : Rat)
+    (amounts : List Int) :
+    playerArmorField armorBase agility intellect amounts
+      = truncRatToInt (armorBase + agility * 2
+        + resistOfStatArmor intellect amounts) := rfl
 
 /-- Rounding at the P-DRV-8 truncation point, and the
 write order it implies: armor reads the POST-WRITE
@@ -2296,17 +2296,50 @@ to field 10 first, so armor is 120, where reading the
 untruncated agility would give 121. -/
 theorem playerArmorField_after_stat_write_pin :
     playerArmorField 100
-        ((playerStatField (21 / 2) : Int) : Rat) = 120 ∧
-      playerArmorField 100 (21 / 2) = 121 := by
-  refine ⟨?_, ?_⟩ <;> drv_eval
+        ((playerStatField (21 / 2) : Int) : Rat) 0 [] = 120 ∧
+      playerArmorField 100 (21 / 2) 0 [] = 121 := by
+  refine ⟨?_, ?_⟩ <;> unfold playerArmorField resistOfStatArmor
+    <;> drv_eval
 
 /-- The armor field is monotone in both inputs
 (truncation preserves the underlying order). -/
 theorem playerArmorField_mono {a1 a2 g1 g2 : Rat}
+    (intellect : Rat) (amounts : List Int)
     (ha : a1 ≤ a2) (hg : g1 ≤ g2) :
-    playerArmorField a1 g1 ≤ playerArmorField a2 g2 := by
+    playerArmorField a1 g1 intellect amounts
+      ≤ playerArmorField a2 g2 intellect amounts := by
   rw [playerArmorField_eq, playerArmorField_eq]
   exact truncRatToInt_mono (by linarith)
+
+/-- DRV-12 probe pin (EXC-DRV-12 CLOSED): intellect 20
+with one +50% NORMAL 182 effect adds exactly 10 armor
+(the adopted Rust probe's numbers). -/
+theorem resistOfStatArmor_probe_pin :
+    resistOfStatArmor 20 [50] = 10 := by
+  unfold resistOfStatArmor
+  drv_eval
+
+/-- No 182 effects, no term. -/
+theorem resistOfStatArmor_nil (intellect : Rat) :
+    resistOfStatArmor intellect [] = 0 := by
+  unfold resistOfStatArmor
+  drv_eval
+
+/-- DRV-12 armor pin: the 182 term lands in the field
+write (naked level-1 shape: no item armor, no agility
+term, intellect 20, one +50% effect). -/
+theorem playerArmorField_182_pin :
+    playerArmorField 0 0 20 [50] = 10 := by
+  unfold playerArmorField resistOfStatArmor
+  drv_eval
+
+/-- With no 182 effects the armor write reduces to the
+old truncating base-plus-agility shape. -/
+theorem playerArmorField_identity_amounts (a g i : Rat) :
+    playerArmorField a g i []
+      = truncRatToInt (a + g * 2) := by
+  rw [playerArmorField_eq, resistOfStatArmor_nil]
+  simp
 
 /-- P-DRV-9: holy always writes 0, whatever the item
 base says. -/
@@ -2319,8 +2352,9 @@ C++ resist display stores were never written in Rust;
 now the 22/101/143 dispatch arms write the pos/neg halves
 per the oracle sign rule and materialize zeroes them —
 `applyResistBuffMod` + `resistBuffModsZero` below).
-EXC-DRV-12 rides here too: aura slots 83/142/101 never
-reach the base. -/
+EXC-DRV-12 CLOSED by the DRV-12 fix: the aura slots
+still never reach the base — they compose at the
+`composedResistRead` read instead. -/
 theorem playerResistanceField_other {school : Nat}
     (h : school ≠ 1) (base : Rat) :
     playerResistanceField school base
@@ -5074,6 +5108,62 @@ theorem rustResistanceRead_eq (f a : Int) :
       = if f + a < 0 && f ≥ 0 then 0 else f + a := by
   unfold rustResistanceRead
   exact AzerothSpec.Combat.unitResistance_eq _ _
+
+/-- Empty slot, identity product. -/
+theorem resistPctProduct_nil :
+    resistPctProduct [] = 1 := rfl
+
+/-- DRV-12 guard pin (EXC-DRV-12 CLOSED): a lone -100
+yields the near-zero factor through the P-DRV-1 guard,
+never exactly `0` (`Util.h:169-170`). -/
+theorem resistPctProduct_guarded_pin :
+    resistPctProduct [-100] = 1 / 10000 := by
+  unfold resistPctProduct
+  drv_eval
+
+/-- Empty slot, zero exclusive contribution. -/
+theorem exclusiveResistMax_nil :
+    exclusiveResistMax [] = 0 := rfl
+
+/-- DRV-12 exclusivity pins (EXC-DRV-12 CLOSED): the
+largest bonus wins, the largest malus coexists with it,
+and an all-negative slot takes the deepest malus. -/
+theorem exclusiveResistMax_pins :
+    exclusiveResistMax [30, 50] = 50 ∧
+      exclusiveResistMax [30, 50, -20] = 30 ∧
+        exclusiveResistMax [-20, -50] = -50 := by
+  refine ⟨?_, ?_, ?_⟩ <;> unfold exclusiveResistMax <;> drv_eval
+
+/-- DRV-12 probe pin (EXC-DRV-12 CLOSED):
+`((100 + 30) * 1.1 + 20) * 1.5` truncates to 244 (the
+adopted Rust probe's numbers). -/
+theorem composedResistRead_probe_pin :
+    composedResistRead 100 30 [10] [50] 20 [] = 244 := by
+  unfold composedResistRead resistPctProduct exclusiveResistMax
+  drv_eval
+
+/-- DRV-12 floor pins (EXC-DRV-12 CLOSED): -100% zeroes
+through the guarded near-zero factor, and -150% on a
+vulnerable (negative-field) victim floors at 0 via
+`Unit.cpp:8010-8011` — un-floored it would read +25,
+and the 1.9 clamp passes negatives through on a
+vulnerable field, so only the floor gives 0. -/
+theorem composedResistRead_floor_pins :
+    composedResistRead 100 0 [] [-100] 0 [] = 0 ∧
+      composedResistRead (-50) 0 [] [-150] 0 [] = 0 := by
+  refine ⟨?_, ?_⟩ <;> unfold composedResistRead resistPctProduct
+    exclusiveResistMax <;> drv_eval
+
+/-- At identity slots the composed read agrees with the
+legacy 22-only read (so the golden vectors, which plant
+identity slots, are unaffected). -/
+theorem composedResistRead_identity (f a : Int) :
+    composedResistRead f 0 [] [] a []
+      = rustResistanceRead f a := by
+  have h1 : ¬ ((1 : Rat) ≤ 0) := by norm_num
+  simp only [rustResistanceRead_eq, composedResistRead,
+    resistPctProduct_nil, exclusiveResistMax_nil, h1, ite_false,
+    Int.add_zero, mul_one, ← Int.cast_add, truncRatToInt_intCast]
 
 /-- The Rust vulnerability divisor input is the
 caster's raw level times 5 (EXC-DRV-4 closed by
