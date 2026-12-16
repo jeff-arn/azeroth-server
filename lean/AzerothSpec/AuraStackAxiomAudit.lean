@@ -98,6 +98,8 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.sameSpellReplaces_death_item_pin
 #print axioms AzerothSpec.StackGate.sameSpellReplaces_held_absent_pins
 #print axioms AzerothSpec.StackGate.sameSpellReplaces_none_new_pin
+#print axioms AzerothSpec.StackGate.sameSpellReplaces_trigger_pin
+#print axioms AzerothSpec.StackGate.sameSpellReplaces_ex3_default_pin
 #print axioms AzerothSpec.StackGate.triggersOf_pin
 #print axioms AzerothSpec.StackGate.hasHot_pins
 #print axioms AzerothSpec.StackGate.held_projections

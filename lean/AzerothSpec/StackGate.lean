@@ -883,19 +883,22 @@ def presentEffectSlots (spell : SpellInfo) : List Nat :=
       && eff.applyAuraName ≠ 0)
 
 /-- Same-spell cross-caster stacking types (Rust same-spell
-arm match, aura.rs:2247-2258): an `APPLY_AURA` effect with one
+arm match, aura.rs:4028-4047): an `APPLY_AURA` effect with one
 of these aura types never makes the new application replace
-the other caster's holder. PERIODIC_ENERGIZE is the twelfth
-arm, gated on AttributesEx3 in `sameSpellReplaces`. -/
+the other caster's holder. PERIODIC_ENERGIZE is the eleventh
+arm, gated on AttributesEx3 in `sameSpellReplaces`.
+PERIODIC_TRIGGER_SPELL is absent (JEF-575 closed EXC-AUR-28):
+C++ `Unit.cpp:3396-3415` never lists it, so trigger shapes
+fall to default and replace. -/
 def dotStackAuras : List Nat :=
   [auraDummy, Aura.auraPeriodicDamage, auraPeriodicDamagePercent,
    Aura.auraPeriodicHeal, Aura.auraPeriodicLeech,
-   Aura.auraPeriodicTriggerSpell, auraObsModHealth,
-   auraObsModMana, Aura.auraPeriodicManaLeech,
-   Aura.auraPowerBurnMana, auraChannelDeathItem]
+   auraObsModHealth, auraObsModMana,
+   Aura.auraPeriodicManaLeech, Aura.auraPowerBurnMana,
+   auraChannelDeathItem]
 
 /-- P-AUR-3: same-spell different-caster replace test (Rust
-aura.rs:3789-3829; C++ Unit.cpp:3396-3415): the new spell
+aura.rs:4010-4047; C++ Unit.cpp:3396-3415): the new spell
 replaces the held holder exactly when some `APPLY_AURA`
 effect falls outside the stacking list — non-periodic buff
 and debuff shapes replace, damage-over-time shapes stack per
@@ -933,6 +936,12 @@ def sameSpellReplaces (spell : SpellInfo)
     else if dotStackAuras.contains eff.applyAuraName then false
     else if eff.applyAuraName = Aura.auraPeriodicEnergize then
       !hasBit spell.attributesEx3 attrEx3DotStackingRule
+    -- JEF-575 U3 residual: the default arm replaces
+    -- unconditionally, but C++ `Unit.cpp:3410-3413` sets
+    -- `stop = !DOT_STACKING_RULE` -- an Ex3-carrying
+    -- default-arm spell coexists there. Pinned
+    -- (`sameSpellReplaces_ex3_default_pin`), not fixed:
+    -- no DBC census of such spells.
     else true)
 
 /-- Nonzero trigger spells of a spell, in slot order (Rust

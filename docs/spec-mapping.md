@@ -396,14 +396,14 @@ caster reachability [verdict: PIN unreachable-by-construction].
 
 ## Aura stacking and exclusivity (JEF-325)
 
-Inventory JEF-345 (t17m): 16 pins P-AUR-1..16, 26 divergences EXC-AUR-1..26.
+Inventory JEF-345 (t17m): 16 pins P-AUR-1..16, 26 divergences EXC-AUR-1..26 (+ EXC-AUR-27 named at U-AUR-4; + EXC-AUR-28 CLOSED by JEF-575).
 Verdict: submodels (StackGate verdict pipeline + mode-indexed RemovalFunnel;
 DoseStack built, EXC-AUR-1 closed). R = aura.rs unless noted.
 
 | ID | Rust | C++ | Lean def | Theorems | Axioms | DRT |
 | P-AUR-1 | same-spell diff-caster channeled skip :2233-2235 | Unit.cpp:3378-3380 | `AzerothSpec.StackGate.scanOne` (same-spell arm) via `stackGate`/`gateStep` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_channeled` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-channeled` s1-2: cross-caster channeled pair lands fresh+fresh. Finding: match. |
 | P-AUR-2 | SEPARATE_AURA_PER_CASTER skip :2236-2241 | Unit.cpp:3382-3383 | `AzerothSpec.StackGate.scanOne` + `customSeparateAuraPerCaster` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_same_spell_separate`, `scanOne_same_spell_separate_bits` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-separate` s1-2: cross-caster custom-bit pair lands fresh+fresh. Finding: match. |
-| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate + held/new presence per index :3789-3829 | Unit.cpp:3390 + :3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` (held-fx input) + `dotStackAuras` + `presentEffectSlots` (`lean/AzerothSpec/StackGate.lean`) | `sameSpellReplaces_*`, `sameSpellReplaces_held_absent_pins`, `sameSpellReplaces_none_new_pin`, `dotStackAuras_record`, `scanOne_same_spell_replaces`/`_stacks` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-samespell-replace` s2 (buff displace), `apply-dot-coexist` s3 (DoT fresh), `apply-energize` s2 (no-ex3 displace) + s4 (ex3 fresh), `apply-partial` s2 (effect-less held now coexists: displace->fresh flip). Finding: match. |
+| P-AUR-3 | same-spell DoT-stack list + ENERGIZE/ex3 gate + held/new presence per index :4010-4047 | Unit.cpp:3390 + :3396-3415 | `AzerothSpec.StackGate.sameSpellReplaces` (held-fx input) + `dotStackAuras` + `presentEffectSlots` (`lean/AzerothSpec/StackGate.lean`) | `sameSpellReplaces_*`, `sameSpellReplaces_held_absent_pins`, `sameSpellReplaces_none_new_pin`, `sameSpellReplaces_trigger_pin`, `sameSpellReplaces_ex3_default_pin`, `dotStackAuras_record`, `scanOne_same_spell_replaces`/`_stacks` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-samespell-replace` s2 (buff displace), `apply-dot-coexist` s3 (DoT fresh), `apply-energize` s2 (no-ex3 displace) + s4 (ex3 fresh), `apply-partial` s2 (effect-less held now coexists: displace->fresh flip), `apply-trigger-displace` s2 (trigger pair displaces: 11->10 allow-list). Finding: match. |
 | P-AUR-4 | trigger-link mutual skip :2277-2288 | Unit.cpp:3632-3644 | `AzerothSpec.StackGate.scanOne` + `triggersOf` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_trigger_new_to_held`, `scanOne_trigger_held_to_new`, `triggersOf_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-trigger` s2 (new-triggers-held skip) + s3-4 (held-triggers-new survives while the same-spell pair displaces). Finding: match. |
 | P-AUR-5 | passive per-caster rank gate :2291-2302 | Unit.cpp:3647-3666 | `AzerothSpec.StackGate.scanOne` (passive gate, `BlockReason.passiveRank`) + `compareAuraRanks` (`lean/AzerothSpec/StackGate.lean`) | `scanOne_passive_diff_caster`/`_unchained`/`_weaker_blocks`, `compareAuraRanks_*` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | `apply-passive` s2 (diff-caster skip) + s4 (`block:passiveRank` via an unshaped chained new spell; buff-shaped pairs preempt at the chain compare). Finding: match. |
 | P-AUR-6 | spec per-target/per-caster displace + tables entry.rs:1501-1597 | SpellEntry.h:109-172, SpellEntry.cpp:171-218 | `AzerothSpec.StackGate.isSingleFromPerTarget`, `isSingleFromPerTargetPerCaster`, `compareSpellSpecificAuras`, `scanOne` (`lean/AzerothSpec/StackGate.lean`) | `isSingleFromPerTarget_*`, `isSingleFromPerTargetPerCaster_*`, `compareSpellSpecificAuras_*`, `scanOne_seal_displaces_pin`, `scanOne_blessing_pins`, `scanOne_snare_pins`, `scanOne_specRank_pin` (`StackGateTheorems.lean`) | clean (`AuraStackAxiomAudit.lean`) | Seal swap (`apply-seal` s2), snare weak-block/strong-displace + duration tiebreak (`apply-snare` s2/s4, `apply-snare-tiebreak` s2-3), blessing same-caster displace (`apply-blessing` s2), per-target sweep (`apply-classes` s1-10). Finding: match. |
@@ -447,7 +447,12 @@ removal; -21 dispel removes whole holder; -22 mode vocabulary 4 vs 11,
 displacements use Default not STACK; -23 CLOSED by the JEF-539 fix (limit eviction with buff/debuff scores; goldens 3 flips 0 adds);
 -24 removal lacks channel-interrupt + triggered cleanup; -25 single-target
 apply displacement absent (save filter heuristic); -26 interrupt-strip
-drops proc/stealth/invis guards.
+drops proc/stealth/invis guards; -28 CLOSED by the JEF-575 fix
+(trigger allow-set: PERIODIC_TRIGGER_SPELL struck from the
+same-spell coexist list both sides, 11->10; goldens 0 flips 3
+adds (`apply-trigger-displace` s0-2), probe-pinned; U3 residual
+sub-pinned: Ex3-set default-arm names still replace where C++
+coexists, no DBC census).
 
 DRT pins (JEF-348 golden steps; every pin asserted non-empty by the
 Rust test): -1 CLOSED (was `apply-refresh` s1/s3 +
@@ -473,7 +478,8 @@ s3; -21 `dispel-order` s3; -22 `remove-modes` s3/s5/s7/s10; -23
 CLOSED (`apply-slots-pos` s33 evicts 9470, `apply-slots-neg` s17
 evicts 9510); -24 `channel-funnel` s1-2; -25
 `apply-single-target` s2 + `save-rows` s10; -26 `interrupt-strip`
-s4-5. Finding: all match.
+s4-5; -28 CLOSED (`apply-trigger-displace` s2: trigger pair
+displaces). Finding: all match.
 
 Unresolved: U-AUR-1 server-side cancelable enforcement [JEF-335 verdict JEF-469: SPLIT — enforcement core PIN, gates filed JEF-480]; U-AUR-2
 victim-liveness gating upstream of apply [verdict: CLOSED by the JEF-486 fix — execute-time backstop in `apply_spell_aura` (post-duration, pre-refresh, so re-casts on dead victims neither refresh nor re-apply) over entry `can_target_dead_target`/`is_death_persistent_spell` (C++ `SpellEffects.cpp:1611`); Lean `applyAura` gains the liveness input + backstop arm and the false caller-side comment is retired; goldens 0 flips 5 adds (`apply-dead-victim` s1/s2 skip, s4 no-refresh placement pin; allow arms Rust-unit-pinned, Targets-mask arm a named Lean seam); C++ ghost-mode `PlayerLoading` waiver decided LOAD-BYPASS (the load path builds holders directly, so the waiver outcome holds structurally); the 478 fill half stays with JEF-478]; U-AUR-3 seal/elemental-shield

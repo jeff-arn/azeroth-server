@@ -4031,7 +4031,6 @@ impl Map {
                         | aura_type::PERIODIC_DAMAGE_PERCENT
                         | aura_type::PERIODIC_HEAL
                         | aura_type::PERIODIC_LEECH
-                        | aura_type::PERIODIC_TRIGGER_SPELL
                         | aura_type::OBS_MOD_HEALTH
                         | aura_type::OBS_MOD_MANA
                         | aura_type::PERIODIC_MANA_LEECH

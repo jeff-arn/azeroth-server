@@ -196,6 +196,8 @@ def IF2 : Nat := 9443
 def IF_NONE : Nat := 9444
 /-- Sight-aura save veto. -/
 def SIGHT : Nat := 9445
+/-- Trigger-aura shape (JEF-575: same-spell displaces). -/
+def TG1 : Nat := 9446
 /-- Castable channeled spell (EXC-AUR-24 pin). -/
 def CHCAST : Nat := 9460
 /-- Positive slot fillers 9470..9501 + overflow. -/
@@ -414,6 +416,8 @@ def fixtureSpells : List SpellInfo :=
   , { baseRow CHCAST
         [aa Aura.auraPeriodicDamage 10 targetUnitEnemy] 3000 with
       attributesEx := 0x4 }
+  , baseRow TG1
+      [aa Aura.auraPeriodicTriggerSpell 10 targetUnitEnemy] 3000
   ]
   -- Positive slot fillers 9470..9501 (+ overflow 9502).
   ++ (List.range 32).map (fun k =>
@@ -1157,6 +1161,16 @@ def traces : List TraceDef :=
         , fab VICTIM_DEAD B1 CASTER_B 0 true true 1 500 1000
             [fx1 auraModStat, none, none]
         , ap VICTIM_DEAD CASTER_B B1 1000 ] }
+  -- JEF-575 (EXC-AUR-28 closed): a cross-caster same-spell
+  -- trigger-aura pair displaces -- trigger is absent from the
+  -- C++ allow-list (`Unit.cpp:3396-3415`), so it falls to
+  -- default (stop). Appended last so the golden grows by
+  -- pure addition.
+  , { name := "apply-trigger-displace", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_C TG1 3000
+        , ap VICTIM_PLAYER CASTER_B TG1 3000 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/

@@ -965,13 +965,15 @@ theorem rankShapePeriodicAuras_record :
       auraModStat ∉ rankShapePeriodicAuras := by
   decide
 
-/-- The DoT stacking list: eleven types. PERIODIC_HEAL is on it
+/-- The DoT stacking list: ten types. PERIODIC_HEAL is on it
 (EXC-AUR-9: a same-spell HoT from another caster coexists);
-MOD_STAT is not. -/
+PERIODIC_TRIGGER_SPELL is off it (EXC-AUR-28 closed by
+JEF-575: trigger shapes replace); MOD_STAT is not. -/
 theorem dotStackAuras_record :
-    dotStackAuras.length = 11 ∧
+    dotStackAuras.length = 10 ∧
       Aura.auraPeriodicHeal ∈ dotStackAuras ∧
       auraChannelDeathItem ∈ dotStackAuras ∧
+      Aura.auraPeriodicTriggerSpell ∉ dotStackAuras ∧
       auraModStat ∉ dotStackAuras := by
   decide
 
@@ -1026,6 +1028,29 @@ coexists even against a presence-holding held holder. -/
 theorem sameSpellReplaces_none_new_pin :
     sameSpellReplaces (baseSpell 1 [aaEff 0 10 0])
       heldAllPresent = false := by
+  decide
+
+/-- EXC-AUR-28 CLOSED (JEF-575): a trigger-aura new spell
+replaces the other caster's same-spell holder -- C++
+`Unit.cpp:3396-3415` never lists PERIODIC_TRIGGER_SPELL,
+so it falls to default (stop). -/
+theorem sameSpellReplaces_trigger_pin :
+    sameSpellReplaces
+      (baseSpell 1 [aaEffEnemy Aura.auraPeriodicTriggerSpell 10])
+      heldAllPresent = true := by
+  decide
+
+/-- JEF-575 U3 residual sub-pin (modeled Rust side): an
+Ex3-carrying default-arm new spell (`MOD_STAT`) still
+replaces -- the `else` arm ignores AttributesEx3. C++ would
+coexist (`Unit.cpp:3410-3413`: default sets
+`stop = !DOT_STACKING_RULE`). Pinned, not fixed: no DBC
+census of Ex3-carrying default-arm spells. -/
+theorem sameSpellReplaces_ex3_default_pin :
+    sameSpellReplaces
+      ({ baseSpell 1 [aaEff auraModStat 10 0] with
+        attributesEx3 := attrEx3DotStackingRule })
+      heldAllPresent = true := by
   decide
 
 /-- `triggersOf` keeps nonzero trigger spells in slot order. -/

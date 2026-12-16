@@ -692,6 +692,7 @@ const IF1: u32 = 9442;
 const IF2: u32 = 9443;
 const IF_NONE: u32 = 9444;
 const SIGHT: u32 = 9445;
+const TG1: u32 = 9446;
 const CHCAST: u32 = 9460;
 const POS_BASE: u32 = 9470;
 const POS_X: u32 = 9502;
@@ -1013,6 +1014,7 @@ fn fixture_spells() -> Vec<SpellEntry> {
     chcast.attributes_ex = ATTR_EX_CHANNELED;
     chcast.channel_interrupt_flags = 0xFFFF;
     push(chcast);
+    push(dot_entry(TG1, aura_type::PERIODIC_TRIGGER_SPELL, 10, 3000));
     for k in 0..32 {
         push(buff_entry(POS_BASE + k, 10, 60000));
     }
@@ -2599,6 +2601,7 @@ fn record_pins(ctx: &mut Ctx, step: &Step) {
         }
         ("apply-energize", 2) => ctx.pin("P-AUR-3", step),
         ("apply-energize", 4) => ctx.pin("P-AUR-3", step),
+        ("apply-trigger-displace", 2) => ctx.pin("P-AUR-3", step),
         ("apply-trigger", 2) => ctx.pin("P-AUR-4", step),
         ("apply-trigger", 3) => ctx.pin("P-AUR-4", step),
         ("apply-passive", 2) => ctx.pin("P-AUR-5", step),
@@ -2779,7 +2782,7 @@ fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-const EXPECTED_STEPS: usize = 324;
+const EXPECTED_STEPS: usize = 327;
 
 #[test]
 fn aura_stacking_trace_diff() {
@@ -2863,6 +2866,7 @@ fn aura_stacking_trace_diff() {
         "EXC-AUR-24",
         "EXC-AUR-25",
         "EXC-AUR-26",
+        // EXC-AUR-28 closed by the JEF-575 fix (trigger allow-set).
         "refresh-shape",
         "suppressed-shape",
         "displace-shape",
@@ -3502,6 +3506,127 @@ fn fix_532_same_caster_refresh_unchanged() {
         "reapply must reset the clock full"
     );
 }
+
+/// JEF-575 trigger pair: a cross-caster same-spell pair with effect
+/// `APPLY_AURA` (6) + `PERIODIC_TRIGGER_SPELL` (23) must DISPLACE. The C++
+/// same-spell switch (`Unit.cpp:3396-3414`) allow-lists DUMMY, the
+/// periodics, the obs-mods, leech/burn and the death-item aura — trigger
+/// is absent, so it falls to default (stop). D2-clone with only the aura
+/// name changed. Control first: the D1 (`PERIODIC_DAMAGE`, allow-listed
+/// both sides) pair coexists at 2 holders. RED pre-fix: the trigger pair
+/// coexists (2 holders).
+#[test]
+fn probe_575_trigger_pair_displaces() {
+    // Control: D1 aura-3 pair coexists (allow-listed).
+    {
+        let mut fix = setup();
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let cast_c = fix.guids[3];
+        let d1 = fix.map.stores.spells.get(D1).cloned().expect("D1 fixture");
+        assert_eq!(
+            d1.effects[0].apply_aura_name,
+            aura_type::PERIODIC_DAMAGE,
+            "precondition: D1 is aura 3"
+        );
+        for caster in [cast_b, cast_c] {
+            fix.map
+                .apply_spell_aura(caster, &d1, victim, None, [None, None, None], false, false);
+        }
+        let holders = fix.map.aura_holders(victim);
+        eprintln!("575 control: D1 pair holders={}", holders.len());
+        assert_eq!(
+            holders.len(),
+            2,
+            "control: D1 aura-3 cross-caster pair must coexist (harness fault if not)"
+        );
+    }
+    // RED leg: the trigger pair must displace to one holder.
+    {
+        let mut fix = setup();
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let cast_c = fix.guids[3];
+        let mut trig = fix.map.stores.spells.get(D2).cloned().expect("D2 fixture");
+        assert_eq!(
+            trig.effects[0].effect,
+            effect::APPLY_AURA,
+            "precondition: effect 6"
+        );
+        trig.effects[0].apply_aura_name = aura_type::PERIODIC_TRIGGER_SPELL;
+        for caster in [cast_b, cast_c] {
+            fix.map.apply_spell_aura(
+                caster,
+                &trig,
+                victim,
+                None,
+                [None, None, None],
+                false,
+                false,
+            );
+        }
+        let holders = fix.map.aura_holders(victim);
+        eprintln!(
+            "575 trigger pair: holders={} {:?}",
+            holders.len(),
+            holders
+                .iter()
+                .map(|h| (h.spell_id, h.caster))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            holders.len(),
+            1,
+            "trigger pair must displace to 1 holder; RED pre-fix: coexists at 2"
+        );
+        assert_eq!(
+            holders[0].caster, cast_c,
+            "the second caster's holder must survive"
+        );
+    }
+}
+
+/// JEF-575 U3 residual sub-pin (GREEN characterization, not a RED
+/// leg): a cross-caster same-spell pair whose default-arm aura
+/// (`MOD_STAT`, outside the allow-list) carries the `AttributesEx3`
+/// dot-stacking bit still DISPLACES on the modeled side: the Rust
+/// `_` arm replaces unconditionally. C++ would let this pair
+/// coexist (`Unit.cpp:3410-3413`: the energize/default arm sets
+/// `stop = !DOT_STACKING_RULE`). Pinned, not fixed: with no DBC
+/// census of Ex3-carrying default-arm spells the behavior fix
+/// would be speculative. B1-clone with only the ex3 bit changed.
+#[test]
+fn pin_575_u3_ex3_default_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let cast_b = fix.guids[2];
+    let cast_c = fix.guids[3];
+    let mut ex3 = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
+    ex3.attributes_ex3 = ATTR_EX3_DOT_STACKING;
+    for caster in [cast_b, cast_c] {
+        fix.map
+            .apply_spell_aura(caster, &ex3, victim, None, [None, None, None], false, false);
+    }
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "575-U3 ex3 default pair: holders={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        1,
+        "ex3-set default-arm pair must displace to 1 holder (U3 residual: C++ would coexist)"
+    );
+    assert_eq!(
+        holders[0].caster, cast_c,
+        "the second caster's holder must survive"
+    );
+}
+
 /// JEF-573 swim id (a): aura 58 (`SPELL_AURA_MOD_INCREASE_SWIM_SPEED`,
 /// `SpellAuraDefines.h:196`) +50 must multiply swim (`speed_rate[3]`).
 /// B1-clone with only the aura name + bp changed, seated through
