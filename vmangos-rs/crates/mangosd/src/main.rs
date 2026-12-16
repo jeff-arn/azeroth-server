@@ -2957,6 +2957,33 @@ fn load_phase4_stores(
     let mut spell_chains =
         mangos_spells::entry::derive_spell_chains(&spell_entries, &skill_line_abilities, &talents);
     spell_chains.extend(spell_chain_db);
+    // `LoadSpellGroups` + `LoadSpellGroupStackRules`: raw
+    // rows here, maps built at store assembly below.
+    let spell_group_rows = match databases
+        .world
+        .actor
+        .call(|conn| mangos_world_data::spell_groups::load_spell_group_rows(conn, 5875))
+    {
+        Ok(v) => v,
+        Err(e) => {
+            log.out(Level::Error, &format!("spell group load failed: {e}"));
+            return Err(ExitCode::from(ERROR_EXIT_CODE));
+        }
+    };
+    let spell_group_stack_rules = match databases
+        .world
+        .actor
+        .call(|conn| mangos_world_data::spell_groups::load_spell_group_stack_rules(conn, 5875))
+    {
+        Ok(v) => v,
+        Err(e) => {
+            log.out(
+                Level::Error,
+                &format!("spell group stack rule load failed: {e}"),
+            );
+            return Err(ExitCode::from(ERROR_EXIT_CODE));
+        }
+    };
     let talent_spell_pos = mangos_spells::SpellStore::build_talent_spell_pos(&talents);
     let model_data = build_model_data(&display_model, &display_addons);
     log_loaded_counts(
@@ -3183,7 +3210,7 @@ fn load_phase4_stores(
             bg_entrances.len()
         ),
     );
-    let spell_store = mangos_spells::SpellStore {
+    let mut spell_store = mangos_spells::SpellStore {
         spells: spell_entries,
         tables: spell_tables,
         skill_line_abilities,
@@ -3194,7 +3221,11 @@ fn load_phase4_stores(
         proc_events,
         cones,
         threats,
+        spell_group_members: std::collections::HashMap::new(),
+        spell_group_membership: std::collections::HashMap::new(),
+        spell_group_stack: std::collections::HashMap::new(),
     };
+    spell_store.install_spell_groups(&spell_group_rows, &spell_group_stack_rules);
     let trainer_templates = creature_templates.clone();
     let trainer_skills = skill_dbc.clone();
     let trainer_spells = match databases.world.actor.call(move |conn| {

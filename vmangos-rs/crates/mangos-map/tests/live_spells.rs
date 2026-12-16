@@ -305,6 +305,9 @@ fn bench_spells_and_auras() {
                         proc_events,
                         cones: std::collections::HashMap::new(),
                         threats: std::collections::HashMap::new(),
+                        spell_group_members: std::collections::HashMap::new(),
+                        spell_group_membership: std::collections::HashMap::new(),
+                        spell_group_stack: std::collections::HashMap::new(),
                         tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                             &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                         ))
@@ -3081,6 +3084,9 @@ fn bench_creature_respawn() {
                     proc_events,
                     cones: std::collections::HashMap::new(),
                     threats: std::collections::HashMap::new(),
+                    spell_group_members: std::collections::HashMap::new(),
+                    spell_group_membership: std::collections::HashMap::new(),
+                    spell_group_stack: std::collections::HashMap::new(),
                     tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                         &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                     ))
@@ -3365,6 +3371,9 @@ fn bench_pet_target_modes() {
                     proc_events,
                     cones: std::collections::HashMap::new(),
                     threats: std::collections::HashMap::new(),
+                    spell_group_members: std::collections::HashMap::new(),
+                    spell_group_membership: std::collections::HashMap::new(),
+                    spell_group_stack: std::collections::HashMap::new(),
                     tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                         &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                     ))
@@ -3632,6 +3641,9 @@ fn bench_chain_heal_target_mode() {
                     proc_events,
                     cones: std::collections::HashMap::new(),
                     threats: std::collections::HashMap::new(),
+                    spell_group_members: std::collections::HashMap::new(),
+                    spell_group_membership: std::collections::HashMap::new(),
+                    spell_group_stack: std::collections::HashMap::new(),
                     tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                         &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                     ))

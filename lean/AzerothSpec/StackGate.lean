@@ -1636,11 +1636,15 @@ inductive BlockReason where
   /-- A chained weaker rank refused by the IsNoStack gate
   (P-AUR-17, `Unit.cpp:3772-3775`). -/
   | noStackRank
+  /-- A held aura the shared group rule ranks above the
+  newcomer (P-AUR-18, `Unit.cpp:3692-3695`). -/
+  | groupChain
 deriving DecidableEq
 
 /-- The gate verdict for one application. `removed` lists the
 `(spell, caster)` pairs actually displaced, in funnel order
-(chain lowers first, then exclusivity displacements). A
+(chain lowers first, then exclusivity displacements, then
+the less-powerful strip). A
 `block` may still carry removals: Rust strips chain lowers
 BEFORE the exclusivity scan can block (aura.rs:2466-2480),
 and those holders stay removed. Exclusivity displacements
@@ -1888,29 +1892,220 @@ def isNoStackGeneric (s1 s2 : SpellInfo) : Bool :=
   else
     tailShapesEqual s1 s2 && !tailDummyOnly s1
 
+/-- Spell-group stack rules (`SpellMgr.h:80-87`
+`SpellGroupStackRule`). Rule 2
+(`EXCLUSIVE_FROM_SAME_CASTER`) is unused and unimplemented
+in C++ and has no name here, but a stored 2 still counts as
+firing (any nonzero rule displaces; only
+`POWERFULL_CHAIN` vetoes). -/
+def groupStackRuleDefault : Nat := 0
+def groupStackRuleExclusive : Nat := 1
+def groupStackRulePowerfulChain : Nat := 3
+def groupStackRuleMax : Nat := 4
+
+/-- One `spell_group` (JEF-535 arm2): id plus ordered member
+list (later = more powerful). Negative members name nested
+groups (`-group_id`). -/
+structure SpellGroup where
+  /-- The `group_id` key. -/
+  groupId : Nat
+  /-- Members in load order (`group_spell_id`, `spell_id`). -/
+  members : List Int
+deriving DecidableEq
+
+/-- Ordered members of one group (the `mSpellGroupSpell`
+read side; unknown groups hold nothing). -/
+def groupMembers (groups : List SpellGroup) (groupId : Nat) :
+    List Int :=
+  match groups.find? (fun g => g.groupId = groupId) with
+  | some g => g.members
+  | none => []
+
+/-- Stack rule of one group (the `mSpellGroupStack` read
+side; last row wins, like the C++ map assignment). -/
+def ruleOf (rules : List (Nat × Nat)) (groupId : Nat) :
+    Option Nat :=
+  match rules.reverse.find? (fun r => r.1 = groupId) with
+  | some (_, rule) => some rule
+  | none => none
+
+/-- Insertion sort over spell/group ids (the ascending
+`std::set` iteration order C++ gets for free). -/
+def insertSorted (x : Nat) : List Nat → List Nat
+  | [] => [x]
+  | y :: ys => if x ≤ y then x :: y :: ys else y :: insertSorted x ys
+
+def sortNat : List Nat → List Nat
+  | [] => []
+  | x :: xs => insertSorted x (sortNat xs)
+
+/-- Nested-group expansion worker
+(`GetSetOfSpellsInSpellGroup`, `SpellMgr.h:292-311`):
+negative members recurse into the named group, `visited`
+breaks reference cycles exactly like the C++ `usedGroups`
+set. Fuel bounds the evaluation (every visit consumes
+one); the wrapper below computes enough for any input. -/
+def resolveGroupSpellsAux (groups : List SpellGroup)
+    (members : List Int) (fuel : Nat) (visited found : List Nat) :
+    List Nat :=
+  match fuel, members with
+  | 0, _ => found
+  | _, [] => found
+  | f + 1, m :: rest =>
+    if m < 0 then
+      let nested := m.natAbs
+      if visited.contains nested then
+        resolveGroupSpellsAux groups rest f visited found
+      else
+        let inner := resolveGroupSpellsAux groups
+          (groupMembers groups nested) f (nested :: visited) found
+        resolveGroupSpellsAux groups rest f (nested :: visited) inner
+    else
+      let spell := m.natAbs
+      let found' :=
+        if found.contains spell then found else spell :: found
+      resolveGroupSpellsAux groups rest f visited found'
+
+/-- Member spells of one group, nested refs resolved (the
+`mSpellSpellGroup` build side). Fuel covers the longest
+descent path (`groups.length + 1` levels of at most
+`maxMembers + 1` visits each), so exhaustion never
+truncates. -/
+def resolveGroupSpells (groups : List SpellGroup)
+    (groupId : Nat) : List Nat :=
+  let maxMembers := groups.foldl
+    (fun acc g => Nat.max acc g.members.length) 0
+  let fuel := (groups.length + 1) * (maxMembers + 1) + 1
+  resolveGroupSpellsAux groups (groupMembers groups groupId)
+    fuel [groupId] []
+
+/-- Groups holding `spellId`, ascending (the
+`mSpellSpellGroup` read side). -/
+def groupsOfSpell (groups : List SpellGroup) (spellId : Nat) :
+    List Nat :=
+  sortNat ((groups.filter (fun g =>
+    (resolveGroupSpells groups g.groupId).contains spellId)).map
+    (fun g => g.groupId))
+
+/-- Group stack rule shared by two spells
+(`CheckSpellGroupStackRules`, `SpellMgr.h:313-340`): both
+ids collapse to first-in-chain (same chain = no rule),
+then the lowest common group carrying a rule wins (`none`
+= `DEFAULT`; an explicit `DEFAULT` entry does not stop
+the search, `:336-337`). -/
+def checkSpellGroupStackRules (chains : List ChainNode)
+    (groups : List SpellGroup) (rules : List (Nat × Nat))
+    (spellId1 spellId2 : Nat) : Option (Nat × Nat) :=
+  let first1 := chainFirst chains spellId1
+  let first2 := chainFirst chains spellId2
+  if first1 = first2 then none
+  else
+    let second := groupsOfSpell groups first2
+    let common := (groupsOfSpell groups first1).filter
+      (fun g => second.contains g)
+    common.findSome? (fun g =>
+      match ruleOf rules g with
+      | some rule =>
+        if rule = groupStackRuleDefault then none
+        else some (rule, g)
+      | none => none)
+
+/-- First-match rank decision over one member list
+(`IsMorePowerfulSpell`, `SpellMgr.h:350-364`): whichever
+of the two spells appears FIRST loses the crown — the
+stronger member appears later. Neither present returns
+true (C++ release fallthrough). -/
+def morePowerfulIn (members : List Int) (powerful other : Int) :
+    Bool :=
+  match members with
+  | [] => true
+  | m :: rest =>
+    if m = powerful then false
+    else if m = other then true
+    else morePowerfulIn rest powerful other
+
+/-- True when `powerfulSpell` actually outranks
+`otherSpell` in `group`. -/
+def isMorePowerfulSpell (groups : List SpellGroup)
+    (powerfulSpell otherSpell : Nat) (group : Nat) : Bool :=
+  morePowerfulIn (groupMembers groups group)
+    (powerfulSpell : Int) (otherSpell : Int)
+
+/-- `POWERFULL_CHAIN` groups holding `spellId`, ascending
+(the collection loop shared by `ListMorePowerfulSpells`
+and `ListLessPowerfulSpells`, `SpellMgr.cpp:625-640` +
+`:669-683`). -/
+def powerfulChainGroups (groups : List SpellGroup)
+    (rules : List (Nat × Nat)) (spellId : Nat) : List Nat :=
+  sortNat ((groups.filter (fun g =>
+    g.members.contains (spellId : Int)
+      && ruleOf rules g.groupId == some groupStackRulePowerfulChain)).map
+    (fun g => g.groupId))
+
+/-- Members after the first occurrence (later duplicates
+included, `:650-656`). -/
+def afterFirst : List Int → Int → List Int
+  | [], _ => []
+  | m :: rest, target =>
+    if m = target then rest else afterFirst rest target
+
+/-- Members before the first occurrence (`:692-697`). -/
+def beforeFirst : List Int → Int → List Int
+  | [], _ => []
+  | m :: rest, target =>
+    if m = target then [] else m :: beforeFirst rest target
+
+/-- C++ `push_back(int32)` into `vector<uint32>` wraps
+negatives mod 2^32. -/
+def wrapMember (m : Int) : Nat := (m % 4294967296).toNat
+
+/-- Spells ranked ABOVE `spellId` in its
+`POWERFULL_CHAIN` groups (`ListMorePowerfulSpells`,
+`SpellMgr.cpp:620-661`): group-ascending, members after
+the first occurrence. -/
+def listMorePowerfulSpells (groups : List SpellGroup)
+    (rules : List (Nat × Nat)) (spellId : Nat) : List Nat :=
+  (powerfulChainGroups groups rules spellId).flatMap (fun g =>
+    (afterFirst (groupMembers groups g) (spellId : Int)).map
+      wrapMember)
+
+/-- Spells ranked BELOW `spellId` in its
+`POWERFULL_CHAIN` groups (`ListLessPowerfulSpells`,
+`SpellMgr.cpp:663-698`): group-ascending, members before
+the first occurrence. -/
+def listLessPowerfulSpells (groups : List SpellGroup)
+    (rules : List (Nat × Nat)) (spellId : Nat) : List Nat :=
+  (powerfulChainGroups groups rules spellId).flatMap (fun g =>
+    (beforeFirst (groupMembers groups g) (spellId : Int)).map
+      wrapMember)
+
 /-- `SpellMgr::IsNoStackSpellDueToSpell` (`SpellMgr.cpp:865-1241`,
 JEF-535 arm1, reading B): true when the two spells refuse to
-stack at all. The group-rule pre-check (`:868`) is an ARM2
-SEAM: Lean holds no copy of the `spell_group` tables, so the
-check lives Rust-side only until arm2 ports them (the Rust
-stub returns `false`, so both sides agree today). The
-`IsRank` disjunct (`:1203-1207`) stays with JEF-533 (see
-`isNoStackGeneric`). -/
-def isNoStackSpellDueToSpell (s1 s2 : SpellInfo) : Bool :=
-  if s1.id = s2.id then
-    hasBit s1.attributesEx attrExAuraUnique
-  else if decide (s1.id = resurrectionSicknessSpellId)
-      != decide (s2.id = resurrectionSicknessSpellId) then
-    false
-  else if s1.attributes &&& attrPassive
-      != s2.attributes &&& attrPassive then
-    false
-  else if isNoStackSeals s1 s2 then
-    true
-  else if isNoStackFamilyStacks s1 s2 then
-    false
-  else
-    isNoStackGeneric s1 s2
+stack at all. The group-rule pre-check (`:868`) landed with
+JEF-535 arm2: tables arrive as params defaulting to empty
+(pre-arm2 behavior), and a group-ruled pair never consults
+the body. The `IsRank` disjunct (`:1203-1207`) stays with
+JEF-533 (see `isNoStackGeneric`). -/
+def isNoStackSpellDueToSpell (s1 s2 : SpellInfo)
+    (chains : List ChainNode := []) (groups : List SpellGroup := [])
+    (rules : List (Nat × Nat) := []) : Bool :=
+  match checkSpellGroupStackRules chains groups rules s1.id s2.id with
+  | some _ => false
+  | none =>
+    if s1.id = s2.id then
+      hasBit s1.attributesEx attrExAuraUnique
+    else if decide (s1.id = resurrectionSicknessSpellId)
+        != decide (s2.id = resurrectionSicknessSpellId) then
+      false
+    else if s1.attributes &&& attrPassive
+        != s2.attributes &&& attrPassive then
+      false
+    else if isNoStackSeals s1 s2 then
+      true
+    else if isNoStackFamilyStacks s1 s2 then
+      false
+    else
+      isNoStackGeneric s1 s2
 
 /-- One held holder against the new application (Rust
 `exclusivity_allows` loop body, aura.rs:2228-2338). Returns a
@@ -1927,8 +2122,12 @@ each other in either direction (Unit.cpp:3632-3644);
 P-AUR-5 a held passive (PASSIVE or DO_NOT_DISPLAY) is only in
 play for the same caster, and then only when chained, where
 a weaker new rank blocks (Unit.cpp:3647-3666) — a passive
-that passes falls through to the spec gates below, it is not
-skipped; P-AUR-6 the per-target / per-target-per-caster spec
+that passes falls through below, it is not skipped;
+P-AUR-18 the spell-group arm decides before the spec gates
+(Unit.cpp:3688-3700): under `POWERFULL_CHAIN` the stronger
+member wins (held stronger vetoes, otherwise the held aura
+drops), any other rule drops the held aura; P-AUR-6 the
+per-target / per-target-per-caster spec
 gates displace, with the snare strength test and the chain
 rank test blocking first (SpellEntry.h:109-172 tables);
 P-AUR-9 a HoT-shaped new spell promotes any chained pair
@@ -1943,7 +2142,8 @@ explicitly. P-AUR-10 is this whole step allowing with no
 pair: no gate fires for a damage-over-time application
 beside another caster's (Unit.cpp:3762-3766). -/
 def scanOne (store : List SpellInfo) (chains : List ChainNode)
-    (caster : Nat) (newSpell : SpellInfo) (h : Held) :
+    (caster : Nat) (newSpell : SpellInfo) (h : Held)
+    (groups : List SpellGroup := []) (rules : List (Nat × Nat) := []) :
     ScanResult :=
   let heldId := h.base.spellId
   let heldCaster := h.base.caster
@@ -1977,32 +2177,44 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
         match passiveGate with
         | some r => r
         | none =>
-          let newSpec := spellSpecific newSpell
-          let heldSpec := spellSpecific proto
-          let perTarget :=
-            isSingleFromPerTarget newSpec heldSpec
-              || (hasHot newSpell && chained)
-          if perTarget
-              || (isSingleFromPerTargetPerCaster newSpec heldSpec
-                && heldCaster = caster) then
-            if (newSpec = .snare || newSpec = .negativeHaste)
-                && !compareSpellSpecificAuras newSpell proto then
-              .blockedBy .snareStrength
-            else if chained
-                && compareAuraRanks newSpell proto < 0 then
-              .blockedBy .specRank
-            else .allows [(heldId, heldCaster)]
-          else if isSingleRanksPerTarget newSpec heldSpec
-              && heldCaster ≠ caster && chained then
-            if compareAuraRanks newSpell proto < 0 then
-              .blockedBy .crossRank
-            else .allows [(heldId, heldCaster)]
-          else if !isSingleFromPerTargetPerCaster newSpec heldSpec
-              && isNoStackSpellDueToSpell newSpell proto then
-            if chained && compareAuraRanks newSpell proto < 0 then
-              .blockedBy .noStackRank
-            else .allows [(heldId, heldCaster)]
-          else .allows []
+          -- Spell-group arm (`Unit.cpp:3688-3700`): a shared
+          -- rule decides before the spec gates.
+          match checkSpellGroupStackRules chains groups rules
+              heldId newSpell.id with
+          | some (rule, group) =>
+            if rule = groupStackRulePowerfulChain
+                && isMorePowerfulSpell groups heldId newSpell.id
+                  group then
+              .blockedBy .groupChain
+            else
+              .allows [(heldId, heldCaster)]
+          | none =>
+            let newSpec := spellSpecific newSpell
+            let heldSpec := spellSpecific proto
+            let perTarget :=
+              isSingleFromPerTarget newSpec heldSpec
+                || (hasHot newSpell && chained)
+            if perTarget
+                || (isSingleFromPerTargetPerCaster newSpec heldSpec
+                  && heldCaster = caster) then
+              if (newSpec = .snare || newSpec = .negativeHaste)
+                  && !compareSpellSpecificAuras newSpell proto then
+                .blockedBy .snareStrength
+              else if chained
+                  && compareAuraRanks newSpell proto < 0 then
+                .blockedBy .specRank
+              else .allows [(heldId, heldCaster)]
+            else if isSingleRanksPerTarget newSpec heldSpec
+                && heldCaster ≠ caster && chained then
+              if compareAuraRanks newSpell proto < 0 then
+                .blockedBy .crossRank
+              else .allows [(heldId, heldCaster)]
+            else if !isSingleFromPerTargetPerCaster newSpec heldSpec
+                && isNoStackSpellDueToSpell newSpell proto chains groups rules then
+              if chained && compareAuraRanks newSpell proto < 0 then
+                .blockedBy .noStackRank
+              else .allows [(heldId, heldCaster)]
+            else .allows []
 
 /-- The exclusivity scan over all held holders in holder
 order (Rust `exclusivity_allows`, aura.rs:2158-2342): the
@@ -2016,13 +2228,17 @@ matching Rust, whose snapshot is taken after those
 removals. -/
 def exclusivityScan (store : List SpellInfo)
     (chains : List ChainNode) (caster : Nat)
-    (newSpell : SpellInfo) : List Held → ScanResult
+    (newSpell : SpellInfo) (hs : List Held)
+    (groups : List SpellGroup := []) (rules : List (Nat × Nat) := []) :
+    ScanResult :=
+  match hs with
   | [] => .allows []
   | h :: rest =>
-    match scanOne store chains caster newSpell h with
+    match scanOne store chains caster newSpell h groups rules with
     | .blockedBy r => .blockedBy r
     | .allows pushed =>
-      match exclusivityScan store chains caster newSpell rest with
+      match exclusivityScan store chains caster newSpell rest groups
+          rules with
       | .blockedBy r => .blockedBy r
       | .allows more => .allows (pushed ++ more)
 
@@ -2135,7 +2351,8 @@ logic in Rust is the save-filter heuristic
 def gateStep (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (caster : Nat)
     (newSpell : SpellInfo) (freshDur : Int)
-    (freshFx : List (Option Aura.EffectState)) :
+    (freshFx : List (Option Aura.EffectState))
+    (groups : List SpellGroup := []) (rules : List (Nat × Nat) := []) :
     Verdict × List Held :=
   match refreshFirstHeld holders newSpell.id caster freshDur freshFx with
   | some refreshed =>
@@ -2153,21 +2370,31 @@ def gateStep (store : List SpellInfo) (chains : List ChainNode)
     if cmp.1 then (.block .buffRank [], holders)
     else
       let low := displaceSpells holders cmp.2
-      match exclusivityScan store chains caster newSpell low.1 with
+      match exclusivityScan store chains caster newSpell low.1 groups
+          rules with
       | .blockedBy r => (.block r low.2, low.1)
       | .allows pairs =>
         let disp := displacePairs low.1 pairs
-        let removed := low.2 ++ disp.2
-        if removed.isEmpty then (.fresh, disp.1)
-        else (.displace removed, disp.1)
+        -- Post-loop strip (`Unit.cpp:3792-3795`):
+        -- less-powerful members drop even when the scan
+        -- skipped them. The new holder is not built yet, so
+        -- no `except` is needed (C++ inserts at `:3474`).
+        let stripped := displaceSpells disp.1
+          (listLessPowerfulSpells groups rules newSpell.id)
+        let removed := low.2 ++ disp.2 ++ stripped.2
+        if removed.isEmpty then (.fresh, stripped.1)
+        else (.displace removed, stripped.1)
 
 /-- The verdict alone (`gateStep` first projection): the
 P-AUR-1..P-AUR-10 decision surface. -/
 def stackGate (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (caster : Nat)
     (newSpell : SpellInfo) (freshDur : Int)
-    (freshFx : List (Option Aura.EffectState)) : Verdict :=
-  (gateStep store chains holders caster newSpell freshDur freshFx).1
+    (freshFx : List (Option Aura.EffectState))
+    (groups : List SpellGroup := []) (rules : List (Nat × Nat) := []) :
+    Verdict :=
+  (gateStep store chains holders caster newSpell freshDur freshFx
+    groups rules).1
 
 /-- Dead-target eligibility (Rust `can_target_dead_target`,
 entry.rs; C++ `CanTargetDeadTarget`, `SpellEntry.h:881`):
@@ -2247,13 +2474,14 @@ def applyAura (store : List SpellInfo) (chains : List ChainNode)
     (victimAlive : Bool)
     (newSpell : SpellInfo) (duration : Option Int)
     (freshEffects : List (Option Aura.EffectState))
-    (now : Nat) : Option ApplyResult :=
+    (now : Nat) (groups : List SpellGroup := [])
+    (rules : List (Nat × Nat) := []) : Option ApplyResult :=
   match duration with
   | none => none
   | some d =>
     if deadVictimTakes newSpell victimAlive then
-      let step :=
-        gateStep store chains holders caster newSpell d freshEffects
+      let step := gateStep store chains holders caster newSpell d
+        freshEffects groups rules
       match step.1 with
       | .block _ _ | .refresh =>
         some

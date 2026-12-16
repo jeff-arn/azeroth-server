@@ -16,7 +16,7 @@ from this list. This file is imported by the library root so
 `lake build` prints the full audit on every build.
 -/
 
-/-! ## StackGate stacking/exclusivity theorems (184) -/
+/-! ## StackGate stacking/exclusivity theorems (192) -/
 
 #print axioms AzerothSpec.StackGate.gate_constants
 #print axioms AzerothSpec.StackGate.hasBit_iff
@@ -186,6 +186,14 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.scanOne_noStack_perCaster_excluded_pin
 #print axioms AzerothSpec.StackGate.scanOne_noStackRank_veto_pins
 #print axioms AzerothSpec.StackGate.scanOne_allows_shape
+#print axioms AzerothSpec.StackGate.checkSpellGroupStackRules_pins
+#print axioms AzerothSpec.StackGate.isMorePowerfulSpell_pins
+#print axioms AzerothSpec.StackGate.listPowerfulSpells_pins
+#print axioms AzerothSpec.StackGate.resolveGroupSpells_pins
+#print axioms AzerothSpec.StackGate.isNoStack_group_precheck_pins
+#print axioms AzerothSpec.StackGate.scanOne_groupChain_pins
+#print axioms AzerothSpec.StackGate.stackGate_groupChain_strip_pins
+#print axioms AzerothSpec.StackGate.stackGate_groupChain_veto_pin
 #print axioms AzerothSpec.StackGate.exclusivityScan_cons
 #print axioms AzerothSpec.StackGate.exclusivityScan_nil
 #print axioms AzerothSpec.StackGate.exclusivityScan_allows_scanOne

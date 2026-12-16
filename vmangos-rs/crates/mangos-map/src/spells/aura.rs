@@ -3907,12 +3907,13 @@ impl Map {
     /// (strongest wins, periodic shapes included), the
     /// 1.x HoT-per-target promotion, the `IsNoStack`
     /// different-spell arm (same-icon and shape-tail
-    /// pairs displace, chained weaker ranks block), and
-    /// the same-spell different-caster default rule
-    /// (buffs replace, dots stack). Recorded gaps:
-    /// spell-group rules and less-powerful-spells lists
-    /// (no group tables in the subset; the `IsNoStack`
-    /// group pre-check is an ARM2 seam), the chain-driven
+    /// pairs displace, chained weaker ranks block), the
+    /// spell-group arm (a shared rule decides before the
+    /// spec gates; held-stronger vetoes, otherwise the
+    /// held aura drops), the post-loop less-powerful
+    /// strip, and the same-spell different-caster default
+    /// rule (buffs replace, dots stack). Recorded gaps:
+    /// the chain-driven
     /// `IsNoStack` outcomes (the predicate's `IsRank`
     /// disjunct plus the periodic-damage cross-caster
     /// carve-out ride JEF-533), the area-aura caster
@@ -3927,7 +3928,7 @@ impl Map {
         caster: ObjectGuid,
         spell: &SpellEntry,
     ) -> bool {
-        use mangos_spells::defines::{aura as aura_type, effect};
+        use mangos_spells::defines::{aura as aura_type, effect, group_stack_rule};
         use mangos_spells::entry::{
             SpellSpecific, is_single_from_per_target, is_single_from_per_target_per_caster,
             is_single_ranks_per_target,
@@ -4104,6 +4105,28 @@ impl Map {
                     continue;
                 }
             }
+            // Spell-group arm (`Unit.cpp:3688-3700`, JEF-535
+            // arm2): a rule shared with the held aura decides
+            // before the spec gates. Under `POWERFULL_CHAIN`
+            // the stronger member wins (held stronger vetoes
+            // the newcomer, otherwise the held aura drops);
+            // any other rule drops the held aura.
+            if let Some((rule, group)) = self
+                .stores
+                .spells
+                .check_spell_group_stack_rules(*held_id, spell.id)
+            {
+                if rule == group_stack_rule::POWERFULL_CHAIN
+                    && self
+                        .stores
+                        .spells
+                        .is_more_powerful_spell(*held_id, spell.id, group)
+                {
+                    return false;
+                }
+                remove.push((*held_id, *held_caster));
+                continue;
+            }
             let per_target =
                 is_single_from_per_target(new_spec, held_spec) || (new_has_hot && chained);
             if per_target
@@ -4135,7 +4158,7 @@ impl Map {
                 }
                 remove.push((*held_id, *held_caster));
             } else if !is_single_from_per_target_per_caster(new_spec, held_spec)
-                && spell.is_no_stack_spell_due_to_spell(&proto)
+                && spell.is_no_stack_spell_due_to_spell(&proto, &self.stores.spells)
             {
                 // IsNoStack exclusivity (`Unit.cpp:3769-3786`,
                 // EXC-AUR-11): the `!perTarget` guard rides the
@@ -4161,6 +4184,16 @@ impl Map {
         }
         for (id, holder_caster) in remove {
             self.remove_aura_by_caster_spell(victim, id, holder_caster);
+        }
+        // Post-loop strip (`Unit.cpp:3792-3795`, JEF-535 arm2):
+        // less-powerful members of the newcomer's
+        // `POWERFULL_CHAIN` groups drop even when the scan
+        // above skipped them (trigger-linked or in-use
+        // pairs). The new holder is not built yet, so no
+        // `except` is needed (C++ inserts at `:3474`, after
+        // the scan).
+        for less in self.stores.spells.list_less_powerful_spells(spell.id) {
+            self.remove_auras_due_to_spell(victim, less);
         }
         true
     }
@@ -4229,6 +4262,24 @@ impl Map {
             }
         }
         (higher_held, lower_ids)
+    }
+
+    /// True when the victim holds an aura of a spell ranked
+    /// above `spell_id` in its `POWERFULL_CHAIN` groups
+    /// (`Unit::HasMorePowerfulSpellActive`, `Unit.cpp:10616`).
+    /// Shared lookup (DRV-23/512 pattern): JEF-535 arm2
+    /// exposes it; JEF-408's GAT-21 arm consumes it for the
+    /// cast `AURA_BOUNCED` gate. Pinned by the arm2 probe so
+    /// the consumer lands on a proven query.
+    #[allow(dead_code)] // JEF-408's GAT-21 arm consumes this next.
+    pub(crate) fn has_more_powerful_spell_active(&self, victim: ObjectGuid, spell_id: u32) -> bool {
+        let more = self.stores.spells.list_more_powerful_spells(spell_id);
+        if more.is_empty() {
+            return false;
+        }
+        self.aura_holders(victim)
+            .iter()
+            .any(|holder| more.contains(&holder.spell_id))
     }
 
     /// Apply-aura subset: build the holder

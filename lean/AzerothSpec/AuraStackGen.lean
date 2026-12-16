@@ -19,7 +19,8 @@ this shape; keep the two in sync):
   transition: 0 = player victim, 1 = creature victim), `action` (see
   below), plus per-action fields. Every trace opens with a `sync` step
   carrying the full fixture spell table (`spells`, shared with the Rust
-  fixture by id) and the rank-chain table (`chains`); later steps name
+  fixture by id), the rank-chain table (`chains`), and the spell-group
+  table (`groups`); later steps name
   spells by id only.
 * Spell rows are JSON objects with every gate-relevant field:
   `id`, `dispel`, `attr`, `ex`, `ex2`, `ex3`, `intr`, `auraintr`,
@@ -29,7 +30,9 @@ this shape; keep the two in sync):
   trailing slots are `SpellEffectData::default`), `visual`, `icon`,
   `activeicon`, `fam`, `famflags`, `prev`, `custom`, `durms`
   (precomputed `duration_ms(tables)`, cross-checked against the real
-  DBC read). Chain rows are `{"spell","first","rank"}`.
+  DBC read). Chain rows are `{"spell","first","rank"}`. Group rows are
+  `{"group","rule","members"}` (members in load order; negatives name
+  nested groups).
 * Holder lists are JSON arrays in holder order of
   `{"spell","caster","slot","pos","can","stack","dur","max","fx"}`,
   where `fx` is always 3 slots of `{"aura","misc"}` or `null`.
@@ -41,7 +44,7 @@ this shape; keep the two in sync):
   `verdict` (`refresh`, `fresh`, `displace`, `block:<reason>`,
   `suppressed`, or `na` for non-apply steps — reasons are the Lean
   `BlockReason` names: `buffRank`, `passiveRank`, `snareStrength`,
-  `specRank`, `crossRank`, `noStackRank`), `landed` (a fresh
+  `specRank`, `crossRank`, `noStackRank`, `groupChain`), `landed` (a fresh
   holder appended),
   `holders` (post-step holder list in order), `removed` (removed
   holders, funnel order, full snapshots), `conversions` (CD-9
@@ -204,6 +207,19 @@ def AA1 : Nat := 9447
 /-- IsNoStack tail pair (JEF-535 arm1: cross-caster displaces). -/
 def NS1 : Nat := 9448
 def NS2 : Nat := 9449
+/-- Group veto/strip pair (JEF-535 arm2: powerful-chain). -/
+def GP1 : Nat := 9450
+def GP2 : Nat := 9451
+/-- Group exclusive pair (JEF-535 arm2). -/
+def EX1 : Nat := 9452
+def EX2 : Nat := 9453
+/-- Group trigger-strip pair (JEF-535 arm2). -/
+def NT1 : Nat := 9454
+def NT2 : Nat := 9455
+/-- Spell-group ids (JEF-535 arm2 fixture groups). -/
+def GROUP_GP : Nat := 9001
+def GROUP_EX : Nat := 9002
+def GROUP_NT : Nat := 9003
 /-- Castable channeled spell (EXC-AUR-24 pin). -/
 def CHCAST : Nat := 9460
 /-- Positive slot fillers 9470..9501 + overflow. -/
@@ -361,6 +377,14 @@ def fixtureSpells : List SpellInfo :=
       spellFamilyName := familyUnused }
   , { baseRow NS2 [aa auraModStat 10 targetUnitCaster] 60000 with
       spellFamilyName := familyUnused }
+  , baseRow GP1 [aa auraModStat 10 targetUnitCaster] 60000
+  , baseRow GP2 [aa auraModStat 20 targetUnitCaster] 60000
+  , baseRow EX1 [aa auraModStat 10 targetUnitCaster] 60000
+  , baseRow EX2 [aa auraModStat 25 targetUnitCaster] 60000
+  , baseRow NT1 [aa auraModStat 10 targetUnitCaster] 60000
+  , baseRow NT2
+      [⟨effectApplyAura, auraModStat, 20, 0, targetUnitCaster, 0,
+        NT1⟩] 60000
   , { baseRow TRK1 [aa auraTrackCreatures 0 targetUnitCaster] 60000 with
       spellFamilyName := 1, attributesEx := attrExNoAutocastAi }
   , { baseRow TRK2 [aa auraTrackCreatures 0 targetUnitCaster] 60000 with
@@ -453,6 +477,19 @@ def auraChains : List ChainNode :=
   , ⟨CSN_LO, CSN_LO, 1⟩, ⟨CSN_NEW, CSN_LO, 2⟩
   , ⟨PA_DOT, PA_LO, 1⟩
   , ⟨CU_LO, CU_LO, 1⟩, ⟨CU_HI, CU_LO, 2⟩ ]
+
+/-- Spell groups, `{"group","rule","members"}` rows (JEF-535
+arm2; shared with the Rust fixture by id). -/
+def auraGroups : List SpellGroup :=
+  [⟨GROUP_GP, [(GP1 : Int), (GP2 : Int)]⟩,
+   ⟨GROUP_EX, [(EX1 : Int), (EX2 : Int)]⟩,
+   ⟨GROUP_NT, [(NT1 : Int), (NT2 : Int)]⟩]
+
+/-- Stack rules over `auraGroups` (`(group, rule)` rows). -/
+def auraGroupRules : List (Nat × Nat) :=
+  [(GROUP_GP, groupStackRulePowerfulChain),
+   (GROUP_EX, groupStackRuleExclusive),
+   (GROUP_NT, groupStackRulePowerfulChain)]
 
 /-- Spell lookup in the fixture table. -/
 def spellRow (id : Nat) : SpellInfo :=
@@ -1206,6 +1243,35 @@ def traces : List TraceDef :=
         [ step VICTIM_PLAYER .sync
         , ap VICTIM_PLAYER CASTER_B NS1 60000
         , ap VICTIM_PLAYER CASTER_C NS2 60000 ] }
+  -- JEF-535 arm2 (EXC-AUR-12 closed): the spell-group arms.
+  -- GP1-newcomer under held GP2 vetoes at the scan
+  -- (`POWERFULL_CHAIN`, held stronger).
+  -- Appended last so the golden grows by pure addition.
+  , { name := "apply-groupchain-veto", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_B GP2 60000
+        , ap VICTIM_PLAYER CASTER_C GP1 60000 ] }
+  -- GP2-newcomer under held GP1 lands and strips GP1.
+  , { name := "apply-groupchain-strip", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_B GP1 60000
+        , ap VICTIM_PLAYER CASTER_C GP2 60000 ] }
+  -- EX2-newcomer under held EX1 displaces (order-blind).
+  , { name := "apply-groupchain-exclusive", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_B EX1 60000
+        , ap VICTIM_PLAYER CASTER_C EX2 60000 ] }
+  -- NT2-newcomer (triggers NT1) under held NT1 lands; the
+  -- in-loop scan skips the trigger-linked pair but the
+  -- post-loop strip removes NT1.
+  , { name := "apply-groupchain-triggerstrip", victim := VICTIM_PLAYER,
+      steps :=
+        [ step VICTIM_PLAYER .sync
+        , ap VICTIM_PLAYER CASTER_B NT1 60000
+        , ap VICTIM_PLAYER CASTER_C NT2 60000 ] }
   ]
 
 /-! ## Fold + JSONL rendering -/
@@ -1286,6 +1352,7 @@ def verdictName : Verdict → String
   | .block .specRank _ => "block:specRank"
   | .block .crossRank _ => "block:crossRank"
   | .block .noStackRank _ => "block:noStackRank"
+  | .block .groupChain _ => "block:groupChain"
 
 def jArr (xs : List String) : String :=
   "[" ++ joinWith "," xs ++ "]"
@@ -1366,6 +1433,11 @@ def jChain (c : ChainNode) : String :=
   jObj [("spell", toString c.spellId), ("first", toString c.first),
     ("rank", toString c.rank)]
 
+def jGroup (g : SpellGroup) (rules : List (Nat × Nat)) : String :=
+  jObj [("group", toString g.groupId),
+    ("rule", toString ((ruleOf rules g.groupId).getD 0)),
+    ("members", jArr (g.members.map toString))]
+
 /-- One fold step: rendered verdict triple plus post-step state. -/
 def runStep (st : TraceState) (s : StepDef) :
     (String × Bool × List Held × List Held × List (Nat × Nat)
@@ -1381,7 +1453,8 @@ def runStep (st : TraceState) (s : StepDef) :
     -- the Rust DRT asserts the contract per apply).
     let alive := s.victim != VICTIM_DEAD
     match applyAura fixtureSpells auraChains st.holders s.victim
-        s.caster alive spell dur (freshInputs spell) s.now with
+        s.caster alive spell dur (freshInputs spell) s.now auraGroups
+        auraGroupRules with
     | none =>
       (("suppressed", false, st.holders, [], [], [], [], false, []), st)
     | some r =>
@@ -1553,7 +1626,9 @@ def stepLine (t : TraceDef) (idx : Nat) (st : TraceState)
       ++ (match s.action with
         | .sync =>
           [ ("spells", jArr (fixtureSpells.map jSpell))
-          , ("chains", jArr (auraChains.map jChain)) ]
+          , ("chains", jArr (auraChains.map jChain))
+          , ("groups",
+              jArr (auraGroups.map (fun g => jGroup g auraGroupRules))) ]
         | _ => []))
   let outj := jObj
     [ ("verdict", jStr verdict), ("landed", jBool landed)

@@ -716,6 +716,21 @@ pub mod cast_result {
     pub const FAILED_DONT_REPORT: u8 = 23;
 }
 
+/// `spell_group_stack_rules` values (`SpellMgr.h:80-87`
+/// `SpellGroupStackRule`): rule 2
+/// (`EXCLUSIVE_FROM_SAME_CASTER`) is unused and
+/// unimplemented in C++, so it has no name here, but a
+/// stored 2 still counts as a firing rule (any nonzero
+/// rule displaces; only `POWERFULL_CHAIN` can veto).
+pub mod group_stack_rule {
+    pub const DEFAULT: u8 = 0;
+    pub const EXCLUSIVE: u8 = 1;
+    pub const POWERFULL_CHAIN: u8 = 3;
+    /// `SPELL_GROUP_STACK_RULE_MAX`: stored rules must be
+    /// below this (`SpellMgr.cpp:596`).
+    pub const MAX: u8 = 4;
+}
+
 #[cfg(test)]
 mod cast_result_tests {
     use super::cast_result;

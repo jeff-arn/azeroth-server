@@ -43,6 +43,7 @@ pub mod spawn_support;
 pub mod spawns;
 pub mod spell_chains;
 pub mod spell_cone;
+pub mod spell_groups;
 pub mod spell_icons;
 pub mod spell_script_target;
 pub mod spell_target_position;

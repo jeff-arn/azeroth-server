@@ -156,6 +156,9 @@ fn load_stores() -> Arc<WorldStores> {
                     proc_events: std::collections::HashMap::new(),
                     cones: std::collections::HashMap::new(),
                     threats: std::collections::HashMap::new(),
+                    spell_group_members: std::collections::HashMap::new(),
+                    spell_group_membership: std::collections::HashMap::new(),
+                    spell_group_stack: std::collections::HashMap::new(),
                     tables: mangos_spells::load_spell_dbc_tables(std::path::Path::new(
                         &std::env::var("MANGOS_DBC_DIR").expect("MANGOS_DBC_DIR"),
                     ))

@@ -6,7 +6,7 @@
 //! reduction of damage/healing bonuses is the identity, which
 //! the map layer relies on and records).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Dice/rounding source (inclusive-int / unit-float semantics;
 /// values compatible, streams not bit-identical).
@@ -1035,6 +1035,19 @@ pub struct SpellStore {
     /// `spell_threat` rows by spell id (`SpellMgr.h:94`
     /// `SpellThreatEntry`).
     pub threats: HashMap<u32, SpellThreatEntry>,
+    /// `spell_group` members by group id, in load order
+    /// (`group_spell_id`, `spell_id`; `SpellMgr.cpp:496`).
+    /// Negative entries name nested groups (`-group_id`);
+    /// membership resolves them (see below). Written only
+    /// by [`SpellStore::install_spell_groups`].
+    pub spell_group_members: HashMap<u32, Vec<i32>>,
+    /// Spell -> groups it belongs to, ascending
+    /// (`mSpellSpellGroup`; nested groups resolved at
+    /// install, like `LoadSpellGroups`).
+    pub spell_group_membership: HashMap<u32, Vec<u32>>,
+    /// `spell_group_stack_rules` by group id
+    /// (`mSpellGroupStack`).
+    pub spell_group_stack: HashMap<u32, u8>,
 }
 
 /// One `spell_threat` row (`SpellMgr.h:94-99`):
@@ -1178,6 +1191,292 @@ impl SpellStore {
     #[must_use]
     pub fn spell_rank(&self, spell_id: u32) -> u32 {
         self.spell_chains.get(&spell_id).map_or(0, |node| node.rank)
+    }
+
+    /// First spell of the chain, or the spell itself when
+    /// unranked (`GetFirstSpellInChain`, `SpellMgr.h:476`).
+    #[must_use]
+    pub fn first_spell_in_chain(&self, spell_id: u32) -> u32 {
+        self.spell_chains
+            .get(&spell_id)
+            .map_or(spell_id, |node| node.first)
+    }
+
+    /// Installs `spell_group` rows + `spell_group_stack_rules`
+    /// rows (`LoadSpellGroups` + `LoadSpellGroupStackRules`,
+    /// `SpellMgr.cpp:488-618`): the single build path for the
+    /// DB loader and the test fixtures. `rows` must arrive in
+    /// load order (`group_id`, `group_spell_id`, `spell_id`);
+    /// member order inside a group is rank order (later =
+    /// more powerful). Drops rows exactly like C++: member
+    /// spells with no entry, nested refs to unknown groups,
+    /// rules `>= MAX`, and rules for groups left with no
+    /// rows. Rules decode as `u32` (C++ `GetUInt32`) so a
+    /// corrupt wide value skips instead of failing the
+    /// load. Replaces any previous install.
+    pub fn install_spell_groups(&mut self, rows: &[(u32, i32)], rules: &[(u32, u32)]) {
+        use crate::defines::group_stack_rule;
+        self.spell_group_members.clear();
+        self.spell_group_membership.clear();
+        self.spell_group_stack.clear();
+        // The group set covers every raw row, even ones the
+        // sweep below drops (`:507-520`).
+        let mut groups: BTreeSet<u32> = BTreeSet::new();
+        let mut kept: Vec<(u32, i32)> = Vec::with_capacity(rows.len());
+        for &(group_id, spell_id) in rows {
+            groups.insert(group_id);
+            kept.push((group_id, spell_id));
+        }
+        // Validity sweep (`:522-552`).
+        kept.retain(|&(_, spell_id)| {
+            if spell_id < 0 {
+                // Nested ref: the named group must exist
+                // (`:524-533`).
+                groups.contains(&spell_id.unsigned_abs())
+            } else {
+                // `spell_id >= 0`, so the cast is exact.
+                self.spells.contains_key(&(spell_id as u32))
+            }
+        });
+        for (group_id, spell_id) in kept {
+            self.spell_group_members
+                .entry(group_id)
+                .or_default()
+                .push(spell_id);
+        }
+        // Reverse map over the ascending group set
+        // (`:554-564`): nested groups resolve through the
+        // recursive expansion, so each spell's groups land
+        // ascending.
+        for &group_id in &groups {
+            let mut found: BTreeSet<u32> = BTreeSet::new();
+            let mut visited: HashSet<u32> = HashSet::new();
+            Self::collect_group_spells(
+                &self.spell_group_members,
+                group_id,
+                &mut found,
+                &mut visited,
+            );
+            for spell in found {
+                self.spell_group_membership
+                    .entry(spell)
+                    .or_default()
+                    .push(group_id);
+            }
+        }
+        // Rules (`:589-613`): later rows overwrite, like the
+        // C++ map assignment.
+        for &(group_id, rule) in rules {
+            if rule >= u32::from(group_stack_rule::MAX) {
+                continue;
+            }
+            if self
+                .spell_group_members
+                .get(&group_id)
+                .is_none_or(Vec::is_empty)
+            {
+                continue;
+            }
+            // `rule < MAX`, so the narrowing cast is exact.
+            self.spell_group_stack.insert(group_id, rule as u8);
+        }
+    }
+
+    /// Recursive member expansion for one group
+    /// (`GetSetOfSpellsInSpellGroup`, `SpellMgr.h:292-311`):
+    /// negative entries recurse into the named group;
+    /// `visited` breaks reference cycles exactly like the
+    /// C++ `usedGroups` set.
+    fn collect_group_spells(
+        members: &HashMap<u32, Vec<i32>>,
+        group_id: u32,
+        found: &mut BTreeSet<u32>,
+        visited: &mut HashSet<u32>,
+    ) {
+        if !visited.insert(group_id) {
+            return;
+        }
+        let Some(list) = members.get(&group_id) else {
+            return;
+        };
+        for &member in list {
+            if member < 0 {
+                Self::collect_group_spells(members, member.unsigned_abs(), found, visited);
+            } else {
+                // `member >= 0`, so the cast is exact.
+                found.insert(member as u32);
+            }
+        }
+    }
+
+    /// Group stack rule shared by two spells
+    /// (`CheckSpellGroupStackRules`, `SpellMgr.h:313-340`):
+    /// both ids collapse to first-in-chain (same chain =
+    /// no rule), then the lowest common group carrying a
+    /// rule wins. Returns the rule + group, or `None` for
+    /// `DEFAULT` (C++ returns 0 with an unread group).
+    #[must_use]
+    pub fn check_spell_group_stack_rules(
+        &self,
+        spell_id_1: u32,
+        spell_id_2: u32,
+    ) -> Option<(u8, u32)> {
+        use crate::defines::group_stack_rule;
+        let first_1 = self.first_spell_in_chain(spell_id_1);
+        let first_2 = self.first_spell_in_chain(spell_id_2);
+        if first_1 == first_2 {
+            return None;
+        }
+        let groups_1: &[u32] = self
+            .spell_group_membership
+            .get(&first_1)
+            .map_or(&[], Vec::as_slice);
+        // Both lists ascend, so the common groups surface
+        // ascending, like the C++ `std::set` iteration; an
+        // explicit `DEFAULT` entry does not stop the search
+        // (`:336-337`).
+        groups_1.iter().find_map(|&group| {
+            let in_2 = self
+                .spell_group_membership
+                .get(&first_2)
+                .is_some_and(|groups| groups.contains(&group));
+            if !in_2 {
+                return None;
+            }
+            self.spell_group_stack
+                .get(&group)
+                .and_then(|&rule| (rule != group_stack_rule::DEFAULT).then_some((rule, group)))
+        })
+    }
+
+    /// Spell-group stack veto (`SpellMgr.cpp:868`): true when
+    /// the pair shares a group carrying a stack rule, in
+    /// which case `is_no_stack_spell_due_to_spell` stands
+    /// down (the scan's group arm owns the pair instead).
+    /// JEF-535 arm2; called FIRST by the predicate,
+    /// mirroring the C++ pre-check position.
+    #[must_use]
+    pub fn spell_group_stack_veto(&self, new_id: u32, held_id: u32) -> bool {
+        self.check_spell_group_stack_rules(new_id, held_id)
+            .is_some()
+    }
+
+    /// True when `powerful_spell` actually outranks
+    /// `other_spell`: the stronger member appears LATER in
+    /// the group list (`IsMorePowerfulSpell`,
+    /// `SpellMgr.h:350-364`). Callers guarantee both spells
+    /// are members; with neither present C++ asserts in
+    /// debug and falls through to true in release — this
+    /// port returns true (release behavior), which only
+    /// arises when the group lists first ranks but the
+    /// combatants are higher ranks.
+    #[must_use]
+    pub fn is_more_powerful_spell(
+        &self,
+        powerful_spell: u32,
+        other_spell: u32,
+        group: u32,
+    ) -> bool {
+        let Some(members) = self.spell_group_members.get(&group) else {
+            return true;
+        };
+        let (Ok(powerful), Ok(other)) = (i32::try_from(powerful_spell), i32::try_from(other_spell))
+        else {
+            return true;
+        };
+        for &member in members {
+            if member == powerful {
+                return false;
+            }
+            if member == other {
+                return true;
+            }
+        }
+        true
+    }
+
+    /// `POWERFULL_CHAIN` groups holding `spell_id`,
+    /// ascending (the collection loop shared by
+    /// `ListMorePowerfulSpells` and
+    /// `ListLessPowerfulSpells`, `SpellMgr.cpp:625-640` +
+    /// `:669-683`).
+    fn powerful_chain_groups_for(&self, spell_id: u32) -> Vec<u32> {
+        use crate::defines::group_stack_rule;
+        let Ok(target) = i32::try_from(spell_id) else {
+            return Vec::new();
+        };
+        let mut groups: Vec<u32> = self
+            .spell_group_members
+            .iter()
+            .filter(|(_, members)| members.contains(&target))
+            .map(|(&group, _)| group)
+            .filter(|group| {
+                self.spell_group_stack.get(group) == Some(&group_stack_rule::POWERFULL_CHAIN)
+            })
+            .collect();
+        groups.sort_unstable();
+        groups
+    }
+
+    /// Spells ranked ABOVE `spell_id` in its
+    /// `POWERFULL_CHAIN` groups: group-ascending, members
+    /// after the first occurrence (`ListMorePowerfulSpells`,
+    /// `SpellMgr.cpp:620-661`). Empty when the spell lists
+    /// nowhere (C++ returns false).
+    #[must_use]
+    pub fn list_more_powerful_spells(&self, spell_id: u32) -> Vec<u32> {
+        let Ok(target) = i32::try_from(spell_id) else {
+            return Vec::new();
+        };
+        let mut list = Vec::new();
+        for group in self.powerful_chain_groups_for(spell_id) {
+            let Some(members) = self.spell_group_members.get(&group) else {
+                continue;
+            };
+            // The first occurrence flips the gate;
+            // everything after it lists (later duplicates
+            // included, `:650-656`).
+            let mut passed = false;
+            for &member in members {
+                if !passed {
+                    if member == target {
+                        passed = true;
+                    }
+                    continue;
+                }
+                // `push_back(int32)` into `vector<uint32>`
+                // wraps negatives; `as` wraps identically.
+                list.push(member as u32);
+            }
+        }
+        list
+    }
+
+    /// Spells ranked BELOW `spell_id` in its
+    /// `POWERFULL_CHAIN` groups: group-ascending, members
+    /// before the first occurrence (`ListLessPowerfulSpells`,
+    /// `SpellMgr.cpp:663-698`). Empty when the spell lists
+    /// nowhere (C++ returns false).
+    #[must_use]
+    pub fn list_less_powerful_spells(&self, spell_id: u32) -> Vec<u32> {
+        let Ok(target) = i32::try_from(spell_id) else {
+            return Vec::new();
+        };
+        let mut list = Vec::new();
+        for group in self.powerful_chain_groups_for(spell_id) {
+            let Some(members) = self.spell_group_members.get(&group) else {
+                continue;
+            };
+            for &member in members {
+                if member == target {
+                    break;
+                }
+                // Wraps negatives exactly like the C++
+                // `push_back` conversion.
+                list.push(member as u32);
+            }
+        }
+        list
     }
 
     /// Selects the highest chain rank whose `spellLevel` the target
@@ -1566,10 +1865,9 @@ impl SpellEntry {
     /// all. The exclusivity scan consults it after the spec and
     /// ranks gates (`Unit.cpp:3769-3786`, EXC-AUR-11).
     ///
-    /// Ported whole EXCEPT three named terms:
-    /// * the spell-group pre-check (`SpellMgr.cpp:868`) is the
-    ///   ARM2 SEAM below (JEF-535 arm2 ports the group tables next;
-    ///   until then no group rule fires);
+    /// Ported whole EXCEPT two named terms (the spell-group
+    /// pre-check, `SpellMgr.cpp:868`, landed with JEF-535 arm2
+    /// once the group tables existed):
     /// * the `IsRankSpellDueToSpell` disjunct (`SpellMgr.cpp:1203-1207`)
     ///   stays with JEF-533 (reading B: porting it without the
     ///   `:3762-3766` periodic-damage cross-caster carve-out would be
@@ -1581,7 +1879,7 @@ impl SpellEntry {
     ///   their sites, not ported.
     #[must_use]
     #[allow(clippy::too_many_lines)] // one oracle predicate, arm per C++ case
-    pub fn is_no_stack_spell_due_to_spell(&self, other: &SpellEntry) -> bool {
+    pub fn is_no_stack_spell_due_to_spell(&self, other: &SpellEntry, store: &SpellStore) -> bool {
         use crate::defines::{aura as aura_type, effect};
 
         const FAMILY_GENERIC: u32 = 0;
@@ -1600,8 +1898,11 @@ impl SpellEntry {
         const RESURRECTION_SICKNESS: u32 = 15007;
         const ARCANE_MISSILES_CHANNEL_BIT: u64 = 1 << 11;
 
-        // Group-rule pre-check (`SpellMgr.cpp:868`): ARM2 SEAM.
-        if Self::spell_group_stack_veto(self.id, other.id) {
+        // Group-rule pre-check (`SpellMgr.cpp:868`): a
+        // group-ruled pair never consults the predicate body
+        // (JEF-535 arm2; the scan's group arm owns the pair
+        // instead).
+        if store.spell_group_stack_veto(self.id, other.id) {
             return false;
         }
         if self.id == other.id {
@@ -2032,16 +2333,6 @@ impl SpellEntry {
             }
         }
         !dummy_only
-    }
-
-    /// Spell-group stack veto (`SpellMgr::CheckSpellGroupStackRules`,
-    /// `SpellMgr.cpp:868`): ARM2 SEAM (JEF-535 arm2, lands next).
-    /// Reads the `spell_group` DB tables arm2 ports; until then no
-    /// group rule ever fires. `is_no_stack_spell_due_to_spell`
-    /// calls this FIRST, mirroring the C++ pre-check position.
-    #[must_use]
-    pub fn spell_group_stack_veto(_new_id: u32, _held_id: u32) -> bool {
-        false
     }
 
     /// True when `self` is at least as strong as `other` on their
@@ -2504,8 +2795,9 @@ mod tests {
 #[cfg(test)]
 mod spell_specific_tests {
     use super::{
-        SpellEffectData, SpellEntry, SpellSpecific, is_single_from_per_target,
-        is_single_from_per_target_per_caster, is_single_ranks_per_target,
+        SpellChainNode, SpellEffectData, SpellEntry, SpellSpecific, SpellStore,
+        is_single_from_per_target, is_single_from_per_target_per_caster,
+        is_single_ranks_per_target,
     };
     use crate::defines::{aura, effect};
     use crate::defines::{aura as aura_type, target as tgt};
@@ -2875,68 +3167,70 @@ mod spell_specific_tests {
 
     #[test]
     fn is_no_stack_head_pins() {
-        // Group seam inert: no group rule fires pre-arm2.
-        assert!(!SpellEntry::spell_group_stack_veto(9448, 9449));
+        let store = SpellStore::default();
+        // Group pre-check inert without group rows: no rule fires.
+        assert!(!store.spell_group_stack_veto(9448, 9449));
         // Same spell: AURA_UNIQUE decides.
         let mut unique = nsrow(9448);
         unique.attributes_ex = 0x0800;
-        assert!(unique.is_no_stack_spell_due_to_spell(&unique));
+        assert!(unique.is_no_stack_spell_due_to_spell(&unique, &store));
         let plain = nsrow(9448);
-        assert!(!plain.is_no_stack_spell_due_to_spell(&plain));
+        assert!(!plain.is_no_stack_spell_due_to_spell(&plain, &store));
         // Resurrection sickness pairs only with itself.
         let mut sick = nsrow(15007);
         let other = nsrow(9449);
-        assert!(!sick.is_no_stack_spell_due_to_spell(&other));
-        assert!(!other.is_no_stack_spell_due_to_spell(&sick));
+        assert!(!sick.is_no_stack_spell_due_to_spell(&other, &store));
+        assert!(!other.is_no_stack_spell_due_to_spell(&sick, &store));
         sick.id = 9448;
-        assert!(sick.is_no_stack_spell_due_to_spell(&other));
+        assert!(sick.is_no_stack_spell_due_to_spell(&other, &store));
         // Passive and non-passive stack.
         let mut passive = nsrow(9448);
         passive.attributes = 0x40;
-        assert!(!passive.is_no_stack_spell_due_to_spell(&other));
-        assert!(!other.is_no_stack_spell_due_to_spell(&passive));
+        assert!(!passive.is_no_stack_spell_due_to_spell(&other, &store));
+        assert!(!other.is_no_stack_spell_due_to_spell(&passive, &store));
     }
 
     #[test]
     fn is_no_stack_tail_pins() {
+        let store = SpellStore::default();
         let a = nsrow(9448);
         let b = nsrow(9449);
         assert!(a.is_positive_spell() && b.is_positive_spell());
         // Identical shapes, same nonzero family: no-stack.
-        assert!(a.is_no_stack_spell_due_to_spell(&b));
-        assert!(b.is_no_stack_spell_due_to_spell(&a));
+        assert!(a.is_no_stack_spell_due_to_spell(&b, &store));
+        assert!(b.is_no_stack_spell_due_to_spell(&a, &store));
         // Family 0 never reaches the tail.
         let mut fam0 = nsrow(9450);
         fam0.spell_family_name = 0;
-        assert!(!a.is_no_stack_spell_due_to_spell(&fam0));
+        assert!(!a.is_no_stack_spell_due_to_spell(&fam0, &store));
         // Family mismatch stacks.
         let mut fam3 = nsrow(9451);
         fam3.spell_family_name = 3;
-        assert!(!a.is_no_stack_spell_due_to_spell(&fam3));
+        assert!(!a.is_no_stack_spell_due_to_spell(&fam3, &store));
         // Buff and debuff are never exclusive.
         let mut neg = nsrow(9452);
         neg.effects[0].implicit_target_a = tgt::UNIT_ENEMY;
         assert!(!neg.is_positive_spell());
-        assert!(!a.is_no_stack_spell_due_to_spell(&neg));
+        assert!(!a.is_no_stack_spell_due_to_spell(&neg, &store));
         // Potions stack.
         let mut pot_a = nsrow(9453);
         let mut pot_b = nsrow(9454);
         pot_a.spell_family_name = 13;
         pot_b.spell_family_name = 13;
-        assert!(!pot_a.is_no_stack_spell_due_to_spell(&pot_b));
+        assert!(!pot_a.is_no_stack_spell_due_to_spell(&pot_b, &store));
         // Each tail shape field gates independently.
         let mut aura_diff = nsrow(9455);
         aura_diff.effects[0].apply_aura_name = aura_type::MOD_DECREASE_SPEED;
-        assert!(!a.is_no_stack_spell_due_to_spell(&aura_diff));
+        assert!(!a.is_no_stack_spell_due_to_spell(&aura_diff, &store));
         let mut item_diff = nsrow(9456);
         item_diff.effects[0].item_type = 0x1;
-        assert!(!a.is_no_stack_spell_due_to_spell(&item_diff));
+        assert!(!a.is_no_stack_spell_due_to_spell(&item_diff, &store));
         let mut misc_diff = nsrow(9457);
         misc_diff.effects[0].misc_value = 1;
-        assert!(!a.is_no_stack_spell_due_to_spell(&misc_diff));
+        assert!(!a.is_no_stack_spell_due_to_spell(&misc_diff, &store));
         let mut effect_diff = nsrow(9458);
         effect_diff.effects[0].effect = effect::HEAL;
-        assert!(!a.is_no_stack_spell_due_to_spell(&effect_diff));
+        assert!(!a.is_no_stack_spell_due_to_spell(&effect_diff, &store));
         // Dummy-only pairs stack.
         let mut dummy_a = nsrow(9459);
         let mut dummy_b = nsrow(9461);
@@ -2944,7 +3238,7 @@ mod spell_specific_tests {
             row.effects[0].effect = effect::DUMMY;
             row.effects[0].apply_aura_name = aura_type::DUMMY;
         }
-        assert!(!dummy_a.is_no_stack_spell_due_to_spell(&dummy_b));
+        assert!(!dummy_a.is_no_stack_spell_due_to_spell(&dummy_b, &store));
         // Reading B: chain rank alone never fires (JEF-533 owns the
         // IsRank disjunct with the periodic-damage carve-out).
         let mut chain_hi = nsrow(9311);
@@ -2953,11 +3247,12 @@ mod spell_specific_tests {
         chain_lo.spell_family_name = 0;
         chain_lo.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
         chain_hi.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
-        assert!(!chain_lo.is_no_stack_spell_due_to_spell(&chain_hi));
+        assert!(!chain_lo.is_no_stack_spell_due_to_spell(&chain_hi, &store));
     }
 
     #[test]
     fn is_no_stack_special_pins() {
+        let store = SpellStore::default();
         // Thunderfury pair stacks (isolated via same-icon shapes
         // that would otherwise fire the generic-icon arm).
         let mut tf_a = nsrow(21992);
@@ -2967,12 +3262,12 @@ mod spell_specific_tests {
             row.spell_icon_id = 777;
             row.spell_visual = 5;
         }
-        assert!(!tf_a.is_no_stack_spell_due_to_spell(&tf_b));
+        assert!(!tf_a.is_no_stack_spell_due_to_spell(&tf_b, &store));
         let mut tf_control = nsrow(21993);
         tf_control.spell_family_name = 0;
         tf_control.spell_icon_id = 777;
         tf_control.spell_visual = 5;
-        assert!(tf_control.is_no_stack_spell_due_to_spell(&tf_b));
+        assert!(tf_control.is_no_stack_spell_due_to_spell(&tf_b, &store));
         // Paladin seals never stack.
         let mut seal_a = nsrow(9340);
         let mut seal_b = nsrow(9341);
@@ -2981,7 +3276,7 @@ mod spell_specific_tests {
             row.spell_family_flags = 0x200;
         }
         assert!(seal_a.is_seal_spell() && seal_b.is_seal_spell());
-        assert!(seal_a.is_no_stack_spell_due_to_spell(&seal_b));
+        assert!(seal_a.is_no_stack_spell_due_to_spell(&seal_b, &store));
         // Concentration auras stack.
         let mut conc_a = nsrow(9342);
         let mut conc_b = nsrow(9343);
@@ -2990,7 +3285,7 @@ mod spell_specific_tests {
             row.spell_icon_id = 1487;
         }
         assert!(!conc_a.is_seal_spell());
-        assert!(!conc_a.is_no_stack_spell_due_to_spell(&conc_b));
+        assert!(!conc_a.is_no_stack_spell_due_to_spell(&conc_b, &store));
         // Generic same-icon arm: icon 1 stacks, 516 exempt, a
         // modifier on either side vetoes.
         let mut icon_a = nsrow(9406);
@@ -3000,10 +3295,10 @@ mod spell_specific_tests {
             row.spell_icon_id = 50;
             row.spell_visual = 7;
         }
-        assert!(icon_a.is_no_stack_spell_due_to_spell(&icon_b));
+        assert!(icon_a.is_no_stack_spell_due_to_spell(&icon_b, &store));
         let mut mod_b = icon_b.clone();
         mod_b.effects[0].apply_aura_name = aura_type::ADD_PCT_MODIFIER;
-        assert!(!icon_a.is_no_stack_spell_due_to_spell(&mod_b));
+        assert!(!icon_a.is_no_stack_spell_due_to_spell(&mod_b, &store));
         let mut one_a = icon_a.clone();
         let mut one_b = nsrow(9408);
         one_b.spell_family_name = 3;
@@ -3012,14 +3307,14 @@ mod spell_specific_tests {
         one_a.id = 9409;
         one_a.spell_icon_id = 1;
         one_b.spell_icon_id = 1;
-        assert!(!one_a.is_no_stack_spell_due_to_spell(&one_b));
+        assert!(!one_a.is_no_stack_spell_due_to_spell(&one_b, &store));
         let mut sprint_a = one_a.clone();
         let mut sprint_b = one_b.clone();
         sprint_a.id = 9410;
         sprint_b.id = 9411;
         sprint_a.spell_icon_id = 516;
         sprint_b.spell_icon_id = 516;
-        assert!(!sprint_a.is_no_stack_spell_due_to_spell(&sprint_b));
+        assert!(!sprint_a.is_no_stack_spell_due_to_spell(&sprint_b, &store));
         // Mage Blink arm: flags plus visual/icon shape.
         let mut blink = nsrow(9412);
         blink.spell_family_name = 3;
@@ -3028,8 +3323,8 @@ mod spell_specific_tests {
         blink_imp.spell_family_name = 3;
         blink_imp.spell_visual = 72;
         blink_imp.spell_icon_id = 1499;
-        assert!(!blink.is_no_stack_spell_due_to_spell(&blink_imp));
-        assert!(!blink_imp.is_no_stack_spell_due_to_spell(&blink));
+        assert!(!blink.is_no_stack_spell_due_to_spell(&blink_imp, &store));
+        assert!(!blink_imp.is_no_stack_spell_due_to_spell(&blink, &store));
         // Shaman Windfury arm: disjoint masks stack.
         let mut wf_a = nsrow(9414);
         let mut wf_b = nsrow(9415);
@@ -3039,6 +3334,54 @@ mod spell_specific_tests {
         }
         wf_a.spell_family_flags = 0x1;
         wf_b.spell_family_flags = 0x2;
-        assert!(!wf_a.is_no_stack_spell_due_to_spell(&wf_b));
+        assert!(!wf_a.is_no_stack_spell_due_to_spell(&wf_b, &store));
+    }
+
+    // JEF-535 arm2 (`SpellMgr.cpp:868`): a group-ruled pair
+    // never consults the predicate body. The NS tail pair
+    // (predicate-true, mirroring fixture 9448/9449) goes
+    // false under a shared group; with no rows it reads
+    // true; same-chain pairs collapse before any lookup.
+    #[test]
+    fn is_no_stack_group_precheck_pins() {
+        use crate::defines::group_stack_rule;
+        let a = nsrow(9448);
+        let b = nsrow(9449);
+        let bare = SpellStore::default();
+        assert!(a.is_no_stack_spell_due_to_spell(&b, &bare));
+        let mut grouped = SpellStore::default();
+        grouped.spells.insert(a.id, a.clone());
+        grouped.spells.insert(b.id, b.clone());
+        let a32 = i32::try_from(a.id).expect("test spell ids fit i32");
+        let b32 = i32::try_from(b.id).expect("test spell ids fit i32");
+        grouped.install_spell_groups(
+            &[(9001, a32), (9001, b32)],
+            &[(9001, u32::from(group_stack_rule::POWERFULL_CHAIN))],
+        );
+        assert!(grouped.spell_group_stack_veto(a.id, b.id));
+        assert!(!a.is_no_stack_spell_due_to_spell(&b, &grouped));
+        // Same-chain pairs collapse to DEFAULT even with the
+        // rows installed: the first-in-chain map runs first
+        // (`SpellMgr.h:315-318`).
+        grouped.spell_chains.insert(
+            b.id,
+            SpellChainNode {
+                prev: a.id,
+                first: a.id,
+                rank: 2,
+                req: 0,
+            },
+        );
+        grouped.spell_chains.insert(
+            a.id,
+            SpellChainNode {
+                prev: 0,
+                first: a.id,
+                rank: 1,
+                req: 0,
+            },
+        );
+        assert!(!grouped.spell_group_stack_veto(a.id, b.id));
+        assert!(a.is_no_stack_spell_due_to_spell(&b, &grouped));
     }
 }

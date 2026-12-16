@@ -2184,6 +2184,160 @@ theorem scanOne_allows_shape {store : List SpellInfo}
   all_goals cases hh
   all_goals simp_all [heldPair]
 
+/-! ## Spell groups (P-AUR-18, JEF-535 arm2) -/
+
+/-- Fixture: the group pair's weaker member (MOD_STAT 10). -/
+def gpSpell : SpellInfo := baseSpell 750 [aaEff auraModStat 10 0]
+
+/-- Fixture: the group pair's stronger member (MOD_STAT 20). -/
+def gpSpell2 : SpellInfo := baseSpell 751 [aaEff auraModStat 20 0]
+
+/-- Fixture: the exclusive pair's first member. -/
+def exSpell : SpellInfo := baseSpell 752 [aaEff auraModStat 10 0]
+
+/-- Fixture: the exclusive pair's second member. -/
+def exSpell2 : SpellInfo := baseSpell 753 [aaEff auraModStat 25 0]
+
+/-- Fixture: the trigger pair's held member. -/
+def ntSpell : SpellInfo := baseSpell 754 [aaEff auraModStat 10 0]
+
+/-- Fixture: the trigger pair's newcomer (triggers 754). -/
+def ntSpell2 : SpellInfo :=
+  baseSpell 755 [{ aaEff auraModStat 20 0 with triggerSpell := 754 }]
+
+/-- Fixture: a powerful-chain group over the GP pair. -/
+def gpGroup : SpellGroup := ⟨801, [750, 751]⟩
+
+/-- Fixture: an exclusive group over the EX pair. -/
+def exGroup : SpellGroup := ⟨802, [752, 753]⟩
+
+/-- Fixture: a powerful-chain group over the NT pair. -/
+def ntGroup : SpellGroup := ⟨803, [754, 755]⟩
+
+/-- Fixture: the group table over all three pairs. -/
+def gpGroups : List SpellGroup := [gpGroup, exGroup, ntGroup]
+
+/-- Fixture: the stack rules over the group table. -/
+def gpRules : List (Nat × Nat) :=
+  [(801, groupStackRulePowerfulChain), (802, groupStackRuleExclusive),
+   (803, groupStackRulePowerfulChain)]
+
+/-- Fixture: the spell store over the group pairs. -/
+def gpStore : List SpellInfo :=
+  [gpSpell, gpSpell2, exSpell, exSpell2, ntSpell, ntSpell2]
+
+/-- Fixture: a nested group (member -805 names `innerGroup`). -/
+def outerGroup : SpellGroup := ⟨804, [760, -805]⟩
+
+/-- Fixture: the nested group's target. -/
+def innerGroup : SpellGroup := ⟨805, [761, 762]⟩
+
+/-- P-AUR-18 rule pins: the GP pair shares the
+powerful-chain group (order-blind); the EX pair shares
+the exclusive group; same-chain pairs collapse to `none`;
+ungrouped pairs read `none`. -/
+theorem checkSpellGroupStackRules_pins :
+    checkSpellGroupStackRules [] gpGroups gpRules 751 750 =
+      some (groupStackRulePowerfulChain, 801) ∧
+    checkSpellGroupStackRules [] gpGroups gpRules 750 751 =
+      some (groupStackRulePowerfulChain, 801) ∧
+    checkSpellGroupStackRules [] gpGroups gpRules 752 753 =
+      some (groupStackRuleExclusive, 802) ∧
+    checkSpellGroupStackRules nsVetoChains gpGroups gpRules 711 710 =
+      none ∧
+    checkSpellGroupStackRules [] gpGroups gpRules 750 752 = none := by
+  decide
+
+/-- P-AUR-18 order pins: the later member outranks, not
+vice versa; an explicit `DEFAULT` entry on the lower
+common group does not stop the search. -/
+theorem isMorePowerfulSpell_pins :
+    isMorePowerfulSpell gpGroups 751 750 801 = true ∧
+    isMorePowerfulSpell gpGroups 750 751 801 = false ∧
+    checkSpellGroupStackRules [] [⟨800, [750, 751]⟩, gpGroup]
+        [(800, groupStackRuleDefault),
+         (801, groupStackRulePowerfulChain)] 750 751 =
+      some (groupStackRulePowerfulChain, 801) := by
+  decide
+
+/-- P-AUR-18 list pins: `ListMore`/`ListLess` over the GP
+group; heads/tails list nothing; exclusive groups never
+list; unlisted spells list nothing; a nested member after
+the target wraps mod 2^32 like the C++ `push_back`. -/
+theorem listPowerfulSpells_pins :
+    listMorePowerfulSpells gpGroups gpRules 750 = [751] ∧
+    listMorePowerfulSpells gpGroups gpRules 751 = [] ∧
+    listLessPowerfulSpells gpGroups gpRules 751 = [750] ∧
+    listLessPowerfulSpells gpGroups gpRules 750 = [] ∧
+    listMorePowerfulSpells gpGroups gpRules 752 = [] ∧
+    listLessPowerfulSpells gpGroups gpRules 753 = [] ∧
+    listMorePowerfulSpells gpGroups gpRules 999 = [] ∧
+    listMorePowerfulSpells [⟨809, [770, -810]⟩]
+        [(809, groupStackRulePowerfulChain)] 770 =
+      [4294966486] := by
+  decide
+
+/-- P-AUR-18 nesting pins: the outer group resolves
+through the nested ref; a reference cycle terminates
+with the members found (none here). -/
+theorem resolveGroupSpells_pins :
+    (resolveGroupSpells [outerGroup, innerGroup] 804).contains 760 =
+      true ∧
+    (resolveGroupSpells [outerGroup, innerGroup] 804).contains 761 =
+      true ∧
+    (resolveGroupSpells [outerGroup, innerGroup] 804).contains 762 =
+      true ∧
+    resolveGroupSpells [⟨806, [-807]⟩, ⟨807, [-806]⟩] 806 = [] := by
+  decide
+
+/-- P-AUR-18 `:868` pins: the NS tail pair
+(predicate-true) goes false under a shared group; bare
+it reads true. -/
+theorem isNoStack_group_precheck_pins :
+    isNoStackSpellDueToSpell nsSpell nsSpell2 = true ∧
+    isNoStackSpellDueToSpell nsSpell nsSpell2 [] [⟨810, [700, 701]⟩]
+        [(810, groupStackRulePowerfulChain)] = false := by
+  decide
+
+/-- P-AUR-18 scan pins: the weaker group newcomer blocks
+with `groupChain` (the same pair allows with no groups —
+the group arm decides first); the stronger displaces;
+the exclusive rule displaces order-blind. -/
+theorem scanOne_groupChain_pins :
+    scanOne [gpSpell, gpSpell2] [] 9 gpSpell (mkHeld 751 7)
+        [gpGroup] [(801, groupStackRulePowerfulChain)] =
+      .blockedBy .groupChain ∧
+    scanOne [gpSpell, gpSpell2] [] 9 gpSpell (mkHeld 751 7) =
+      .allows [] ∧
+    scanOne [gpSpell, gpSpell2] [] 9 gpSpell2 (mkHeld 750 7)
+        [gpGroup] [(801, groupStackRulePowerfulChain)] =
+      .allows [(750, 7)] ∧
+    scanOne [exSpell, exSpell2] [] 9 exSpell2 (mkHeld 752 7)
+        [exGroup] [(802, groupStackRuleExclusive)] =
+      .allows [(752, 7)] := by
+  decide
+
+/-- P-AUR-18 strip pins: the stronger group newcomer
+strips the weaker through `stackGate` (displace); the
+trigger-linked pair strips even though the in-loop scan
+skips it (isolating the post-loop strip). -/
+theorem stackGate_groupChain_strip_pins :
+    stackGate [gpSpell, gpSpell2] [] [mkHeld 750 7] 9 gpSpell2 1000 []
+        [gpGroup] [(801, groupStackRulePowerfulChain)] =
+      .displace [(750, 7)] ∧
+    stackGate [ntSpell, ntSpell2] [] [mkHeld 754 7] 9 ntSpell2 1000 []
+        [ntGroup] [(803, groupStackRulePowerfulChain)] =
+      .displace [(754, 7)] := by
+  decide
+
+/-- P-AUR-18 veto pin: the weaker group newcomer blocks at
+the gate with no removals. -/
+theorem stackGate_groupChain_veto_pin :
+    stackGate [gpSpell, gpSpell2] [] [mkHeld 751 7] 9 gpSpell 1000 []
+        [gpGroup] [(801, groupStackRulePowerfulChain)] =
+      .block .groupChain [] := by
+  decide
+
 /-! ## Exclusivity scan: the holder list (`exclusivityScan`) -/
 
 /-- One scan step: the cons case of `exclusivityScan`. -/
@@ -2535,6 +2689,10 @@ theorem gateStep_landed_shape {store : List SpellInfo}
         | allows pairs =>
             rw [hScan] at hstep
             dsimp only at hstep
+            -- The strip is vacuous with no groups: reduce it
+            -- away so the funnel equation below is the old one.
+            have hStrip : listLessPowerfulSpells [] [] new.id = [] := rfl
+            simp only [hStrip, displaceSpells, List.append_nil] at hstep
             cases hEmp : ((displaceSpells hs
                 (chainRankCompare store chains hs new).2).2 ++
               (displacePairs (displaceSpells hs

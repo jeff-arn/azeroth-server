@@ -53,7 +53,7 @@ use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_entities::unit::{DeathState, STAT_SPIRIT, UnitBase};
 use mangos_guid::ObjectGuid;
-use mangos_spells::defines::{aura as aura_type, effect, spellmod, target};
+use mangos_spells::defines::{aura as aura_type, effect, group_stack_rule, spellmod, target};
 use mangos_spells::entry::{DurationEntry, SpellChainNode, SpellEffectData, SpellEntry};
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
 use mangos_world_data::player_info::{
@@ -295,6 +295,13 @@ struct ChainRow {
 }
 
 #[derive(Debug, Clone)]
+struct GroupRow {
+    group: u32,
+    rule: u8,
+    members: Vec<i32>,
+}
+
+#[derive(Debug, Clone)]
 struct HolderExp {
     spell: u32,
     caster: usize,
@@ -363,6 +370,7 @@ struct Step {
     modflat: bool,
     spells: Vec<SpellRow>,
     chains: Vec<ChainRow>,
+    groups: Vec<GroupRow>,
     verdict: String,
     landed: bool,
     holders: Vec<HolderExp>,
@@ -513,6 +521,21 @@ fn parse_step(value: &Json) -> Result<Step, String> {
             });
         }
     }
+    let mut groups = Vec::new();
+    if let Ok(raw) = get(inj, "groups") {
+        for item in as_arr(raw)? {
+            let m = as_obj(item)?;
+            let mut members = Vec::new();
+            for member in as_arr(get(m, "members")?)? {
+                members.push(as_int(member)? as i32);
+            }
+            groups.push(GroupRow {
+                group: as_int(get(m, "group")?)? as u32,
+                rule: as_int(get(m, "rule")?)? as u8,
+                members,
+            });
+        }
+    }
     let mut fx_in = Vec::new();
     for item in as_arr(get(inj, "fx")?)? {
         fx_in.push(parse_fx_slot(item)?);
@@ -600,6 +623,7 @@ fn parse_step(value: &Json) -> Result<Step, String> {
         modflat: as_bool(get(inj, "modflat")?)?,
         spells,
         chains,
+        groups,
         verdict: as_str(get(outj, "verdict")?)?,
         landed: as_bool(get(outj, "landed")?)?,
         holders,
@@ -697,6 +721,21 @@ const AA1: u32 = 9447;
 // JEF-535 arm1 (re-targeted): unchained Normal-spec IsNoStack tail pair.
 const NS1: u32 = 9448;
 const NS2: u32 = 9449;
+// JEF-535 arm2: unchained generic-family (predicate-false)
+// pairs for the spell-group arms. GP1/GP2 share a
+// POWERFULL_CHAIN group (GP2 stronger); EX1/EX2 share an
+// EXCLUSIVE group; NT2 triggers NT1 and they share a
+// POWERFULL_CHAIN group (strip isolation: the in-loop scan
+// skips trigger-linked pairs, the post-loop strip does not).
+const GP1: u32 = 9450;
+const GP2: u32 = 9451;
+const EX1: u32 = 9452;
+const EX2: u32 = 9453;
+const NT1: u32 = 9454;
+const NT2: u32 = 9455;
+const GROUP_GP: u32 = 9001;
+const GROUP_EX: u32 = 9002;
+const GROUP_NT: u32 = 9003;
 const CHCAST: u32 = 9460;
 const POS_BASE: u32 = 9470;
 const POS_X: u32 = 9502;
@@ -935,6 +974,18 @@ fn fixture_spells() -> Vec<SpellEntry> {
         nstack.spell_family_name = FAMILY_UNUSED;
         push(nstack);
     }
+    // JEF-535 arm2 group pairs: generic family (the
+    // `IsNoStack` tail bails at `:1209`, so the pairs
+    // coexist pre-fix and only the group arms move them),
+    // unchained (no rank interplay), Normal spec.
+    push(buff_entry(GP1, 10, 60000));
+    push(buff_entry(GP2, 20, 60000));
+    push(buff_entry(EX1, 10, 60000));
+    push(buff_entry(EX2, 25, 60000));
+    push(buff_entry(NT1, 10, 60000));
+    let mut nt2 = buff_entry(NT2, 20, 60000);
+    nt2.effects[0].trigger_spell = NT1;
+    push(nt2);
     for id in [TRK1, TRK2] {
         let mut tracker = buff_entry(id, 0, 60000);
         tracker.effects[0].apply_aura_name = 44;
@@ -1131,6 +1182,24 @@ fn trace_stores() -> WorldStores {
     for (spell, node) in fixture_chains() {
         stores.spells.spell_chains.insert(spell, node);
     }
+    // Fixture ids are small by construction; the `u32 -> i32`
+    // member encoding mirrors the C++ `int32` column.
+    #[allow(clippy::cast_possible_wrap)]
+    stores.spells.install_spell_groups(
+        &[
+            (GROUP_GP, GP1 as i32),
+            (GROUP_GP, GP2 as i32),
+            (GROUP_EX, EX1 as i32),
+            (GROUP_EX, EX2 as i32),
+            (GROUP_NT, NT1 as i32),
+            (GROUP_NT, NT2 as i32),
+        ],
+        &[
+            (GROUP_GP, u32::from(group_stack_rule::POWERFULL_CHAIN)),
+            (GROUP_EX, u32::from(group_stack_rule::EXCLUSIVE)),
+            (GROUP_NT, u32::from(group_stack_rule::POWERFULL_CHAIN)),
+        ],
+    );
     stores
 }
 
@@ -1646,6 +1715,29 @@ fn check_sync(ctx: &mut Ctx, fix: &Fixture, step: &Step) {
             ctx.fail(format!(
                 "{here}: fixture has extra chain row for spell {spell}"
             ));
+        }
+    }
+    let mut want_groups = BTreeSet::new();
+    for group in &step.groups {
+        want_groups.insert(group.group);
+        match stores.spells.spell_group_members.get(&group.group) {
+            Some(members) if *members == group.members => {}
+            other => ctx.fail(format!(
+                "{here}: group {} members {:?} != fixture {other:?}",
+                group.group, group.members
+            )),
+        }
+        match stores.spells.spell_group_stack.get(&group.group) {
+            Some(rule) if *rule == group.rule => {}
+            other => ctx.fail(format!(
+                "{here}: group {} rule {} != fixture {other:?}",
+                group.group, group.rule
+            )),
+        }
+    }
+    for group in stores.spells.spell_group_members.keys() {
+        if !want_groups.contains(group) {
+            ctx.fail(format!("{here}: fixture has extra spell group {group}"));
         }
     }
 }
@@ -2827,7 +2919,7 @@ fn load_steps() -> Vec<Step> {
         .collect()
 }
 
-const EXPECTED_STEPS: usize = 333;
+const EXPECTED_STEPS: usize = 345;
 
 #[test]
 fn aura_stacking_trace_diff() {
@@ -3552,6 +3644,12 @@ fn fix_532_same_caster_refresh_unchanged() {
     );
 }
 
+// ===== Batch-8a runtime RED legs (coordinator-triaged, #[ignore]d for fixer
+// adoption). Each asserts FIXED behavior; RED pre-fix matches the predicted
+// buggy observation quoted in its message. Fabricated shapes clone fixture
+// rows at runtime (the 532 precedent): no fixture edits, the golden sync
+// table is untouched. =====
+
 /// JEF-575 trigger pair: a cross-caster same-spell pair with effect
 /// `APPLY_AURA` (6) + `PERIODIC_TRIGGER_SPELL` (23) must DISPLACE. The C++
 /// same-spell switch (`Unit.cpp:3396-3414`) allow-lists DUMMY, the
@@ -3850,6 +3948,466 @@ fn setup_with_stores(stores: WorldStores) -> Fixture {
     }
 }
 
+/// JEF-535 arm2 (adopted): spell-group stacking — the
+/// `Unit.cpp:3688-3700` scan arm, the `:3792-3795` post-loop
+/// strip, and the `:868` pre-check. Store-local row overwrite
+/// (H/B implicit => `UNIT_FRIEND`): the fixture `UNIT_CASTER`
+/// implicit would take the caster arm and never reach the
+/// unit-target rank gate.
+/// B-control (green throughout): the B1/B2 buff chain
+/// bounces at the cast gate (`Failed(7)`), proving the
+/// harness gate fires for shaped spells. The chain-rank
+/// gate is untouched by this slice. H characterization
+/// (GREEN pre and post — this slice does NOT change the H
+/// pair): H1 casts `Started` (the cast-level bounce rides
+/// JEF-408's GAT-21 consumer) and the scan rejects the
+/// weaker rank, so H2 stands alone. Same-chain pairs never
+/// consult the group tables (first-in-chain collapse).
+/// Group veto + strip + exclusive + trigger-strip legs
+/// (RED pre-fix, green post-fix): the different-chain
+/// group pairs that carry this slice's RED-then-green.
+/// The H cast-outcome assert rides separately as the ignored
+/// `probe_535_arm2_hot_cast_held_for_408` handoff (408's arm).
+#[allow(clippy::too_many_lines)] // one adopted probe, a leg per group arm
+#[test]
+fn probe_535_arm2_hot_rank_bounces() {
+    let friend_stores = || {
+        let mut stores = trace_stores();
+        for id in [H1, H2, B1, B2] {
+            stores
+                .spells
+                .spells
+                .get_mut(&id)
+                .expect("fixture row")
+                .effects[0]
+                .implicit_target_a = target::UNIT_FRIEND;
+        }
+        stores
+    };
+    let cast_unit = |fix: &mut Fixture, caster: ObjectGuid, spell: u32, victim: ObjectGuid| {
+        fix.map.cast_spell(
+            caster,
+            spell,
+            CastTarget::Unit(victim),
+            CastOptions {
+                skip_known: true,
+                ..Default::default()
+            },
+        )
+    };
+    // Control: B1 cast under held B2 bounces.
+    {
+        let mut fix = setup_with_stores(friend_stores());
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let held = fix.map.stores.spells.get(B2).cloned().expect("B2 row");
+        fix.map.apply_spell_aura(
+            caster,
+            &held,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "control precondition: B2 held"
+        );
+        let outcome = cast_unit(&mut fix, caster, B1, victim);
+        eprintln!("535-arm2 control: B1 under B2 => {outcome:?}");
+        assert_eq!(
+            outcome,
+            CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_AURA_BOUNCED),
+            "control: buff-chain cast under a greater rank must bounce (harness fault if not)"
+        );
+    }
+    // H characterization (GREEN pre and post): H1 casts
+    // Started — the cast-level bounce rides JEF-408's GAT-21
+    // consumer — and the scan rejects the weaker rank, so H2
+    // stands alone. Same-chain pairs never consult the group
+    // tables (first-in-chain collapse); this slice changes
+    // nothing about the H pair.
+    {
+        let mut fix = setup_with_stores(friend_stores());
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let held = fix.map.stores.spells.get(H2).cloned().expect("H2 row");
+        fix.map.apply_spell_aura(
+            caster,
+            &held,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: H2 held"
+        );
+        let outcome = cast_unit(&mut fix, caster, H1, victim);
+        eprintln!("535-arm2: H1 under H2 => {outcome:?}");
+        assert_eq!(
+            outcome,
+            CastOutcome::Started,
+            "H1 cast proceeds (cast bounce rides JEF-408 GAT-21)"
+        );
+        let holders = fix.map.aura_holders(victim);
+        assert_eq!(
+            holders.len(),
+            1,
+            "scan rejects the weaker HoT rank (same-chain HoT promotion + rank veto)"
+        );
+        assert_eq!(holders[0].spell_id, H2, "H2 stands alone");
+    }
+    // Group veto (RED pre-fix): GP1-newcomer under held GP2
+    // bounces at the scan (`POWERFULL_CHAIN`, held stronger).
+    {
+        let mut fix = setup();
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let cast_c = fix.guids[3];
+        let gp1 = fix.map.stores.spells.get(GP1).cloned().expect("GP1 row");
+        let gp2 = fix.map.stores.spells.get(GP2).cloned().expect("GP2 row");
+        assert_eq!(
+            gp1.spell_specific(),
+            mangos_spells::entry::SpellSpecific::Normal,
+            "precondition: GP1 is Normal spec (no spec arm engages)"
+        );
+        assert_eq!(
+            gp2.spell_specific(),
+            mangos_spells::entry::SpellSpecific::Normal,
+            "precondition: GP2 is Normal spec"
+        );
+        assert!(
+            fix.map.stores.spells.chain_node(GP1).is_none()
+                && fix.map.stores.spells.chain_node(GP2).is_none(),
+            "precondition: GP pair unchained (no rank interplay)"
+        );
+        assert!(
+            !gp1.is_no_stack_spell_due_to_spell(&gp2, &fix.map.stores.spells),
+            "precondition: GP pair is predicate-false (generic family bails the tail)"
+        );
+        fix.map
+            .apply_spell_aura(cast_b, &gp2, victim, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: GP2 held"
+        );
+        fix.map
+            .apply_spell_aura(cast_c, &gp1, victim, None, [None, None, None], false, false);
+        let holders = fix.map.aura_holders(victim);
+        eprintln!(
+            "535-arm2 veto: holders={} {:?}",
+            holders.len(),
+            holders
+                .iter()
+                .map(|h| (h.spell_id, h.caster))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            holders.len(),
+            1,
+            "weaker group newcomer must bounce; RED pre-fix: coexists at 2"
+        );
+        assert_eq!(holders[0].spell_id, GP2, "the held stronger rank survives");
+    }
+    // Group strip (RED pre-fix): GP2-newcomer under held GP1
+    // lands and strips GP1.
+    {
+        let mut fix = setup();
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let cast_c = fix.guids[3];
+        let gp1 = fix.map.stores.spells.get(GP1).cloned().expect("GP1 row");
+        let gp2 = fix.map.stores.spells.get(GP2).cloned().expect("GP2 row");
+        fix.map
+            .apply_spell_aura(cast_b, &gp1, victim, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: GP1 held"
+        );
+        fix.map
+            .apply_spell_aura(cast_c, &gp2, victim, None, [None, None, None], false, false);
+        let holders = fix.map.aura_holders(victim);
+        eprintln!(
+            "535-arm2 strip: holders={} {:?}",
+            holders.len(),
+            holders
+                .iter()
+                .map(|h| (h.spell_id, h.caster))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            holders.len(),
+            1,
+            "stronger group newcomer must strip; RED pre-fix: coexists at 2"
+        );
+        assert_eq!(holders[0].spell_id, GP2, "the newcomer must survive");
+        assert_eq!(
+            holders[0].caster, cast_c,
+            "the second caster's holder must survive"
+        );
+    }
+    // Exclusive (RED pre-fix): EX2-newcomer under held EX1
+    // displaces (order-blind).
+    {
+        let mut fix = setup();
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let cast_c = fix.guids[3];
+        let ex1 = fix.map.stores.spells.get(EX1).cloned().expect("EX1 row");
+        let ex2 = fix.map.stores.spells.get(EX2).cloned().expect("EX2 row");
+        assert!(
+            !ex1.is_no_stack_spell_due_to_spell(&ex2, &fix.map.stores.spells),
+            "precondition: EX pair is predicate-false (only the group rule moves it)"
+        );
+        fix.map
+            .apply_spell_aura(cast_b, &ex1, victim, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: EX1 held"
+        );
+        fix.map
+            .apply_spell_aura(cast_c, &ex2, victim, None, [None, None, None], false, false);
+        let holders = fix.map.aura_holders(victim);
+        eprintln!(
+            "535-arm2 exclusive: holders={} {:?}",
+            holders.len(),
+            holders
+                .iter()
+                .map(|h| (h.spell_id, h.caster))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            holders.len(),
+            1,
+            "exclusive group newcomer must displace; RED pre-fix: coexists at 2"
+        );
+        assert_eq!(holders[0].spell_id, EX2, "the newcomer must survive");
+    }
+    // Trigger strip (RED pre-fix): NT2-newcomer (triggers
+    // NT1) under held NT1 lands; the in-loop scan skips the
+    // trigger-linked pair but the post-loop strip removes
+    // NT1. Isolates the strip from the in-loop arm.
+    {
+        let mut fix = setup();
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let cast_c = fix.guids[3];
+        let nt1 = fix.map.stores.spells.get(NT1).cloned().expect("NT1 row");
+        let nt2 = fix.map.stores.spells.get(NT2).cloned().expect("NT2 row");
+        assert_eq!(
+            nt2.effects[0].trigger_spell, NT1,
+            "precondition: NT2 triggers NT1 (in-loop skip engages)"
+        );
+        fix.map
+            .apply_spell_aura(cast_b, &nt1, victim, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: NT1 held"
+        );
+        fix.map
+            .apply_spell_aura(cast_c, &nt2, victim, None, [None, None, None], false, false);
+        let holders = fix.map.aura_holders(victim);
+        eprintln!(
+            "535-arm2 trigger-strip: holders={} {:?}",
+            holders.len(),
+            holders
+                .iter()
+                .map(|h| (h.spell_id, h.caster))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            holders.len(),
+            1,
+            "post-loop strip must remove the trigger-linked less-powerful held aura; RED pre-fix: coexists at 2"
+        );
+        assert_eq!(holders[0].spell_id, NT2, "the newcomer must survive");
+    }
+    // Shared lookup the JEF-408 GAT-21 consumer will call:
+    // rule + order + lists over the installed groups.
+    {
+        let mut fix = setup();
+        let store = &fix.map.stores.spells;
+        assert_eq!(
+            store.check_spell_group_stack_rules(GP2, GP1),
+            Some((group_stack_rule::POWERFULL_CHAIN, GROUP_GP)),
+            "GP pair shares the powerful-chain group"
+        );
+        assert_eq!(
+            store.check_spell_group_stack_rules(GP1, GP2),
+            Some((group_stack_rule::POWERFULL_CHAIN, GROUP_GP)),
+            "rule lookup is order-blind"
+        );
+        assert_eq!(
+            store.check_spell_group_stack_rules(EX1, EX2),
+            Some((group_stack_rule::EXCLUSIVE, GROUP_EX)),
+            "EX pair shares the exclusive group"
+        );
+        assert_eq!(
+            store.check_spell_group_stack_rules(H2, H1),
+            None,
+            "same-chain pairs collapse to DEFAULT (never consult groups)"
+        );
+        assert_eq!(
+            store.check_spell_group_stack_rules(GP1, EX1),
+            None,
+            "pairs with no common group read DEFAULT"
+        );
+        assert!(
+            store.is_more_powerful_spell(GP2, GP1, GROUP_GP),
+            "GP2 outranks GP1 (later in the list)"
+        );
+        assert!(
+            !store.is_more_powerful_spell(GP1, GP2, GROUP_GP),
+            "GP1 does not outrank GP2"
+        );
+        assert_eq!(
+            store.list_more_powerful_spells(GP1),
+            vec![GP2],
+            "ListMore(GP1) names GP2"
+        );
+        assert!(
+            store.list_more_powerful_spells(GP2).is_empty(),
+            "nothing outranks the list head"
+        );
+        assert_eq!(
+            store.list_less_powerful_spells(GP2),
+            vec![GP1],
+            "ListLess(GP2) names GP1"
+        );
+        assert!(
+            store.list_less_powerful_spells(GP1).is_empty(),
+            "nothing underranks the list tail"
+        );
+        assert!(
+            store.list_more_powerful_spells(EX1).is_empty()
+                && store.list_less_powerful_spells(EX2).is_empty(),
+            "exclusive groups never list (rule != POWERFULL_CHAIN)"
+        );
+        // The shared holder-scan wrapper 408 will call.
+        let victim = fix.guids[0];
+        let cast_b = fix.guids[2];
+        let gp2 = fix.map.stores.spells.get(GP2).cloned().expect("GP2 row");
+        fix.map
+            .apply_spell_aura(cast_b, &gp2, victim, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: GP2 held"
+        );
+        assert!(
+            fix.map.has_more_powerful_spell_active(victim, GP1),
+            "GP1 names held GP2 as more powerful"
+        );
+        assert!(
+            !fix.map.has_more_powerful_spell_active(victim, GP2),
+            "nothing outranks the list head"
+        );
+        assert!(
+            !fix.map.has_more_powerful_spell_active(victim, EX1),
+            "exclusive groups never report (rule != POWERFULL_CHAIN)"
+        );
+    }
+}
+
+/// JEF-408 GAT-21 handoff (HELD, ignored): H1 cast under held
+/// H2 must fail `AURA_BOUNCED` once 408's cast consumer reads
+/// the shared group lookup (`probe_535_arm2_hot_rank_bounces`
+/// pins the arm2 half: scan rejection plus the group arms).
+/// Stays an uncommitted holdout; JEF-408 adopts it in Batch 8b.
+#[test]
+#[ignore = "JEF-408 GAT-21: hot cast bounce (consumer rides 408)"]
+fn probe_535_arm2_hot_cast_held_for_408() {
+    let friend_stores = || {
+        let mut stores = trace_stores();
+        for id in [H1, H2, B1, B2] {
+            stores
+                .spells
+                .spells
+                .get_mut(&id)
+                .expect("fixture row")
+                .effects[0]
+                .implicit_target_a = target::UNIT_FRIEND;
+        }
+        stores
+    };
+    let cast_unit = |fix: &mut Fixture, caster: ObjectGuid, spell: u32, victim: ObjectGuid| {
+        fix.map.cast_spell(
+            caster,
+            spell,
+            CastTarget::Unit(victim),
+            CastOptions {
+                skip_known: true,
+                ..Default::default()
+            },
+        )
+    };
+    // Control: B1 cast under held B2 bounces.
+    {
+        let mut fix = setup_with_stores(friend_stores());
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let held = fix.map.stores.spells.get(B2).cloned().expect("B2 row");
+        fix.map.apply_spell_aura(
+            caster,
+            &held,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "control precondition: B2 held"
+        );
+        let outcome = cast_unit(&mut fix, caster, B1, victim);
+        eprintln!("535-arm2 control: B1 under B2 => {outcome:?}");
+        assert_eq!(
+            outcome,
+            CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_AURA_BOUNCED),
+            "control: buff-chain cast under a greater rank must bounce (harness fault if not)"
+        );
+    }
+    // Held leg: H1 cast under held H2 must bounce (408's arm).
+    {
+        let mut fix = setup_with_stores(friend_stores());
+        let victim = fix.guids[0];
+        let caster = fix.guids[2];
+        let held = fix.map.stores.spells.get(H2).cloned().expect("H2 row");
+        fix.map.apply_spell_aura(
+            caster,
+            &held,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+        assert_eq!(
+            fix.map.aura_holders(victim).len(),
+            1,
+            "precondition: H2 held"
+        );
+        let outcome = cast_unit(&mut fix, caster, H1, victim);
+        eprintln!("535-arm2 held-408: H1 under H2 => {outcome:?}");
+        assert_eq!(
+            outcome,
+            CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_AURA_BOUNCED),
+            "HoT cast under a greater rank must bounce (7); held for JEF-408 GAT-21"
+        );
+    }
+}
 /// JEF-535 arm1 (re-targeted per parent ruling): a cross-caster
 /// different-spell `IsNoStack` tail pair must DISPLACE. NS1 + NS2
 /// (Normal spec, unchained, same nonzero family, identical
@@ -4024,7 +4582,7 @@ fn probe_535_arm1_nostack_rank_veto() {
             "precondition: same negativity"
         );
         assert!(
-            lo.is_no_stack_spell_due_to_spell(&hi),
+            lo.is_no_stack_spell_due_to_spell(&hi, &fix.map.stores.spells),
             "precondition: tail fires for the re-homed chain"
         );
         fix.map
