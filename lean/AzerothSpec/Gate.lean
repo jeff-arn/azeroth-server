@@ -1185,8 +1185,9 @@ def emitsFailurePacket (opts : CastOptions) : Bool :=
 /-- P-GAT-2 dead caster (cast.rs:114-117; C++
 Spell.cpp:5489-5495). PARTIAL. Order at this seam matches
 C++ (EXC-GAT-2 CLOSED by 405-GAT-2: slot, then the
-spell-cooldown arm, then dead, then the GCD arm); the
-head-of-chain half of EXC-GAT-4 is untouched.
+spell-cooldown arm, then dead, then the GCD arm;
+EXC-GAT-4 CLOSED by 405-GAT-4 for the power/reagents/combo
+tail).
 
 Divergences kept:
 * EXC-GAT-9: no passive or `ALLOW_CAST_WHILE_DEAD`
@@ -1205,12 +1206,13 @@ Flag/code mapping MATCH (prevention types
 SpellDefines.h:197-198, bits UnitDefines.h:554-564),
 checked stun, confuse, flee, silence, pacify.
 
-Divergences closed (405-C1):
+Divergences closed (405-C1 + 405-GAT-4):
 * EXC-GAT-1 CLOSED: skipped for triggered casts — the gate
   sits inside the `!triggered` block (:5833) as in C++.
 * EXC-GAT-3 CLOSED: runs post-power, adjacent to the power
-  gate (:5851-5856) as in C++. The residual pre-target
-  order rides with power under EXC-GAT-4.
+  gate (:5851-5856) as in C++.
+* EXC-GAT-4 CLOSED: runs post-target with power, matching
+  :5856 after targets/items/range.
 Mechanic-immunity and stun-interrupt nuances are unmodeled
 in Rust (its own comment) and stay unmodeled here. -/
 def gateLossOfControl (caster : CasterInfo)
@@ -1361,16 +1363,15 @@ def gateShapeshift (caster : CasterInfo) (s : SpellInfo)
   if opts.triggered then none
   else shapeshiftCastError caster s
 
-/-- P-GAT-9 power (cast.rs:139-163 over entry.rs:567-598;
+/-- P-GAT-9 power (cast.rs post-target over entry.rs:567-598;
 C++ `CalculatePowerCost` :7028-7100 + `CheckPower`
 :7102-7139). PARTIAL: item casts are free (skipped
 entirely) and the COST mod drops no charge at the check —
 both MATCH (C++ :7034, prepare :3495
-`dropModCharge = false`).
+`dropModCharge = false`). Runs after targets, items, and
+range (EXC-GAT-4 CLOSED by 405-GAT-4, matching :5851).
 
 Divergences kept:
-* EXC-GAT-4: runs before targets here; C++ runs power
-  after targets, items, and range (:5851).
 * EXC-GAT-15: health-power casts fail `NO_POWER` on `<`
   like every pool, where C++ fails `CASTER_AURASTATE` on
   `≤` (:7115); the creature exemption (:7128-7131) and
@@ -1404,16 +1405,17 @@ def ignoreItemRequirements (spells : List SpellInfo)
           | none => false)
     !paysOwn
 
-/-- P-GAT-10 reagents and totems (cast.rs:1679-1707; C++
+/-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
 totem item to `ITEM_GONE` (38), and the slot-0 master rule
 above MATCH. Runs for every non-passive cast, triggered
 included; passive spells and non-player casters skip.
+Runs between the target arms and the range tail
+(EXC-GAT-4 CLOSED by 405-GAT-4, matching :5828 after
+targets :5576-5800 and before range :5837).
 
 Divergences kept:
-* EXC-GAT-4: before targets here; C++ `CheckItems` runs
-  after targets (:5828).
 * EXC-GAT-16: the rest of `CheckItems` is absent —
   cast-item presence/charges (:7181-7198), consumable-full
   (:7204-7254), target-item (:7258-7271), equipped-item
@@ -1451,14 +1453,14 @@ def overpowerLive (caster : CasterInfo)
       | some v, some r => r = v && caster.reactiveDeadline > now
       | _, _ => false)
 
-/-- P-GAT-11 combo points (cast.rs:177-223; C++
+/-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target
 list and the warrior `BAD_TARGETS` versus
-`NO_COMBO_POINTS` split MATCH.
+`NO_COMBO_POINTS` split MATCH. Runs after targets
+(EXC-GAT-4 CLOSED by 405-GAT-4, inside `CheckPower`
+after targets in C++).
 
 Divergences kept:
-* EXC-GAT-4: before targets here, inside `CheckPower`
-  after targets in C++.
 * EXC-GAT-5: runs for triggered casts (no guard) where
   C++ `CheckPower` early-outs them (:7105). -/
 def gateCombo (caster : CasterInfo) (s : SpellInfo)
@@ -1906,10 +1908,14 @@ P-GAT-14 dispatch tail. Order verbatim:
 6. Facing and range tail (combat face-first MATCH).
 
 Divergences kept, each at its arm:
-* EXC-GAT-18: missing unit target fails
-  `BAD_IMPLICIT_TARGETS` where C++ skips the block and any
-  mask failure is `BAD_TARGETS` (`ValidateExplicitTargetMask`,
-  :5515; itself GAT-30).
+* EXC-GAT-18 NARROWED (stays OPEN, JEF-408 owns the
+  remainder): friendly self skips unit checks per the
+  `:5576` null guard with items next (ported as a named
+  sub-item by 405-GAT-4); all other missing-unit shapes
+  (enemy/neutral self, any dest/corpse/item) still fail
+  `BAD_IMPLICIT_TARGETS` here where C++ skips the block
+  and any mask failure is `BAD_TARGETS`
+  (`ValidateExplicitTargetMask`, :5515; itself GAT-30).
 * EXC-GAT-17: always-alive `TARGETS_DEAD` where C++
   `CanTargetAliveState` (SpellEntry.h:883-889) inverts for
   death-only spells, honors allow-dead, and uses
@@ -1979,28 +1985,43 @@ def checkExplicitUnit (ctx : GateContext)
               || isAreaEffectTarget e.implicitTargetB)
             && victim.chainHigherHeld then
           some failedAuraBounced
-        else
-          let nextSwing := hasBit s.attributes attrOnNextSwing
-            || hasBit s.attributes attrOnNextSwingNoDamage
-          let needFace := !opts.triggered
-            && (s.rangeIndex = spellRangeIdxCombat
-              || (caster.isPlayerGuid
-                && hasBit s.custom customFaceTarget))
-          if !nextSwing && v ≠ caster.guid
-              && s.rangeIndex = spellRangeIdxCombat
-              && needFace && !victim.casterFacingVictim then
-            some failedUnitNotInfront
-          else if !nextSwing && victim.rangeExceeded then
-            some failedOutOfRange
-          else if !nextSwing && v ≠ caster.guid
-              && s.rangeMinPositive
-              && victim.distBelowMin then
-            some failedTooClose
-          else if !nextSwing && v ≠ caster.guid
-              && s.rangeIndex ≠ spellRangeIdxCombat
-              && needFace && !victim.casterFacingVictim then
-            some failedUnitNotInfront
-          else none
+        else match gateReagents ctx.spellTable caster s opts with
+          | some code => some code
+          | none =>
+              let nextSwing := hasBit s.attributes attrOnNextSwing
+                || hasBit s.attributes attrOnNextSwingNoDamage
+              let needFace := !opts.triggered
+                && (s.rangeIndex = spellRangeIdxCombat
+                  || (caster.isPlayerGuid
+                    && hasBit s.custom customFaceTarget))
+              if !nextSwing && v ≠ caster.guid
+                  && s.rangeIndex = spellRangeIdxCombat
+                  && needFace && !victim.casterFacingVictim then
+                some failedUnitNotInfront
+              else if !nextSwing && victim.rangeExceeded then
+                some failedOutOfRange
+              else if !nextSwing && v ≠ caster.guid
+                  && s.rangeMinPositive
+                  && victim.distBelowMin then
+                some failedTooClose
+              else if !nextSwing && v ≠ caster.guid
+                  && s.rangeIndex ≠ spellRangeIdxCombat
+                  && needFace && !victim.casterFacingVictim then
+                some failedUnitNotInfront
+              else none
+    | .selfCast =>
+        -- Null-unit skip (GAT-18 sub-item): a self cast with a
+        -- friendly explicit-unit mode skips unit checks per
+        -- `Spell.cpp:5576`, running items next. All other
+        -- null-unit shapes keep failing 9 (mask-failure half
+        -- stays with JEF-408).
+        if mode = tgtUnitFriend
+            || mode = tgtUnitFriendChainHeal || mode = tgtUnitRaid
+            || mode = tgtUnitRaidAndClass then
+          match gateReagents ctx.spellTable caster s opts with
+          | some code => some code
+          | none => none
+        else some failedBadImplicitTargets
     | _ => some failedBadImplicitTargets
 
 /-- Whole target validation (Rust `check_target`,
@@ -2013,27 +2034,46 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
     Option Nat :=
   match checkSpellLootTarget ctx caster s target victim
       opts.triggered with
-  | .started => none
+  | .started =>
+      -- Reagents before the loot pass (round-trip: the
+      -- skinning/insignia arms return Started outright).
+      match gateReagents ctx.spellTable caster s opts with
+      | some code => some code
+      | none => none
   | .failed code => some code
   | .fallthrough =>
       match gateResurrectCorpse ctx s target with
-      | some arm => arm
+      | some arm =>
+          match arm with
+          | some code => some code
+          | none =>
+              -- Reagents before the resurrect pass
+              -- (round-trip: same unconditional-items rule).
+              match gateReagents ctx.spellTable caster s opts with
+              | some code => some code
+              | none => none
       | none =>
           match gatePetTarget ctx s opts with
           | some code => some code
           | none =>
               let mode := spellMode s
-              if inModes casterModes mode then none
+              if inModes casterModes mode then
+                gateReagents ctx.spellTable caster s opts
               else if inModes destModes mode then
-                gateDest ctx caster s target
+                match gateReagents ctx.spellTable caster s opts with
+                | some code => some code
+                | none => gateDest ctx caster s target
               else if isScriptNearMode mode then
                 if ctx.scriptRowsEmpty then
                   some failedBadTargets
-                else none
+                else gateReagents ctx.spellTable caster s opts
               else if inModes explicitUnitModes mode then
                 checkExplicitUnit ctx caster s target victim
                   opts mode
-              else some failedUnknown
+              else
+                match gateReagents ctx.spellTable caster s opts with
+                | some code => some code
+                | none => some failedUnknown
 
 /-! ## Post-target gates (P-GAT-19..P-GAT-21) -/
 
@@ -2144,18 +2184,6 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateShapeshift caster s opts with
   | some code => some code
   | none =>
-  match gatePower caster s opts with
-  | some code => some code
-  | none =>
-  match gateLossOfControl caster s opts with
-  | some code => some code
-  | none =>
-  match gateReagents ctx.spellTable caster s opts with
-  | some code => some code
-  | none =>
-  match gateCombo caster s target now with
-  | some code => some code
-  | none =>
   match gateAuraState20 s target victim with
   | some code => some code
   | none =>
@@ -2163,6 +2191,15 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   | some code => some code
   | none =>
   match checkTarget ctx caster s target victim opts with
+  | some code => some code
+  | none =>
+  match gatePower caster s opts with
+  | some code => some code
+  | none =>
+  match gateLossOfControl caster s opts with
+  | some code => some code
+  | none =>
+  match gateCombo caster s target now with
   | some code => some code
   | none =>
   match gateLowlevel lowlevelPending with
@@ -2173,11 +2210,11 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   | none => gateBattleground ctx caster s
 
 /-- Composed cast gate chain (Rust `cast_spell`,
-cast.rs:21-314, verdict half; C++ `prepare` :3458-3550 +
+verdict half; C++ `prepare` :3458-3550 +
 `CheckCast` :5472-6573). Order verbatim:
-P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 9, 3,
-10, 11, 12, 13, target body (15, 16, 17, 14 with 18), 19,
-20, 21. First failure wins; `started` means execution
+P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 12, 13,
+target body (15, 16, 17, 14 with 10-inside and 18), 9, 3,
+11, 19, 20, 21. First failure wins; `started` means execution
 begins (OUT).
 
 Precedence exceptions (kept ones, none smoothed):
@@ -2186,10 +2223,16 @@ Precedence exceptions (kept ones, none smoothed):
   (:5481-5502). Known-before-dead absorbed with the move,
   matching the handler (SpellHandler.cpp:299-306 runs
   before `prepare`/`CheckCast`).
-* EXC-GAT-4 kept: power/reagents/combo before targets,
-  against C++ order targets-items-range-power-control.
+* EXC-GAT-4 CLOSED by 405-GAT-4: targets (with reagents
+  between the target arms and the range tail, :5828 after
+  :5576-5800 and before :5837), then power (:5851),
+  control (:5856), combo (inside :5851 at :7108), matching
+  C++ order targets-items-range-power-control.
   EXC-GAT-1/3 CLOSED by 405-C1: control runs post-power
-  and skips triggered casts, riding with power.
+  and skips triggered casts, riding with power post-target.
+  Null-unit friendly-self skip absorbed as a named GAT-18
+  sub-item (EXC-GAT-18 narrowed, stays OPEN for the
+  mask-failure half with JEF-408).
 * EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
   and aura arms with
   no Rust counterpart anywhere in this pipeline (cheat,

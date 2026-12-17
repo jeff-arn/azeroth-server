@@ -3529,10 +3529,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gate-11", step);
     }
-    // EXC-GAT-4: combo deny runs pre-target (the friendly
-    // victim would fail the enemy mode with 10).
+    // EXC-GAT-4 CLOSED (405-GAT-4): targets run before combo
+    // (the friendly victim fails the enemy mode with 10).
     if step.trace == "combo" && step.idx == 11 {
-        if step.gate != "deny:70" || !step.victim.isplayer {
+        if step.gate != "deny:10" || !step.victim.isplayer {
             ctx.fail(format!("{here}: EXC-GAT-4: gate {}", step.gate));
         }
         ctx.hit("exc-gat-4", step);
@@ -4472,6 +4472,72 @@ fn cast_result_packets(fix: &mut Fixture) -> Vec<Vec<u8>> {
     out
 }
 
+/// Batch-8a helper: slim two-player map over caller-built stores (the
+/// reagents leg inserts a custom row; the shared fixtures stay
+/// untouched).
+fn setup_with_stores(stores: WorldStores, seed: u64) -> Fixture {
+    let infos = test_infos();
+    let stores = Arc::new(stores);
+    let mut map = Map::new(
+        0,
+        0,
+        MapConfig::default(),
+        Arc::clone(&stores),
+        WorldRng::from_seed(seed),
+    );
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
+    let p1 = materialize(7, &infos).unit.guid();
+    map.add_player(materialize(7, &infos), &respawns, 0, 0);
+    let p2 = materialize(8, &infos).unit.guid();
+    map.add_player(materialize(8, &infos), &respawns, 0, 0);
+    let park = Position::new(-50.0, -50.0, 10.0, 0.0);
+    let mut summon = |entry: u32| {
+        map.summon_creature(entry, park, p1, 0, 0)
+            .expect("summon creature")
+    };
+    let hum = summon(T_HUM);
+    let beast = summon(T_BEAST);
+    let und = summon(T_UND);
+    let crit = summon(T_CRIT);
+    let imm = summon(T_IMM);
+    let shred = summon(13378);
+    let pockets = summon(T_BEAST_POCKETS);
+    let shred_a2 = summon(13416);
+    map.seed_corpse_counter(1000);
+    let corpse_body = Corpse::create(
+        1001,
+        0,
+        0,
+        p2,
+        CorpseType::ResurrectablePvE,
+        Position::new(5.0, 0.0, 10.0, 0.0),
+        &CorpseAppearance::default(),
+        1_800_000_000,
+    );
+    let corpse = corpse_body.guid();
+    map.add_corpse(corpse_body);
+    let bogus_caster = ObjectGuid::new(mangos_guid::HighGuid::PLAYER, 91_091);
+    let bogus_victim = ObjectGuid::new(mangos_guid::HighGuid::PLAYER, 91_092);
+    let _ = map.drain_events();
+    Fixture {
+        map,
+        stores,
+        p1,
+        p2,
+        hum,
+        beast,
+        und,
+        crit,
+        imm,
+        shred,
+        pockets,
+        shred_a2,
+        corpse,
+        bogus_caster,
+        bogus_victim,
+    }
+}
+
 /// JEF-405 GAT-1 (golden smoke:6): a triggered cast from a stunned
 /// caster must be ALLOWED (oracle guards `LoC` with `!m_IsTriggeredSpell`;
 /// Rust `cast.rs:56-73` has no exemption). Staging: flags 0x40000,
@@ -4714,4 +4780,299 @@ fn probe_405_gat3_loc_known_first() {
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 145, "wire byte must be 145");
+}
+
+/// JEF-405 GAT-4a (golden combo:11): a finisher (91034, ex 0x100000)
+/// aimed at a unit that is NOT the combo target must fail `BAD_TARGETS`
+/// (10) — targets-first. Staging: `combo_target` = p1 (self) while the
+/// target is p2 (friendly: the ENEMY-implicit hostile-pair gate fires
+/// 10 once targets run first). Unit level: no combo staging exists in
+/// loopback. RED pre-fix: Failed(70) (combo gate first).
+#[test]
+fn probe_405_gat4_combo_targets_first() {
+    let mut fix = setup(4056);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91034);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.player_mut(p1).expect("caster player").combo_target = p1;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91034,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-4 combo:11: finisher off-target => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "finisher off the combo target must fail 10 (targets first); RED pre-fix: Failed(70)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 10, "wire byte must be 10");
+}
+
+/// JEF-405 GAT-4b (THEOREM pin, no golden): a reagent spell cast with
+/// missing reagents at a DEAD unit target must fail `TARGETS_DEAD` (101)
+/// — targets-first. Custom row 91999 (reagents 91601 x2 + ENEMY-implicit
+/// damage effect) in a store copy. Staging: inventory cleared + p2 dead.
+/// RED pre-fix: Failed(40) (reagents gate, `cast.rs:169`, before
+/// `check_target`, `:287`).
+#[test]
+fn probe_405_gat4_reagents_targets_first() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91999);
+    row.reagents[0] = I_REAGENT as i32;
+    row.reagent_counts[0] = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 4057);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 0, 100, 0, false).expect("victim dead");
+    // Death state must read dead (zero health alone does not kill).
+    fix.map.unit_base_mut(p2).expect("victim").death_state = DeathState::Dead;
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91999);
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91999,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-4 reagents: missing+dead => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TARGETS_DEAD),
+        "reagent-missing cast at a dead target must fail 101 (targets first); RED pre-fix: Failed(40)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 101, "wire byte must be 101");
+}
+
+/// JEF-405 GAT-4 null-unit skip pin (GAT-18 sub-item, absorbed): a
+/// friendly explicit-unit spell (91050, mode 21) cast with a self target
+/// (null unit) and insufficient power must fail `NO_POWER` (77) — the
+/// unit checks are skipped per `Spell.cpp:5576`, items run, then power
+/// decides. Without the skip, targets-first would fail 9 here (the
+/// GAT-18 9-arm), flipping downrank:8 77->9. Enemy self (explicit:26)
+/// and all dest/corpse/item null-unit shapes keep failing 9 — the
+/// mask-failure half stays with JEF-408.
+#[test]
+fn probe_405_gat4_null_unit_skip_pins_power() {
+    let mut fix = setup(4059);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91050);
+    set_pools(&mut fix.map, p1, 0, 60, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91050,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-4 null-unit skip: friendly self low-power => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
+        "friendly self with low power must fail 77 (skip-then-power); without skip: Failed(9)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 77, "wire byte must be 77");
+}
+
+/// Round-trip pin 1/3 (resurrect + reagents): a resurrect-corpse cast
+/// with a passing corpse arm (exists + LOS ignored) but missing
+/// reagents must fail `ITEM_NOT_READY` (40) — items run before the
+/// resurrect pass. No live spell carries reagents on a resurrect
+/// shape, so the fixture row 91996 clones 91067 with reagents x2 and
+/// `attributes_ex2` LOS-ignore. RED-before (items skipped): Started.
+#[test]
+fn probe_405_gat4_resurrect_reagents_pin() {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91067].clone();
+    row.id = 91996;
+    row.reagents[0] = I_REAGENT as i32;
+    row.reagent_counts[0] = 2;
+    row.attributes_ex2 = 0x4;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 4060);
+    let p1 = fix.p1;
+    let corpse = fix.corpse;
+    fix.map.now_ms = 0;
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91996);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91996,
+        CastTarget::Corpse(corpse),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-4 resurrect+reagents: missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_NOT_READY),
+        "resurrect with missing reagents must fail 40; without items: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 40, "wire byte must be 40");
+}
+
+/// Round-trip pin 2/3 (skinning + reagents): a skinning cast with a
+/// passing victim (skinnable crit level 5 in range, skill-0 req
+/// negative) but missing reagents must fail `ITEM_NOT_READY` (40).
+/// Fixture row 91997 clones 91063 with reagents x2. RED-before: Started.
+#[test]
+fn probe_405_gat4_skinning_reagents_pin() {
+    const UNIT_FLAG_SKINNABLE: u32 = 0x0400_0000;
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91063].clone();
+    row.id = 91997;
+    row.reagents[0] = I_REAGENT as i32;
+    row.reagent_counts[0] = 2;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 4061);
+    let p1 = fix.p1;
+    let crit = fix.crit;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, crit);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(
+        &mut fix.map,
+        crit,
+        true,
+        5,
+        100,
+        100,
+        UNIT_FLAG_SKINNABLE,
+        false,
+    )
+    .expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91997);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    // Max skinning skill skips the orange try-again roll.
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill: SKILL_SKINNING,
+            value: 300,
+            max: 300,
+        });
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91997,
+        CastTarget::Unit(crit),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-4 skinning+reagents: missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_NOT_READY),
+        "skinning with missing reagents must fail 40; without items: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 40, "wire byte must be 40");
+}
+
+/// Round-trip pin 3/3 (insignia + reagents): a skin-player-corpse cast
+/// on a unit target with missing reagents must fail `ITEM_NOT_READY`
+/// (40). Fixture row 91998 clones 91065 with reagents x2. RED-before:
+/// Started.
+#[test]
+fn probe_405_gat4_insignia_reagents_pin() {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91065].clone();
+    row.id = 91998;
+    row.reagents[0] = I_REAGENT as i32;
+    row.reagent_counts[0] = 2;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 4062);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91998);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91998,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-4 insignia+reagents: missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_NOT_READY),
+        "insignia with missing reagents must fail 40; without items: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 40, "wire byte must be 40");
 }

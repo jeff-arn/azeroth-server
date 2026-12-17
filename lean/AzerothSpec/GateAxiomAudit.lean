@@ -433,13 +433,12 @@ full audit on every build.
 /-! ## Composed pipeline: first-failure order -/
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_gcd
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_shapeshift
-#print axioms AzerothSpec.Gate.gatesAfterSlot_first_power
-#print axioms AzerothSpec.Gate.gatesAfterSlot_first_control
-#print axioms AzerothSpec.Gate.gatesAfterSlot_first_reagents
-#print axioms AzerothSpec.Gate.gatesAfterSlot_first_combo
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_aura20
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_behind
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_target
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_power
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_control
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_combo
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_lowlevel
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_script
 #print axioms AzerothSpec.Gate.gatesAfterSlot_last_battleground

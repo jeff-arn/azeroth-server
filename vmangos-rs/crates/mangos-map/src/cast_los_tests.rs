@@ -726,7 +726,15 @@ fn check(
 ) -> CastOutcome {
     let spell = stores.spells.get(spell_id).cloned().expect("spell");
     let mut applied_mods = Vec::new();
-    map.check_target(caster, &spell, target, &mut applied_mods, triggered, false)
+    map.check_target(
+        caster,
+        &spell,
+        target,
+        &mut applied_mods,
+        triggered,
+        false,
+        0,
+    )
 }
 
 /// Open ray (calc disabled, fail-open) starts.
@@ -902,6 +910,7 @@ fn dest_los_wall_blocks_player() {
         &mut applied_mods,
         false,
         false,
+        0,
     );
     assert_eq!(
         outcome,
@@ -932,6 +941,7 @@ fn dest_los_creature_caster_skips() {
         &mut applied_mods,
         false,
         false,
+        0,
     );
     assert_eq!(outcome, CastOutcome::Started);
 }
@@ -1091,6 +1101,7 @@ fn facing_custom_bit_is_player_only() {
         &mut applied_mods,
         false,
         false,
+        0,
     );
     assert_eq!(
         outcome,
@@ -1176,6 +1187,7 @@ fn pet_target_aura_triggered_silent() {
         &mut applied_mods,
         true,
         true,
+        0,
     );
     assert_eq!(
         outcome,

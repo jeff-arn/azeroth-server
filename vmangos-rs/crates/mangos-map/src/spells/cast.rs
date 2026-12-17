@@ -132,117 +132,14 @@ impl Map {
             if let Some(reason) = self.shapeshift_cast_error(caster, &spell) {
                 return fail(self, reason);
             }
-            // Item casts are free (power cost returns 0
-            // with a cast item); GCD + cooldown gates
-            // above still run for them.
-            if options.cast_item.is_none() {
-                let cost = spell.power_cost(
-                    self.unit_power(caster, spell.power_type),
-                    self.unit_max_power(caster, spell.power_type),
-                    self.unit_value_u32(caster, offsets::UNIT_FIELD_HEALTH),
-                    self.unit_base(caster).map_or(0, |u| u.create_mana),
-                    self.unit_base(caster).map_or(0, |u| u.create_health),
-                );
-                // Cost mods at the power check never
-                // drop a charge (the take site does).
-                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-                let cost = self
-                    .apply_spell_mod(
-                        caster,
-                        &spell,
-                        spellmod::COST,
-                        cost as f32,
-                        false,
-                        Some(&mut applied_mods),
-                    )
-                    .max(0.0) as u32;
-                if self.unit_power(caster, spell.power_type) < cost {
-                    return fail(self, cast_result::FAILED_NO_POWER);
-                }
-            }
-            // Cast prevention by loss-of-control flags,
-            // post-power (`CheckCasterAuras`,
-            // `Spell.cpp:5856`; triggered casts skip the whole
-            // block, `:5833`). Mechanic-immunity and
-            // stun-interrupt-flag nuances unmodeled.
-            {
-                let flags = self.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS);
-                if flags & UNIT_FLAG_STUNNED != 0 {
-                    return fail(self, cast_result::FAILED_STUNNED);
-                }
-                if flags & UNIT_FLAG_CONFUSED != 0 {
-                    return fail(self, cast_result::FAILED_CONFUSED);
-                }
-                if flags & UNIT_FLAG_FLEEING != 0 {
-                    return fail(self, cast_result::FAILED_FLEEING);
-                }
-                if spell.prevention_type == 1 && flags & UNIT_FLAG_SILENCED != 0 {
-                    return fail(self, cast_result::FAILED_SILENCED);
-                }
-                if spell.prevention_type == 2 && flags & UNIT_FLAG_PACIFIED != 0 {
-                    return fail(self, cast_result::FAILED_PACIFIED);
-                }
-            }
+            // Power and loss-of-control run after the
+            // target checks (EXC-GAT-4 CLOSED: C++
+            // targets :5576-5800, items :5828, range
+            // :5837, then power :5851 and LoC :5856).
         }
-        // Reagent/totem check arm (runs for every
-        // non-passive cast, triggered included; the
-        // ignore-item-requirements rule inside decides
-        // whether a triggered cast pays its own).
-        if let Some(reason) = self.check_reagents(caster, &spell, &options) {
-            return fail(self, reason);
-        }
-        // Finisher combo gate: a player finisher with an
-        // explicitly selected unit target requires the
-        // combo target to be that unit. Warriors read
-        // `FAILED_BAD_TARGETS` (Overpower marking rides
-        // the same path client-side).
-        if caster.is_player() && spell.needs_combo_points() {
-            let explicit = matches!(
-                spell.effects[0].implicit_target_a,
-                tgt::UNIT_ENEMY
-                    | tgt::UNIT_FRIEND
-                    | tgt::UNIT
-                    | tgt::UNIT_PARTY
-                    | tgt::UNIT_FRIEND_CHAIN_HEAL
-                    | tgt::LOCATION_CASTER_TARGET_POSITION
-                    | tgt::UNIT_RAID
-                    | tgt::UNIT_RAID_AND_CLASS
-            );
-            if explicit {
-                let unit_target = match target {
-                    CastTarget::Unit(g) => Some(g),
-                    CastTarget::SelfCast
-                    | CastTarget::Dest(_)
-                    | CastTarget::Corpse(_)
-                    | CastTarget::Item(_) => None,
-                };
-                let class = (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
-                // Overpower enable (`Unit.cpp:8966` attacker
-                // arm + `Spell.cpp:7109`): a warrior's combo
-                // mark only enables the cast while the 4s
-                // dodge window on that victim is live (the
-                // oracle clears the mark on
-                // `REACTIVE_OVERPOWER` expiry). JEF-289.
-                let overpower_live = class != 1
-                    || unit_target.is_some_and(|victim| {
-                        self.unit_base(caster).is_some_and(|u| {
-                            u.reactive_overpower.is_some_and(|(reactive, deadline)| {
-                                reactive == victim && deadline > self.now_ms
-                            })
-                        })
-                    });
-                if unit_target != Some(self.combo_target(caster)) || !overpower_live {
-                    return fail(
-                        self,
-                        if class == 1 {
-                            cast_result::FAILED_BAD_TARGETS
-                        } else {
-                            cast_result::FAILED_NO_COMBO_POINTS
-                        },
-                    );
-                }
-            }
-        }
+        // Reagents run inside `check_target` (between
+        // the target arms and the range tail) and combo
+        // runs after it (both EXC-GAT-4 CLOSED).
         // Target-aura-state gate: HEALTHLESS_20 requires
         // the unit target strictly below 20% health
         // (computed live here — no aura-state field is
@@ -313,8 +210,117 @@ impl Map {
             &mut applied_mods,
             options.triggered,
             options.triggered_by_aura,
+            options.triggered_by_spell,
         ) {
             return fail(self, reason);
+        }
+        // Power after targets, items, and range
+        // (`CheckPower`, `Spell.cpp:5851`; EXC-GAT-4
+        // CLOSED). Item casts are free (power cost
+        // returns 0 with a cast item); triggered casts
+        // skip via the `!triggered` guard (`:5833`).
+        if !options.triggered && options.cast_item.is_none() {
+            let cost = spell.power_cost(
+                self.unit_power(caster, spell.power_type),
+                self.unit_max_power(caster, spell.power_type),
+                self.unit_value_u32(caster, offsets::UNIT_FIELD_HEALTH),
+                self.unit_base(caster).map_or(0, |u| u.create_mana),
+                self.unit_base(caster).map_or(0, |u| u.create_health),
+            );
+            // Cost mods at the power check never
+            // drop a charge (the take site does).
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            let cost = self
+                .apply_spell_mod(
+                    caster,
+                    &spell,
+                    spellmod::COST,
+                    cost as f32,
+                    false,
+                    Some(&mut applied_mods),
+                )
+                .max(0.0) as u32;
+            if self.unit_power(caster, spell.power_type) < cost {
+                return fail(self, cast_result::FAILED_NO_POWER);
+            }
+        }
+        // Cast prevention by loss-of-control flags,
+        // post-power (`CheckCasterAuras`,
+        // `Spell.cpp:5856`; triggered casts skip via
+        // `:5833`; EXC-GAT-4 CLOSED rides with power).
+        // Mechanic-immunity and stun-interrupt-flag
+        // nuances unmodeled.
+        if !options.triggered {
+            let flags = self.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS);
+            if flags & UNIT_FLAG_STUNNED != 0 {
+                return fail(self, cast_result::FAILED_STUNNED);
+            }
+            if flags & UNIT_FLAG_CONFUSED != 0 {
+                return fail(self, cast_result::FAILED_CONFUSED);
+            }
+            if flags & UNIT_FLAG_FLEEING != 0 {
+                return fail(self, cast_result::FAILED_FLEEING);
+            }
+            if spell.prevention_type == 1 && flags & UNIT_FLAG_SILENCED != 0 {
+                return fail(self, cast_result::FAILED_SILENCED);
+            }
+            if spell.prevention_type == 2 && flags & UNIT_FLAG_PACIFIED != 0 {
+                return fail(self, cast_result::FAILED_PACIFIED);
+            }
+        }
+        // Finisher combo gate after targets
+        // (`CheckPower` :7108-7110 inside :5851;
+        // EXC-GAT-4 CLOSED): a player finisher with an
+        // explicitly selected unit target requires the
+        // combo target to be that unit. Warriors read
+        // `FAILED_BAD_TARGETS` (Overpower marking rides
+        // the same path client-side).
+        if caster.is_player() && spell.needs_combo_points() {
+            let explicit = matches!(
+                spell.effects[0].implicit_target_a,
+                tgt::UNIT_ENEMY
+                    | tgt::UNIT_FRIEND
+                    | tgt::UNIT
+                    | tgt::UNIT_PARTY
+                    | tgt::UNIT_FRIEND_CHAIN_HEAL
+                    | tgt::LOCATION_CASTER_TARGET_POSITION
+                    | tgt::UNIT_RAID
+                    | tgt::UNIT_RAID_AND_CLASS
+            );
+            if explicit {
+                let unit_target = match target {
+                    CastTarget::Unit(g) => Some(g),
+                    CastTarget::SelfCast
+                    | CastTarget::Dest(_)
+                    | CastTarget::Corpse(_)
+                    | CastTarget::Item(_) => None,
+                };
+                let class = (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
+                // Overpower enable (`Unit.cpp:8966` attacker
+                // arm + `Spell.cpp:7109`): a warrior's combo
+                // mark only enables the cast while the 4s
+                // dodge window on that victim is live (the
+                // oracle clears the mark on
+                // `REACTIVE_OVERPOWER` expiry). JEF-289.
+                let overpower_live = class != 1
+                    || unit_target.is_some_and(|victim| {
+                        self.unit_base(caster).is_some_and(|u| {
+                            u.reactive_overpower.is_some_and(|(reactive, deadline)| {
+                                reactive == victim && deadline > self.now_ms
+                            })
+                        })
+                    });
+                if unit_target != Some(self.combo_target(caster)) || !overpower_live {
+                    return fail(
+                        self,
+                        if class == 1 {
+                            cast_result::FAILED_BAD_TARGETS
+                        } else {
+                            cast_result::FAILED_NO_COMBO_POINTS
+                        },
+                    );
+                }
+            }
         }
         // Auto-downrank miss: no chain rank qualifies
         // for the target's level. The original
@@ -467,6 +473,7 @@ impl Map {
         target: CastTarget,
         applied_mods: &mut Vec<(u32, u8)>,
         triggered: bool,
+        triggered_by_spell: u32,
     ) -> Option<CastOutcome> {
         if !spell.effects.iter().any(|e| e.effect == effect::SKINNING) {
             return None;
@@ -507,6 +514,18 @@ impl Map {
         if let Some(reason) = self.skinning_cast_error(caster, victim, triggered) {
             return Some(CastOutcome::Failed(reason));
         }
+        // Reagents before the skinning pass (round-trip:
+        // pre-fix head reagents ran for every non-passive
+        // cast; the arm returns Started outright, so items
+        // run here or they are skipped).
+        let reagent_opts = CastOptions {
+            triggered,
+            triggered_by_spell,
+            ..Default::default()
+        };
+        if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+            return Some(CastOutcome::Failed(reason));
+        }
         Some(CastOutcome::Started)
     }
 
@@ -541,7 +560,14 @@ impl Map {
     /// gates, range) would reject the corpse guid or the
     /// dead player, so the branch accepts any unit
     /// target here.
-    fn check_insignia_target(spell: &SpellEntry, target: CastTarget) -> Option<CastOutcome> {
+    fn check_insignia_target(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        target: CastTarget,
+        triggered: bool,
+        triggered_by_spell: u32,
+    ) -> Option<CastOutcome> {
         if !spell
             .effects
             .iter()
@@ -552,6 +578,16 @@ impl Map {
         let CastTarget::Unit(_) = target else {
             return Some(CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS));
         };
+        // Reagents before the insignia pass (round-trip:
+        // same unconditional-items rule as skinning).
+        let reagent_opts = CastOptions {
+            triggered,
+            triggered_by_spell,
+            ..Default::default()
+        };
+        if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+            return Some(CastOutcome::Failed(reason));
+        }
         Some(CastOutcome::Started)
     }
 
@@ -568,14 +604,24 @@ impl Map {
         target: CastTarget,
         applied_mods: &mut Vec<(u32, u8)>,
         triggered: bool,
+        triggered_by_spell: u32,
     ) -> Option<CastOutcome> {
-        if let Some(outcome) = Self::check_insignia_target(spell, target) {
+        if let Some(outcome) =
+            self.check_insignia_target(caster, spell, target, triggered, triggered_by_spell)
+        {
             return Some(outcome);
         }
         if let Some(outcome) = self.check_pickpocket_target(caster, spell, target) {
             return Some(outcome);
         }
-        self.check_skinning_target(caster, spell, target, applied_mods, triggered)
+        self.check_skinning_target(
+            caster,
+            spell,
+            target,
+            applied_mods,
+            triggered,
+            triggered_by_spell,
+        )
     }
 
     #[allow(clippy::too_many_lines)] // one check-target path
@@ -613,6 +659,7 @@ impl Map {
     }
 
     #[allow(clippy::too_many_lines)] // one target-validation path
+    #[allow(clippy::too_many_arguments)] // target context + reagents trigger (GAT-4)
     pub(crate) fn check_target(
         &mut self,
         caster: ObjectGuid,
@@ -621,10 +668,16 @@ impl Map {
         applied_mods: &mut Vec<(u32, u8)>,
         triggered: bool,
         triggered_by_aura: bool,
+        triggered_by_spell: u32,
     ) -> CastOutcome {
-        if let Some(outcome) =
-            self.check_spell_loot_target(caster, spell, target, applied_mods, triggered)
-        {
+        if let Some(outcome) = self.check_spell_loot_target(
+            caster,
+            spell,
+            target,
+            applied_mods,
+            triggered,
+            triggered_by_spell,
+        ) {
             return outcome;
         }
         // Resurrect corpse arm (`Spell.cpp:5907-5920`):
@@ -650,6 +703,17 @@ impl Map {
             // unless the spell ignores LOS.
             if !spell.ignore_line_of_sight() && !self.corpse_los_clear(corpse_guid, caster) {
                 return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+            }
+            // Reagents before the resurrect pass
+            // (round-trip: same unconditional-items rule;
+            // the arm returns Started outright).
+            let reagent_opts = CastOptions {
+                triggered,
+                triggered_by_spell,
+                ..Default::default()
+            };
+            if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                return CastOutcome::Failed(reason);
             }
             return CastOutcome::Started;
         }
@@ -738,7 +802,21 @@ impl Map {
             | tgt::ENUM_UNITS_FRIEND_IN_CONE
             | tgt::PLAYER_RAID_NYI
             | tgt::TARGET_UNK_19
-            | tgt::LOCATION_UNIT_POSITION => CastOutcome::Started,
+            | tgt::LOCATION_UNIT_POSITION => {
+                // Reagents for caster-centered modes
+                // (EXC-GAT-4 CLOSED: targets-first; no
+                // target arms or range here, so the
+                // check runs before the pass-through).
+                let reagent_opts = CastOptions {
+                    triggered,
+                    triggered_by_spell,
+                    ..Default::default()
+                };
+                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                    return CastOutcome::Failed(reason);
+                }
+                CastOutcome::Started
+            }
             // Ground enumerations: destination comes
             // from the client (or the caster for
             // scripted casts); range gates to the
@@ -761,6 +839,20 @@ impl Map {
             | tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC
             | tgt::LOCATION_DATABASE
             | tgt::LOCATION_CASTER_FISHING_SPOT => {
+                // Reagents before dest range (EXC-GAT-4
+                // CLOSED: items-before-range preserved;
+                // dest LOS stays after range per the
+                // landed 409-24 order, so reagents also
+                // precedes LOS here — no golden covers
+                // dest reagents vs LOS).
+                let reagent_opts = CastOptions {
+                    triggered,
+                    triggered_by_spell,
+                    ..Default::default()
+                };
+                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                    return CastOutcome::Failed(reason);
+                }
                 if let CastTarget::Dest(pos) = target {
                     // Unset-dest skip (`CheckRange`,
                     // `Spell.cpp:7017`): the dest arm
@@ -860,6 +952,17 @@ impl Map {
                 if self.stores.spell_script_targets.get(spell.id).is_empty() {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }
+                // Reagents after the rows check
+                // (EXC-GAT-4 CLOSED: targets-first for
+                // script shapes).
+                let reagent_opts = CastOptions {
+                    triggered,
+                    triggered_by_spell,
+                    ..Default::default()
+                };
+                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                    return CastOutcome::Failed(reason);
+                }
                 CastOutcome::Started
             }
             // S9c single-select shapes (38/53) ride the
@@ -876,8 +979,43 @@ impl Map {
                 {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }
+                // Null-unit skip (GAT-18 sub-item, ported
+                // for the GAT-4 unmasking): C++ unit
+                // checks run only `if (Unit* target...)`
+                // (`Spell.cpp:5576`); a self cast with a
+                // friendly explicit-unit mode (self is a
+                // valid friendly unit) skips them and runs
+                // items next, with range and power deciding
+                // later. (`UNIT_PARTY` never reaches this
+                // arm — mode 35 routes via the
+                // caster-centered arm with identical
+                // reagents-then-`Started` treatment.) All
+                // other null-unit shapes (enemy
+                // or neutral modes with self, any mode with
+                // dest/corpse/item) keep failing 9 — the
+                // mask-failure `BAD_TARGETS` half of GAT-18
+                // stays with JEF-408, untouched.
                 let CastTarget::Unit(victim) = target else {
-                    return CastOutcome::Failed(cast_result::FAILED_BAD_IMPLICIT_TARGETS);
+                    let friendly_self = matches!(target, CastTarget::SelfCast)
+                        && matches!(
+                            mode,
+                            tgt::UNIT_FRIEND
+                                | tgt::UNIT_FRIEND_CHAIN_HEAL
+                                | tgt::UNIT_RAID
+                                | tgt::UNIT_RAID_AND_CLASS
+                        );
+                    if !friendly_self {
+                        return CastOutcome::Failed(cast_result::FAILED_BAD_IMPLICIT_TARGETS);
+                    }
+                    let reagent_opts = CastOptions {
+                        triggered,
+                        triggered_by_spell,
+                        ..Default::default()
+                    };
+                    if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                        return CastOutcome::Failed(reason);
+                    }
+                    return CastOutcome::Started;
                 };
                 if self.unit_position(victim).is_none() {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
@@ -981,6 +1119,20 @@ impl Map {
                     && self.chain_rank_compare(victim, spell).0
                 {
                     return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
+                }
+                // Reagents between the target arms and
+                // the range tail (EXC-GAT-4 CLOSED:
+                // targets-first per `CheckCast`
+                // :5576-5800 before `CheckItems` :5828,
+                // items-before-range preserved per
+                // :5828 before `CheckRange` :5837).
+                let reagent_opts = CastOptions {
+                    triggered,
+                    triggered_by_spell,
+                    ..Default::default()
+                };
+                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                    return CastOutcome::Failed(reason);
                 }
                 // Next-swing spells skip the range/facing
                 // tail (`Spell.cpp:6957`, D5).
@@ -1090,7 +1242,20 @@ impl Map {
                 }
                 CastOutcome::Started
             }
-            _ => CastOutcome::Failed(cast_result::FAILED_UNKNOWN),
+            _ => {
+                // Reagents before the unknown-mode fail
+                // (preserves the head order for the
+                // Rust-only arm; no oracle order).
+                let reagent_opts = CastOptions {
+                    triggered,
+                    triggered_by_spell,
+                    ..Default::default()
+                };
+                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                    return CastOutcome::Failed(reason);
+                }
+                CastOutcome::Failed(cast_result::FAILED_UNKNOWN)
+            }
         }
     }
 
