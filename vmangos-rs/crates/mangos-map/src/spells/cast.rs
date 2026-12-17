@@ -851,6 +851,7 @@ impl Map {
                 | tgt::UNIT_RAID_AND_CLASS
                 | tgt::UNIT_SCRIPT_NEAR_CASTER
                 | tgt::LOCATION_CASTER_TARGET_POSITION
+                | tgt::UNIT_PARTY
         ) && let CastTarget::Unit(victim) = target
             && spell.is_from_behind_only()
             && !self.is_behind_unit_target(caster, victim)
@@ -865,7 +866,6 @@ impl Map {
             | tgt::UNIT_CASTER_MASTER
             | tgt::UNIT_CASTER_PET
             | tgt::ENUM_UNITS_PARTY_WITHIN_CASTER_RANGE
-            | tgt::UNIT_PARTY
             | tgt::UNIT_FRIEND_AND_PARTY
             // Destination-at-caster spells (summons):
             // the destination is the caster position in
@@ -1094,7 +1094,7 @@ impl Map {
             // (`CheckScriptTargeting`, `Spell.cpp:650-665`,
             // cast fails `:2936-2943`); the fill
             // validates the row entry match (S9d).
-            tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS | tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION => {
+            tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS | tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION | tgt::UNIT_PARTY => {
                 if mode == tgt::UNIT_SCRIPT_NEAR_CASTER
                     && self.stores.spell_script_targets.get(spell.id).is_empty()
                 {
@@ -1107,10 +1107,13 @@ impl Map {
                 // friendly explicit-unit mode (self is a
                 // valid friendly unit) skips them and runs
                 // items next, with range and power deciding
-                // later. (`UNIT_PARTY` never reaches this
-                // arm — mode 35 routes via the
-                // caster-centered arm with identical
-                // reagents-then-`Started` treatment.)
+                // later. (Mode 35 (`UNIT_PARTY`) rides
+                // this arm (EXC-GAT-20 CLOSED): 35 is
+                // explicit-positive
+                // (`SpellEntry.h:233-248`) and carries
+                // client unit targets
+                // (`Spell.cpp:2658-2662`), so self-35
+                // skips like its friendly siblings.)
                 // Mask-failure half (JEF-408): all other
                 // null-unit shapes (enemy or neutral modes
                 // with self, any mode with dest/corpse/item)
@@ -1143,6 +1146,7 @@ impl Map {
                         && matches!(
                             mode,
                             tgt::UNIT_FRIEND
+                                | tgt::UNIT_PARTY
                                 | tgt::UNIT_FRIEND_CHAIN_HEAL
                                 | tgt::UNIT_RAID
                                 | tgt::UNIT_RAID_AND_CLASS
@@ -1188,7 +1192,7 @@ impl Map {
                 // `IsSpellWithCasterSourceTargetsOnly`
                 // exemption (`SpellEntry.h:296`) needs no
                 // counterpart — none of this arm's modes
-                // (enemy/friendly/unit/chain/raid/38/53)
+                // (enemy/friendly/unit/party/chain/raid/38/53)
                 // is a caster-source mode, so the
                 // exemption can never fire here; proved
                 // equivalent).
@@ -1261,15 +1265,92 @@ impl Map {
                 if lowlevel_pending {
                     return CastOutcome::Failed(cast_result::FAILED_LOWLEVEL);
                 }
-                if mode == tgt::UNIT_ENEMY && !Self::is_hostile_pair(caster, victim) {
+                // Explicit-enemy hostility gate
+                // (`IsExplicitNegativeTarget {6,53}`,
+                // `SpellEntry.h:250-262`, via
+                // `IsValidAttackTarget`,
+                // `Object.cpp:3570-3635`, EXC-GAT-20
+                // CLOSED): an enemy-mode spell at a
+                // non-hostile unit fails `BAD_TARGETS`.
+                // Reaction rides the kind-xor proxy (no
+                // faction data); duel/PvP/FFA, neutral
+                // at-war, and targetable refinements are
+                // named residuals (no such state); the
+                // self-deny matches `:3575-3576` (self
+                // is never hostile, so the xor denies).
+                if (mode == tgt::UNIT_ENEMY || mode == tgt::LOCATION_CASTER_TARGET_POSITION)
+                    && !Self::is_hostile_pair(caster, victim)
+                {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }
                 // Chain heal is an explicit friendly unit target:
                 // the single-target component is the unit target.
-                if (mode == tgt::UNIT_FRIEND || mode == tgt::UNIT_FRIEND_CHAIN_HEAL || mode == tgt::UNIT_RAID || mode == tgt::UNIT_RAID_AND_CLASS)
+                // Explicit-friendly hostility gate
+                // (`IsExplicitPositiveTarget
+                // {21,35,45,57,61}`, `SpellEntry.h:233-248`,
+                // via `IsValidHelpfulTarget`,
+                // `Object.cpp:3637-3674`, EXC-GAT-20
+                // CLOSED): a friendly-mode spell at a
+                // hostile unit fails `BAD_TARGETS`.
+                // Reaction rides the kind-xor proxy (no
+                // faction data); duel/FFA, targetable,
+                // and self-flag refinements are named
+                // residuals (the gate passes self pairs,
+                // matching the oracle's `non_caster_target`
+                // skip, `:5611`).
+                if (mode == tgt::UNIT_FRIEND
+                    || mode == tgt::UNIT_PARTY
+                    || mode == tgt::UNIT_FRIEND_CHAIN_HEAL
+                    || mode == tgt::UNIT_RAID
+                    || mode == tgt::UNIT_RAID_AND_CLASS)
                     && Self::is_hostile_pair(caster, victim)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                }
+                // Pet/charmed-caster positivity rule
+                // (`Spell.cpp:5752-5766`, EXC-GAT-20
+                // CLOSED): an owned/charmed creature
+                // casting a non-dispel NON-explicit-mode
+                // spell must target the spell's own side
+                // — a positive spell at a hostile unit
+                // fails, as does a negative spell at a
+                // friendly unit. Hostility rides the
+                // kind-xor proxy (`IsHostileTo` /
+                // `IsFriendlyTo` need faction data);
+                // explicit modes skip (their arm above
+                // already voted). Runs after immunity
+                // per this seam's settled order (C++
+                // runs it before `:5768`; the overlap
+                // shape keeps the immunity code).
+                if !matches!(
+                    mode,
+                    tgt::UNIT_ENEMY
+                        | tgt::UNIT_FRIEND
+                        | tgt::UNIT_PARTY
+                        | tgt::UNIT_FRIEND_CHAIN_HEAL
+                        | tgt::UNIT_RAID
+                        | tgt::UNIT_RAID_AND_CLASS
+                        | tgt::LOCATION_CASTER_TARGET_POSITION
+                ) && caster.is_creature_or_pet()
+                    && self.unit_base(caster).is_some_and(|unit| {
+                        let values = unit.world.object.values();
+                        !values
+                            .get_guid(offsets::UNIT_FIELD_SUMMONEDBY)
+                            .is_empty()
+                            || !values
+                                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+                                .is_empty()
+                    })
+                    && !spell
+                        .effects
+                        .iter()
+                        .any(|e| e.effect == effect::DISPEL)
+                {
+                    let hostile = Self::is_hostile_pair(caster, victim);
+                    let positive = spell.is_positive_spell();
+                    if (positive && hostile) || (!positive && !hostile) {
+                        return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                    }
                 }
                 // Aura-bounced failure: a positive non-AoE
                 // aura application never starts when

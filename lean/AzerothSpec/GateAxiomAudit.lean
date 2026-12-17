@@ -413,6 +413,14 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_hostile_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_enemy_friendly_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_friend_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friend_friendly_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_enemy53_friendly_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_enemy53_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friend35_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friend35_friendly_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friendly35_self_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_pet_positive_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_pet_negative_friendly_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_behind_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_xor_before_behind_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_pin

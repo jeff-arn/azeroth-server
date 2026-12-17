@@ -2246,15 +2246,17 @@ theorem spellMode_collapse_pin :
         effects := [{ fxEnemyEffect with implicitTargetA := 1 },
           fxEnemyEffect] } = 1 := by decide
 
-/-- Dispatch census: 34 caster modes. -/
-theorem casterModes_length : casterModes.length = 34 := rfl
+/-- Dispatch census: 33 caster modes (35 rides the
+explicit arm, EXC-GAT-20 CLOSED). -/
+theorem casterModes_length : casterModes.length = 33 := rfl
 
 /-- Dispatch census: 9 destination modes. -/
 theorem destModes_length : destModes.length = 9 := rfl
 
-/-- Dispatch census: 8 explicit-unit modes. -/
+/-- Dispatch census: 9 explicit-unit modes (35 joins,
+EXC-GAT-20 CLOSED). -/
 theorem explicitUnitModes_length :
-    explicitUnitModes.length = 8 := rfl
+    explicitUnitModes.length = 9 := rfl
 
 /-- Dispatch census sums to 51 listed modes. -/
 theorem mode_counts_sum :
@@ -2612,17 +2614,75 @@ theorem checkExplicitUnit_lowlevel_before_hostile_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
       fxVictim fxOpts 21 true = some failedLowlevel := by decide
 
-/-- EXC-GAT-20 (named at `checkExplicitUnit`): enemy mode on
-a same-side victim fails by the player-xor alone. -/
+/-- EXC-GAT-20 CLOSED: enemy mode on a same-side
+victim fails by the player-xor alone. -/
 theorem checkExplicitUnit_enemy_friendly_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
       { fxVictim with isPlayer := true } fxOpts 6 false
       = some failedBadTargets := by decide
 
-/-- EXC-GAT-20: friend mode on a cross-side victim fails. -/
+/-- EXC-GAT-20 CLOSED: friend mode on a cross-side victim
+fails. -/
 theorem checkExplicitUnit_friend_hostile_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
       fxVictim fxOpts 21 false = some failedBadTargets := by decide
+
+/-- EXC-GAT-20 CLOSED: friend mode on a same-side victim
+passes — the allow direction of the helpful vote. -/
+theorem checkExplicitUnit_friend_friendly_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts 21 false
+      = none := by decide
+
+/-- EXC-GAT-20 CLOSED: mode 53 checks as explicit-negative
+(`SpellEntry.h:250-262`) — a friendly victim fails. -/
+theorem checkExplicitUnit_enemy53_friendly_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts 53 false
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-20 CLOSED: mode 53 passes a cross-side victim —
+the allow direction of the 53 vote (golden `explicit:24`). -/
+theorem checkExplicitUnit_enemy53_hostile_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      fxVictim fxOpts 53 false = none := by decide
+
+/-- EXC-GAT-20 CLOSED: mode 35 checks as explicit-positive
+(`SpellEntry.h:233-248`) — a cross-side victim fails. -/
+theorem checkExplicitUnit_friend35_hostile_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      fxVictim fxOpts 35 false = some failedBadTargets := by decide
+
+/-- EXC-GAT-20 CLOSED: mode 35 passes a same-side victim —
+the allow direction of the 35 vote (golden `modes:4`). -/
+theorem checkExplicitUnit_friend35_friendly_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts 35 false
+      = none := by decide
+
+/-- EXC-GAT-20 CLOSED: a mode-35 self cast skips to items
+(no reagents: pass) — 35 joins the friendly-self skip. -/
+theorem checkExplicitUnit_friendly35_self_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell .selfCast
+      fxVictim fxOpts 35 false
+      = none := by decide
+
+/-- EXC-GAT-20 CLOSED (pet rule, `Spell.cpp:5752-5762`):
+an owned/charmed caster (`casterPet`) with a positive
+non-explicit-mode spell fails on a hostile victim. -/
+theorem checkExplicitUnit_pet_positive_hostile_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true } (.unit 2)
+      fxVictim fxOpts 25 false true
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-20 CLOSED (pet rule, `Spell.cpp:5763-5766`):
+an owned/charmed caster with a negative non-explicit-mode
+spell fails on a friendly victim. -/
+theorem checkExplicitUnit_pet_negative_friendly_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts 25 false true
+      = some failedBadTargets := by decide
 
 /-- P-GAT-13 (EXC-GAT-8 CLOSED): a behind-only cast from
 the front fails `NOT_BEHIND` once xor and bounce pass. -/

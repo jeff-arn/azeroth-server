@@ -1038,12 +1038,15 @@ def isExplicitComboTarget (t : Nat) : Bool :=
     tgtUnitRaid, tgtUnitRaidAndClass]
     |>.any (fun x => x == t)
 
-/-- `is_hostile_pair` (cooldown.rs:91-95): player-versus-
-creature xor, documented no-faction. EXC-GAT-20 is named at
-`checkExplicitUnit`: C++ uses
-`IsValidAttackTarget`/`IsValidHelpfulTarget` plus the
-charmed-pet rule (Spell.cpp:5728-5766); U-GAT-3 (those
-bodies unread) is named there too. -/
+/-- `is_hostile_pair` (cooldown.rs:103-105): player-versus-
+creature xor, the gate's reaction proxy (no faction data;
+EXC-GAT-20 CLOSED, U-GAT-3 bodies now read). C++ consults
+`IsValidAttackTarget`/`IsValidHelpfulTarget`
+(`Object.cpp:3570-3674`) plus the charmed-pet rule
+(`Spell.cpp:5752-5766`); duel, PvP/FFA, neutral at-war,
+reputation, and targetable refinements are named residuals
+(no such state), and the port is pinned at
+`checkExplicitUnit`. -/
 def isHostilePair (aPlayer bPlayer : Bool) : Bool :=
   aPlayer != bPlayer
 
@@ -1863,7 +1866,7 @@ def spellMode (s : SpellInfo) : Nat :=
 these modes start with no target check. Totalities follow
 the Rust match list verbatim. -/
 def casterModes : List Nat :=
-  [0, 1, 27, 5, 20, 35, 37, 18, 32, 22, 47, 48, 49, 50, 44,
+  [0, 1, 27, 5, 20, 37, 18, 32, 22, 47, 48, 49, 50, 44,
     41, 43, 42, 55, 24, 7, 54, 33, 34, 56, 36, 2, 3, 4, 58,
     59, 62, 19, 63]
 
@@ -1875,11 +1878,12 @@ def destModes : List Nat :=
 /-- Explicit-unit dispatch arm (cast.rs:1068-1362):
 `UNIT_ENEMY`, `UNIT_FRIEND`, `UNIT`, chain heal, raid,
 raid-and-class, script-near-caster (38), caster-target
-position (53). -/
+position (53), party (35, EXC-GAT-20 CLOSED). -/
 def explicitUnitModes : List Nat :=
   [tgtUnitEnemy, tgtUnitFriend, tgtUnit, tgtUnitFriendChainHeal,
     tgtUnitRaid, tgtUnitRaidAndClass,
-    tgtUnitScriptNearCaster, tgtLocationCasterTargetPosition]
+    tgtUnitScriptNearCaster, tgtLocationCasterTargetPosition,
+    tgtUnitPartyId]
 
 /-- Membership in a dispatch list (Rust match arms). -/
 def inModes (modes : List Nat) (mode : Nat) : Bool :=
@@ -2069,8 +2073,15 @@ Divergences kept, each at its arm:
   (`isPositiveSpellFor`, SpellEntry.cpp:783-793). The bounce
   arm keeps 0-argument positivity (its two-argument
   counterpart rides GAT-21 scope, still OPEN).
-* EXC-GAT-20: the xor `isHostilePair` against full valid
-  attack/helpful plus pet rule (:5728-5766); U-GAT-3.
+* EXC-GAT-20 CLOSED by 408-GAT-20: the explicit arms
+  consult the xor proxy per the C++ explicit sets
+  (enemy {6,53}, friendly {21,35,45,57,61};
+  `SpellEntry.h:233-262`) with the pet/charmed positivity
+  rule (`:5752-5766`, `casterPet` conjunction, probe-only:
+  golden casters are never pets); faction/duel/PvP/FFA/
+  targetable refinements stay named residuals, and self
+  pairs pass helpful per the `non_caster_target` skip
+  (`:5611`) with self-attack denied (`:3575-3576`).
 * EXC-GAT-21: chain-rank vote against the spell-group
   powerful list (SpellMgr.cpp:620-659 via :5581-5582),
   triggered skipped here with no C++ exemption, and the
@@ -2090,7 +2101,8 @@ def checkExplicitUnit (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
     (opts : CastOptions) (mode : Nat)
-    (lowlevelPending : Bool) : Option Nat :=
+    (lowlevelPending : Bool) (casterPet : Bool := false) :
+    Option Nat :=
   if mode = tgtUnitScriptNearCaster && ctx.scriptRowsEmpty
     then some failedBadTargets
   else match target with
@@ -2117,16 +2129,28 @@ def checkExplicitUnit (ctx : GateContext)
           some failedNotInfront
         else if lowlevelPending then
           some failedLowlevel
-        else if mode = tgtUnitEnemy
+        else if (mode = tgtUnitEnemy
+              || mode = tgtLocationCasterTargetPosition)
             && !isHostilePair caster.isPlayerGuid
               victim.isPlayer then
           some failedBadTargets
-        else if (mode = tgtUnitFriend
+        else if (mode = tgtUnitFriend || mode = tgtUnitPartyId
               || mode = tgtUnitFriendChainHeal
               || mode = tgtUnitRaid
               || mode = tgtUnitRaidAndClass)
             && isHostilePair caster.isPlayerGuid
               victim.isPlayer then
+          some failedBadTargets
+        else if casterPet
+            && !(mode = tgtUnitEnemy || mode = tgtUnitFriend
+              || mode = tgtUnitPartyId
+              || mode = tgtUnitFriendChainHeal
+              || mode = tgtUnitRaid || mode = tgtUnitRaidAndClass
+              || mode = tgtLocationCasterTargetPosition)
+            && !hasEffect s effectDispel
+            && (s.isPositive
+              == isHostilePair caster.isPlayerGuid
+                victim.isPlayer) then
           some failedBadTargets
         else if !opts.triggered && s.isPositive
             && hasEffect s effectApplyAura
@@ -2172,7 +2196,7 @@ def checkExplicitUnit (ctx : GateContext)
           match gateReagents ctx.spellTable caster s opts with
           | some code => some code
           | none => none
-        else if mode = tgtUnitFriend
+        else if mode = tgtUnitFriend || mode = tgtUnitPartyId
             || mode = tgtUnitFriendChainHeal || mode = tgtUnitRaid
             || mode = tgtUnitRaidAndClass then
           match gateReagents ctx.spellTable caster s opts with

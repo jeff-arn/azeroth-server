@@ -3725,10 +3725,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-16", step);
     }
-    // EXC-GAT-20: xor hostility (enemy mode passes on the
-    // hostile humanoid; friend mode fails 10 on it — the
-    // friend leg moved to explicit:19 since downrank:10 now
-    // denies 43 via the in-block LOWLEVEL miss).
+    // EXC-GAT-20 CLOSED: xor-proxy hostility per the C++
+    // explicit sets (enemy mode passes on the hostile
+    // humanoid; friend mode fails 10 on it — the friend leg
+    // moved to explicit:19 since downrank:10 now denies 43
+    // via the in-block LOWLEVEL miss; 53/35/pet arms pinned
+    // by the live GAT-20 probes).
     if (step.trace == "combo" && step.idx == 3) || (step.trace == "explicit" && step.idx == 19) {
         let want = if step.trace == "combo" {
             "allow"
@@ -4076,7 +4078,9 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
     }
     // Hostility census: enemy/friend/chain/raid/raid-class
     // fail on the wrong side, pass on the right one; modes
-    // 25/53/38 skip the xor entirely.
+    // 25/38 skip the xor entirely, and 53 checks as enemy
+    // (EXC-GAT-20 CLOSED; 35-hostile denied probe-only,
+    // golden modes:4 keeps the 35-friendly allow).
     if step.trace == "explicit" && [18, 19, 20, 21, 22, 23, 24, 25, 29].contains(&step.idx) {
         let want = if [20, 21, 24, 25].contains(&step.idx) {
             "allow"
@@ -4226,9 +4230,14 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         ctx.hit("dest-arms", step);
     }
     // Mode census: collapse pass/control, skip-NONE fail/pass,
-    // combo+mode-35, mode-53 friendly.
+    // combo+mode-35, mode-53 friendly (denies 10 since
+    // 408-GAT-20: 53 checks as explicit-negative).
     if step.trace == "modes" {
-        let want = if step.idx == 2 { "deny:10" } else { "allow" };
+        let want = if step.idx == 2 || step.idx == 5 {
+            "deny:10"
+        } else {
+            "allow"
+        };
         if step.gate != want {
             ctx.fail(format!("{here}: modes-arms: gate {}", step.gate));
         }
@@ -6814,4 +6823,458 @@ fn probe_408_gat19_friendly_dispel_immune_stays_103() {
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 103, "wire byte must be 103");
+}
+/// JEF-408 GAT-20 explicit:19 re-proof: a friendly-mode spell (91005,
+/// mode 21) from a player at a creature still fails `BAD_TARGETS` (10)
+/// — the hostile pair denies on friendly modes. GREEN both (pre-fix
+/// xor and post-fix `IsValidHelpfulTarget` arm agree; the golden
+/// `explicit:19` row pins the same verdict in the DRT).
+#[test]
+fn probe_408_gat20_explicit19_still_denies() {
+    let mut fix = setup(40842);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91005);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91005,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 explicit:19 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "mode-21 player->creature must fail 10 (helpful arm)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-20 mode-53 enemy arm: a mode-53 spell at a FRIENDLY unit
+/// must fail `BAD_TARGETS` — C++ checks 53 as explicit-negative
+/// (`IsExplicitNegativeTarget`, `SpellEntry.h:250-262`) via
+/// `IsValidAttackTarget` (`Spell.cpp:5738-5747`), and 53 spells carry
+/// unit targets (`:3013-3025`). Staging: 91011 (mode 53) at p2.
+/// RED pre-fix: `Started` (53 skipped the xor).
+#[test]
+fn probe_408_gat20_mode53_friendly_denies() {
+    let mut fix = setup(40832);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91011);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91011,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 53a friendly-53 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "mode-53 at friendly unit must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-20 mode-53 guard (golden `explicit:24` shape): a mode-53
+/// spell at a HOSTILE unit starts — the enemy arm passes hostile pairs.
+/// GREEN both (pre-fix skip and post-fix enemy arm agree).
+#[test]
+fn probe_408_gat20_mode53_hostile_allows() {
+    let mut fix = setup(40833);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91011);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91011,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 53b hostile-53 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "mode-53 at hostile unit must start (enemy arm passes)"
+    );
+}
+
+/// JEF-408 GAT-20 mode-35 friendly arm: a mode-35 (`TARGET_UNIT_PARTY`)
+/// spell at a HOSTILE unit must fail `BAD_TARGETS` — C++ checks 35 as
+/// explicit-positive (`IsExplicitPositiveTarget`, `SpellEntry.h:233-248`)
+/// via `IsValidHelpfulTarget` (`Spell.cpp:5728-5737`), and 35 spells
+/// carry client unit targets (`:2658-2662`). Staging: custom 91980
+/// (mode 35, 91005 shape) at hum. RED pre-fix: `Started` (35 routed
+/// via the caster-centered arm with no hostility check).
+#[test]
+fn probe_408_gat20_mode35_hostile_denies() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91980);
+    row.effects[0] = fx1(2, 35, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40834);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91980);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91980,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 35a hostile-35 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "mode-35 at hostile unit must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-20 mode-35 guard: a mode-35 spell at a FRIENDLY unit
+/// starts — the helpful arm passes friendly pairs. Staging: custom
+/// 91980 at p2. GREEN both (pre-fix caster-centered pass and post-fix
+/// helpful arm agree).
+#[test]
+fn probe_408_gat20_mode35_friendly_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91980);
+    row.effects[0] = fx1(2, 35, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40835);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91980);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91980,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 35b friendly-35 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "mode-35 at friendly unit must start (helpful arm passes)"
+    );
+}
+
+/// JEF-408 GAT-20 mode-35 self guard: a mode-35 self cast starts — the
+/// friendly-self null-unit skip covers 35 (C++ skips unit checks when
+/// the target is the caster, `non_caster_target`, `Spell.cpp:5611`).
+/// Staging: custom 91980 `SelfCast`. GREEN both.
+#[test]
+fn probe_408_gat20_mode35_self_starts() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91980);
+    row.effects[0] = fx1(2, 35, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40836);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91980);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91980,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 35c self-35 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "mode-35 self cast must start"
+    );
+}
+
+/// JEF-408 GAT-20 mode-35 dest mask: a mode-35 spell with a non-unit
+/// target fails `BAD_TARGETS` — 35 is explicitly-selected-unit
+/// (`SpellEntry.h:264-279`), so the GAT-18 mask-failure family covers
+/// it. Staging: custom 91980 at a dest point. RED pre-fix: `Started`
+/// (caster-centered arm ignored the target).
+#[test]
+fn probe_408_gat20_mode35_dest_denies() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91980);
+    row.effects[0] = fx1(2, 35, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40837);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91980);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91980,
+        CastTarget::Dest(Position::new(5.0, 0.0, 10.0, 0.0)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 35d dest-35 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "mode-35 at dest must fail 10 (mask); RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-20 pet rule (positive branch): an owned creature casting
+/// a POSITIVE non-explicit-mode spell at a hostile victim must fail
+/// `BAD_TARGETS` — C++ `Spell.cpp:5752-5762` (`!explicit_target_mode` +
+/// `IsCreature` + `GetCharmerOrOwnerGuid` + non-dispel, positive branch
+/// vs `IsHostileTo`, here the kind xor). Staging: beast with
+/// `SUMMONEDBY = p1` + custom 91981 (mode 25, `custom 0x004` positive)
+/// at p2. RED pre-fix: `Started` (no pet rule).
+#[test]
+fn probe_408_gat20_pet_positive_hostile_denies() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91981);
+    row.custom = 0x004;
+    row.effects[0] = fx1(2, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40838);
+    let beast = fix.beast;
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, beast, p2);
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .unit_base_mut(beast)
+        .expect("caster")
+        .values()
+        .set_guid(offsets::UNIT_FIELD_SUMMONEDBY, p1);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        beast,
+        91981,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 pet-a owned positive at hostile => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "owned pet positive at hostile must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-408 GAT-20 pet rule owner gate (guard): an UNOWNED creature
+/// casting the same positive non-explicit-mode spell at a hostile
+/// victim starts — the pet rule needs `GetCharmerOrOwnerGuid`.
+/// Staging: beast with empty summoned/charmed fields + 91981 at p2.
+/// GREEN both.
+#[test]
+fn probe_408_gat20_pet_unowned_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91981);
+    row.custom = 0x004;
+    row.effects[0] = fx1(2, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40839);
+    let beast = fix.beast;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, beast, p2);
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .unit_base_mut(beast)
+        .expect("caster")
+        .values()
+        .set_guid(offsets::UNIT_FIELD_SUMMONEDBY, ObjectGuid::EMPTY);
+    fix.map
+        .unit_base_mut(beast)
+        .expect("caster")
+        .values()
+        .set_guid(offsets::UNIT_FIELD_CHARMEDBY, ObjectGuid::EMPTY);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        beast,
+        91981,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 pet-b unowned positive at hostile => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "unowned creature positive at hostile must start (no pet rule)"
+    );
+}
+
+/// JEF-408 GAT-20 pet rule friendly pass (guard): an owned creature
+/// casting a POSITIVE non-explicit-mode spell at a friendly victim
+/// starts — the positive branch denies only hostiles. Staging: beast
+/// with `SUMMONEDBY = p1` + 91981 at hum (same kind). GREEN both.
+#[test]
+fn probe_408_gat20_pet_positive_friendly_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91981);
+    row.custom = 0x004;
+    row.effects[0] = fx1(2, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40840);
+    let beast = fix.beast;
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, beast, hum);
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .unit_base_mut(beast)
+        .expect("caster")
+        .values()
+        .set_guid(offsets::UNIT_FIELD_SUMMONEDBY, p1);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        beast,
+        91981,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 pet-c owned positive at friendly => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "owned pet positive at friendly must start (branch passes)"
+    );
+}
+
+/// JEF-408 GAT-20 pet rule (negative branch): an owned creature casting
+/// a NEGATIVE non-explicit-mode spell at a friendly victim must fail
+/// `BAD_TARGETS` — C++ `Spell.cpp:5763-5766` (negative branch vs
+/// `IsFriendlyTo`, here the kind xor). Staging: beast with
+/// `SUMMONEDBY = p1` + custom 91982 (mode 25, `custom 0x002`
+/// negative) at hum (same kind). RED pre-fix: `Started`.
+#[test]
+fn probe_408_gat20_pet_negative_friendly_denies() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91982);
+    row.custom = 0x002;
+    row.effects[0] = fx1(2, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40841);
+    let beast = fix.beast;
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, beast, hum);
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .unit_base_mut(beast)
+        .expect("caster")
+        .values()
+        .set_guid(offsets::UNIT_FIELD_SUMMONEDBY, p1);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        beast,
+        91982,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-20 pet-d owned negative at friendly => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "owned pet negative at friendly must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
 }

@@ -90,9 +90,17 @@ impl Map {
         }
     }
 
+    /// Kind-xor hostility proxy (EXC-GAT-20 CLOSED):
+    /// player-versus-creature is hostile, same-kind is
+    /// not. The explicit-unit gate consults this as its
+    /// reaction input (`GetReactionTo` needs faction
+    /// data, which does not exist here); duel, PvP/FFA,
+    /// neutral at-war, reputation, and targetable
+    /// refinements (`Object.cpp:3570-3674`) are named
+    /// residuals. Every other caller (loot, `AoE` fill,
+    /// totems, traps, scripts, interrupts, dispel
+    /// votes, GAT-19 positivity) keeps this same proxy.
     pub(crate) fn is_hostile_pair(a: ObjectGuid, b: ObjectGuid) -> bool {
-        // No faction/reaction system yet: player<->creature
-        // is hostile, same-kind is not.
         a.is_player() != b.is_player()
     }
 
