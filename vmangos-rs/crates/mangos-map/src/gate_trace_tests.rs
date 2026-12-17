@@ -8572,6 +8572,53 @@ fn probe_410_gat14a_creature_rank_scales_cost() {
     );
 }
 
+/// JEF-410 GAT-14(b) flat-mod leg: `UNIT_FIELD_POWER_COST_MODIFIER +
+/// school` shifts the cost — C++ adds the field
+/// (`Spell.cpp:7080`). Staging: p1 + 91020 (cost 100, school 0) at
+/// mana 100 + field `+50` (no spellmod holders: this pins the FIELD
+/// read, not the holder path power:14/15 pin). RED pre-fix: Started
+/// (field unread). Aura maintenance of the field is triaged
+/// follow-up.
+#[test]
+fn probe_410_gat14b_school_flat_mod_shifts_cost() {
+    let mut fix = setup(41071);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91020);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_u32(offsets::UNIT_FIELD_POWER_COST_MODIFIER, 50);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91020,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("410 GAT-14(b) flat-mod cost => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
+        "flat +50 must raise cost to 150 (100 short); RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 77, "wire byte must be 77");
+}
+
 /// JEF-578 core leg: a dest cast past max range AND behind the wall
 /// must fail 42 (`LINE_OF_SIGHT`) — LOS runs before range. Staging:
 /// taught 91015 (mode 8, STD max 30, reagentless) at

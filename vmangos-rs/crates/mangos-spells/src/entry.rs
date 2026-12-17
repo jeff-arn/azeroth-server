@@ -562,14 +562,21 @@ impl SpellEntry {
     /// Power cost subset: flat + ranked per-level
     /// (`manaCost + manaCostPerLevel * (rank / 5 - baseLevel)`,
     /// `Spell.cpp:7051`) + percentage arm on create mana for
-    /// mana, create health for health, max power for the rest.
-    /// No spell mods or cost auras. The use-all-mana attribute
-    /// drains the full pool. `spell_rank` is the C++
+    /// mana, create health for health, max power for the rest +
+    /// the school flat modifier
+    /// (`UNIT_FIELD_POWER_COST_MODIFIER + school`,
+    /// `Spell.cpp:7080`). No spell mods, no creature-level
+    /// scaling, no percent multiplier. The use-all-mana
+    /// attribute drains the full pool (before the flat
+    /// modifier, as in the oracle). `spell_rank` is the C++
     /// `GetSpellRank` read: creature level capped at
     /// `maxLevel * 5` (`Unit.cpp:5332`), player skill value or 0
     /// (`Player.cpp:20270`) — callers pass 0 for players since
-    /// Rust models no skill values.
+    /// Rust models no skill values. `school_flat_mod` is the
+    /// signed `GetInt32Value` read at the spell's school (aura
+    /// maintenance of the field is unmodeled — the read only).
     #[must_use]
+    #[allow(clippy::too_many_arguments)] // one scalar per oracle input
     pub fn power_cost(
         &self,
         caster_power: u32,
@@ -578,6 +585,7 @@ impl SpellEntry {
         create_mana: u32,
         create_health: u32,
         spell_rank: u32,
+        school_flat_mod: i32,
     ) -> u32 {
         const ATTR_EX_USE_ALL_MANA: u32 = 0x0000_0002;
         if self.attributes_ex & ATTR_EX_USE_ALL_MANA != 0 {
@@ -601,6 +609,7 @@ impl SpellEntry {
                 cost += (base * self.mana_cost_percentage / 100) as i32;
             }
         }
+        cost += school_flat_mod;
         if cost < 0 { 0 } else { cost as u32 }
     }
 
@@ -2823,11 +2832,11 @@ mod tests {
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost_percentage = 100;
         entry.power_type = crate::defines::power::MANA;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0), 1200);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0), 1200);
         entry.power_type = crate::defines::power::HEALTH;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0), 1500);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0), 1500);
         entry.power_type = crate::defines::power::ENERGY;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0), 3000);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0), 3000);
     }
 
     #[test]
@@ -2839,12 +2848,32 @@ mod tests {
         entry.mana_cost = 50;
         entry.mana_cost_per_level = 10;
         entry.base_level = 3;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0), 20);
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10), 40);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0), 20);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10, 0), 40);
         // `maxLevel` caps the rank the caller passes, but a
         // capped rank still flows through the same equation:
         // rank 5 (cap for `maxLevel` 1) pays 30.
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5), 30);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5, 0), 30);
+    }
+
+    #[test]
+    fn school_flat_mod_shifts_cost_signed() {
+        // `Spell.cpp:7080`: the signed school flat modifier
+        // adds after the percentage arm, before the zero
+        // floor. Cost 100 + 50 pays 150; 100 - 30 pays 70;
+        // 10 - 50 floors at 0.
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 100;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 50), 150);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -30), 70);
+        entry.mana_cost = 10;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -50), 0);
+        // The use-all-mana drain returns before the flat
+        // modifier, as in the oracle: pool 77, not 127.
+        entry.mana_cost = 100;
+        entry.attributes_ex = 0x0000_0002;
+        entry.power_type = crate::defines::power::MANA;
+        assert_eq!(entry.power_cost(77, 100, 100, 100, 100, 0, 50), 77);
     }
 
     #[test]

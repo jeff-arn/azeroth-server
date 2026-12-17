@@ -786,10 +786,11 @@ theorem checkTargetCreatureType_mask_pins :
 
 /-! ## Power cost (P-GAT-9 body) -/
 
-/-- EXC-GAT-14 rank arm CLOSED (410-GAT-14a, named at
-`powerCost`): the flat arm is the ranked form
+/-- EXC-GAT-14 rank + 14b arms CLOSED (410-GAT-14a/b,
+named at `powerCost`): the flat arm is the ranked form
 `manaCost + manaCostPerLevel * (spellRank / 5 - baseLevel)`
-(`Spell.cpp:7051`), on the non-use-all-mana,
+(`Spell.cpp:7051`) plus the school flat modifier
+(`Spell.cpp:7080`), on the non-use-all-mana,
 no-percentage branch. -/
 theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
     (hall : hasBit s.attributesEx attrExUseAllMana = false)
@@ -799,11 +800,13 @@ theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
             + (s.manaCostPerLevel : Int)
               * (((spellRank s c / 5 : Nat) : Int)
                 - (s.baseLevel : Int))
+            + c.powerCostFlatMod
             < 0 then 0
           else ((s.manaCost : Int)
             + (s.manaCostPerLevel : Int)
               * (((spellRank s c / 5 : Nat) : Int)
-                - (s.baseLevel : Int))).toNat) := by
+                - (s.baseLevel : Int))
+            + c.powerCostFlatMod).toNat) := by
   unfold powerCost
   simp [hall, hpct]
 
@@ -924,6 +927,37 @@ theorem powerCost_rank_cap_pin :
       { fxCaster with
         isPlayerGuid := false, casterLevel := 60 }
       = 30 := by decide
+
+/-- EXC-GAT-14b: the 91020 shape with a +50 school flat
+modifier costs 150 (`100 + 50`); the probe asserts the
+gate denies a 100 pool. -/
+theorem powerCost_flat_mod_pin :
+    powerCost { fxSpell with manaCost := 100 }
+      { fxCaster with powerCostFlatMod := 50 } = 150 := by
+  decide
+
+/-- EXC-GAT-14b: the read is signed — a -30 modifier cuts
+a 100 cost to 70. -/
+theorem powerCost_flat_mod_negative_pin :
+    powerCost { fxSpell with manaCost := 100 }
+      { fxCaster with powerCostFlatMod := -30 } = 70 := by
+  decide
+
+/-- EXC-GAT-14b: the floor applies after the modifier —
+10 - 50 pays 0. -/
+theorem powerCost_flat_mod_floor_pin :
+    powerCost { fxSpell with manaCost := 10 }
+      { fxCaster with powerCostFlatMod := -50 } = 0 := by
+  decide
+
+/-- EXC-GAT-14b: the use-all-mana drain returns before the
+flat modifier — pool 77 with +50 still pays 77. -/
+theorem powerCost_flat_mod_use_all_ignores_pin :
+    powerCost { fxSpell with
+      attributesEx := 0x0000_0002, manaCost := 100 }
+      { fxCaster with
+        powerForSpell := 77, powerCostFlatMod := 50 }
+      = 77 := by decide
 
 /-! ## Shapeshift body (P-GAT-8) -/
 

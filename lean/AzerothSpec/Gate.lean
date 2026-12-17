@@ -757,6 +757,14 @@ structure CasterInfo where
   staged creature rows all carry per-level-0 spells, so the
   default is verdict-inert. -/
   casterLevel : Nat := 0
+  /-- `GetInt32Value(UNIT_FIELD_POWER_COST_MODIFIER +
+  school)` at the spell's school (`power_cost_flat_mod`,
+  cast.rs; `Spell.cpp:7080`; EXC-GAT-14 14b arm CLOSED by
+  410-GAT-14b). Signed: auras may discount as well as
+  surcharge. Default 0: no golden stages a nonzero field
+  (probe-only, GAT-4b precedent), so the default is
+  verdict-inert. -/
+  powerCostFlatMod : Int := 0
   /-- Collected COST-mod sums (op 14), no charge drops at
   the check (`drop_charge = false`). -/
   costMods : SpellModSums
@@ -1162,24 +1170,26 @@ def spellRank (s : SpellInfo) (caster : CasterInfo) : Nat :=
     s.maxSpellLevel * 5
   else caster.casterLevel
 
-/-- `power_cost` (entry.rs:573-605; C++
+/-- `power_cost` (entry.rs:580-614; C++
 `CalculatePowerCost`, Spell.cpp:7028-7100). Use-all-mana
 drains the whole pool (health reads the full health value);
 otherwise flat plus ranked per-level plus the percentage arm
 on create health (health), create mana (mana), or max power
-(everything else), floored at 0. Integer division is Rust
-`u32` division on the percentage arm; the flat arm is the
-Rust `i32` sum
+(everything else), plus the school flat modifier, floored
+at 0. Integer division is Rust `u32` division on the
+percentage arm; the flat arm is the Rust `i32` sum
 `manaCost + manaCostPerLevel * (rank / 5 - baseLevel)`
 (`Spell.cpp:7051`), carried exactly.
 
 Divergences:
 * EXC-GAT-14 rank arm CLOSED by 410-GAT-14a: the per-level
   term uses `spellRank` where the old code used rank 0.
-  Kept: the C++ flat school modifier (:7080),
-  creature-level scaling (:7088), and percent multiplier
-  (:7093) have no Rust counterpart and none here (arms
-  14b/14c/14d stay open).
+* EXC-GAT-14 14b arm CLOSED by 410-GAT-14b: the school
+  flat modifier (`powerCostFlatMod`, `Spell.cpp:7080`)
+  adds after the percentage arm, before the floor.
+  Kept: creature-level scaling (:7088) and the percent
+  multiplier (:7093) have no Rust counterpart and none
+  here (arms 14c/14d stay open).
 The spell-mod half (COST op, no charge drop at the check)
 is `gatePower` via the cooldown seam's `moddedDuration`. -/
 def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
@@ -1201,7 +1211,7 @@ def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
           else caster.maxPowerForSpell
         base * s.manaCostPercentage / 100
       else 0
-    let total : Int := flat + (pct : Int)
+    let total : Int := flat + (pct : Int) + caster.powerCostFlatMod
     if total < 0 then 0 else total.toNat
 
 /-- Shapeshift gate body (Rust `shapeshift_cast_error`,

@@ -41,6 +41,17 @@ impl Map {
             .map_or(0, |c| c.unit.world.object.values().get_u32(index))
     }
 
+    /// Signed counterpart (`GetInt32Value`): missing records
+    /// read 0.
+    pub(crate) fn unit_value_i32(&self, guid: ObjectGuid, index: u16) -> i32 {
+        if let Some(entry) = self.players.get(&guid) {
+            return entry.player.unit.world.object.values().get_i32(index);
+        }
+        self.creatures
+            .get(&guid)
+            .map_or(0, |c| c.unit.world.object.values().get_i32(index))
+    }
+
     fn unit_power_index_of(power_type: u32) -> Option<u16> {
         Some(match power_type {
             power::MANA => offsets::UNIT_FIELD_POWER1,

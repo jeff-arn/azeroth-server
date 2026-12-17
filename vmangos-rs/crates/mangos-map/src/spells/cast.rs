@@ -49,6 +49,21 @@ impl Map {
         }
     }
 
+    /// Power-cost school flat modifier
+    /// (`GetInt32Value(UNIT_FIELD_POWER_COST_MODIFIER +
+    /// school)`, `Spell.cpp:7080`): the school is the spell's
+    /// DBC school (`GetFirstSchoolInMask` over the single
+    /// school bit), clamped to the 7 school slots
+    /// (`spell_crit_percent` precedent). Missing records read
+    /// 0; aura maintenance of the field is unmodeled.
+    fn power_cost_flat_mod(&self, caster: ObjectGuid, school: u32) -> i32 {
+        let slot = usize::try_from(school)
+            .unwrap_or(0)
+            .min(MAX_SPELL_SCHOOL - 1);
+        let index = offsets::UNIT_FIELD_POWER_COST_MODIFIER + slot as u16;
+        self.unit_value_i32(caster, index)
+    }
+
     #[allow(clippy::too_many_lines)] // one prepare path
     pub fn cast_spell(
         &mut self,
@@ -342,6 +357,7 @@ impl Map {
                 self.unit_base(caster).map_or(0, |u| u.create_mana),
                 self.unit_base(caster).map_or(0, |u| u.create_health),
                 self.power_cost_rank(caster, &spell),
+                self.power_cost_flat_mod(caster, spell.school),
             );
             // Cost mods at the power check never
             // drop a charge (the take site does).
@@ -2695,6 +2711,7 @@ impl Map {
                 self.unit_base(caster).map_or(0, |u| u.create_mana),
                 self.unit_base(caster).map_or(0, |u| u.create_health),
                 self.power_cost_rank(caster, &spell),
+                self.power_cost_flat_mod(caster, spell.school),
             );
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let power_cost = self

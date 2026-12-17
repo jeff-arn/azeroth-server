@@ -140,6 +140,10 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.powerCost_creature_rank_pin
 #print axioms AzerothSpec.Gate.powerCost_player_rank_zero_pin
 #print axioms AzerothSpec.Gate.powerCost_rank_cap_pin
+#print axioms AzerothSpec.Gate.powerCost_flat_mod_pin
+#print axioms AzerothSpec.Gate.powerCost_flat_mod_negative_pin
+#print axioms AzerothSpec.Gate.powerCost_flat_mod_floor_pin
+#print axioms AzerothSpec.Gate.powerCost_flat_mod_use_all_ignores_pin
 
 /-! ## Shapeshift body (P-GAT-8) -/
 #print axioms AzerothSpec.Gate.shapeshiftCastError_code_set
