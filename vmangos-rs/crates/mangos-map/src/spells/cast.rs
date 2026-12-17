@@ -1223,16 +1223,21 @@ impl Map {
                         cast_result::FAILED_BAD_TARGETS
                     });
                 }
-                // Positive-spell immunity gate.
-                #[allow(clippy::cast_possible_wrap)]
-                if victim != caster
-                    && spell.is_positive_spell()
-                    && (self.is_immune_to_spell(victim, spell, false)
-                        || self.is_immune_to_damage(
-                            victim,
-                            1i32 << spell.school,
-                            Some(spell),
-                        ))
+                // Positive-spell immunity gate
+                // (`Spell.cpp:5768-5770`, EXC-GAT-19 CLOSED):
+                // two-argument dispel-aware positivity plus
+                // spell immunity only, running even on self
+                // (`Unit.cpp:5604` ignores `castOnSelf`).
+                // Damage immunity never denies here — it
+                // misses at execution (`:1174` for
+                // non-positive, plus the unguarded delayed
+                // recheck `:1724`, both OUT of the gate
+                // seam). Instant positive damage-only casts
+                // therefore start and HIT (no execution
+                // gate on the instant path); the delayed
+                // shape is the named GAT-19 residual.
+                if spell.is_positive_spell_for(!Self::is_hostile_pair(caster, victim))
+                    && self.is_immune_to_spell(victim, spell, victim == caster)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_TARGET_AURASTATE);
                 }

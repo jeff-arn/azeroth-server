@@ -441,6 +441,10 @@ def effectPickpocket : Nat := 71
 /-- `effect::SKIN_PLAYER_CORPSE` (defines.rs:46). -/
 def effectSkinPlayerCorpse : Nat := 116
 
+/-- `effect::DISPEL` (defines.rs:12): the only victim-dependent
+positivity arm (EXC-GAT-19 CLOSED). -/
+def effectDispel : Nat := 38
+
 /-- `power::MANA` (defines.rs:505); health is
 `AzerothSpec.Cast.powerHealth` verbatim. -/
 def powerMana : Nat := 0
@@ -560,9 +564,11 @@ entry.rs:70-181; field indices in the Rust docs). Only gate
 inputs are carried: DBC range values arrive as the
 `rangeMinPositive` projection plus per-arm distance
 predicates, and `isPositive` projects `is_positive_spell`
-(entry.rs:877-879). GAT-19 records that Rust calls the
-0-argument form where C++ passes caster and target
-(SpellEntry.cpp:783-793). -/
+(entry.rs:877-879). EXC-GAT-19 CLOSED: the immunity arm reads
+`isPositiveSpellFor` (two-argument, dispel-aware) instead of
+this projection; the bounce arm and the aura gates keep the
+0-argument projection (their C++ two-argument counterparts
+are out of scope, named at `checkExplicitUnit`). -/
 structure SpellInfo where
   /-- `id`. -/
   id : Nat
@@ -1040,6 +1046,30 @@ charmed-pet rule (Spell.cpp:5728-5766); U-GAT-3 (those
 bodies unread) is named there too. -/
 def isHostilePair (aPlayer bPlayer : Bool) : Bool :=
   aPlayer != bPlayer
+
+/-- Two-argument effect positivity (EXC-GAT-19 CLOSED;
+`is_positive_effect_for`, entry.rs; C++
+`IsPositiveEffect`, SpellEntry.cpp:795-1008): dispel reads
+the pair's friendliness (`IsFriendlyTo`, :834-846, via the
+`isHostilePair` xor); every other effect keeps its
+`is_positive_effect` projection. -/
+def isPositiveEffectFor (friendly : Bool) (e : EffectInfo) : Bool :=
+  if e.effect == effectDispel then friendly else e.positive
+
+/-- Two-argument spell positivity (EXC-GAT-19 CLOSED;
+`is_positive_spell_for`, entry.rs; C++ `IsPositiveSpell`,
+SpellEntry.cpp:783-793): spells without a dispel effect keep
+the `isPositive` projection verbatim; spells with one
+conjoin the pair-aware effect votes. Self pairs are friendly
+(`isHostilePair` is false on equal kinds), matching C++
+`IsFriendlyTo` on self. -/
+def isPositiveSpellFor (caster : CasterInfo)
+    (victim : UnitTargetInfo) (s : SpellInfo) : Bool :=
+  if s.effects.any fun e => e.effect == effectDispel then
+    let friendly := !isHostilePair caster.isPlayerGuid
+      victim.isPlayer
+    s.effects.all fun e => isPositiveEffectFor friendly e
+  else s.isPositive
 
 /-- Creature-type mask (damage.rs:11-26): players read as
 humanoid type 7; type 0 reads mask 0. Carried as `Nat`;
@@ -2030,9 +2060,15 @@ Divergences kept, each at its arm:
 * U-GAT-1: the D5 caster-source exemption equivalence
   (cast.rs:1132-1143 against SpellEntry.h:926) is claimed in
   Rust and was not verified against the loader table.
-* EXC-GAT-19: damage-immunity OR runs at check time where
-  C++ runs it at execution (Spell.cpp:1174); self-cast
-  skip here against the C++ bypass argument (:5769).
+* EXC-GAT-19 CLOSED by 408-GAT-19: the immunity arm reads
+  spell immunity only (`IsImmuneToSpell`, Spell.cpp:5769;
+  the damage OR lives at execution, :1174, plus the
+  unguarded delayed recheck, :1724, both OUT of this seam),
+  runs even on self (`Unit.cpp:5604` ignores `castOnSelf`),
+  and takes two-argument dispel-aware positivity
+  (`isPositiveSpellFor`, SpellEntry.cpp:783-793). The bounce
+  arm keeps 0-argument positivity (its two-argument
+  counterpart rides GAT-21 scope, still OPEN).
 * EXC-GAT-20: the xor `isHostilePair` against full valid
   attack/helpful plus pet rule (:5728-5766); U-GAT-3.
 * EXC-GAT-21: chain-rank vote against the spell-group
@@ -2072,8 +2108,8 @@ def checkExplicitUnit (ctx : GateContext)
             && !checkTargetCreatureType s victim then
           some (if victim.isPlayer then failedTargetIsPlayer
             else failedBadTargets)
-        else if v ≠ caster.guid && s.isPositive
-            && (victim.spellImmune || victim.damageImmune)
+        else if isPositiveSpellFor caster victim s
+            && victim.spellImmune
           then some failedTargetAurastate
         else if v ≠ caster.guid
             && s.attributes = facesCasterAttributes

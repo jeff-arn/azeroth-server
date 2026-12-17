@@ -3946,8 +3946,8 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-18", step);
     }
-    // EXC-GAT-19: check-time immunity OR fires (103), and the
-    // self-unit skips the creature-type arm (10, never 109).
+    // EXC-GAT-19 CLOSED: spell leg fires 103 (explicit:12); the
+    // self-unit runs the arm and falls through to 10 (never 109).
     if step.trace == "explicit" && (step.idx == 12 || step.idx == 35) {
         let want = if step.idx == 12 {
             "deny:103"
@@ -6519,4 +6519,299 @@ fn probe_408_gat18_triggered_null_unit_starts() {
         packets.is_empty(),
         "triggered success stays silent (0 packets)"
     );
+}
+
+/// JEF-408 GAT-19a: a positive spell on a damage-only-immune victim must
+/// START — C++ checks only spell immunity at cast time
+/// (`IsImmuneToSpell`, `Spell.cpp:5769`); damage immunity misses at
+/// execution (`:1174`). Staging: custom 91987 (positive, school 1, mech 0,
+/// ENEMY) at `imm` (school mask matches, mech does not). Outcome only (miss
+/// at execution unasserted). RED pre-fix: `Failed(103)` (OR).
+#[test]
+fn probe_408_gat19_damage_only_immune_starts() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91987);
+    row.custom = 0x004;
+    row.school = 1;
+    row.mechanic = 0;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40822);
+    let p1 = fix.p1;
+    let imm = fix.imm;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, imm);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, imm, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91987);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91987,
+        CastTarget::Unit(imm),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-19a damage-only immune => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "damage-only immune must start (miss at execution); RED pre-fix: Failed(103)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("408 GAT-19a wire: {} packets", packets.len());
+}
+/// JEF-408 GAT-19 instant pin: a positive INSTANT spell on a
+/// damage-only-immune victim starts AND hits — C++ has no
+/// execution gate on the instant path (the `:1724` recheck
+/// needs `speed`), and both Rust execution arms are
+/// positivity-gated (delayed `cast.rs:2072`, direct `:2563`).
+/// Staging mirrors GAT-19a (custom 91987, positive, school 1,
+/// mech 0, ENEMY) at `imm`. Hit evidence is the GO wire list
+/// (1 hit, 0 misses). DELAY SPLIT: delayed (speed>0) positive
+/// damage-only MISSES in the oracle (`:1724` unguarded
+/// recheck, which Rust lacks) — named GAT-19 residual; this
+/// pin covers the instant shape only.
+#[test]
+fn probe_408_gat19_damage_only_immune_instant_hits() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91987);
+    row.custom = 0x004;
+    row.school = 1;
+    row.mechanic = 0;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40825);
+    let p1 = fix.p1;
+    let imm = fix.imm;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, imm);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, imm, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91987);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91987,
+        CastTarget::Unit(imm),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-19 instant damage-only immune => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "damage-only immune must start (instant shape)"
+    );
+    let mut gos = Vec::new();
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_SPELL_GO {
+                gos.push(packet.body().to_vec());
+            }
+        }
+    }
+    // The GO broadcast reaches both players; the bodies are
+    // identical, so dedupe to the one wire shape.
+    gos.dedup();
+    assert_eq!(gos.len(), 1, "one GO shape for the instant cast");
+    let go = &gos[0];
+    let guids = Map::packed_guid_bytes(p1);
+    assert!(go.starts_with(&guids), "GO first guid is the caster");
+    let rest = &go[guids.len()..];
+    assert!(rest.starts_with(&guids), "GO second guid is the caster");
+    let rest = &rest[guids.len()..];
+    assert_eq!(
+        u32::from_le_bytes(rest[..4].try_into().expect("spell id")),
+        91987,
+        "GO spell id"
+    );
+    let rest = &rest[6..];
+    assert_eq!(rest[0], 1, "victim is HIT on the instant path");
+    let hit = u64::from_le_bytes(rest[1..9].try_into().expect("hit guid"));
+    assert_eq!(hit, imm.raw(), "hit victim is imm");
+    assert_eq!(rest[9], 0, "no miss on the instant path");
+}
+
+/// JEF-408 GAT-19 self pin: the gate runs even on self (C++
+/// `Unit.cpp:5604` ignores `castOnSelf`) — a self-cast positive
+/// spell fails 103 when the caster is spell-immune. Staging:
+/// custom 91988 (positive, school 1, UNIT) self-cast by p1
+/// holding a school-1 immunity holder (EX row 91990).
+/// Pre-fix: `Started` (self skip).
+#[test]
+fn probe_408_gat19_self_spell_immune_denies_103() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91988);
+    row.custom = 0x004;
+    row.school = 1;
+    row.effects[0] = fx1(2, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut imm_row = gate_spell(91990);
+    imm_row.attributes_ex = 0x0001_0000;
+    stores.spells.spells.insert(imm_row.id, imm_row);
+    let mut fix = setup_with_stores(stores, 40826);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91988);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    {
+        let mut holder = AuraHolder::new(91990, p1, 60, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::SCHOOL_IMMUNITY,
+            amount: 0,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 0b10,
+            mod_charges: 0,
+        });
+        fix.map.unit_base_mut(p1).expect("unit").auras.push(holder);
+    }
+    assert!(
+        fix.map
+            .is_immune_to_spell(p1, fix.map.stores.spells.get(91988).expect("row"), true),
+        "staged self immunity must hold"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91988,
+        CastTarget::Unit(p1),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-19 self spell-immune => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TARGET_AURASTATE),
+        "self-cast positive spell-immune must fail 103"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 103, "wire byte must be 103");
+}
+
+/// JEF-408 GAT-19 hostile-dispel pin: dispel reads the pair —
+/// hostile dispel is negative, so the gate skips and the cast
+/// starts even on a spell-immune victim. Staging: custom 91989
+/// (DISPEL, UNIT target so 0-arg reads positive, school 1,
+/// mech 1) p1 -> imm (hostile, spell-immune via mech mask).
+/// Gate outcome only (execution positivity stays 0-arg there —
+/// named skew residual).
+#[test]
+fn probe_408_gat19_hostile_dispel_starts() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91989);
+    row.school = 1;
+    row.mechanic = 1;
+    row.effects[0] = fx1(effect::DISPEL, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40827);
+    let p1 = fix.p1;
+    let imm = fix.imm;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, imm);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, imm, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91989);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let staged = fix.map.stores.spells.get(91989).expect("row").clone();
+    assert!(
+        staged.is_positive_spell(),
+        "0-arg must read positive (UNIT fallback)"
+    );
+    assert!(
+        !staged.is_positive_spell_for(false),
+        "hostile two-arg must read negative"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91989,
+        CastTarget::Unit(imm),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-19 hostile dispel => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "hostile dispel must start (gate skips negative)"
+    );
+}
+
+/// JEF-408 GAT-19 friendly-dispel control: friendly dispel is
+/// positive under both positivities, so a spell-immune victim
+/// stays 103 pre and post fix. Staging: 91989 (DISPEL, UNIT,
+/// school 1) p1 -> p2 (both players, friendly) with p2 holding
+/// the school-1 immunity holder (EX row 91990). GREEN both.
+#[test]
+fn probe_408_gat19_friendly_dispel_immune_stays_103() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91989);
+    row.school = 1;
+    row.effects[0] = fx1(effect::DISPEL, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut imm_row = gate_spell(91990);
+    imm_row.attributes_ex = 0x0001_0000;
+    stores.spells.spells.insert(imm_row.id, imm_row);
+    let mut fix = setup_with_stores(stores, 40828);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91989);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    {
+        let mut holder = AuraHolder::new(91990, p2, 60, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::SCHOOL_IMMUNITY,
+            amount: 0,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: 0b10,
+            mod_charges: 0,
+        });
+        fix.map.unit_base_mut(p2).expect("unit").auras.push(holder);
+    }
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91989,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-19 friendly dispel immune => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TARGET_AURASTATE),
+        "friendly dispel on spell-immune must stay 103"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 103, "wire byte must be 103");
 }

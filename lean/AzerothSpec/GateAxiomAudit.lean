@@ -404,6 +404,10 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_ctype_player_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_immune_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_damage_immune_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_self_spell_immune_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_hostile_dispel_starts_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friendly_dispel_immune_pin
+#print axioms AzerothSpec.Gate.isPositiveSpellFor_passthrough_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_faces_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_hostile_pin

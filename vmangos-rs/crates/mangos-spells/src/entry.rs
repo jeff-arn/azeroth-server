@@ -811,13 +811,16 @@ impl SpellEntry {
     /// deviation — out of scope (`SpellEntry.cpp:795`
     /// `IsPositiveEffect`): the Hellfire family gate, the dummy
     /// id set (net-o-matic, evil twin, the 27184..27203 unclear
-    /// targets), victim-dependent dispel, trigger-spell recursion
+    /// targets), trigger-spell recursion
     /// (`PERIODIC_TRIGGER_SPELL` needs the spell store;
     /// `ADD_TARGET_TRIGGER` is unconditionally positive in the
     /// oracle and stays out only as part of the unmodeled
     /// trigger set), mechanic-immunity misc sets, and spellmod
-    /// misc sets. All but the trigger-set exception need
-    /// caster/victim context plus the spell store. The subset
+    /// misc sets. Victim-dependent dispel rides the `_for`
+    /// variants below (EXC-GAT-19 CLOSED); the 0-argument form
+    /// keeps the target-fallback deviation. All but the
+    /// trigger-set exception need caster/victim context plus
+    /// the spell store. The subset
     /// behavior that stays, consumed end to
     /// end by `spells.rs:427` (cast positivity),
     /// `dynobjects.rs:56` (trap friendliness), `combo.rs:145`
@@ -833,6 +836,22 @@ impl SpellEntry {
     /// the debuff-attribute veto.
     #[must_use]
     pub fn is_positive_effect(&self, effect_index: usize) -> bool {
+        self.is_positive_effect_inner(effect_index, None)
+    }
+
+    /// Two-argument effect positivity (EXC-GAT-19 CLOSED; C++
+    /// `IsPositiveEffect`, `SpellEntry.cpp:795-1008`): dispel
+    /// reads the pair's friendliness (`IsFriendlyTo`,
+    /// `:834-846`; the caller passes `!is_hostile_pair`);
+    /// the `:837-842` charm/original-faction sub-arm is unported
+    /// (no original-faction read in Rust); every other arm
+    /// matches the 0-argument form.
+    #[must_use]
+    pub fn is_positive_effect_for(&self, effect_index: usize, friendly: bool) -> bool {
+        self.is_positive_effect_inner(effect_index, Some(friendly))
+    }
+
+    fn is_positive_effect_inner(&self, effect_index: usize, friendly: Option<bool>) -> bool {
         use crate::defines::{aura, effect};
         const CUSTOM_NEGATIVE: u32 = 0x002;
         const CUSTOM_POSITIVE: u32 = 0x004;
@@ -846,6 +865,11 @@ impl SpellEntry {
         let eff = &self.effects[effect_index];
         match eff.effect {
             effect::HEAL => return true,
+            effect::DISPEL => {
+                if let Some(f) = friendly {
+                    return f;
+                }
+            }
             effect::APPLY_AURA => match eff.apply_aura_name {
                 aura::MOD_STAT => {
                     if self.simple_value(effect_index) < 0 {
@@ -885,6 +909,15 @@ impl SpellEntry {
     #[must_use]
     pub fn is_positive_spell(&self) -> bool {
         (0..3).all(|i| self.effects[i].effect == 0 || self.is_positive_effect(i))
+    }
+
+    /// Two-argument holder positivity (EXC-GAT-19 CLOSED; C++
+    /// `IsPositiveSpell`, `SpellEntry.cpp:783-793`): positive
+    /// iff every applied effect is pair-positive. Matches the
+    /// 0-argument form on dispel-free spells.
+    #[must_use]
+    pub fn is_positive_spell_for(&self, friendly: bool) -> bool {
+        (0..3).all(|i| self.effects[i].effect == 0 || self.is_positive_effect_for(i, friendly))
     }
 
     /// True when either channeled attribute bit is set (0x04 or
@@ -3355,6 +3388,29 @@ mod spell_specific_tests {
             ],
             ..SpellEntry::default()
         }
+    }
+
+    /// JEF-408 GAT-19: two-argument positivity pins. Dispel
+    /// reads the pair's friendliness; dispel-free spells match
+    /// the 0-argument form on both polarities.
+    #[test]
+    fn is_positive_spell_for_dispel_pins() {
+        let mut dispel = nsrow(91989);
+        dispel.effects[0].effect = effect::DISPEL;
+        dispel.effects[0].implicit_target_a = tgt::UNIT;
+        // 0-argument keeps the target-fallback deviation (UNIT is
+        // positive-fallback).
+        assert!(dispel.is_positive_spell());
+        // Two-argument reads friendliness.
+        assert!(dispel.is_positive_spell_for(true));
+        assert!(!dispel.is_positive_spell_for(false));
+        // Dispel-free spells agree on both polarities.
+        let pos = nsrow(9448);
+        assert!(pos.is_positive_spell_for(true) && pos.is_positive_spell_for(false));
+        let mut neg = nsrow(9452);
+        neg.effects[0].implicit_target_a = tgt::UNIT_ENEMY;
+        assert!(!neg.is_positive_spell());
+        assert!(!neg.is_positive_spell_for(true) && !neg.is_positive_spell_for(false));
     }
 
     #[test]

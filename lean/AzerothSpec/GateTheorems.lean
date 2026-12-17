@@ -231,6 +231,14 @@ def fxEnemyEffect : EffectInfo where
 def fxUnitSpell : SpellInfo :=
   { fxSpell with effects := [fxEnemyEffect] }
 
+/-- One dispel effect with a positive zero-argument projection
+(positive-fallback target mode, e.g. UNIT). -/
+def fxDispelEffect : EffectInfo where
+  effect := effectDispel
+  implicitTargetA := 25
+  implicitTargetB := 0
+  positive := true
+
 /-! ## Failure-code values (GAT-29 census)
 
 Each pin records the enum-counted 1.12.1 value the model
@@ -435,7 +443,7 @@ theorem effect_id_values :
       ∧ effectLearnSpell = 36 ∧ effectApplyAreaAuraParty = 35
       ∧ effectResurrect = 18 ∧ effectResurrectNew = 113
       ∧ effectSkinning = 95 ∧ effectPickpocket = 71
-      ∧ effectSkinPlayerCorpse = 116 := by decide
+      ∧ effectSkinPlayerCorpse = 116 ∧ effectDispel = 38 := by decide
 
 /-- Power, aura-state, class, skill, and creature-type ids. -/
 theorem misc_id_values :
@@ -2539,13 +2547,50 @@ theorem checkExplicitUnit_immune_pin :
       { fxVictim with spellImmune := true } fxOpts 25 false
       = some failedTargetAurastate := by decide
 
-/-- EXC-GAT-19: damage immunity alone fires the same arm
-(the check-time OR). -/
+/-- EXC-GAT-19 CLOSED: damage immunity alone no longer fires
+the arm (the check-time OR is gone; damage immunity misses
+at execution, Spell.cpp:1174/:1724) — the cast falls through
+to allow. -/
 theorem checkExplicitUnit_damage_immune_pin :
     checkExplicitUnit fxCtx fxCaster
       { fxUnitSpell with isPositive := true } (.unit 2)
       { fxVictim with damageImmune := true } fxOpts 25 false
+      = none := by decide
+
+/-- EXC-GAT-19 CLOSED: the arm runs even on self (C++
+`Unit.cpp:5604` ignores `castOnSelf`) — a self-cast positive
+spell on a spell-immune caster fails `TARGET_AURASTATE`. -/
+theorem checkExplicitUnit_self_spell_immune_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true } (.unit 1)
+      { fxVictim with spellImmune := true } fxOpts 25 false
       = some failedTargetAurastate := by decide
+
+/-- EXC-GAT-19 CLOSED: a hostile dispel reads negative
+(pair-aware) despite its positive projection — the arm skips
+and the cast falls through to allow even on a spell-immune
+victim. -/
+theorem checkExplicitUnit_hostile_dispel_starts_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true, effects := [fxDispelEffect] } (.unit 2)
+      { fxVictim with spellImmune := true } fxOpts 25 false
+      = none := by decide
+
+/-- EXC-GAT-19 CLOSED: a friendly dispel reads positive — on a
+spell-immune victim the arm fires `TARGET_AURASTATE`. -/
+theorem checkExplicitUnit_friendly_dispel_immune_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true, effects := [fxDispelEffect] } (.unit 2)
+      { fxVictim with isPlayer := true, spellImmune := true } fxOpts 25 false
+      = some failedTargetAurastate := by decide
+
+/-- EXC-GAT-19 CLOSED: spells without a dispel effect keep the
+`isPositive` projection verbatim (both polarities) — the
+zero-flip mechanism for the golden set. -/
+theorem isPositiveSpellFor_passthrough_pin :
+    isPositiveSpellFor fxCaster fxVictim fxUnitSpell = false
+      ∧ isPositiveSpellFor fxCaster fxVictim
+        { fxUnitSpell with isPositive := true } = true := by decide
 
 /-- Arm: faces-caster shape out of arc fails `NOT_INFRONT`. -/
 theorem checkExplicitUnit_faces_pin :
