@@ -567,10 +567,11 @@ impl SpellEntry {
     /// (`UNIT_FIELD_POWER_COST_MODIFIER + school`,
     /// `Spell.cpp:7080`) + creature-level scaling
     /// (`SPELL_ATTR_SCALES_WITH_CREATURE_LEVEL`,
-    /// `Spell.cpp:7088-7089`), floored at 0. No spell mods
-    /// (`SPELLMOD_COST` applies between the flat mod and the
-    /// scaling in the oracle, `:7084-7086`) and no percent
-    /// multiplier (`:7093`, arm 14d stays open). The
+    /// `Spell.cpp:7088-7089`) + the school percent
+    /// multiplier (`UNIT_FIELD_POWER_COST_MULTIPLIER +
+    /// school`, `Spell.cpp:7093`), floored at 0. No spell
+    /// mods (`SPELLMOD_COST` applies between the flat mod
+    /// and the scaling in the oracle, `:7084-7086`). The
     /// use-all-mana attribute drains the full pool (before
     /// the flat modifier, as in the oracle). `spell_rank`
     /// is the C++ `GetSpellRank` read: creature level
@@ -583,6 +584,8 @@ impl SpellEntry {
     /// `caster_level` is the C++ `caster->GetLevel()`
     /// read: uncapped, any unit kind (unlike the
     /// creature-gated rank) — callers pass `unit_level`.
+    /// `school_pct_mult` is the `GetFloatValue` read at
+    /// the spell's school (same read-only convention).
     ///
     /// FLOAT MODELING (14c): the oracle computes the
     /// divisor and quotient in `f32` (`1.117f`,
@@ -598,6 +601,15 @@ impl SpellEntry {
     /// in exact `Rat` (`f32`-as-`Rat` convention; binary
     /// rounding not modeled) with truncation toward zero
     /// (`ratTrunc`).
+    ///
+    /// FLOAT MODELING (14d): the oracle scales by
+    /// `powerCost * (1.0f + mult)` in `f32` (the
+    /// parenthesized sum first) and truncates toward zero
+    /// via `int32()`, unconditionally — a zero field is
+    /// the identity on every `f32`-exact cost. The port
+    /// does the same (`as i32`); Lean mirrors in exact
+    /// `Rat` with `ratTrunc`, after the scaling arm and
+    /// before the floor.
     #[must_use]
     #[allow(clippy::too_many_arguments)] // one scalar per oracle input
     pub fn power_cost(
@@ -610,6 +622,7 @@ impl SpellEntry {
         spell_rank: u32,
         school_flat_mod: i32,
         caster_level: u32,
+        school_pct_mult: f32,
     ) -> u32 {
         const ATTR_EX_USE_ALL_MANA: u32 = 0x0000_0002;
         const ATTR_SCALES_WITH_CREATURE_LEVEL: u32 = 0x0008_0000;
@@ -642,6 +655,10 @@ impl SpellEntry {
                     / (1.117_f32 * self.spell_level as f32 / caster_level as f32 - 0.1327_f32))
                     as i32;
             }
+        }
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        {
+            cost = (cost as f32 * (1.0_f32 + school_pct_mult)) as i32;
         }
         if cost < 0 { 0 } else { cost as u32 }
     }
@@ -2865,11 +2882,20 @@ mod tests {
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost_percentage = 100;
         entry.power_type = crate::defines::power::MANA;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0), 1200);
+        assert_eq!(
+            entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0, 0.0),
+            1200
+        );
         entry.power_type = crate::defines::power::HEALTH;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0), 1500);
+        assert_eq!(
+            entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0, 0.0),
+            1500
+        );
         entry.power_type = crate::defines::power::ENERGY;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0), 3000);
+        assert_eq!(
+            entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0, 0.0),
+            3000
+        );
     }
 
     #[test]
@@ -2881,12 +2907,12 @@ mod tests {
         entry.mana_cost = 50;
         entry.mana_cost_per_level = 10;
         entry.base_level = 3;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0), 20);
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10, 0, 0), 40);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, 0.0), 20);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10, 0, 0, 0.0), 40);
         // `maxLevel` caps the rank the caller passes, but a
         // capped rank still flows through the same equation:
         // rank 5 (cap for `maxLevel` 1) pays 30.
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5, 0, 0), 30);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5, 0, 0, 0.0), 30);
     }
 
     #[test]
@@ -2897,16 +2923,16 @@ mod tests {
         // 10 - 50 floors at 0.
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost = 100;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 50, 0), 150);
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -30, 0), 70);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 50, 0, 0.0), 150);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -30, 0, 0.0), 70);
         entry.mana_cost = 10;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -50, 0), 0);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -50, 0, 0.0), 0);
         // The use-all-mana drain returns before the flat
         // modifier, as in the oracle: pool 77, not 127.
         entry.mana_cost = 100;
         entry.attributes_ex = 0x0000_0002;
         entry.power_type = crate::defines::power::MANA;
-        assert_eq!(entry.power_cost(77, 100, 100, 100, 100, 0, 50, 0), 77);
+        assert_eq!(entry.power_cost(77, 100, 100, 100, 100, 0, 50, 0, 0.0), 77);
     }
 
     #[test]
@@ -2920,9 +2946,9 @@ mod tests {
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost = 100;
         entry.spell_level = 20;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10), 100);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10, 0.0), 100);
         entry.attributes = 0x0008_0000;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10), 47);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10, 0.0), 47);
     }
 
     #[test]
@@ -2934,7 +2960,7 @@ mod tests {
         entry.mana_cost = 105;
         entry.spell_level = 20;
         entry.attributes = 0x0008_0000;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10), 49);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10, 0.0), 49);
     }
 
     #[test]
@@ -2947,7 +2973,41 @@ mod tests {
         entry.mana_cost = 100;
         entry.spell_level = 20;
         entry.attributes = 0x0008_0000;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0), 0);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, 0.0), 0);
+    }
+
+    #[test]
+    fn school_pct_mult_scales_cost() {
+        // `Spell.cpp:7093`: the school percent multiplier
+        // scales the post-flat, post-scaling total by
+        // `(1.0 + mult)` in `f32`, truncating toward zero.
+        // Cost 100 with a 0.5 field (the 91020 probe
+        // shape) pays 150; a zero field is the identity.
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 100;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, 0.5), 150);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, 0.0), 100);
+    }
+
+    #[test]
+    fn school_pct_mult_truncates_toward_zero() {
+        // Truncation direction, not rounding: cost 100
+        // with a 0.037 field products 103.7, which pays
+        // 103 (rounding would pay 104).
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 100;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, 0.037), 103);
+    }
+
+    #[test]
+    fn school_pct_mult_floor_applies_after() {
+        // The floor applies after the multiplier: a -2.0
+        // field drives cost 100 to -100, which pays 0 —
+        // and a discounting -0.5 field pays 50.
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 100;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, -2.0), 0);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0, -0.5), 50);
     }
 
     #[test]

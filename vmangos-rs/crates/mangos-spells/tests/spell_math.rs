@@ -73,7 +73,7 @@ fn spell_math_matches_oracle() {
         // arm (max, health, create mana/health) at rank 0
         // with a zero flat modifier.
         assert_eq!(
-            e.power_cost(0, 1000, 1000, 1000, 1000, 0, 0, 0),
+            e.power_cost(0, 1000, 1000, 1000, 1000, 0, 0, 0, 0.0),
             case.expected_power_cost,
             "power cost spell {} ({})",
             e.id,

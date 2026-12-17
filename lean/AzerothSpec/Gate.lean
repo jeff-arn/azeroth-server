@@ -771,6 +771,14 @@ structure CasterInfo where
   (probe-only, GAT-4b precedent), so the default is
   verdict-inert. -/
   powerCostFlatMod : Int := 0
+  /-- `GetFloatValue(UNIT_FIELD_POWER_COST_MULTIPLIER +
+  school)` at the spell's school (`power_cost_pct_mult`,
+  cast.rs; `Spell.cpp:7093`; EXC-GAT-14 14d arm CLOSED by
+  410-GAT-14d). Exact `Rat` (the `f32`-as-`Rat`
+  convention; binary rounding is not modeled). Default
+  0: no golden stages a nonzero field (probe-only,
+  GAT-4b precedent), so the default is verdict-inert. -/
+  powerCostPctMult : Rat := 0
   /-- Collected COST-mod sums (op 14), no charge drops at
   the check (`drop_charge = false`). -/
   costMods : SpellModSums
@@ -1190,11 +1198,11 @@ drains the whole pool (health reads the full health value);
 otherwise flat plus ranked per-level plus the percentage arm
 on create health (health), create mana (mana), or max power
 (everything else), plus the school flat modifier, plus
-creature-level scaling when the attribute is set, floored
-at 0. Integer division is Rust `u32` division on the
-percentage arm; the flat arm is the Rust `i32` sum
-`manaCost + manaCostPerLevel * (rank / 5 - baseLevel)`
-(`Spell.cpp:7051`), carried exactly.
+creature-level scaling when the attribute is set, plus the
+school percent multiplier, floored at 0. Integer division
+is Rust `u32` division on the percentage arm; the flat arm
+is the Rust `i32` sum `manaCost + manaCostPerLevel * (rank
+/ 5 - baseLevel)` (`Spell.cpp:7051`), carried exactly.
 
 RAT MODELING (14c): the oracle computes the scaling
 divisor and quotient in `f32` and truncates toward zero
@@ -1208,6 +1216,17 @@ An exact-zero divisor needs `spellLevel` 1327 (1327 is
 prime and coprime to the denominator), unreachable;
 `Rat` division by zero reads 0 there.
 
+RAT MODELING (14d): the oracle scales the post-scaling
+total by `(1.0f + mult)` in `f32` (the parenthesized sum
+first) and truncates toward zero via `int32()`,
+unconditionally; Rust ports that shape verbatim. Here
+the computation is exact `Rat` with `ratTrunc`. A zero
+field takes the scaled total directly (the zero-gate):
+the oracle computes `int32(x * 1.0f)`, which is `x` on
+every `f32`-exact cost, so the gate is observably
+identical on the modeled domain and keeps the
+mult-free statements in their 14c form.
+
 Divergences:
 * EXC-GAT-14 rank arm CLOSED by 410-GAT-14a: the per-level
   term uses `spellRank` where the old code used rank 0.
@@ -1218,8 +1237,11 @@ Divergences:
   creature-level scaling (`Spell.cpp:7088-7089`) divides
   the post-flat total when the attribute is set, before
   the floor.
-  Kept: the percent multiplier (:7093) has no Rust
-  counterpart and none here (arm 14d stays open).
+* EXC-GAT-14 14d arm CLOSED by 410-GAT-14d: the school
+  percent multiplier (`powerCostPctMult`,
+  `Spell.cpp:7093`) scales the post-scaling total by
+  `(1 + mult)` with truncation toward zero, before the
+  floor. Nothing stays open: EXC-GAT-14 CLOSED in full.
 The spell-mod half (COST op, no charge drop at the check)
 is `gatePower` via the cooldown seam's `moddedDuration`. -/
 def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
@@ -1242,7 +1264,7 @@ def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
         base * s.manaCostPercentage / 100
       else 0
     let preScale : Int := flat + (pct : Int) + caster.powerCostFlatMod
-    let total : Int :=
+    let scaled : Int :=
       if hasBit s.attributes attrScalesWithCreatureLevel then
         if caster.casterLevel = 0 then 0
         else
@@ -1251,7 +1273,10 @@ def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
               / (caster.casterLevel : Rat) - (1327 / 10000 : Rat)
           ratTrunc ((preScale : Rat) / divisor)
       else preScale
-    if total < 0 then 0 else total.toNat
+    let multed : Int :=
+      if caster.powerCostPctMult = 0 then scaled
+      else ratTrunc ((scaled : Rat) * (1 + caster.powerCostPctMult))
+    if multed < 0 then 0 else multed.toNat
 
 /-- Shapeshift gate body (Rust `shapeshift_cast_error`,
 cooldown.rs:878-934; C++ `GetErrorAtShapeshiftedCast`,

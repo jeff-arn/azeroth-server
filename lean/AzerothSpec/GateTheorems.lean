@@ -786,17 +786,19 @@ theorem checkTargetCreatureType_mask_pins :
 
 /-! ## Power cost (P-GAT-9 body) -/
 
-/-- EXC-GAT-14 rank + 14b + 14c arms CLOSED
-(410-GAT-14a/b/c, named at `powerCost`): the flat arm is
-the ranked form `manaCost + manaCostPerLevel * (spellRank
-/ 5 - baseLevel)` (`Spell.cpp:7051`) plus the school flat
-modifier (`Spell.cpp:7080`), on the non-use-all-mana,
-no-percentage, scaling-unset branch. -/
+/-- EXC-GAT-14 rank + 14b + 14c + 14d arms CLOSED
+(410-GAT-14a/b/c/d, named at `powerCost`): the flat arm
+is the ranked form `manaCost + manaCostPerLevel *
+(spellRank / 5 - baseLevel)` (`Spell.cpp:7051`) plus
+the school flat modifier (`Spell.cpp:7080`), on the
+non-use-all-mana, no-percentage, scaling-unset,
+zero-mult branch. -/
 theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
     (hall : hasBit s.attributesEx attrExUseAllMana = false)
     (hpct : s.manaCostPercentage = 0)
     (hscale : hasBit s.attributes attrScalesWithCreatureLevel
-      = false) :
+      = false)
+    (hmult : c.powerCostPctMult = 0) :
     powerCost s c
       = (if (s.manaCost : Int)
             + (s.manaCostPerLevel : Int)
@@ -810,7 +812,7 @@ theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
                 - (s.baseLevel : Int))
             + c.powerCostFlatMod).toNat) := by
   unfold powerCost
-  simp [hall, hpct, hscale]
+  simp [hall, hpct, hscale, hmult]
 
 /-- Use-all-mana on health power drains the health value. -/
 theorem powerCost_use_all_health_pin :
@@ -1001,6 +1003,50 @@ theorem powerCost_creature_scale_unset_pin :
       manaCost := 100, spellLevel := 20 }
       { fxCaster with casterLevel := 10 } = 100 := by
   decide
+
+/-- EXC-GAT-14d: the 91020 probe shape with a 0.5 school
+percent multiplier costs 150 (`100 * 1.5`); the probe
+asserts the gate denies a 100 pool. -/
+theorem powerCost_pct_mult_pin :
+    powerCost { fxSpell with manaCost := 100 }
+      { fxCaster with powerCostPctMult := (1 / 2 : Rat) }
+      = 150 := by
+  norm_num [powerCost, spellRank, hasBit,
+    attrScalesWithCreatureLevel, attrExUseAllMana,
+    ratTrunc, ratFloor, fxSpell, fxCaster]
+
+/-- EXC-GAT-14d: truncation direction, not rounding —
+`100 * 1.037 = 103.7` pays 103. -/
+theorem powerCost_pct_mult_trunc_pin :
+    powerCost { fxSpell with manaCost := 100 }
+      { fxCaster with
+        powerCostPctMult := (37 / 1000 : Rat) }
+      = 103 := by
+  norm_num [powerCost, spellRank, hasBit,
+    attrScalesWithCreatureLevel, attrExUseAllMana,
+    ratTrunc, ratFloor, fxSpell, fxCaster]
+
+/-- EXC-GAT-14d: the floor applies after the
+multiplier — a -2.0 field drives cost 100 to -100,
+which pays 0. -/
+theorem powerCost_pct_mult_floor_pin :
+    powerCost { fxSpell with manaCost := 100 }
+      { fxCaster with powerCostPctMult := (-2 : Rat) }
+      = 0 := by
+  norm_num [powerCost, spellRank, hasBit,
+    attrScalesWithCreatureLevel, attrExUseAllMana,
+    ratTrunc, ratFloor, fxSpell, fxCaster]
+
+/-- EXC-GAT-14d: a discounting field cuts the cost —
+a -0.5 field on cost 100 pays 50. -/
+theorem powerCost_pct_mult_discount_pin :
+    powerCost { fxSpell with manaCost := 100 }
+      { fxCaster with
+        powerCostPctMult := (-1 / 2 : Rat) }
+      = 50 := by
+  norm_num [powerCost, spellRank, hasBit,
+    attrScalesWithCreatureLevel, attrExUseAllMana,
+    ratTrunc, ratFloor, fxSpell, fxCaster]
 
 /-! ## Shapeshift body (P-GAT-8) -/
 

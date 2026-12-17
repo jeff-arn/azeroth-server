@@ -2728,7 +2728,7 @@ impl Map {
         self.unit_value_f32(guid, offsets::UNIT_FIELD_BOUNDINGRADIUS)
     }
 
-    fn unit_value_f32(&self, guid: ObjectGuid, index: u16) -> f32 {
+    pub(crate) fn unit_value_f32(&self, guid: ObjectGuid, index: u16) -> f32 {
         if let Some(entry) = self.players.get(&guid) {
             return entry.player.unit.world.object.values().get_f32(index);
         }

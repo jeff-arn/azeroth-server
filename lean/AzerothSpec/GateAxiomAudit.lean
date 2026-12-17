@@ -148,6 +148,10 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.powerCost_creature_scale_trunc_pin
 #print axioms AzerothSpec.Gate.powerCost_creature_scale_level_zero_pin
 #print axioms AzerothSpec.Gate.powerCost_creature_scale_unset_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_mult_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_mult_trunc_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_mult_floor_pin
+#print axioms AzerothSpec.Gate.powerCost_pct_mult_discount_pin
 
 /-! ## Shapeshift body (P-GAT-8) -/
 #print axioms AzerothSpec.Gate.shapeshiftCastError_code_set

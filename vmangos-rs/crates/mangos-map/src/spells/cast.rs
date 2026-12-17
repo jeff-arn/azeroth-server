@@ -64,6 +64,19 @@ impl Map {
         self.unit_value_i32(caster, index)
     }
 
+    /// Power-cost school percent multiplier
+    /// (`GetFloatValue(UNIT_FIELD_POWER_COST_MULTIPLIER +
+    /// school)`, `Spell.cpp:7093`): same slot clamp and
+    /// read-only convention as the flat mod. Missing
+    /// records read 0.0 (the identity).
+    fn power_cost_pct_mult(&self, caster: ObjectGuid, school: u32) -> f32 {
+        let slot = usize::try_from(school)
+            .unwrap_or(0)
+            .min(MAX_SPELL_SCHOOL - 1);
+        let index = offsets::UNIT_FIELD_POWER_COST_MULTIPLIER + slot as u16;
+        self.unit_value_f32(caster, index)
+    }
+
     #[allow(clippy::too_many_lines)] // one prepare path
     pub fn cast_spell(
         &mut self,
@@ -359,6 +372,7 @@ impl Map {
                 self.power_cost_rank(caster, &spell),
                 self.power_cost_flat_mod(caster, spell.school),
                 self.unit_level(caster),
+                self.power_cost_pct_mult(caster, spell.school),
             );
             // Cost mods at the power check never
             // drop a charge (the take site does).
@@ -2714,6 +2728,7 @@ impl Map {
                 self.power_cost_rank(caster, &spell),
                 self.power_cost_flat_mod(caster, spell.school),
                 self.unit_level(caster),
+                self.power_cost_pct_mult(caster, spell.school),
             );
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let power_cost = self
