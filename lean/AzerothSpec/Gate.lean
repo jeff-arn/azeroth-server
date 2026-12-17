@@ -185,12 +185,6 @@ def failedLowlevel : Nat := 43
 skinning skill gate. Distinct from `failedLowlevel`. -/
 def failedLowCastlevel : Nat := 44
 
-/-- EXC-GAT-28 (wrong code, parity bug): the literal `0x2F`
-the Rust AV gate sends (cast.rs:310-314), which is the
-`NEED_AMMO` slot, not `SPELL_UNAVAILABLE`. Pinned as Rust
-behaves at `gateBattleground`. -/
-def failedAvRustLiteral : Nat := 47
-
 /-- `SPELL_FAILED_NOT_BEHIND` (defines.rs:569-570). -/
 def failedNotBehind : Nat := 51
 
@@ -237,12 +231,11 @@ def failedSilenced : Nat := 96
 /-- `SPELL_FAILED_SPELL_IN_PROGRESS` (defines.rs:589). -/
 def failedSpellInProgress : Nat := 97
 
-/-- EXC-GAT-28 record: `SPELL_FAILED_SPELL_UNAVAILABLE = 99`,
-the code C++ returns for the AV shredder gate
-(BattleGroundAV.cpp:1703 per JEF-400; enum counted under
-1.12.1 flags). Rust never sends it on this path; it sends
-`failedAvRustLiteral`. Recorded only. -/
-def excGat28FailedSpellUnavailable : Nat := 99
+/-- `SPELL_FAILED_SPELL_UNAVAILABLE` (defines.rs:
+`FAILED_SPELL_UNAVAILABLE`; `SpellDefines.h:465`, all
+`SUPPORTED_CLIENT_BUILD` gates true at 1.12.1): the AV
+shredder-gate code (EXC-GAT-28 CLOSED). -/
+def failedSpellUnavailable : Nat := 99
 
 /-- `SPELL_FAILED_STUNNED` (defines.rs:588). -/
 def failedStunned : Nat := 100
@@ -2380,7 +2373,8 @@ def scriptCheckCastNames : List String :=
 check_cast.rs:9-45; C++ `OnCheckCast`, Spell.cpp:6568-6569).
 MATCH at the end of the checks; the script bodies are OUT
 and arrive as `GateContext.scriptVerdict` evaluated on the
-resolved spell. BG order against this gate is GAT-28. -/
+resolved spell. The battleground gate runs ahead of it
+(EXC-GAT-28 CLOSED). -/
 def gateScriptHook (ctx : GateContext) : Option Nat :=
   ctx.scriptVerdict
 
@@ -2419,24 +2413,29 @@ def avStampedOwner (caster : CasterInfo) (spellId : Nat) :
     Option Nat :=
   (avTeamIndex spellId).map fun _ => caster.guid
 
-/-- P-GAT-21 battleground override (cast.rs:310-314;
+/-- P-GAT-21 battleground override (cast.rs BG arm;
 C++ `bg->CheckSpellCast` Spell.cpp:5840-5846 +
-BattleGroundAV.cpp:1688-1710). PARTIAL: shredder-owner
-logic MATCH (`avAllowed`).
-
-Divergences kept, all under EXC-GAT-28:
-* wrong code `failedAvRustLiteral` (47) against C++ 99;
-* runs for triggered casts where C++ skips triggered and
-  by-aura casts (:5833-5847);
-* end-of-chain position against mid-chain (:5840) — see
-  also P-GAT-20 order;
-* AV-only against the virtual battleground hook
-  (BattleGround.h:90). -/
+BattleGroundAV.cpp:1688-1710). EXACT (EXC-GAT-28
+CLOSED): shredder-owner logic MATCH (`avAllowed`),
+skips triggered and by-aura casts (:5833-5836),
+mid-chain after targets/range before power (:5840),
+and the `match` is the exhaustive virtual dispatch
+(`BattleGround.h:90`): only AV overrides the hook, so
+the `false` arm allows exactly like the C++ base. A
+blocked shredder summon fails `failedSpellUnavailable`
+(99). Position against power is golden-vacuous (the
+gate's rows are cost-0/reagentless) but pinned here in
+written order. -/
 def gateBattleground (ctx : GateContext)
-    (caster : CasterInfo) (s : SpellInfo) : Option Nat :=
-  if ctx.inAlteracBG && !avAllowed ctx caster s.id then
-    some failedAvRustLiteral
-  else none
+    (caster : CasterInfo) (s : SpellInfo)
+    (opts : CastOptions) : Option Nat :=
+  if opts.triggered || opts.triggeredByAura then none
+  else match ctx.inAlteracBG with
+    | true =>
+        if !avAllowed ctx caster s.id then
+          some failedSpellUnavailable
+        else none
+    | false => none
 
 /-! ## Composed pipeline -/
 
@@ -2463,6 +2462,9 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
       lowlevelPending with
   | some code => some code
   | none =>
+  match gateBattleground ctx caster s opts with
+  | some code => some code
+  | none =>
   match gatePower caster s opts with
   | some code => some code
   | none =>
@@ -2474,10 +2476,7 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   | none =>
   match gateCombo caster s target now with
   | some code => some code
-  | none =>
-  match gateScriptHook ctx with
-  | some code => some code
-  | none => gateBattleground ctx caster s
+  | none => gateScriptHook ctx
 
 /-- Composed cast gate chain (Rust `cast_spell`,
 verdict half; C++ `prepare` :3458-3550 +
@@ -2485,7 +2484,7 @@ verdict half; C++ `prepare` :3458-3550 +
 P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8,
 target body (15, 16, 17, 13-(G) pre-dispatch, 14 with
 10-inside and 13-in-block post-xor/bounce, 19-in-block,
-and 18), 9, 3, 12, 11, 20, 21. First failure wins;
+and 18), 21, 9, 3, 12, 11, 20. First failure wins;
 `started` means execution begins (OUT).
 
 Precedence exceptions (kept ones, none smoothed):

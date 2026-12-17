@@ -690,6 +690,10 @@ pub mod cast_result {
     pub const FAILED_PACIFIED: u8 = 90;
     pub const FAILED_STUNNED: u8 = 100;
     pub const FAILED_SPELL_IN_PROGRESS: u8 = 97;
+    /// `SPELL_FAILED_SPELL_UNAVAILABLE` (99): the AV
+    /// shredder-charm gate (`SpellDefines.h:465`, all
+    /// `SUPPORTED_CLIENT_BUILD` gates true at 1.12.1).
+    pub const FAILED_SPELL_UNAVAILABLE: u8 = 99;
     pub const FAILED_TARGETS_DEAD: u8 = 101;
     /// `SPELL_FAILED_TARGET_NOT_DEAD` (110): a
     /// death-only spell on a living unit target

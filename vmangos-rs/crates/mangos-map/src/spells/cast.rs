@@ -255,7 +255,38 @@ impl Map {
         ) {
             return fail(self, reason);
         }
-        // Power after targets, items, and range
+        // Battleground check-spell-cast override
+        // (`BattleGround::CheckSpellCast`,
+        // `BattleGround.h:90`; EXC-GAT-28 CLOSED):
+        // mid-chain after targets/range, before power
+        // (`Spell.cpp:5840-5845`). Skipped for triggered
+        // AND by-aura casts (`:5833-5836`), like
+        // `CheckRange` above it. The match is exhaustive
+        // over `BgKind`: only AV overrides the virtual
+        // (`BattleGroundAV.cpp:1688-1710`, shredder
+        // charms 21544/21565 fail `SPELL_UNAVAILABLE`
+        // = 99 while the team owner still charms one),
+        // and the base returns OK — WS/AB/None allow,
+        // exactly like the C++ fallthrough. Position is
+        // UNPROBED by design: the gate's rows are
+        // cost-0/reagentless, so no probe can fail a
+        // post-BG gate to discriminate it.
+        if !options.triggered && !options.triggered_by_aura {
+            let in_av = match self.bg.as_ref().map(|b| &b.kind) {
+                Some(crate::battlegrounds::BgKind::Av(_)) => true,
+                None
+                | Some(
+                    crate::battlegrounds::BgKind::None
+                    | crate::battlegrounds::BgKind::Ws(_)
+                    | crate::battlegrounds::BgKind::Ab(_),
+                ) => false,
+            };
+            if in_av && !self.av_check_spell_cast(caster, spell.id) {
+                return fail(self, cast_result::FAILED_SPELL_UNAVAILABLE);
+            }
+        }
+        // Power after targets, items, range, and the
+        // battleground gate
         // (`CheckPower`, `Spell.cpp:5851`; EXC-GAT-4
         // CLOSED). Item casts are free (power cost
         // returns 0 with a cast item); triggered casts
@@ -414,15 +445,6 @@ impl Map {
         if let Some(reason) = self.spell_script_on_check_cast(caster, &spell, target) {
             return fail(self, reason);
         }
-        // Battleground check-spell-cast override
-        // (AV shredder charms 21544/21565;
-        // `SPELL_FAILED_SPELL_UNAVAILABLE` = 0x2f).
-        if self.bg.as_ref().is_some_and(|b| b.bg_type_id == 1)
-            && !self.av_check_spell_cast(caster, spell.id)
-        {
-            return fail(self, 0x2F);
-        }
-
         // Triggered casts keep their DBC cast time
         // (no triggered zeroing; the spell simply shows
         // no cast bar and ticks outside the current-cast

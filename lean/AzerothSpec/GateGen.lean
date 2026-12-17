@@ -1579,8 +1579,9 @@ def scriptSteps : List StepDef :=
   ]
 
 /-- Batch D, Alterac gate: BG presence, owner/pet/entry
-gates, team index, triggered/by-aura no-exemptions
-(EXC-GAT-28), non-player and non-shredder passes. -/
+gates, team index, triggered/by-aura exemptions
+(EXC-GAT-28 CLOSED: skips), non-player and
+non-shredder passes. -/
 def avSteps : List StepDef :=
   [ { quietStep with reqId := 21565 }
   , { quietStep with reqId := 21565, ctx := { baseCtx with inAlteracBG := true, avOwners := [0, 0], avOwnerPetEntries := [none, none] } }

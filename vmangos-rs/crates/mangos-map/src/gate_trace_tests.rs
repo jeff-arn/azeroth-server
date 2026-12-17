@@ -77,7 +77,8 @@
 //! (combat-range generic max), -24 (no dest min), -25 (added
 //! range arms), -26 (insignia dead
 //! start), -27 (no-pet 76; the charm fallback has no Rust runtime
-//! to arrange), -28 (AV code 47, never 99), -29 (triggered packet
+//! to arrange), -28 CLOSED (AV code 99, triggered/by-aura
+//! skips), -29 (triggered packet
 //! silence), -30/31/32 (no hidden arms on all-clean start), -33
 //! (single check), -34 (single-mode collapse), EXC-GATE-7 (on-event
 //! and by-aura denies carry 60, never 23 — decision (a), consistent
@@ -4259,10 +4260,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("modes-arms", step);
     }
-    // EXC-GAT-28: the AV shredder gate runs the Rust literal
-    // (47, not the C++ 99) with no triggered/by-aura guard.
+    // EXC-GAT-28 CLOSED: the AV shredder gate fails 99
+    // on a held shredder (av:2) and skips triggered
+    // (av:7) and by-aura (av:8) casts.
     if step.trace == "av" && [2, 7, 8].contains(&step.idx) {
-        if step.gate != "deny:47" {
+        let want = if step.idx == 2 { "deny:99" } else { "allow" };
+        if step.gate != want {
             ctx.fail(format!("{here}: EXC-GAT-28: gate {}", step.gate));
         }
         ctx.hit("exc-gat-28", step);
@@ -4285,10 +4288,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         ctx.hit("script-arms", step);
     }
     // AV matrix: presence, owner/pet/entry gates, team index,
-    // no-exemptions, non-player/non-shredder passes.
+    // triggered/by-aura exemptions, non-player/non-shredder
+    // passes (EXC-GAT-28 CLOSED).
     if step.trace == "av" {
-        let want = if [2, 6, 7, 8, 11].contains(&step.idx) {
-            "deny:47"
+        let want = if [2, 6, 11].contains(&step.idx) {
+            "deny:99"
         } else {
             "allow"
         };
@@ -7955,4 +7959,184 @@ fn probe_407c_self_negative_bad_targets() {
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+// ===== Batch-8c runtime RED legs: JEF-413 AV shredder gate
+// (coordinator-triaged, `#[ignore]`d for fixer adoption, ONE commit).
+// C++ runs the BG check mid-chain (`Spell.cpp:5840-5845`: after
+// `CheckRange`, before `CheckPower`), skips it for triggered AND
+// by-aura casts (`!m_IsTriggeredSpell && !m_triggeredByAuraSpell`),
+// and the AV override fails `SPELL_FAILED_SPELL_UNAVAILABLE`, which
+// is 99 — Rust's hardcoded `0x2F` (47) is `NEED_AMMO`, the wrong
+// code. Rust also runs the check LAST. Golden flips: av:2,6,11 ->
+// deny:99; av:7,8 -> allow; av:9,10 hold. The position move
+// (post-check_target/pre-power) rides the same commit with no
+// dedicated probe: no later gate can fail for the fixed 21565/21544
+// rows (cost-0, reagentless, stance-free), so position has no
+// fixture-discriminable behavior. Arm (c) (AV-vs-virtual) is
+// behaviorally vacuous — no probe. =====
+
+/// Stage a type-1 AV battleground whose `team` shredder slot is held
+/// by `owner` riding the `body` pet (JEF-413 probe helper; mirrors
+/// the DRT `ctx.av` staging).
+fn stage_av_shredder_owner_413(
+    fix: &mut Fixture,
+    team: usize,
+    owner: ObjectGuid,
+    body: ObjectGuid,
+) {
+    let safe = mangos_world_data::battlegrounds::WorldSafeLoc {
+        id: 0,
+        map_id: 0,
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        orientation: 0.0,
+    };
+    fix.map.bg = Some(Box::new(crate::battlegrounds::BgState::new(
+        crate::battlegrounds::BgInit {
+            bg_type_id: 1,
+            bracket_id: 0,
+            client_instance_id: 0,
+            name: String::new(),
+            min_players_per_team: 0,
+            max_players_per_team: 0,
+            alliance_win_spell: 0,
+            alliance_lose_spell: 0,
+            horde_win_spell: 0,
+            horde_lose_spell: 0,
+            alliance_start: safe,
+            horde_start: safe,
+            player_skin_ref_loot_id: 0,
+            level_min: 0,
+            level_max: 0,
+        },
+        0,
+    )));
+    if let Some(bg) = fix.map.bg.as_mut()
+        && let crate::battlegrounds::BgKind::Av(av) = &mut bg.kind
+    {
+        av.shredder_owners[team] = owner;
+    }
+    fix.map.pets.insert(body, new_pet(owner));
+}
+
+/// JEF-413 code leg (golden av:2): a shredder summon while the team's
+/// shredder is held must fail 99 (`SPELL_UNAVAILABLE`) — Rust's
+/// `0x2F` (47) is `NEED_AMMO`. Staging: AV + owner[0]=p2 on shredder
+/// + taught 21565 (A2) at `Unit(p2)`. RED pre-fix: `Failed(47)`.
+#[test]
+fn probe_413_code_shredder_deny_99() {
+    let mut fix = setup(41320);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 21565);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let shred = fix.shred;
+    stage_av_shredder_owner_413(&mut fix, 0, p2, shred);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        21565,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("413 code held shredder => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(99),
+        "held shredder must fail 99; RED pre-fix: Failed(47)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 99, "wire byte must be 99");
+}
+
+/// JEF-413 triggered leg (golden av:7): a TRIGGERED shredder summon
+/// skips the AV gate entirely (`Spell.cpp:5832`) — C++ never consults
+/// the battleground. Staging: av:2 shape + `triggered`. (Taught: the
+/// known check is 407's business, not this leg's.) RED pre-fix:
+/// `Failed(47)`.
+#[test]
+fn probe_413_triggered_shredder_skips() {
+    let mut fix = setup(41321);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 21565);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let shred = fix.shred;
+    stage_av_shredder_owner_413(&mut fix, 0, p2, shred);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        21565,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("413 triggered held shredder => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered shredder must skip the AV gate; RED pre-fix: Failed(47)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-413 by-aura leg (golden av:8): a by-aura (non-triggered)
+/// shredder summon skips the AV gate (`!m_triggeredByAuraSpell`,
+/// `Spell.cpp:5833`) — mirrors av:8 exactly (`byaura` bool set,
+/// aura-spell id 0). Staging: av:2 shape + `triggered_by_aura`. RED
+/// pre-fix: `Failed(47)`.
+#[test]
+fn probe_413_byaura_shredder_skips() {
+    let mut fix = setup(41322);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 21565);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let shred = fix.shred;
+    stage_av_shredder_owner_413(&mut fix, 0, p2, shred);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        21565,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered_by_aura: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("413 by-aura held shredder => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "by-aura shredder must skip the AV gate; RED pre-fix: Failed(47)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("413 by-aura wire: {} packets", packets.len());
 }

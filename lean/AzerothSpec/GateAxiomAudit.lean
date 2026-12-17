@@ -27,7 +27,6 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.failedLineOfSight_eq
 #print axioms AzerothSpec.Gate.failedLowlevel_eq
 #print axioms AzerothSpec.Gate.failedLowCastlevel_eq
-#print axioms AzerothSpec.Gate.failedAvRustLiteral_eq
 #print axioms AzerothSpec.Gate.failedNotBehind_eq
 #print axioms AzerothSpec.Gate.failedNotInfront_eq
 #print axioms AzerothSpec.Gate.failedNotKnown_eq
@@ -41,7 +40,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.failedPacified_eq
 #print axioms AzerothSpec.Gate.failedSilenced_eq
 #print axioms AzerothSpec.Gate.failedSpellInProgress_eq
-#print axioms AzerothSpec.Gate.excGat28FailedSpellUnavailable_eq
+#print axioms AzerothSpec.Gate.failedSpellUnavailable_eq
 #print axioms AzerothSpec.Gate.failedStunned_eq
 #print axioms AzerothSpec.Gate.failedTargetsDead_eq
 #print axioms AzerothSpec.Gate.failedTargetNotDead_eq
@@ -56,7 +55,6 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.failedUnknown_eq
 #print axioms AzerothSpec.Gate.failedLowCastlevel_ne_failedLowlevel
 #print axioms AzerothSpec.Gate.failedNotInfront_ne_failedUnitNotInfront
-#print axioms AzerothSpec.Gate.failedAvRustLiteral_ne_unavailable
 #print axioms AzerothSpec.Gate.failedNotKnown_ne_failedUnknown
 
 /-! ## Gate vocabulary and `hasBit` -/
@@ -491,7 +489,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.avStampedOwner_pins
 #print axioms AzerothSpec.Gate.gateBattleground_of_not_bg
 #print axioms AzerothSpec.Gate.gateBattleground_blocked_pin
-#print axioms AzerothSpec.Gate.gateBattleground_ne_unavailable
+#print axioms AzerothSpec.Gate.gateBattleground_of_triggered
+#print axioms AzerothSpec.Gate.gateBattleground_of_triggeredByAura
 
 /-! ## Composed pipeline: first-failure order -/
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_gcd
@@ -501,8 +500,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_power
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_control
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_combo
-#print axioms AzerothSpec.Gate.gatesAfterSlot_first_script
-#print axioms AzerothSpec.Gate.gatesAfterSlot_last_battleground
+#print axioms AzerothSpec.Gate.gatesAfterSlot_first_battleground
+#print axioms AzerothSpec.Gate.gatesAfterSlot_last_script
 #print axioms AzerothSpec.Gate.gatesAfterSlot_none_iff
 
 /-! ## Composed pipeline: `checkCast` totality -/
