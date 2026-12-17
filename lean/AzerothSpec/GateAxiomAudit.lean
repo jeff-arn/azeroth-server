@@ -292,6 +292,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateCombo_of_no_need_pin
 #print axioms AzerothSpec.Gate.gateCombo_of_nonexplicit_pin
 #print axioms AzerothSpec.Gate.gateCombo_wrong_victim_pin
+#print axioms AzerothSpec.Gate.gateCombo_of_triggered_pin
+#print axioms AzerothSpec.Gate.gateCombo_byaura_still_denies_pin
 #print axioms AzerothSpec.Gate.gateCombo_warrior_pin
 #print axioms AzerothSpec.Gate.gateCombo_right_victim_pin
 #print axioms AzerothSpec.Gate.gateCombo_warrior_dead_window_pin

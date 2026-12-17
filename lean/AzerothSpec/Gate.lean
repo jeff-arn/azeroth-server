@@ -1642,12 +1642,16 @@ list and the warrior `BAD_TARGETS` versus
 (EXC-GAT-4 CLOSED by 405-GAT-4, inside `CheckPower`
 after targets in C++).
 
-Divergences kept:
-* EXC-GAT-5: runs for triggered casts (no guard) where
-  C++ `CheckPower` early-outs them (:7105). -/
+EXC-GAT-5 CLOSED by 410-GAT-5: triggered casts skip
+the gate (C++ `CheckPower` early-outs them, :7105).
+The guard is `!triggered` ONLY, with no by-aura half
+(C++ checks `m_IsTriggeredSpell` alone, so a
+non-triggered by-aura cast still runs it). -/
 def gateCombo (caster : CasterInfo) (s : SpellInfo)
-    (target : CastTarget) (now : Nat) : Option Nat :=
-  if !(caster.isPlayerGuid && needsComboPoints s) then none
+    (target : CastTarget) (opts : CastOptions)
+    (now : Nat) : Option Nat :=
+  if opts.triggered then none
+  else if !(caster.isPlayerGuid && needsComboPoints s) then none
   else if !isExplicitComboTarget
       (effectAt s 0).implicitTargetA then none
   else
@@ -2532,7 +2536,7 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateAuraState20 s target victim with
   | some code => some code
   | none =>
-  match gateCombo caster s target now with
+  match gateCombo caster s target opts now with
   | some code => some code
   | none => gateScriptHook ctx
 

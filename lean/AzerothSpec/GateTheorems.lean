@@ -51,7 +51,8 @@ modeled Rust side only and say so at the theorem: the
 triggered control-flag skip (EXC-GAT-1 CLOSED), the
 spellCD-dead-GCD split (EXC-GAT-2 CLOSED) with power
 precedence still open (EXC-GAT-4; control rides post-power,
-EXC-GAT-3 CLOSED), triggered combo (EXC-GAT-5), the overpower
+EXC-GAT-3 CLOSED), triggered combo (EXC-GAT-5 CLOSED),
+the overpower
 window (EXC-GAT-6), the live-20% predicate (EXC-GAT-7),
 behind position (EXC-GAT-8 CLOSED), dead bypasses (EXC-GAT-9), the
 known-spell code (EXC-GAT-10), the in-block LOWLEVEL
@@ -1995,41 +1996,60 @@ def fxComboSpell : SpellInfo :=
 /-- P-GAT-11: non-player casters skip the combo gate. -/
 theorem gateCombo_of_not_player_pin :
     gateCombo { fxCaster with isPlayerGuid := false }
-      fxComboSpell (.unit 3) 0 = none := by decide
+      fxComboSpell (.unit 3) fxOpts 0 = none := by decide
 
 /-- P-GAT-11: spells without the combo mask skip. -/
 theorem gateCombo_of_no_need_pin :
-    gateCombo fxCaster fxUnitSpell (.unit 3) 0 = none := by decide
+    gateCombo fxCaster fxUnitSpell (.unit 3) fxOpts 0
+      = none := by decide
 
 /-- P-GAT-11: non-explicit first targets skip (effect 0 only). -/
 theorem gateCombo_of_nonexplicit_pin :
     gateCombo fxCaster
       { fxComboSpell with
         effects := [{ fxEnemyEffect with
-          implicitTargetA := 1 }] } (.unit 3) 0 = none := by decide
+          implicitTargetA := 1 }] } (.unit 3) fxOpts 0
+      = none := by decide
 
-/-- EXC-GAT-5 (named at `gateCombo`): the gate takes no
-options at all, so a wrong combo victim fails for every
-cast, triggered included: `NO_COMBO_POINTS` off-warrior. -/
+/-- EXC-GAT-5 CLOSED (410-GAT-5): a wrong combo victim
+fails for non-triggered casts: `NO_COMBO_POINTS`
+off-warrior (golden combo:2/4 shape). -/
 theorem gateCombo_wrong_victim_pin :
-    gateCombo fxCaster fxComboSpell (.unit 3) 0
+    gateCombo fxCaster fxComboSpell (.unit 3) fxOpts 0
+      = some failedNoComboPoints := by decide
+
+/-- EXC-GAT-5 CLOSED (410-GAT-5): a triggered finisher
+off the combo target skips the gate (golden combo:10 /
+id95 shape, probe 410-GAT-5). -/
+theorem gateCombo_of_triggered_pin :
+    gateCombo fxCaster fxComboSpell (.unit 3)
+      { fxOpts with triggered := true } 0 = none := by decide
+
+/-- EXC-GAT-5 CLOSED (410-GAT-5): the guard is
+`!triggered` ONLY, so a non-triggered by-aura cast
+still runs the gate (C++ checks `m_IsTriggeredSpell`
+alone). Model-only pin: no golden stages by-aura +
+combo. -/
+theorem gateCombo_byaura_still_denies_pin :
+    gateCombo fxCaster fxComboSpell (.unit 3)
+      { fxOpts with triggeredByAura := true } 0
       = some failedNoComboPoints := by decide
 
 /-- P-GAT-11: warriors get `BAD_TARGETS` on the same miss. -/
 theorem gateCombo_warrior_pin :
     gateCombo { fxCaster with classId := 1 } fxComboSpell
-      (.unit 3) 0 = some failedBadTargets := by decide
+      (.unit 3) fxOpts 0 = some failedBadTargets := by decide
 
 /-- P-GAT-11: the combo victim with a live window passes. -/
 theorem gateCombo_right_victim_pin :
-    gateCombo fxCaster fxComboSpell (.unit 2) 0 = none := by
-  decide
+    gateCombo fxCaster fxComboSpell (.unit 2) fxOpts 0
+      = none := by decide
 
 /-- EXC-GAT-6 at the gate: a warrior on his combo victim
 without a live reactive mark still fails `BAD_TARGETS`. -/
 theorem gateCombo_warrior_dead_window_pin :
     gateCombo { fxCaster with classId := 1 } fxComboSpell
-      (.unit 2) 0 = some failedBadTargets := by decide
+      (.unit 2) fxOpts 0 = some failedBadTargets := by decide
 
 /-! ## P-GAT-12 aura-state 20% -/
 
@@ -3576,7 +3596,7 @@ theorem gatesAfterSlot_first_combo (ctx : GateContext)
     (h5 : gatePower c s o = none)
     (h6 : gateLossOfControl c s o = none)
     (h7 : gateAuraState20 s t v = none)
-    (h8 : gateCombo c s t now = some code) :
+    (h8 : gateCombo c s t o now = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
   simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7, h8]
 
@@ -3594,7 +3614,7 @@ theorem gatesAfterSlot_last_script (ctx : GateContext)
     (h5 : gatePower c s o = none)
     (h6 : gateLossOfControl c s o = none)
     (h7 : gateAuraState20 s t v = none)
-    (h8 : gateCombo c s t now = none) :
+    (h8 : gateCombo c s t o now = none) :
     gatesAfterSlot ctx c s t v o now store p
       = gateScriptHook ctx := by
   simp [gatesAfterSlot, h1, h2, h3, h4, h5, h6, h7, h8]
@@ -3614,7 +3634,7 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
         ∧ gatePower c s o = none
         ∧ gateLossOfControl c s o = none
         ∧ gateAuraState20 s t v = none
-        ∧ gateCombo c s t now = none
+        ∧ gateCombo c s t o now = none
         ∧ gateScriptHook ctx = none) := by
   constructor
   · intro h
@@ -3674,8 +3694,8 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
             now store p code h1 h2 h3 h4 h5 h6 hc
           rw [h] at hf
           simp at hf
-    have h8 : gateCombo c s t now = none := by
-      cases hc : gateCombo c s t now with
+    have h8 : gateCombo c s t o now = none := by
+      cases hc : gateCombo c s t o now with
       | none => rfl
       | some code =>
           have hf := gatesAfterSlot_first_combo ctx c s t v o
@@ -3926,7 +3946,7 @@ theorem checkCast_started_all_gates (ctx : GateContext)
           ∧ gatePower c s o = none
           ∧ gateLossOfControl c s o = none
           ∧ gateAuraState20 s t v = none
-          ∧ gateCombo c s t now = none
+          ∧ gateCombo c s t o now = none
           ∧ gateScriptHook ctx = none := by
   rw [checkCast_started_iff]
   constructor
@@ -4050,7 +4070,7 @@ theorem checkCast_started_pin :
   have hgcd : gateGcd fxCaster fxOpts 0 = none := by decide
   have hshape : gateShapeshift fxCaster fxSpell fxOpts
       = none := by decide
-  have hcombo : gateCombo fxCaster fxSpell .selfCast 0
+  have hcombo : gateCombo fxCaster fxSpell .selfCast fxOpts 0
       = none := by decide
   have haura : gateAuraState20 fxSpell .selfCast fxVictim
       = none := gateAuraState20_of_other_state_pin

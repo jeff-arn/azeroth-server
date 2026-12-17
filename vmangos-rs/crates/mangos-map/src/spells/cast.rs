@@ -422,8 +422,14 @@ impl Map {
         // explicitly selected unit target requires the
         // combo target to be that unit. Warriors read
         // `FAILED_BAD_TARGETS` (Overpower marking rides
-        // the same path client-side).
-        if caster.is_player() && spell.needs_combo_points() {
+        // the same path client-side). Triggered casts
+        // skip the gate (`CheckPower` :7105-7106
+        // early-outs `m_IsTriggeredSpell`; EXC-GAT-5
+        // CLOSED) — the guard is `!triggered` ONLY,
+        // with no by-aura half (C++ checks the
+        // triggered flag alone, so a non-triggered
+        // by-aura cast still runs it).
+        if !options.triggered && caster.is_player() && spell.needs_combo_points() {
             let explicit = matches!(
                 spell.effects[0].implicit_target_a,
                 tgt::UNIT_ENEMY

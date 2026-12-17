@@ -3660,9 +3660,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-4", step);
     }
-    // EXC-GAT-5: combo runs for triggered casts (no guard).
+    // EXC-GAT-5 CLOSED (410-GAT-5): triggered casts skip
+    // the combo gate (C++ `CheckPower` :7105-7106
+    // early-out; `!triggered`-only, no by-aura half).
     if step.trace == "combo" && step.idx == 10 {
-        if step.gate != "deny:70" || !step.opts.triggered {
+        if step.gate != "allow" || !step.opts.triggered {
             ctx.fail(format!("{here}: EXC-GAT-5: gate {}", step.gate));
         }
         ctx.hit("exc-gat-5", step);
@@ -8342,6 +8344,48 @@ fn probe_577_generic_max_byaura_allows() {
     );
     let packets = cast_result_packets(&mut fix);
     eprintln!("577 generic-max by-aura wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-5 (golden combo:10 / id95): a triggered finisher off
+/// the combo target must ALLOW — C++ `CheckPower` returns OK before
+/// the combo gate for triggered casts (`Spell.cpp:7105-7106`).
+/// Staging: combo `p2` + target `hum` + triggered 91034 (mirrors
+/// banked `probe_414_arm1_l4`, which records `Failed(70)` wire 0).
+/// Guard is `!triggered` ONLY. RED pre-fix: `Failed(70)`.
+#[test]
+fn probe_410_gat5_triggered_finisher_off_target_allows() {
+    let mut fix = setup(41050);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91034);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.player_mut(p1).expect("caster player").combo_target = fix.p2;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91034,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("410 GAT-5 triggered finisher off-target => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered finisher must skip the combo gate; RED pre-fix: Failed(70)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
 }
 
 /// JEF-578 core leg: a dest cast past max range AND behind the wall
