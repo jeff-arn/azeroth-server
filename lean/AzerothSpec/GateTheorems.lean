@@ -786,15 +786,17 @@ theorem checkTargetCreatureType_mask_pins :
 
 /-! ## Power cost (P-GAT-9 body) -/
 
-/-- EXC-GAT-14 rank + 14b arms CLOSED (410-GAT-14a/b,
-named at `powerCost`): the flat arm is the ranked form
-`manaCost + manaCostPerLevel * (spellRank / 5 - baseLevel)`
-(`Spell.cpp:7051`) plus the school flat modifier
-(`Spell.cpp:7080`), on the non-use-all-mana,
-no-percentage branch. -/
+/-- EXC-GAT-14 rank + 14b + 14c arms CLOSED
+(410-GAT-14a/b/c, named at `powerCost`): the flat arm is
+the ranked form `manaCost + manaCostPerLevel * (spellRank
+/ 5 - baseLevel)` (`Spell.cpp:7051`) plus the school flat
+modifier (`Spell.cpp:7080`), on the non-use-all-mana,
+no-percentage, scaling-unset branch. -/
 theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
     (hall : hasBit s.attributesEx attrExUseAllMana = false)
-    (hpct : s.manaCostPercentage = 0) :
+    (hpct : s.manaCostPercentage = 0)
+    (hscale : hasBit s.attributes attrScalesWithCreatureLevel
+      = false) :
     powerCost s c
       = (if (s.manaCost : Int)
             + (s.manaCostPerLevel : Int)
@@ -808,7 +810,7 @@ theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
                 - (s.baseLevel : Int))
             + c.powerCostFlatMod).toNat) := by
   unfold powerCost
-  simp [hall, hpct]
+  simp [hall, hpct, hscale]
 
 /-- Use-all-mana on health power drains the health value. -/
 theorem powerCost_use_all_health_pin :
@@ -958,6 +960,47 @@ theorem powerCost_flat_mod_use_all_ignores_pin :
       { fxCaster with
         powerForSpell := 77, powerCostFlatMod := 50 }
       = 77 := by decide
+
+/-- EXC-GAT-14c: the 91980 probe shape at caster level 10
+costs 47 (`100 / 2.1013`, truncated); the probe asserts
+the gate starts a 50 pool. Player caster: scaling reads
+`GetLevel` on any unit kind. -/
+theorem powerCost_creature_scale_pin :
+    powerCost { fxSpell with
+      attributes := 0x0008_0000, manaCost := 100,
+      spellLevel := 20 }
+      { fxCaster with casterLevel := 10 } = 47 := by
+  norm_num [powerCost, spellRank, hasBit,
+    attrScalesWithCreatureLevel, attrExUseAllMana,
+    ratTrunc, ratFloor, fxSpell, fxCaster]
+
+/-- EXC-GAT-14c: truncation direction, not rounding — 105
+quotients 49.97 and pays 49. -/
+theorem powerCost_creature_scale_trunc_pin :
+    powerCost { fxSpell with
+      attributes := 0x0008_0000, manaCost := 105,
+      spellLevel := 20 }
+      { fxCaster with casterLevel := 10 } = 49 := by
+  norm_num [powerCost, spellRank, hasBit,
+    attrScalesWithCreatureLevel, attrExUseAllMana,
+    ratTrunc, ratFloor, fxSpell, fxCaster]
+
+/-- EXC-GAT-14c: caster level 0 (a missing Rust record)
+pins the Rust `f32` fallthrough 0. -/
+theorem powerCost_creature_scale_level_zero_pin :
+    powerCost { fxSpell with
+      attributes := 0x0008_0000, manaCost := 100,
+      spellLevel := 20 }
+      { fxCaster with casterLevel := 0 } = 0 := by
+  decide
+
+/-- EXC-GAT-14c: the attribute gates the scaling — unset
+pays the full 100 at the same levels. -/
+theorem powerCost_creature_scale_unset_pin :
+    powerCost { fxSpell with
+      manaCost := 100, spellLevel := 20 }
+      { fxCaster with casterLevel := 10 } = 100 := by
+  decide
 
 /-! ## Shapeshift body (P-GAT-8) -/
 

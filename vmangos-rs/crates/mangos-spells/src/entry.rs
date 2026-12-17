@@ -565,16 +565,39 @@ impl SpellEntry {
     /// mana, create health for health, max power for the rest +
     /// the school flat modifier
     /// (`UNIT_FIELD_POWER_COST_MODIFIER + school`,
-    /// `Spell.cpp:7080`). No spell mods, no creature-level
-    /// scaling, no percent multiplier. The use-all-mana
-    /// attribute drains the full pool (before the flat
-    /// modifier, as in the oracle). `spell_rank` is the C++
-    /// `GetSpellRank` read: creature level capped at
-    /// `maxLevel * 5` (`Unit.cpp:5332`), player skill value or 0
-    /// (`Player.cpp:20270`) — callers pass 0 for players since
-    /// Rust models no skill values. `school_flat_mod` is the
-    /// signed `GetInt32Value` read at the spell's school (aura
-    /// maintenance of the field is unmodeled — the read only).
+    /// `Spell.cpp:7080`) + creature-level scaling
+    /// (`SPELL_ATTR_SCALES_WITH_CREATURE_LEVEL`,
+    /// `Spell.cpp:7088-7089`), floored at 0. No spell mods
+    /// (`SPELLMOD_COST` applies between the flat mod and the
+    /// scaling in the oracle, `:7084-7086`) and no percent
+    /// multiplier (`:7093`, arm 14d stays open). The
+    /// use-all-mana attribute drains the full pool (before
+    /// the flat modifier, as in the oracle). `spell_rank`
+    /// is the C++ `GetSpellRank` read: creature level
+    /// capped at `maxLevel * 5` (`Unit.cpp:5332`), player
+    /// skill value or 0 (`Player.cpp:20270`) — callers pass
+    /// 0 for players since Rust models no skill values.
+    /// `school_flat_mod` is the signed `GetInt32Value`
+    /// read at the spell's school (aura maintenance of the
+    /// field is unmodeled — the read only).
+    /// `caster_level` is the C++ `caster->GetLevel()`
+    /// read: uncapped, any unit kind (unlike the
+    /// creature-gated rank) — callers pass `unit_level`.
+    ///
+    /// FLOAT MODELING (14c): the oracle computes the
+    /// divisor and quotient in `f32` (`1.117f`,
+    /// `0.1327f`, left-associative) and truncates toward
+    /// zero via `int32()`. The port does the same: `f32`
+    /// arithmetic, `as i32` truncation. Rust `as`
+    /// saturates where C++ `int32()` on inf/NaN is UB —
+    /// reachable only at caster level 0, which C++
+    /// `Unit`s never carry; a missing Rust record (level
+    /// 0) falls through the `f32` math to 0 (`x / ±inf`,
+    /// `NaN as i32`), and the Lean model pins the same 0
+    /// explicitly. The Lean side models the computation
+    /// in exact `Rat` (`f32`-as-`Rat` convention; binary
+    /// rounding not modeled) with truncation toward zero
+    /// (`ratTrunc`).
     #[must_use]
     #[allow(clippy::too_many_arguments)] // one scalar per oracle input
     pub fn power_cost(
@@ -586,8 +609,10 @@ impl SpellEntry {
         create_health: u32,
         spell_rank: u32,
         school_flat_mod: i32,
+        caster_level: u32,
     ) -> u32 {
         const ATTR_EX_USE_ALL_MANA: u32 = 0x0000_0002;
+        const ATTR_SCALES_WITH_CREATURE_LEVEL: u32 = 0x0008_0000;
         if self.attributes_ex & ATTR_EX_USE_ALL_MANA != 0 {
             return if self.power_type == crate::defines::power::HEALTH {
                 caster_health
@@ -610,6 +635,14 @@ impl SpellEntry {
             }
         }
         cost += school_flat_mod;
+        if self.attributes & ATTR_SCALES_WITH_CREATURE_LEVEL != 0 {
+            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+            {
+                cost = (cost as f32
+                    / (1.117_f32 * self.spell_level as f32 / caster_level as f32 - 0.1327_f32))
+                    as i32;
+            }
+        }
         if cost < 0 { 0 } else { cost as u32 }
     }
 
@@ -2832,11 +2865,11 @@ mod tests {
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost_percentage = 100;
         entry.power_type = crate::defines::power::MANA;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0), 1200);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0), 1200);
         entry.power_type = crate::defines::power::HEALTH;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0), 1500);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0), 1500);
         entry.power_type = crate::defines::power::ENERGY;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0), 3000);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0, 0, 0), 3000);
     }
 
     #[test]
@@ -2848,12 +2881,12 @@ mod tests {
         entry.mana_cost = 50;
         entry.mana_cost_per_level = 10;
         entry.base_level = 3;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0), 20);
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10, 0), 40);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0), 20);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10, 0, 0), 40);
         // `maxLevel` caps the rank the caller passes, but a
         // capped rank still flows through the same equation:
         // rank 5 (cap for `maxLevel` 1) pays 30.
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5, 0), 30);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5, 0, 0), 30);
     }
 
     #[test]
@@ -2864,16 +2897,57 @@ mod tests {
         // 10 - 50 floors at 0.
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost = 100;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 50), 150);
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -30), 70);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 50, 0), 150);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -30, 0), 70);
         entry.mana_cost = 10;
-        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -50), 0);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, -50, 0), 0);
         // The use-all-mana drain returns before the flat
         // modifier, as in the oracle: pool 77, not 127.
         entry.mana_cost = 100;
         entry.attributes_ex = 0x0000_0002;
         entry.power_type = crate::defines::power::MANA;
-        assert_eq!(entry.power_cost(77, 100, 100, 100, 100, 0, 50), 77);
+        assert_eq!(entry.power_cost(77, 100, 100, 100, 100, 0, 50, 0), 77);
+    }
+
+    #[test]
+    fn creature_level_scaling_cuts_cost() {
+        // `Spell.cpp:7088-7089`: the scaling attribute
+        // divides by `(1.117 * spellLevel / casterLevel -
+        // 0.1327)` in `f32`, truncating toward zero. Cost
+        // 100, spell level 20, caster level 10 (the 91980
+        // probe shape): `100 / 2.1013 = 47.59` pays 47.
+        // The attr-unset twin pays the full 100.
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 100;
+        entry.spell_level = 20;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10), 100);
+        entry.attributes = 0x0008_0000;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10), 47);
+    }
+
+    #[test]
+    fn creature_level_scaling_truncates_toward_zero() {
+        // Truncation direction, not rounding: cost 105 at
+        // the same levels quotients 49.97, which pays 49
+        // (rounding would pay 50).
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 105;
+        entry.spell_level = 20;
+        entry.attributes = 0x0008_0000;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 10), 49);
+    }
+
+    #[test]
+    fn creature_level_scaling_level_zero_falls_through_to_zero() {
+        // Caster level 0 (a missing Rust record; C++
+        // `Unit`s never carry it) falls through the `f32`
+        // math — `x / +inf`, `NaN as i32` — to 0. The
+        // Lean model pins the same 0 explicitly.
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 100;
+        entry.spell_level = 20;
+        entry.attributes = 0x0008_0000;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0, 0, 0), 0);
     }
 
     #[test]

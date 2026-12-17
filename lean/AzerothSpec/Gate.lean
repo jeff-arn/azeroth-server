@@ -358,6 +358,12 @@ def attrOnNextSwing : Nat := 0x0000_0400
 SpellDefines.h:779). -/
 def attrOnNextSwingNoDamage : Nat := 0x0000_0004
 
+/-- `SPELL_ATTR_SCALES_WITH_CREATURE_LEVEL`
+(`SpellDefines.h:796`; Rust entry.rs `power_cost`):
+the power-cost creature-scaling gate
+(EXC-GAT-14 14c arm CLOSED by 410-GAT-14c). -/
+def attrScalesWithCreatureLevel : Nat := 0x0008_0000
+
 /-- `SPELL_ATTR_EX_USE_ALL_MANA` (entry.rs:575). -/
 def attrExUseAllMana : Nat := 0x0000_0002
 
@@ -1170,16 +1176,37 @@ def spellRank (s : SpellInfo) (caster : CasterInfo) : Nat :=
     s.maxSpellLevel * 5
   else caster.casterLevel
 
+/-- Truncation toward zero: the Rust `as i32` / C++
+`int32(...)` float cast, over the cooldown seam's
+`ratFloor` (already imported and opened; no new floor
+def — a seam-local `ratFloor` would shadow it). On
+non-negative values this is the floor. -/
+def ratTrunc (q : Rat) : Int :=
+  if q ≥ 0 then ratFloor q else -ratFloor (-q)
+
 /-- `power_cost` (entry.rs:580-614; C++
 `CalculatePowerCost`, Spell.cpp:7028-7100). Use-all-mana
 drains the whole pool (health reads the full health value);
 otherwise flat plus ranked per-level plus the percentage arm
 on create health (health), create mana (mana), or max power
-(everything else), plus the school flat modifier, floored
+(everything else), plus the school flat modifier, plus
+creature-level scaling when the attribute is set, floored
 at 0. Integer division is Rust `u32` division on the
 percentage arm; the flat arm is the Rust `i32` sum
 `manaCost + manaCostPerLevel * (rank / 5 - baseLevel)`
 (`Spell.cpp:7051`), carried exactly.
+
+RAT MODELING (14c): the oracle computes the scaling
+divisor and quotient in `f32` and truncates toward zero
+via `int32()`; Rust ports that shape verbatim (`f32`
+arithmetic, `as i32`). Here the computation is exact
+`Rat` (the `f32`-as-`Rat` convention; binary rounding is
+not modeled) with truncation toward zero (`ratTrunc`).
+Caster level 0 (a missing Rust record; C++ `Unit`s never
+carry it) pins the Rust `f32` fallthrough 0 explicitly.
+An exact-zero divisor needs `spellLevel` 1327 (1327 is
+prime and coprime to the denominator), unreachable;
+`Rat` division by zero reads 0 there.
 
 Divergences:
 * EXC-GAT-14 rank arm CLOSED by 410-GAT-14a: the per-level
@@ -1187,9 +1214,12 @@ Divergences:
 * EXC-GAT-14 14b arm CLOSED by 410-GAT-14b: the school
   flat modifier (`powerCostFlatMod`, `Spell.cpp:7080`)
   adds after the percentage arm, before the floor.
-  Kept: creature-level scaling (:7088) and the percent
-  multiplier (:7093) have no Rust counterpart and none
-  here (arms 14c/14d stay open).
+* EXC-GAT-14 14c arm CLOSED by 410-GAT-14c: the
+  creature-level scaling (`Spell.cpp:7088-7089`) divides
+  the post-flat total when the attribute is set, before
+  the floor.
+  Kept: the percent multiplier (:7093) has no Rust
+  counterpart and none here (arm 14d stays open).
 The spell-mod half (COST op, no charge drop at the check)
 is `gatePower` via the cooldown seam's `moddedDuration`. -/
 def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
@@ -1211,7 +1241,16 @@ def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
           else caster.maxPowerForSpell
         base * s.manaCostPercentage / 100
       else 0
-    let total : Int := flat + (pct : Int) + caster.powerCostFlatMod
+    let preScale : Int := flat + (pct : Int) + caster.powerCostFlatMod
+    let total : Int :=
+      if hasBit s.attributes attrScalesWithCreatureLevel then
+        if caster.casterLevel = 0 then 0
+        else
+          let divisor : Rat :=
+            (1117 / 1000 : Rat) * (s.spellLevel : Rat)
+              / (caster.casterLevel : Rat) - (1327 / 10000 : Rat)
+          ratTrunc ((preScale : Rat) / divisor)
+      else preScale
     if total < 0 then 0 else total.toNat
 
 /-- Shapeshift gate body (Rust `shapeshift_cast_error`,

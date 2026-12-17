@@ -358,6 +358,7 @@ impl Map {
                 self.unit_base(caster).map_or(0, |u| u.create_health),
                 self.power_cost_rank(caster, &spell),
                 self.power_cost_flat_mod(caster, spell.school),
+                self.unit_level(caster),
             );
             // Cost mods at the power check never
             // drop a charge (the take site does).
@@ -2712,6 +2713,7 @@ impl Map {
                 self.unit_base(caster).map_or(0, |u| u.create_health),
                 self.power_cost_rank(caster, &spell),
                 self.power_cost_flat_mod(caster, spell.school),
+                self.unit_level(caster),
             );
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let power_cost = self

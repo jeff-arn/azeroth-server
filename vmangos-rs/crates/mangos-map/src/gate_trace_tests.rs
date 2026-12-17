@@ -8619,6 +8619,51 @@ fn probe_410_gat14b_school_flat_mod_shifts_cost() {
     assert_eq!(packets[0][5], 77, "wire byte must be 77");
 }
 
+/// JEF-410 GAT-14(c) creature-scaling leg: `SPELL_ATTR_SCALES_WITH_
+/// CREATURE_LEVEL` (`0x80000`) divides the cost by
+/// `(1.117 * spellLevel/casterLevel - 0.1327)` (`Spell.cpp:7082`).
+/// Staging: custom 91980 (attr set, cost 100, `spellLevel` 20,
+/// per-level 0 to isolate from arm (a), enemy mode) cast by hum
+/// (level 10, mana 50, `create_mana` 100) at p2: C++ cost
+/// `100/2.1013` = 47; 50 pays. RED pre-fix: `Failed(77)` (unscaled
+/// 100).
+#[test]
+fn probe_410_gat14c_creature_level_scales_cost() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91980);
+    row.attributes = 0x0008_0000;
+    row.mana_cost = 100;
+    row.spell_level = 20;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41072);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 50, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91980,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("410 GAT-14(c) scaled cost => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "scaled cost 47 must fit mana 50; RED pre-fix: Failed(77) (unscaled 100)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("410 GAT-14(c) wire: {} packets", packets.len());
+}
+
 /// JEF-578 core leg: a dest cast past max range AND behind the wall
 /// must fail 42 (`LINE_OF_SIGHT`) — LOS runs before range. Staging:
 /// taught 91015 (mode 8, STD max 30, reagentless) at
