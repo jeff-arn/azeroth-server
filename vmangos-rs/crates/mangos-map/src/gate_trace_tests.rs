@@ -2040,6 +2040,10 @@ fn set_unit_life(
     } else {
         base.unit_state &= !UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL;
     }
+    // Post-tick aura-state sync: the flag mirrors a unit
+    // that has ticked since its last health/death change
+    // (`Unit.cpp:312-313` + `:7463`).
+    base.refresh_healthless_20_flag();
     Ok(())
 }
 
@@ -3657,8 +3661,9 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-6", step);
     }
-    // EXC-GAT-7: live below-20% predicate (at-threshold,
-    // zero-max, and triggered all deny).
+    // EXC-GAT-7 CLOSED (408-GAT-7): maintained-flag
+    // below-20% predicate (at-threshold, zero-max, and
+    // triggered all deny).
     if step.trace == "aura20" && (step.idx == 2 || step.idx == 3 || step.idx == 5) {
         if step.gate != "deny:10" || step.req_row.aurastate != 2 {
             ctx.fail(format!("{here}: EXC-GAT-7: gate {}", step.gate));
@@ -5924,4 +5929,114 @@ fn probe_406_gat15b_zero_cost_unknown_power_dont_report() {
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 23, "wire byte must be 23");
+}
+
+/// JEF-408 GAT-7a: an alive 19%-hp victim passes the 20% aura-state gate —
+/// C++ checks `HasAuraState` (`Spell.cpp:5874`), maintained from live hp for
+/// alive units (`Unit.cpp:313`: `hp < max*0.2`). Staging: alive 19/100 +
+/// 91036. Both flag-shape and live-hp-shape allow here (GREEN both); the
+/// discriminating leg is GAT-7c (dead).
+#[test]
+fn probe_408_gat7_execute_19_allows() {
+    let mut fix = setup(40810);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 19, 100, 0, false).expect("victim 19%");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91036);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91036,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-7a 19% alive => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "19% alive must allow (flag true)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one success packet");
+    assert_eq!(packets[0][4], 0, "success byte must be 0");
+}
+
+/// JEF-408 GAT-7b: an alive 21%-hp victim fails the 20% gate with
+/// `BAD_TARGETS` (10) — C++ flag false (`Unit.cpp:313`), `Spell.cpp:5875`.
+/// Staging: alive 21/100 + 91036. GREEN both (live-hp agrees).
+#[test]
+fn probe_408_gat7_execute_21_denies() {
+    let mut fix = setup(40811);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 21, 100, 0, false).expect("victim 21%");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91036);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91036,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-7b 21% alive => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "21% alive must fail 10 (flag false)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-7c: a DEAD victim fails the 20% gate with `BAD_TARGETS` (10)
+/// — C++ clears the flag on death (`Unit.cpp:7463`), so `HasAuraState` is
+/// false (`Spell.cpp:5874-5875`). Staging: dead 0/100 + 91036 (mode 0, no
+/// alive gate to mask it). RED pre-fix: `Started` (live `0 < 20` passes).
+#[test]
+fn probe_408_gat7_execute_dead_denies() {
+    let mut fix = setup(40812);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, false, 10, 0, 100, 0, false).expect("victim dead");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91036);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91036,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-7c dead 0% => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "dead victim must fail 10 (flag cleared); RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
 }

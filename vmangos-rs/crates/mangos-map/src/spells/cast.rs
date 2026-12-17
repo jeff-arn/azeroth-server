@@ -165,29 +165,6 @@ impl Map {
         // Reagents run inside `check_target` (between
         // the target arms and the range tail) and combo
         // runs after it (both EXC-GAT-4 CLOSED).
-        // Target-aura-state gate: HEALTHLESS_20 requires
-        // the unit target strictly below 20% health
-        // (computed live here — no aura-state field is
-        // maintained).
-        if spell.target_aura_state == aura_state::HEALTHLESS_20_PERCENT {
-            match target {
-                CastTarget::Unit(victim) => {
-                    let hp = self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
-                    let max = self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
-                    #[allow(clippy::cast_precision_loss)]
-                    let below = max > 0 && (hp as f32) < (max as f32) * 0.20;
-                    if !below {
-                        return fail(self, cast_result::FAILED_BAD_TARGETS);
-                    }
-                }
-                CastTarget::SelfCast
-                | CastTarget::Dest(_)
-                | CastTarget::Corpse(_)
-                | CastTarget::Item(_) => {
-                    return fail(self, cast_result::FAILED_BAD_IMPLICIT_TARGETS);
-                }
-            }
-        }
         // Behind-target gate: a from-behind-only
         // spell fails `SPELL_FAILED_NOT_BEHIND` unless
         // the caster is behind the unit target
@@ -306,6 +283,33 @@ impl Map {
             }
             if spell.prevention_type == 2 && flags & UNIT_FLAG_PACIFIED != 0 {
                 return fail(self, cast_result::FAILED_PACIFIED);
+            }
+        }
+        // Target-aura-state gate post-chain (`CheckCast`,
+        // `Spell.cpp:5868-5876`, after power `:5851` and
+        // loss-of-control `:5856`; EXC-GAT-7 CLOSED): a
+        // HEALTHLESS_20 spell needs the unit target to
+        // carry the maintained aura-state bit
+        // (`HasAuraState`, `Unit.h:823`; tick
+        // `Unit.cpp:312-313`, death `:7463`). No
+        // triggered skip, as in the oracle (`:5868`
+        // sits outside the `:5833` triggered guard).
+        if spell.target_aura_state == aura_state::HEALTHLESS_20_PERCENT {
+            match target {
+                CastTarget::Unit(victim) => {
+                    let has = self
+                        .unit_base(victim)
+                        .is_some_and(mangos_entities::unit::UnitBase::has_healthless_20_flag);
+                    if !has {
+                        return fail(self, cast_result::FAILED_BAD_TARGETS);
+                    }
+                }
+                CastTarget::SelfCast
+                | CastTarget::Dest(_)
+                | CastTarget::Corpse(_)
+                | CastTarget::Item(_) => {
+                    return fail(self, cast_result::FAILED_BAD_IMPLICIT_TARGETS);
+                }
             }
         }
         // Finisher combo gate after targets

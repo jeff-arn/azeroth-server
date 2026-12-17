@@ -60,6 +60,10 @@ pub const UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL: u32 =
 /// `CanUseEquippedWeapon` (`Unit.h:976-990`) for the
 /// mainhand damage arm.
 pub const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
+/// `AURA_STATE_HEALTHLESS_20_PERCENT` bit in
+/// `UNIT_FIELD_AURASTATE` (`HasAuraState`, `Unit.h:823`:
+/// `1 << (flag - 1)`; flag 2 in `SpellDefines.h:604-622`).
+pub const UNIT_AURASTATE_HEALTHLESS_20: u32 = 0x2;
 pub const UNIT_STATE_MOVING: u32 = UNIT_STATE_ROAMING_MOVE
     | UNIT_STATE_CHASE_MOVE
     | UNIT_STATE_FOLLOW_MOVE
@@ -858,6 +862,43 @@ impl UnitBase {
         if self.health() > value {
             self.set_health(value);
         }
+    }
+
+    /// Reads the healthless-20% aura-state bit
+    /// (`HasAuraState`, `Unit.h:823`).
+    #[must_use]
+    pub fn has_healthless_20_flag(&self) -> bool {
+        self.world
+            .object
+            .values()
+            .has_flag(offsets::UNIT_FIELD_AURASTATE, UNIT_AURASTATE_HEALTHLESS_20)
+    }
+
+    /// Writes the healthless-20% aura-state bit (the
+    /// `ModifyAuraState` half for this flag).
+    pub fn set_healthless_20_flag(&mut self, apply: bool) {
+        if apply {
+            self.values()
+                .set_flag(offsets::UNIT_FIELD_AURASTATE, UNIT_AURASTATE_HEALTHLESS_20);
+        } else {
+            self.values()
+                .remove_flag(offsets::UNIT_FIELD_AURASTATE, UNIT_AURASTATE_HEALTHLESS_20);
+        }
+    }
+
+    /// Recomputes the healthless-20% aura-state bit from
+    /// live health for alive units only (`Unit::Update`,
+    /// `Unit.cpp:312-313`). Dead units keep whatever
+    /// death left (cleared; `:7463`).
+    pub fn refresh_healthless_20_flag(&mut self) {
+        if !self.is_alive() {
+            return;
+        }
+        let hp = self.health();
+        let max = self.max_health();
+        #[allow(clippy::cast_precision_loss)]
+        let below = max > 0 && (hp as f32) < (max as f32) * 0.20;
+        self.set_healthless_20_flag(below);
     }
 
     #[must_use]

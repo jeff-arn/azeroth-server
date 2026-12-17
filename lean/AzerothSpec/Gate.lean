@@ -1494,25 +1494,36 @@ def gateCombo (caster : CasterInfo) (s : SpellInfo)
         failedBadTargets else failedNoComboPoints)
     else none
 
-/-- Live below-20% test (cast.rs:231-234): strictly below
-one fifth, zero max never below. Exact form of the Rust
-`f32` compare. -/
+/-- Below-20% test: strictly below one fifth, zero
+max never below. Substrate of the maintained flag, exact
+form of the tick `f32` compare (`Unit.cpp:313`). -/
 def below20Pct (victim : UnitTargetInfo) : Bool :=
   victim.maxHealth > 0 && victim.health * 5 < victim.maxHealth
 
-/-- P-GAT-12 target aura-state 20% (cast.rs:228-246; C++
-Spell.cpp:5868-5876). Codes MATCH.
+/-- Maintained healthless-20% flag value, post-tick
+(`Unit::Update`, `Unit.cpp:312-313`, alive-only; death
+clears it, `:7463`): the gate reads the flag, not live
+health. Every input here is post-tick, so the flag
+equals alive-and-below. -/
+def hasHealthless20Flag (victim : UnitTargetInfo) : Bool :=
+  victim.alive && below20Pct victim
 
-Divergences kept:
-* EXC-GAT-7: the predicate is live health below 20%
-  where C++ tests the `HasAuraState` flag (:5874), and it
-  runs pre-target here where C++ runs it post-chain. -/
+/-- P-GAT-12 target aura-state 20% (cast.rs:288-313; C++
+Spell.cpp:5868-5876). Codes MATCH. Post-chain position
+(after power `:5851` and loss-of-control `:5856`), no
+triggered skip (`:5868` outside the `:5833` guard).
+
+EXC-GAT-7 CLOSED by 408-GAT-7: the predicate is the
+maintained `HasAuraState` flag (`Unit.h:823`; tick
+`Unit.cpp:312-313`, death `:7463`), modeled post-tick
+as alive-and-below. -/
 def gateAuraState20 (s : SpellInfo) (target : CastTarget)
     (victim : UnitTargetInfo) : Option Nat :=
   if s.targetAuraState ≠ auraStateHealthless20 then none
   else match target with
     | .unit _ =>
-        if below20Pct victim then none else some failedBadTargets
+        if hasHealthless20Flag victim then none
+        else some failedBadTargets
     | _ => some failedBadImplicitTargets
 
 /-- Behind computation (cast.rs:255-272; C++
@@ -2202,9 +2213,6 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateShapeshift caster s opts with
   | some code => some code
   | none =>
-  match gateAuraState20 s target victim with
-  | some code => some code
-  | none =>
   match gateBehind caster s target victim with
   | some code => some code
   | none =>
@@ -2218,6 +2226,9 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateLossOfControl caster s opts with
   | some code => some code
   | none =>
+  match gateAuraState20 s target victim with
+  | some code => some code
+  | none =>
   match gateCombo caster s target now with
   | some code => some code
   | none =>
@@ -2228,10 +2239,10 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
 /-- Composed cast gate chain (Rust `cast_spell`,
 verdict half; C++ `prepare` :3458-3550 +
 `CheckCast` :5472-6573). Order verbatim:
-P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 12, 13,
+P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 13,
 target body (15, 16, 17, 14 with 10-inside, 19-in-block,
-and 18), 9, 3, 11, 20, 21. First failure wins; `started`
-means execution begins (OUT).
+and 18), 9, 3, 12, 11, 20, 21. First failure wins;
+`started` means execution begins (OUT).
 
 Precedence exceptions (kept ones, none smoothed):
 * EXC-GAT-2 CLOSED by 405-GAT-2: slot, spell-cooldown
@@ -2252,6 +2263,10 @@ Precedence exceptions (kept ones, none smoothed):
 * EXC-GAT-11 CLOSED by 405-GAT-11: the downrank miss
   fires in-block before the hostile-pair gate, matching
   C++ :5630-5635 before :5728-5766.
+* EXC-GAT-7 CLOSED by 408-GAT-7: the aura-state gate
+  reads the maintained flag and runs post-chain after
+  power and loss-of-control, matching C++ :5868-5876
+  after :5851/:5856.
 * EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
   and aura arms with
   no Rust counterpart anywhere in this pipeline (cheat,

@@ -2214,6 +2214,11 @@ impl Map {
                 for timer in &mut u.attack_timers {
                     *timer = timer.saturating_sub(diff_ms);
                 }
+                // Healthless-20% aura-state maintenance
+                // (`Unit::Update`, `Unit.cpp:312-313`,
+                // alive-only): sits with the attack-timer
+                // arms exactly as in the oracle.
+                u.refresh_healthless_20_flag();
             }
         }
         let creature_guids: Vec<ObjectGuid> = self.creatures.keys().copied().collect();

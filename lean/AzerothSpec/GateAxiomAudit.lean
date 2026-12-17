@@ -282,6 +282,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateAuraState20_below_pin
 #print axioms AzerothSpec.Gate.gateAuraState20_at_pin
 #print axioms AzerothSpec.Gate.gateAuraState20_nonunit_pin
+#print axioms AzerothSpec.Gate.gateAuraState20_dead_pin
+#print axioms AzerothSpec.Gate.gateAuraState20_dead_below_pin
 
 /-! ## P-GAT-13 behind-only -/
 #print axioms AzerothSpec.Gate.isBehind_facing_pin

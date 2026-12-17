@@ -1149,14 +1149,20 @@ fn execute_gate_rejects_above_20_percent_health() {
     // Wound the victim below 20% directly (builder bites
     // overshoot a 100 hp fixture and kill it outright).
     let max_hp = map.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH);
-    map.creatures
-        .get_mut(&victim)
-        .expect("victim creature")
-        .unit
-        .world
-        .object
-        .values_mut()
-        .set_u32(offsets::UNIT_FIELD_HEALTH, max_hp / 10);
+    {
+        let unit = &mut map
+            .creatures
+            .get_mut(&victim)
+            .expect("victim creature")
+            .unit;
+        unit.world
+            .object
+            .values_mut()
+            .set_u32(offsets::UNIT_FIELD_HEALTH, max_hp / 10);
+        // Post-tick sync: a tick recomputes the aura-state
+        // bit from the wounded health (`Unit.cpp:312-313`).
+        unit.refresh_healthless_20_flag();
+    }
     assert!(
         victim_health(&map, victim) * 5 < max_hp,
         "victim must be below 20% for the open-gate cast (hp {} max {max_hp})",

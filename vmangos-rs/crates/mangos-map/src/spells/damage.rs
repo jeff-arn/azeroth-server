@@ -1951,6 +1951,10 @@ impl Map {
             }
             u.death_state = DeathState::JustDied;
             u.set_health(0);
+            // Death clears the healthless-20% aura-state
+            // bit (`SetDeathState`, `Unit.cpp:7463`; the
+            // 15/10/5% bits stay unmodeled).
+            u.set_healthless_20_flag(false);
         }
         if is_creature {
             // Death-state set arms the corpse decay timer
