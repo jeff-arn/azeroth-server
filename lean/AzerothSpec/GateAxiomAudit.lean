@@ -205,6 +205,15 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_known
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_creature_passive
 #print axioms AzerothSpec.Gate.gateKnownSpell_ne_notKnown
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_self_negative
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_triggered
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_skip
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_item
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_creature
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_positive
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_nonexplicit
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_other_unit
+#print axioms AzerothSpec.Gate.gateSelfNegative_of_nonunit
 
 /-! ## P-GAT-5 downrank resolution -/
 #print axioms AzerothSpec.Gate.resolveDownrank_of_not_player
@@ -500,6 +509,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkCast_unknown_iff
 #print axioms AzerothSpec.Gate.checkCast_failed_of_dead
 #print axioms AzerothSpec.Gate.checkCast_unknown_of_known
+#print axioms AzerothSpec.Gate.checkCast_failed_of_selfneg
 #print axioms AzerothSpec.Gate.checkCast_failed_of_slot
 #print axioms AzerothSpec.Gate.checkCast_failed_of_spellcd
 #print axioms AzerothSpec.Gate.checkCast_failed_of_tail

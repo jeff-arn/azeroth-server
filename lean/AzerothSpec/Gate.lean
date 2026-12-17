@@ -1358,12 +1358,9 @@ taught passive spell drops silently too (C++ drops
 (the C++ handler is a player-session handler; creatures
 cast direct). The gate still returns `failedUnknown` (145)
 as the handler-miss marker; `checkCast` maps it to silent.
-
-Narrowed open:
-* EXC-GAT-10 (self-negative half): the handler
-  self-negative `BAD_TARGETS` arm
-  (SpellHandler.cpp:320-328) is absent.
-  That handler arm stays OUT. -/
+EXC-GAT-10 self-negative half CLOSED by the
+`gateSelfNegative` arm below (407c): no narrowed open
+remains. -/
 def gateKnownSpell (caster : CasterInfo) (spell : SpellInfo)
     (opts : CastOptions) : Option Nat :=
   if !opts.triggered && !opts.skipKnown
@@ -1371,6 +1368,38 @@ def gateKnownSpell (caster : CasterInfo) (spell : SpellInfo)
       && (!caster.knowsRequested
         || (caster.isPlayerGuid && hasBit spell.attributes attrPassiveBit)) then
     some failedUnknown
+  else none
+
+/-- P-GAT-4 handler self-negative arm (cast.rs:77-111; C++
+SpellHandler.cpp:316-328). EXC-GAT-10 self-negative half
+CLOSED: a client-path cast by a player of a negative
+explicit-unit spell at the caster's own unit fails
+`failedBadTargets` (10) WITH a packet, like the C++
+handler arm. Runs after the silent-drop gate (an untaught
+self-negative cast drops silent, as C++ :299-306 runs
+before :316-328) and before downrank (the C++ check reads
+pre-rank `spellInfo`, so `checkCast` passes the requested
+row). Triggered, item, and `skipKnown` casts skip
+(internal self-negative casts stay legal); creatures skip
+(both C++ sites are client-opcode handlers; creatures
+cast direct). The explicit set is `isExplicitComboTarget`
+(the same oracle predicate,
+`IsExplicitlySelectedUnitTarget`, shared with the combo
+gate); mode 25 (`tgtUnit`) is explicitly-selected but in
+neither GAT-20 mode set, so this handler arm is its only
+cover. Positivity is the two-argument
+`isPositiveSpellFor` read; self pairs are friendly, as
+documented there. -/
+def gateSelfNegative (caster : CasterInfo) (spell : SpellInfo)
+    (target : CastTarget) (victim : UnitTargetInfo)
+    (opts : CastOptions) : Option Nat :=
+  if !opts.triggered && !opts.skipKnown
+      && opts.castItemEntry.isNone
+      && caster.isPlayerGuid
+      && (match target with | .unit g => g == caster.guid | _ => false)
+      && isExplicitComboTarget (effectAt spell 0).implicitTargetA
+      && !isPositiveSpellFor caster victim spell then
+    some failedBadTargets
   else none
 
 /-- P-GAT-5 downrank resolution (cast.rs:86-111; C++
@@ -2509,6 +2538,9 @@ def checkCast (ctx : GateContext) (caster : CasterInfo)
       match gateKnownSpell caster r opts with
       | some _ => .unknownSpell
       | none =>
+          match gateSelfNegative caster r target victim opts with
+          | some code => .failed code
+          | none =>
           let (s, lowlevelPending) := resolveDownrank ctx
             caster opts target victim.level r
           match gateCastSlot caster opts with

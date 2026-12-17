@@ -74,6 +74,42 @@ impl Map {
         {
             return CastOutcome::UnknownSpell;
         }
+        // Handler self-negative gate (`SpellHandler.cpp:316-328`;
+        // EXC-GAT-10 self-negative half CLOSED): a client-path cast
+        // of a negative explicit-unit spell at the caster's own
+        // unit fails `BAD_TARGETS` (10) WITH a packet, like the
+        // C++ handler arm. Runs after the silent-drop gate (an
+        // untaught self-negative cast drops silent, as C++
+        // :299-306 runs before :316-328) and before downrank
+        // (the C++ check reads pre-rank `spellInfo`). Triggered,
+        // item, and `skip_known` casts skip (internal self-negative
+        // casts stay legal — the core uses them for mechanics),
+        // as do creature casters (both C++ sites are client-opcode
+        // handlers; creatures cast direct). Mode 25 (`TARGET_UNIT`)
+        // is explicitly-selected but in neither GAT-20 mode set,
+        // so this handler arm is its only cover. Self pairs read
+        // friendly (`true`), matching C++ `IsFriendlyTo` on self
+        // for the dispel leg (`SpellEntry.cpp:834-846`).
+        if !options.triggered
+            && !options.skip_known
+            && options.cast_item.is_none()
+            && caster.is_player()
+            && matches!(target, CastTarget::Unit(victim) if victim == caster)
+            && matches!(
+                spell.effects[0].implicit_target_a,
+                tgt::UNIT_ENEMY
+                    | tgt::UNIT_FRIEND
+                    | tgt::UNIT
+                    | tgt::UNIT_PARTY
+                    | tgt::UNIT_FRIEND_CHAIN_HEAL
+                    | tgt::LOCATION_CASTER_TARGET_POSITION
+                    | tgt::UNIT_RAID
+                    | tgt::UNIT_RAID_AND_CLASS
+            )
+            && !spell.is_positive_spell_for(true)
+        {
+            return fail(self, cast_result::FAILED_BAD_TARGETS);
+        }
         // Auto-downrank for low-level unit targets:
         // the resolved rank carries the power cost, GO
         // id, and aura; the failure packet keeps the

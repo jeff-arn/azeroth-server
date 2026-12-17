@@ -7895,3 +7895,64 @@ fn probe_407b_triggered_passive_untaught_allowed() {
         "triggered success stays silent (0 packets)"
     );
 }
+
+/// JEF-407 arm (c): an explicit negative unit target on SELF must fail
+/// `BAD_TARGETS` (10) with a packet — C++ sends it from the handler
+/// (`SpellHandler.cpp:316-328`); internal self-negative casts stay
+/// legal. Mode 25 (`TARGET_UNIT`) is explicitly-selected but in
+/// neither GAT-20 mode set, so no landed gate fires: the handler arm
+/// is the only cover. (No `trace_stores` row pairs an explicit
+/// non-enemy mode with a negative spell — mode-25 effect-2 rows read
+/// positive via the positive-target fallback — hence the probe-local
+/// custom, per the GAT-20 91982 precedent.) Staging: custom 91981
+/// (mode 25, `custom 0x002` negative) taught to `p1`, cast at
+/// `Unit(p1)` self. RED pre-fix: Started. Adopted by the 407c
+/// handler arm (ignore removed in place, body untouched).
+#[test]
+fn probe_407c_self_negative_bad_targets() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91981);
+    row.custom = 0x002;
+    row.effects[0] = fx1(2, 25, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40714);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91981);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let staged = fix
+        .map
+        .stores
+        .spells
+        .get(91981)
+        .cloned()
+        .expect("91981 custom");
+    assert!(
+        !staged.is_positive_spell_for(true) && !staged.is_positive_spell_for(false),
+        "precondition: 91981 is negative on both sides"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91981,
+        CastTarget::Unit(p1),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("407c self negative mode-25 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "self negative explicit-unit must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}

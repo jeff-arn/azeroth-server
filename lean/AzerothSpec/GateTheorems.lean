@@ -1330,13 +1330,103 @@ theorem gateKnownSpell_of_creature_passive (c : CasterInfo) (s : SpellInfo)
     gateKnownSpell c s o = none := by
   simp [gateKnownSpell, h, hk]
 
-/-- EXC-GAT-10 (narrowed open for self-negative only):
-the gate never returns the recorded `NOT_KNOWN` code. -/
+/-- EXC-GAT-10 (CLOSED in full by the 407c arm
+below): the gate never returns the recorded `NOT_KNOWN`
+code. -/
 theorem gateKnownSpell_ne_notKnown (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) :
     gateKnownSpell c s o ≠ some failedNotKnown := by
   unfold gateKnownSpell
   split_ifs <;> simp [failedUnknown, failedNotKnown]
+
+/-- EXC-GAT-10 self-negative half CLOSED (named at
+`gateSelfNegative`): a non-triggered client-path cast by
+a player of a negative explicit-unit spell at the
+caster's own unit fails `BAD_TARGETS` (10). -/
+theorem gateSelfNegative_of_self_negative (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (h0 : o.triggered = false)
+    (h1 : o.skipKnown = false)
+    (h2 : o.castItemEntry = none)
+    (h3 : c.isPlayerGuid = true)
+    (h4 : t = .unit c.guid)
+    (h5 : isExplicitComboTarget (effectAt s 0).implicitTargetA
+        = true)
+    (h6 : isPositiveSpellFor c v s = false) :
+    gateSelfNegative c s t v o = some failedBadTargets := by
+  simp [gateSelfNegative, h0, h1, h2, h3, h4, h5, h6]
+
+/-- P-GAT-4: triggered casts skip the self-negative arm
+(internal self-negative casts stay legal). -/
+theorem gateSelfNegative_of_triggered (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (h : o.triggered = true) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h]
+
+/-- P-GAT-4: `skip_known` passes the self-negative arm. -/
+theorem gateSelfNegative_of_skip (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (h : o.skipKnown = true) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h]
+
+/-- P-GAT-4: item casts pass the self-negative arm. -/
+theorem gateSelfNegative_of_item (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (e : Nat)
+    (h : o.castItemEntry = some e) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h]
+
+/-- P-GAT-4: creatures pass the self-negative arm (both
+C++ sites are client-opcode handlers; creatures cast
+direct). -/
+theorem gateSelfNegative_of_creature (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (h : c.isPlayerGuid = false) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h]
+
+/-- P-GAT-4: positive spells pass the self-negative arm. -/
+theorem gateSelfNegative_of_positive (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions)
+    (h : isPositiveSpellFor c v s = true) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h]
+
+/-- P-GAT-4: non-explicit modes pass the self-negative
+arm. -/
+theorem gateSelfNegative_of_nonexplicit (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions)
+    (h : isExplicitComboTarget (effectAt s 0).implicitTargetA
+        = false) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h]
+
+/-- P-GAT-4: a unit target other than the caster passes
+the self-negative arm. -/
+theorem gateSelfNegative_of_other_unit (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (g : Nat) (h : t = .unit g)
+    (hne : (g == c.guid) = false) :
+    gateSelfNegative c s t v o = none := by
+  simp [gateSelfNegative, h, hne]
+
+/-- P-GAT-4: non-unit targets pass the self-negative arm
+(the C++ arm needs a unit target from the packet). -/
+theorem gateSelfNegative_of_nonunit (c : CasterInfo)
+    (s : SpellInfo) (t : CastTarget) (v : UnitTargetInfo)
+    (o : CastOptions) (h : ∀ g, t ≠ .unit g) :
+    gateSelfNegative c s t v o = none := by
+  cases ht : t with
+  | selfCast => simp [gateSelfNegative]
+  | unit g => exact ((h g) ht).elim
+  | dest x y z => simp [gateSelfNegative]
+  | corpse g => simp [gateSelfNegative]
+  | item g => simp [gateSelfNegative]
 
 /-! ## P-GAT-5 downrank resolution -/
 
@@ -3344,8 +3434,8 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
 /-! ## Composed pipeline: `checkCast` totality -/
 
 /-- Unknown spells are the missing-row verdict plus the
-silent handler-miss (EXC-GAT-10 unknown-drop + passive
-halves CLOSED): no later gate returns silent. -/
+silent handler-miss (EXC-GAT-10 CLOSED in full): no later
+gate returns silent. -/
 theorem checkCast_unknown_iff (ctx : GateContext)
     (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
@@ -3364,11 +3454,14 @@ theorem checkCast_unknown_iff (ctx : GateContext)
           obtain ⟨s, p, hres⟩ : ∃ s p,
               resolveDownrank ctx c o t v.level r = (s, p) :=
             ⟨_, _, rfl⟩
-          simp [checkCast, hk, hres]
-          cases gateCastSlot c o <;>
-            cases gateSpellCooldown c s o now store <;>
-            cases gateDeadCaster c s o <;>
-            cases gatesAfterSlot ctx c s t v o now store p <;> simp
+          cases hsn : gateSelfNegative c r t v o with
+          | some code => simp [checkCast, hk, hsn]
+          | none =>
+              simp [checkCast, hk, hsn, hres]
+              cases gateCastSlot c o <;>
+                cases gateSpellCooldown c s o now store <;>
+                cases gateDeadCaster c s o <;>
+                cases gatesAfterSlot ctx c s t v o now store p <;> simp
 
 /-- Head of chain: a dead-caster failure is the verdict
 (EXC-GAT-2 CLOSED: dead runs after the slot check and the
@@ -3379,15 +3472,16 @@ theorem checkCast_failed_of_dead (ctx : GateContext)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
     (h1 : gateKnownSpell c r o = none)
+    (hsn : gateSelfNegative c r t v o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = none)
     (h : gateDeadCaster c s o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
-  simp [checkCast, hres, h1, h2, h3, h]
+  simp [checkCast, hres, h1, hsn, h2, h3, h]
 
 /-- Head of chain: the handler miss drops silently
-(EXC-GAT-10 unknown-drop + passive halves CLOSED; EXC-GAT-3
+(EXC-GAT-10 CLOSED in full; EXC-GAT-3
 CLOSED: control moved post-power, so the handler gate now
 beats it; EXC-GAT-2 CLOSED: handler beats dead, matching
 the C++ handler). -/
@@ -3400,18 +3494,32 @@ theorem checkCast_unknown_of_known (ctx : GateContext)
       = .unknownSpell := by
   simp [checkCast, h]
 
+/-- Head of chain: the self-negative failure follows the
+silent-drop gate (EXC-GAT-10 self-negative half CLOSED:
+an untaught self-negative cast drops silent instead). -/
+theorem checkCast_failed_of_selfneg (ctx : GateContext)
+    (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (code : Nat)
+    (h1 : gateKnownSpell c r o = none)
+    (h : gateSelfNegative c r t v o = some code) :
+    checkCast ctx c (some r) t v o now store
+      = .failed code := by
+  simp [checkCast, h1, h]
+
 /-- Head of chain: the slot failure follows downranking. -/
 theorem checkCast_failed_of_slot (ctx : GateContext)
     (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
     (h1 : gateKnownSpell c r o = none)
+    (hsn : gateSelfNegative c r t v o = none)
     (h2 : gateCastSlot c o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
   obtain ⟨s, p, hres⟩ : ∃ s p,
       resolveDownrank ctx c o t v.level r = (s, p) := ⟨_, _, rfl⟩
-  simp [checkCast, h1, h2]
+  simp [checkCast, h1, hsn, h2]
 
 /-- Head of chain: the spell-cooldown failure follows the
 slot check (EXC-GAT-2 CLOSED: spell-CD beats dead). -/
@@ -3421,11 +3529,12 @@ theorem checkCast_failed_of_spellcd (ctx : GateContext)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
     (h1 : gateKnownSpell c r o = none)
+    (hsn : gateSelfNegative c r t v o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
-  simp [checkCast, hres, h1, h2, h3]
+  simp [checkCast, hres, h1, hsn, h2, h3]
 
 /-- Past the dead gate, the tail's first failure is the verdict. -/
 theorem checkCast_failed_of_tail (ctx : GateContext)
@@ -3434,6 +3543,7 @@ theorem checkCast_failed_of_tail (ctx : GateContext)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
     (h1 : gateKnownSpell c r o = none)
+    (hsn : gateSelfNegative c r t v o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = none)
     (h4 : gateDeadCaster c s o = none)
@@ -3441,7 +3551,7 @@ theorem checkCast_failed_of_tail (ctx : GateContext)
         = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
-  simp [checkCast, hres, h1, h2, h3, h4, h5]
+  simp [checkCast, hres, h1, hsn, h2, h3, h4, h5]
 
 /-- Started characterization: the cast starts exactly when
 the row resolves and the whole chain passes. EXC-GAT-30,
@@ -3457,6 +3567,7 @@ theorem checkCast_started_iff (ctx : GateContext)
       ↔ ∃ r s p, req = some r
           ∧ resolveDownrank ctx c o t v.level r = (s, p)
           ∧ gateKnownSpell c r o = none
+          ∧ gateSelfNegative c r t v o = none
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
           ∧ gateDeadCaster c s o = none
@@ -3478,12 +3589,20 @@ theorem checkCast_started_iff (ctx : GateContext)
                 now store code hd
               rw [h] at hf
               simp at hf
+        have hsn : gateSelfNegative c r t v o = none := by
+          cases hd : gateSelfNegative c r t v o with
+          | none => rfl
+          | some code =>
+              have hf := checkCast_failed_of_selfneg ctx c r t v o
+                now store code h1 hd
+              rw [h] at hf
+              simp at hf
         have h2 : gateCastSlot c o = none := by
           cases hd : gateCastSlot c o with
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_slot ctx c r t v o
-                now store code h1 hd
+                now store code h1 hsn hd
               rw [h] at hf
               simp at hf
         have h3 : gateSpellCooldown c s o now store = none := by
@@ -3491,7 +3610,7 @@ theorem checkCast_started_iff (ctx : GateContext)
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_spellcd ctx c r s
-                t v o now store p code hres h1 h2 hd
+                t v o now store p code hres h1 hsn h2 hd
               rw [h] at hf
               simp at hf
         have h4 : gateDeadCaster c s o = none := by
@@ -3499,7 +3618,7 @@ theorem checkCast_started_iff (ctx : GateContext)
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_dead ctx c r s t v o
-                now store p code hres h1 h2 h3 hd
+                now store p code hres h1 hsn h2 h3 hd
               rw [h] at hf
               simp at hf
         have h5 : gatesAfterSlot ctx c s t v o now store p
@@ -3508,22 +3627,22 @@ theorem checkCast_started_iff (ctx : GateContext)
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_tail ctx c r s t v o
-                now store p code hres h1 h2 h3 h4 hd
+                now store p code hres h1 hsn h2 h3 h4 hd
               rw [h] at hf
               simp at hf
-        exact ⟨r, s, p, rfl, hres, h1, h2, h3, h4, h5⟩
-      · rintro ⟨r', s', p', hr, hres', h1, h2, h3, h4, h5⟩
+        exact ⟨r, s, p, rfl, hres, h1, hsn, h2, h3, h4, h5⟩
+      · rintro ⟨r', s', p', hr, hres', h1, hsn, h2, h3, h4, h5⟩
         have hr2 : r' = r := hr.symm
         subst hr2
         have hpair : (s', p') = (s, p) := by rw [← hres, hres']
         injection hpair with hs hp
         subst hs
         subst hp
-        simp [checkCast, hres, h1, h2, h3, h4, h5]
+        simp [checkCast, hres, h1, hsn, h2, h3, h4, h5]
 
 /-- Started, fully expanded: every modeled gate by name.
 This is precedence totality's pass side — the cast starts
-iff all thirteen recorded gates pass (reagents, the
+iff all fourteen recorded gates pass (reagents, the
 LOWLEVEL miss, and the behind arms ride inside
 `checkTarget`; EXC-GAT-30/31/32/33: nothing else can
 intervene). -/
@@ -3535,6 +3654,7 @@ theorem checkCast_started_all_gates (ctx : GateContext)
       ↔ ∃ r s p, req = some r
           ∧ resolveDownrank ctx c o t v.level r = (s, p)
           ∧ gateKnownSpell c r o = none
+          ∧ gateSelfNegative c r t v o = none
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
           ∧ gateDeadCaster c s o = none
@@ -3549,15 +3669,15 @@ theorem checkCast_started_all_gates (ctx : GateContext)
           ∧ gateBattleground ctx c s = none := by
   rw [checkCast_started_iff]
   constructor
-  · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7⟩
+  · rintro ⟨r, s, p, h1, h2, h3, hsn, h4, h5, h6, h7⟩
     rw [gatesAfterSlot_none_iff] at h7
-    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7.1, h7.2.1,
+    exact ⟨r, s, p, h1, h2, h3, hsn, h4, h5, h6, h7.1, h7.2.1,
       h7.2.2.1, h7.2.2.2.1, h7.2.2.2.2.1, h7.2.2.2.2.2.1,
       h7.2.2.2.2.2.2.1, h7.2.2.2.2.2.2.2.1,
       h7.2.2.2.2.2.2.2.2⟩
-  · rintro ⟨r, s, p, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-      h11, h12, h13, h14, h15⟩
-    exact ⟨r, s, p, h1, h2, h3, h4, h5, h6,
+  · rintro ⟨r, s, p, h1, h2, h3, hsn, h4, h5, h6, h7, h8, h9,
+      h10, h11, h12, h13, h14, h15⟩
+    exact ⟨r, s, p, h1, h2, h3, hsn, h4, h5, h6,
       (gatesAfterSlot_none_iff ctx c s t v o now store p).mpr
         ⟨h7, h8, h9, h10, h11, h12, h13, h14,
           h15⟩⟩
@@ -3660,6 +3780,8 @@ theorem checkCast_started_pin :
     decide
   have hknown : gateKnownSpell fxCaster fxSpell fxOpts = none :=
     gateKnownSpell_of_known _ _ _ rfl rfl
+  have hselfneg : gateSelfNegative fxCaster fxSpell .selfCast
+      fxVictim fxOpts = none := by decide
   have hslot : gateCastSlot fxCaster fxOpts = none :=
     gateCastSlot_of_free _ _ rfl
   have hspellcd : gateSpellCooldown fxCaster fxSpell fxOpts 0
@@ -3676,8 +3798,8 @@ theorem checkCast_started_pin :
   have hscript : gateScriptHook fxCtx = none := rfl
   have hlevel : fxVictim.level = 10 := rfl
   simp [checkCast, gatesAfterSlot, hlevel, hres, hdead, hloc,
-    hknown, hslot, hspellcd, hgcd, hshape, hpow, hcombo,
-    haura, htgt, hbg, hscript]
+    hknown, hselfneg, hslot, hspellcd, hgcd, hshape, hpow,
+    hcombo, haura, htgt, hbg, hscript]
 
 /-- Precedence pin (EXC-GAT-2 CLOSED): dead beats
 stunned — the dead verdict is recorded, not the control
