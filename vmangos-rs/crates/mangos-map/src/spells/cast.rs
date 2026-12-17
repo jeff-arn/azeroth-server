@@ -1110,13 +1110,35 @@ impl Map {
                 // later. (`UNIT_PARTY` never reaches this
                 // arm — mode 35 routes via the
                 // caster-centered arm with identical
-                // reagents-then-`Started` treatment.) All
-                // other null-unit shapes (enemy
-                // or neutral modes with self, any mode with
-                // dest/corpse/item) keep failing 9 — the
-                // mask-failure `BAD_TARGETS` half of GAT-18
-                // stays with JEF-408, untouched.
+                // reagents-then-`Started` treatment.)
+                // Mask-failure half (JEF-408): all other
+                // null-unit shapes (enemy or neutral modes
+                // with self, any mode with dest/corpse/item)
+                // fail `BAD_TARGETS` — C++ skips the block
+                // and the mask check fails 10
+                // (`ValidateExplicitTargetMask`, `:5515`,
+                // `:6798`; the full port stays GAT-30).
+                // Triggered null-unit shapes skip both
+                // guards and run items next, as above.
                 let CastTarget::Unit(victim) = target else {
+                    // Triggered null-unit skip (GAT-18 mask
+                    // half): triggered casts skip mask
+                    // validation (`:5515` sits inside the
+                    // `:5498` non-triggered guard) and the
+                    // unit block (`:5576` null guard), so a
+                    // triggered null-unit shape runs items
+                    // next like the friendly-self skip.
+                    if triggered {
+                        let reagent_opts = CastOptions {
+                            triggered,
+                            triggered_by_spell,
+                            ..Default::default()
+                        };
+                        if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                            return CastOutcome::Failed(reason);
+                        }
+                        return CastOutcome::Started;
+                    }
                     let friendly_self = matches!(target, CastTarget::SelfCast)
                         && matches!(
                             mode,
@@ -1126,7 +1148,7 @@ impl Map {
                                 | tgt::UNIT_RAID_AND_CLASS
                         );
                     if !friendly_self {
-                        return CastOutcome::Failed(cast_result::FAILED_BAD_IMPLICIT_TARGETS);
+                        return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                     }
                     let reagent_opts = CastOptions {
                         triggered,

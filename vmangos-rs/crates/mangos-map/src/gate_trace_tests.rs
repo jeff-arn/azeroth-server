@@ -3935,10 +3935,13 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-17", step);
     }
-    // EXC-GAT-18: missing unit target fails BAD_IMPLICIT (self,
-    // dest, and corpse shapes against an explicit mode).
+    // EXC-GAT-18 NARROWED (stays open; the full `:5515`
+    // port is GAT-30): non-triggered missing-unit shapes
+    // (self, dest, corpse against an explicit mode) are
+    // mask failures (`BAD_TARGETS`); triggered null-unit
+    // shapes skip both guards (probe-only, no golden).
     if step.trace == "explicit" && [26, 27, 28].contains(&step.idx) {
-        if step.gate != "deny:9" {
+        if step.gate != "deny:10" {
             ctx.fail(format!("{here}: EXC-GAT-18: gate {}", step.gate));
         }
         ctx.hit("exc-gat-18", step);
@@ -4293,7 +4296,7 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
             2 => "deny:60",
             3 => "deny:61",
             4 => "deny:97",
-            6 | 8 => "deny:9",
+            6 | 8 => "deny:10",
             _ => "deny:10",
         };
         if step.gate != want {
@@ -5013,10 +5016,10 @@ fn probe_405_gat4_reagents_targets_first() {
 /// friendly explicit-unit spell (91050, mode 21) cast with a self target
 /// (null unit) and insufficient power must fail `NO_POWER` (77) — the
 /// unit checks are skipped per `Spell.cpp:5576`, items run, then power
-/// decides. Without the skip, targets-first would fail 9 here (the
-/// GAT-18 9-arm), flipping downrank:8 77->9. Enemy self (explicit:26)
-/// and all dest/corpse/item null-unit shapes keep failing 9 — the
-/// mask-failure half stays with JEF-408.
+/// decides. Without the skip, targets-first would fail 10 here (the
+/// GAT-18 mask arm), flipping downrank:8 77->10. Enemy self
+/// (explicit:26) and all dest/corpse/item null-unit shapes fail 10 —
+/// the mask-failure half (408-GAT-18; triggered shapes skip).
 #[test]
 fn probe_405_gat4_null_unit_skip_pins_power() {
     let mut fix = setup(4059);
@@ -5039,7 +5042,7 @@ fn probe_405_gat4_null_unit_skip_pins_power() {
     assert_eq!(
         outcome,
         CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
-        "friendly self with low power must fail 77 (skip-then-power); without skip: Failed(9)"
+        "friendly self with low power must fail 77 (skip-then-power); without skip: Failed(10)"
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
@@ -6441,4 +6444,79 @@ fn probe_408_gat17_live_skinning_fails_110() {
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 110, "wire byte must be 110");
+}
+
+/// JEF-408 GAT-18a (golden explicit:26/27/28 flip 9->10): a `SelfCast` with an
+/// ENEMY explicit-unit mode must fail `BAD_TARGETS` (10) — C++ skips the
+/// unit block for null units (`Spell.cpp:5576`) and mask failure is 10
+/// (`ValidateExplicitTargetMask`, GAT-30). Staging: `SelfCast` 91004,
+/// non-triggered. RED pre-fix: `Failed(9)`.
+#[test]
+fn probe_408_gat18_selfcast_enemy_fails_10() {
+    let mut fix = setup(40820);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-18a self ENEMY => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "self ENEMY must fail 10 (mask); RED pre-fix: Failed(9)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-18b: a TRIGGERED `SelfCast` with an ENEMY mode must START — C++
+/// skips the unit block for null units and server-triggered casts skip mask
+/// validation (`m_isClientStarted` false). Staging: `SelfCast` 91004,
+/// triggered. RED pre-fix: `Failed(9)`.
+#[test]
+fn probe_408_gat18_triggered_null_unit_starts() {
+    let mut fix = setup(40821);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::SelfCast,
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-18b triggered self ENEMY => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered null-unit must start (skip + no mask); RED pre-fix: Failed(9)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
 }

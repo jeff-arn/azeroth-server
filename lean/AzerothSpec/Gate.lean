@@ -2009,14 +2009,16 @@ P-GAT-14 dispatch tail. Order verbatim:
 7. Facing and range tail (combat face-first MATCH).
 
 Divergences kept, each at its arm:
-* EXC-GAT-18 NARROWED (stays OPEN, JEF-408 owns the
-  remainder): friendly self skips unit checks per the
-  `:5576` null guard with items next (ported as a named
-  sub-item by 405-GAT-4); all other missing-unit shapes
-  (enemy/neutral self, any dest/corpse/item) still fail
-  `BAD_IMPLICIT_TARGETS` here where C++ skips the block
-  and any mask failure is `BAD_TARGETS`
-  (`ValidateExplicitTargetMask`, :5515; itself GAT-30).
+* EXC-GAT-18 NARROWED (stays OPEN; the full
+  `:5515` port is GAT-30): friendly self skips unit
+  checks per the `:5576` null guard with items next
+  (ported as a named sub-item by 405-GAT-4); triggered
+  null-unit shapes skip both guards (`:5515` sits
+  inside the `:5498` non-triggered guard) with items
+  next; every other missing-unit shape (enemy/neutral
+  self, any dest/corpse/item) is a mask failure
+  failing `BAD_TARGETS` (`ValidateExplicitTargetMask`,
+  :5515, :6798).
 * EXC-GAT-17 CLOSED by 408-GAT-17: death-only
   spells on living victims fail `TARGET_NOT_DEAD`
   non-triggered (:5593, ahead of LOS); the
@@ -2126,17 +2128,27 @@ def checkExplicitUnit (ctx : GateContext)
     | .selfCast =>
         -- Null-unit skip (GAT-18 sub-item): a self cast with a
         -- friendly explicit-unit mode skips unit checks per
-        -- `Spell.cpp:5576`, running items next. All other
-        -- null-unit shapes keep failing 9 (mask-failure half
-        -- stays with JEF-408).
-        if mode = tgtUnitFriend
+        -- `Spell.cpp:5576`, running items next. Triggered
+        -- self casts skip both guards (`:5515` inside
+        -- `:5498`); any other missing-unit shape is a mask
+        -- failure (`BAD_TARGETS`, `:5515`, `:6798`).
+        if opts.triggered then
+          match gateReagents ctx.spellTable caster s opts with
+          | some code => some code
+          | none => none
+        else if mode = tgtUnitFriend
             || mode = tgtUnitFriendChainHeal || mode = tgtUnitRaid
             || mode = tgtUnitRaidAndClass then
           match gateReagents ctx.spellTable caster s opts with
           | some code => some code
           | none => none
-        else some failedBadImplicitTargets
-    | _ => some failedBadImplicitTargets
+        else some failedBadTargets
+    | _ =>
+        if opts.triggered then
+          match gateReagents ctx.spellTable caster s opts with
+          | some code => some code
+          | none => none
+        else some failedBadTargets
 
 /-- Whole target validation (Rust `check_target`,
 cast.rs:724-1378): spell-loot, resurrect corpse, pet,

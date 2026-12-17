@@ -2415,12 +2415,39 @@ theorem checkExplicitUnit_script38_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
       fxVictim fxOpts 38 false = some failedBadTargets := by decide
 
-/-- EXC-GAT-18 (named at `checkExplicitUnit`): a missing unit
-target fails `BAD_IMPLICIT_TARGETS`. -/
+/-- EXC-GAT-18 NARROWED (named at `checkExplicitUnit`): a
+non-triggered missing unit target is a mask failure
+(`BAD_TARGETS`). -/
 theorem checkExplicitUnit_nonunit_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell .selfCast
       fxVictim fxOpts 6 false
-      = some failedBadImplicitTargets := by decide
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-18 NARROWED: triggered null-unit shapes skip
+both guards and run items next (no reagents: pass). -/
+theorem checkExplicitUnit_nonunit_triggered_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell .selfCast
+      fxVictim { fxOpts with triggered := true } 6 false
+      = none := by decide
+
+/-- EXC-GAT-18 NARROWED: dest shapes are mask failures. -/
+theorem checkExplicitUnit_dest_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.dest 0 0 0)
+      fxVictim fxOpts 6 false
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-18 NARROWED: item shapes are mask failures. -/
+theorem checkExplicitUnit_item_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.item 7)
+      fxVictim fxOpts 6 false
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-18 (friendly-self half, untouched): a friendly
+self cast skips to items (no reagents: pass). -/
+theorem checkExplicitUnit_friendly_self_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell .selfCast
+      fxVictim fxOpts 21 false
+      = none := by decide
 
 /-- Arm: unpositioned victims fail `BAD_TARGETS`. -/
 theorem checkExplicitUnit_unpositioned_pin :

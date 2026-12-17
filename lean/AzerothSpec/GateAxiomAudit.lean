@@ -387,6 +387,10 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_pass_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_script38_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_nonunit_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_nonunit_triggered_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_dest_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_item_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_friendly_self_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_unpositioned_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_dead_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_deathOnly_live_pin
