@@ -1352,24 +1352,51 @@ impl Map {
                         return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                     }
                 }
-                // Aura-bounced failure: a positive non-AoE
-                // aura application never starts when
-                // the target holds a higher rank of the
-                // same chain. Triggered casts skip the
-                // gate.
-                if !triggered
-                    && spell.is_positive_spell()
-                    && spell
-                        .effects
-                        .iter()
-                        .any(|e| e.effect == effect::APPLY_AURA)
+                // Aura-bounced failure (`Spell.cpp:5576-5590`,
+                // EXC-GAT-21 CLOSED): the scope is a non-AoE
+                // aura application (`:5578`); positivity
+                // gates ONLY the bounce arm (`:5581`, the
+                // 0-arg read `SpellEntry.h:902`, unlike the
+                // `:5768` two-arg arm). The bounce vote is
+                // the same-chain vote UNION the spell-group
+                // powerful list (which catches non-chain
+                // shapes such as HoTs the vote skips). No
+                // triggered exemption (`:5581` reads no
+                // trigger flag). The interrupt arms follow
+                // in oracle order, ungated by positivity.
+                if spell
+                    .effects
+                    .iter()
+                    .any(|e| e.effect == effect::APPLY_AURA)
                     && !spell.effects.iter().any(|e| {
                         SpellEntry::is_area_effect_target(e.implicit_target_a)
                             || SpellEntry::is_area_effect_target(e.implicit_target_b)
                     })
-                    && self.chain_rank_compare(victim, spell).0
                 {
-                    return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
+                    if spell.is_positive_spell()
+                        && (self.chain_rank_compare(victim, spell).0
+                            || self.has_more_powerful_spell_active(victim, spell.id))
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
+                    }
+                    if spell.aura_interrupt_flags
+                        & aura_interrupt_flag::SHAPESHIFTING_CANCELS
+                        != 0
+                        && self.is_shape_shifted(victim)
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                    }
+                    if spell.aura_interrupt_flags & aura_interrupt_flag::MOUNT_CANCELS != 0
+                        && self.unit_base(victim).is_some_and(|u| {
+                            u.world
+                                .object
+                                .values()
+                                .get_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID)
+                                != 0
+                        })
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
+                    }
                 }
                 // Behind-target gate (`Spell.cpp:5772-5777`,
                 // EXC-GAT-8 CLOSED): a from-behind-only

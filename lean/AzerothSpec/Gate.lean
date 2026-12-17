@@ -320,6 +320,16 @@ def unitFlagPossessed : Nat := 0x0100_0000
 /-- `UNIT_FLAG_SKINNABLE` (loot.rs:91-92). -/
 def unitFlagSkinnable : Nat := 0x0400_0000
 
+/-- `AURA_INTERRUPT_SHAPESHIFTING_CANCELS`
+(`SpellDefines.h:554`; Rust defines.rs
+`aura_interrupt_flag`). -/
+def auraInterruptShapeshiftingCancels : Nat := 0x0000_8000
+
+/-- `AURA_INTERRUPT_MOUNT_CANCELS`
+(`SpellDefines.h:556`; Rust defines.rs
+`aura_interrupt_flag`). -/
+def auraInterruptMountCancels : Nat := 0x0002_0000
+
 /-- Prevention type 1, silence (cast.rs:67; C++
 `SPELL_PREVENTION_TYPE_SILENCE`, SpellDefines.h:197). -/
 def preventionSilence : Nat := 1
@@ -632,6 +642,10 @@ structure SpellInfo where
   reagents : List (Int × Nat)
   /-- `totems`, fields[41..43]. -/
   totems : List Nat
+  /-- `aura_interrupt_flags` (entry.rs:107). Default 0:
+  no golden row stages interrupt flags (probe-only;
+  golden verdicts never read it). -/
+  auraInterruptFlags : Nat := 0
 deriving DecidableEq
 
 /-- Cooldown-seam projection of the spell row (P-GAT-7
@@ -806,8 +820,14 @@ structure UnitTargetInfo where
   vote (immunity.rs:100-132). -/
   damageImmune : Bool
   /-- `chain_rank_compare(victim, spell).0` vote
-  (aura.rs:2369-2405). -/
+  (aura.rs:4598-4634). -/
   chainHigherHeld : Bool
+  /-- `has_more_powerful_spell_active(victim, spell.id)`
+  vote (aura.rs:4643-4651): a held aura ranked above the
+  spell in its `POWERFULL_CHAIN` groups. Default false:
+  no golden row stages a group-list-higher hold (the gate
+  fixture carries no spell groups; probe-only). -/
+  groupHigherHeld : Bool := false
   /-- `is_facing_target(caster, victim)` predicate input
   (spell_scripts.rs:48-58). -/
   casterFacingVictim : Bool
@@ -817,6 +837,15 @@ structure UnitTargetInfo where
   /-- `dist < rawMin` predicate input
   (cast.rs:1012-1015; EXC-GAT-22 CLOSED). -/
   distBelowMin : Bool
+  /-- `is_shape_shifted(victim)` vote (aura.rs:4660-4673):
+  nonzero form byte with no `STANCE` flag. Default
+  false: no golden row stages a shifted victim
+  (probe-only). -/
+  shapeshifted : Bool := false
+  /-- Victim `UNIT_FIELD_MOUNTDISPLAYID != 0`
+  (`IsMounted`). Default false: no golden row stages a
+  mounted victim (probe-only). -/
+  mounted : Bool := false
 deriving DecidableEq
 
 /-- Rank-chain node (Rust `SpellChainNode`,
@@ -2026,6 +2055,16 @@ def destTooClose (distSq rawMin radius : Rat) : Bool :=
   rawMin > 0 && distSq < (rawMin + radius)
     * (rawMin + radius)
 
+/-- Bounce-block scope (`Spell.cpp:5578`): an apply-aura
+spell with no area-effect target. Positivity gates only
+the bounce arm (`:5581`); the interrupt arms read the
+bare scope. -/
+def inBounceScope (s : SpellInfo) : Bool :=
+  hasEffect s effectApplyAura
+    && !(s.effects.any fun e =>
+      isAreaEffectTarget e.implicitTargetA
+        || isAreaEffectTarget e.implicitTargetB)
+
 /-- Explicit-unit arm (cast.rs:1068-1362; C++ target block
 Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the
 P-GAT-14 dispatch tail. Order verbatim:
@@ -2071,8 +2110,9 @@ Divergences kept, each at its arm:
   runs even on self (`Unit.cpp:5604` ignores `castOnSelf`),
   and takes two-argument dispel-aware positivity
   (`isPositiveSpellFor`, SpellEntry.cpp:783-793). The bounce
-  arm keeps 0-argument positivity (its two-argument
-  counterpart rides GAT-21 scope, still OPEN).
+  arm keeps 0-argument positivity, faithful to `:5581`
+  (which reads the 0-arg `IsPositiveSpell()`,
+  `SpellEntry.h:902`), unlike the `:5768` two-arg arm.
 * EXC-GAT-20 CLOSED by 408-GAT-20: the explicit arms
   consult the xor proxy per the C++ explicit sets
   (enemy {6,53}, friendly {21,35,45,57,61};
@@ -2082,10 +2122,15 @@ Divergences kept, each at its arm:
   targetable refinements stay named residuals, and self
   pairs pass helpful per the `non_caster_target` skip
   (`:5611`) with self-attack denied (`:3575-3576`).
-* EXC-GAT-21: chain-rank vote against the spell-group
-  powerful list (SpellMgr.cpp:620-659 via :5581-5582),
-  triggered skipped here with no C++ exemption, and the
-  shapeshift/mount interrupt arms (:5585-5590) absent.
+* EXC-GAT-21 CLOSED by 408-GAT-21: the bounce arm reads
+  the chain-rank vote UNION the spell-group powerful list
+  (`HasMorePowerfulSpellActive`, Unit.cpp:10616-10626 via
+  SpellMgr.cpp:620-661), fires for triggered casts too
+  (`:5581` has no exemption), positivity gates only the
+  bounce arm, and the shapeshift/mount interrupt arms run
+  in oracle order (`:5585-5590`). The group vote and both
+  interrupt votes are probe-only inputs (no golden row
+  stages them).
 * EXC-GAT-22 CLOSED: the generic arm reads modded max
   + the strict bonus + ability leeway against the 3D
   combat distance, min RAW (cast.rs:1322-1351); the
@@ -2097,6 +2142,7 @@ Divergences kept, each at its arm:
 The facing trigger conditions themselves (combat index any
 caster, custom bit player-only, non-triggered per :5833)
 and the next-swing skip (:6957-6958) MATCH. -/
+
 def checkExplicitUnit (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
@@ -2152,13 +2198,20 @@ def checkExplicitUnit (ctx : GateContext)
               == isHostilePair caster.isPlayerGuid
                 victim.isPlayer) then
           some failedBadTargets
-        else if !opts.triggered && s.isPositive
-            && hasEffect s effectApplyAura
-            && !(s.effects.any fun e =>
-              isAreaEffectTarget e.implicitTargetA
-              || isAreaEffectTarget e.implicitTargetB)
-            && victim.chainHigherHeld then
+        else if s.isPositive && inBounceScope s
+            && (victim.chainHigherHeld
+              || victim.groupHigherHeld) then
           some failedAuraBounced
+        else if inBounceScope s
+            && hasBit s.auraInterruptFlags
+              auraInterruptShapeshiftingCancels
+            && victim.shapeshifted then
+          some failedBadTargets
+        else if inBounceScope s
+            && hasBit s.auraInterruptFlags
+              auraInterruptMountCancels
+            && victim.mounted then
+          some failedBadTargets
         else if (gateBehind caster s target victim).isSome then
           some failedNotBehind
         else match gateReagents ctx.spellTable caster s opts with

@@ -736,6 +736,10 @@ const NT2: u32 = 9455;
 const GROUP_GP: u32 = 9001;
 const GROUP_EX: u32 = 9002;
 const GROUP_NT: u32 = 9003;
+// Synthetic HoT rank group (JEF-408 GAT-21): the live-DB
+// rank pairing for H1/H2 is unverified (standing residual),
+// so the fixture stands in with the 535 group shape.
+const GROUP_H: u32 = 9004;
 const CHCAST: u32 = 9460;
 const POS_BASE: u32 = 9470;
 const POS_X: u32 = 9502;
@@ -1193,11 +1197,14 @@ fn trace_stores() -> WorldStores {
             (GROUP_EX, EX2 as i32),
             (GROUP_NT, NT1 as i32),
             (GROUP_NT, NT2 as i32),
+            (GROUP_H, H1 as i32),
+            (GROUP_H, H2 as i32),
         ],
         &[
             (GROUP_GP, u32::from(group_stack_rule::POWERFULL_CHAIN)),
             (GROUP_EX, u32::from(group_stack_rule::EXCLUSIVE)),
             (GROUP_NT, u32::from(group_stack_rule::POWERFULL_CHAIN)),
+            (GROUP_H, u32::from(group_stack_rule::POWERFULL_CHAIN)),
         ],
     );
     stores
@@ -3957,17 +3964,19 @@ fn setup_with_stores(stores: WorldStores) -> Fixture {
 /// B-control (green throughout): the B1/B2 buff chain
 /// bounces at the cast gate (`Failed(7)`), proving the
 /// harness gate fires for shaped spells. The chain-rank
-/// gate is untouched by this slice. H characterization
-/// (GREEN pre and post — this slice does NOT change the H
-/// pair): H1 casts `Started` (the cast-level bounce rides
-/// JEF-408's GAT-21 consumer) and the scan rejects the
-/// weaker rank, so H2 stands alone. Same-chain pairs never
-/// consult the group tables (first-in-chain collapse).
+/// gate is untouched by this slice. H characterization:
+/// H1 bounces at the cast gate (`Failed(7)` since JEF-408
+/// GAT-21 consumed the shared lookup via the synthetic
+/// `GROUP_H` rank group) and H2 stands alone. Same-chain
+/// pairs never consult the group tables in the scan
+/// (first-in-chain collapse); the cast gate reads the
+/// group list directly (no collapse there).
 /// Group veto + strip + exclusive + trigger-strip legs
 /// (RED pre-fix, green post-fix): the different-chain
 /// group pairs that carry this slice's RED-then-green.
-/// The H cast-outcome assert rides separately as the ignored
-/// `probe_535_arm2_hot_cast_held_for_408` handoff (408's arm).
+/// The H cast-outcome assert rides separately as the
+/// `probe_535_arm2_hot_cast_held_for_408` handoff (408's
+/// arm, adopted by the GAT-21 slice).
 #[allow(clippy::too_many_lines)] // one adopted probe, a leg per group arm
 #[test]
 fn probe_535_arm2_hot_rank_bounces() {
@@ -4023,12 +4032,11 @@ fn probe_535_arm2_hot_rank_bounces() {
             "control: buff-chain cast under a greater rank must bounce (harness fault if not)"
         );
     }
-    // H characterization (GREEN pre and post): H1 casts
-    // Started — the cast-level bounce rides JEF-408's GAT-21
-    // consumer — and the scan rejects the weaker rank, so H2
-    // stands alone. Same-chain pairs never consult the group
-    // tables (first-in-chain collapse); this slice changes
-    // nothing about the H pair.
+    // H characterization: H1 bounces at the cast gate
+    // (JEF-408 GAT-21 consumer via `GROUP_H`) so H2 stands
+    // alone; the scan would reject the weaker rank anyway.
+    // Same-chain pairs never consult the group tables in
+    // the scan (first-in-chain collapse).
     {
         let mut fix = setup_with_stores(friend_stores());
         let victim = fix.guids[0];
@@ -4052,14 +4060,14 @@ fn probe_535_arm2_hot_rank_bounces() {
         eprintln!("535-arm2: H1 under H2 => {outcome:?}");
         assert_eq!(
             outcome,
-            CastOutcome::Started,
-            "H1 cast proceeds (cast bounce rides JEF-408 GAT-21)"
+            CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_AURA_BOUNCED),
+            "H1 cast bounces at the gate (408 GAT-21 consumer via GROUP_H)"
         );
         let holders = fix.map.aura_holders(victim);
         assert_eq!(
             holders.len(),
             1,
-            "scan rejects the weaker HoT rank (same-chain HoT promotion + rank veto)"
+            "denied cast applies nothing (the scan would reject the weaker rank too)"
         );
         assert_eq!(holders[0].spell_id, H2, "H2 stands alone");
     }
@@ -4319,13 +4327,11 @@ fn probe_535_arm2_hot_rank_bounces() {
     }
 }
 
-/// JEF-408 GAT-21 handoff (HELD, ignored): H1 cast under held
-/// H2 must fail `AURA_BOUNCED` once 408's cast consumer reads
-/// the shared group lookup (`probe_535_arm2_hot_rank_bounces`
+/// JEF-408 GAT-21 handoff (adopted): H1 cast under held H2
+/// fails `AURA_BOUNCED` now that 408's cast consumer reads the
+/// shared group lookup (`probe_535_arm2_hot_rank_bounces`
 /// pins the arm2 half: scan rejection plus the group arms).
-/// Stays an uncommitted holdout; JEF-408 adopts it in Batch 8b.
 #[test]
-#[ignore = "JEF-408 GAT-21: hot cast bounce (consumer rides 408)"]
 fn probe_535_arm2_hot_cast_held_for_408() {
     let friend_stores = || {
         let mut stores = trace_stores();

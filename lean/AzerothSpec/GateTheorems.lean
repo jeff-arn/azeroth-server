@@ -2711,11 +2711,84 @@ theorem checkExplicitUnit_bounced_pin :
       { fxVictim with chainHigherHeld := true } fxOpts 25 false
       = some failedAuraBounced := by decide
 
-/-- EXC-GAT-21: triggered casts skip the bounce vote. -/
+/-- EXC-GAT-21 CLOSED: triggered casts take the bounce
+vote too (`:5581` has no exemption). -/
 theorem checkExplicitUnit_bounced_triggered_pin :
     checkExplicitUnit fxCtx fxCaster fxBounceSpell (.unit 2)
       { fxVictim with chainHigherHeld := true }
-      { fxOpts with triggered := true } 25 false = none := by decide
+      { fxOpts with triggered := true } 25 false
+      = some failedAuraBounced := by decide
+
+/-- EXC-GAT-21 CLOSED: the group-list vote alone bounces
+(no chain vote; HoT shape). -/
+theorem checkExplicitUnit_bounced_group_pin :
+    checkExplicitUnit fxCtx fxCaster fxBounceSpell (.unit 2)
+      { fxVictim with groupHigherHeld := true }
+      fxOpts 25 false = some failedAuraBounced := by decide
+
+/-- EXC-GAT-21 CLOSED: with neither vote held the bounce
+scope passes through. -/
+theorem checkExplicitUnit_bounced_neither_pin :
+    checkExplicitUnit fxCtx fxCaster fxBounceSpell (.unit 2)
+      fxVictim fxOpts 25 false = none := by decide
+
+/-- EXC-GAT-21 CLOSED: a shapeshift-flagged aura on a
+shifted victim fails `BAD_TARGETS` (`:5585-5587`). -/
+theorem checkExplicitUnit_bounced_shapeshift_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxBounceSpell with
+        auraInterruptFlags := auraInterruptShapeshiftingCancels }
+      (.unit 2)
+      { fxVictim with shapeshifted := true }
+      fxOpts 25 false = some failedBadTargets := by decide
+
+/-- EXC-GAT-21 CLOSED: a mount-flagged aura on a mounted
+victim fails `BAD_TARGETS` (`:5588-5590`). -/
+theorem checkExplicitUnit_bounced_mount_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxBounceSpell with
+        auraInterruptFlags := auraInterruptMountCancels }
+      (.unit 2)
+      { fxVictim with mounted := true }
+      fxOpts 25 false = some failedBadTargets := by decide
+
+/-- EXC-GAT-21 CLOSED: a mounted victim passes an
+unflagged aura (no votes either). -/
+theorem checkExplicitUnit_bounced_unflagged_mounted_pin :
+    checkExplicitUnit fxCtx fxCaster fxBounceSpell (.unit 2)
+      { fxVictim with mounted := true }
+      fxOpts 25 false = none := by decide
+
+/-- EXC-GAT-21 CLOSED: the bounce vote fires ahead of the
+interrupt arms (oracle order). -/
+theorem checkExplicitUnit_bounced_vote_before_interrupt_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxBounceSpell with
+        auraInterruptFlags := auraInterruptMountCancels }
+      (.unit 2)
+      { fxVictim with chainHigherHeld := true, mounted := true }
+      fxOpts 25 false = some failedAuraBounced := by decide
+
+/-- EXC-GAT-21 CLOSED: positivity gates only the bounce
+arm — a NON-positive flagged aura still fails 10 on a
+shifted victim (`:5578` scope, `:5585-5587`). -/
+theorem checkExplicitUnit_bounced_nonpositive_shift_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxBounceSpell with
+        isPositive := false,
+        auraInterruptFlags := auraInterruptShapeshiftingCancels }
+      (.unit 2)
+      { fxVictim with shapeshifted := true }
+      fxOpts 25 false = some failedBadTargets := by decide
+
+/-- EXC-GAT-21 CLOSED: a non-positive unflagged aura on a
+shifted victim passes through. -/
+theorem checkExplicitUnit_bounced_nonpositive_unflagged_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxBounceSpell with isPositive := false }
+      (.unit 2)
+      { fxVictim with shapeshifted := true }
+      fxOpts 25 false = none := by decide
 
 /-- Tail: combat-range facing fails first (`UNIT_NOT_INFRONT`
 before range, combat order). -/

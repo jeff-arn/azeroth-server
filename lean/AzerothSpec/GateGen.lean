@@ -1536,8 +1536,8 @@ def destSteps : List StepDef :=
   , { quietStep with reqId := 91014, casterIdx := 1, caster := { baseCaster with guid := symBeast, isPlayerGuid := false, hasPlayerRecord := false }, targetKind := 2, victimIdx := 9, stance := { baseStance with victim := none, dest := some (20, 0, 10) }, ctx := { baseCtx with destLosClear := false, destCoordsSet := false } }
   ]
 
-/-- Batch C, aura bounce: no-holder pass, higher-held fire
-(EXC-GAT-21), triggered skip, xor-before-bounce order.
+/-- Batch C, aura bounce: no-holder pass, higher-held fire,
+triggered fire (EXC-GAT-21 CLOSED), xor-before-bounce order.
 Victims ride L25: the L50 bounce row fast-keeps there (L10
 would pend into LOWLEVEL and confound the pins). -/
 def bounceSteps : List StepDef :=

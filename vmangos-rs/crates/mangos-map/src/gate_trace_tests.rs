@@ -72,9 +72,10 @@
 //! (in-block LOWLEVEL miss), -12 (slot occupancy), -13 (passive GCD deny),
 //! -14 (rank-0 per-level cost), -15 (health `<` boundary), -16
 //! (reagent arm), -17 (dead victim), -18 (missing unit 9), -19
-//! (damage-immunity OR), -20 (hostile xor), -21 (bounce + trigger
-//! skip), -22 (range predicate), -23 (combat-range generic max),
-//! -24 (no dest min), -25 (added range arms), -26 (insignia dead
+//! (damage-immunity OR), -20 (hostile xor), -21 (bounce
+//! fires triggered too), -22 (range predicate), -23
+//! (combat-range generic max), -24 (no dest min), -25 (added
+//! range arms), -26 (insignia dead
 //! start), -27 (no-pet 76; the charm fallback has no Rust runtime
 //! to arrange), -28 (AV code 47, never 99), -29 (triggered packet
 //! silence), -30/31/32 (no hidden arms on all-clean start), -33
@@ -3961,11 +3962,13 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-19", step);
     }
-    // EXC-GAT-21: higher-held aura bounces (7); triggered casts
-    // skip the vote (no C++ exemption).
+    // EXC-GAT-21 CLOSED (408-GAT-21): higher-held aura
+    // bounces (7), triggered casts included (`:5581` has no
+    // exemption); the group-list vote and the
+    // shapeshift/mount interrupt arms ride the live GAT-21
+    // probes (no golden stages them).
     if step.trace == "bounce" && (step.idx == 1 || step.idx == 2) {
-        let want = if step.idx == 1 { "deny:7" } else { "allow" };
-        if step.gate != want {
+        if step.gate != "deny:7" {
             ctx.fail(format!("{here}: EXC-GAT-21: gate {}", step.gate));
         }
         ctx.hit("exc-gat-21", step);
@@ -6824,6 +6827,355 @@ fn probe_408_gat19_friendly_dispel_immune_stays_103() {
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 103, "wire byte must be 103");
 }
+
+// ===== Batch-8b runtime RED legs: JEF-408 GAT-21 (bounce/group/mount)
+// (coordinator-triaged, `#[ignore]`d for fixer adoption). GAT-20
+// (friendly-faction heal) is NOT-RUNNABLE (no faction/reaction infra;
+// see final report) and has no probe here. =====
+
+/// JEF-408 GAT-21a: an R1 `HoT` cast under a held R2 (same `POWERFUL_CHAIN`
+/// group) must fail `AURA_BOUNCED` (7) — C++
+/// `HasMorePowerfulSpellActive` (`SpellMgr.cpp:620-659` via `:5581-5582`)
+/// catches `HoTs` where the chain vote excludes them
+/// (`is_rank_replacement_shaped` skips `PERIODIC_HEAL`). Staging: custom
+/// H1 91986 / H2 91985 (`HoT`, FRIEND, group 9001 `POWERFUL_CHAIN`,
+/// `[H1, H2]` order) + H2 held + cast H1 non-triggered. RED pre-fix:
+/// `Started` (chain vote false, group unconsulted).
+#[test]
+fn probe_408_gat21_hot_r1_under_r2_bounces() {
+    use mangos_spells::defines::{aura as aura_type, effect, group_stack_rule};
+    const H1: u32 = 91986;
+    const H2: u32 = 91985;
+    const GROUP_H: u32 = 9001;
+    let mut stores = trace_stores();
+    for (id, bp) in [(H1, 10), (H2, 20)] {
+        let mut row = gate_spell(id);
+        row.custom = 0x004;
+        row.spell_level = 0;
+        let mut fx = fx1(effect::APPLY_AURA, 21, 0);
+        fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+        fx.base_points = bp;
+        row.effects[0] = fx;
+        stores.spells.spells.insert(row.id, row);
+    }
+    for (id, prev, first, rank) in [(H1, 0, H1, 1), (H2, H1, H1, 2)] {
+        stores.spells.spell_chains.insert(
+            id,
+            SpellChainNode {
+                prev,
+                first,
+                rank,
+                req: 0,
+            },
+        );
+    }
+    #[allow(clippy::cast_possible_wrap)]
+    stores.spells.install_spell_groups(
+        &[(GROUP_H, H1 as i32), (GROUP_H, H2 as i32)],
+        &[(GROUP_H, u32::from(group_stack_rule::POWERFULL_CHAIN))],
+    );
+    let mut fix = setup_with_stores(stores, 40824);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, H1);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let held = fix.stores.spells.get(H2).cloned().expect("H2 row");
+    fix.map
+        .apply_spell_aura(p1, &held, p2, None, [None, None, None], false, false);
+    assert_eq!(fix.map.aura_holders(p2).len(), 1, "precondition: H2 held");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        H1,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21a H1 under H2 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_AURA_BOUNCED),
+        "HoT R1 under R2 must bounce 7 (group); RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 7, "wire byte must be 7");
+}
+
+/// JEF-408 GAT-21b (golden bounce:2 flips allow->7): a TRIGGERED `HoT` R1
+/// cast under a held R2 must still fail `AURA_BOUNCED` (7) — C++ has no
+/// triggered exemption (`Spell.cpp:5581-5582`). Staging: H-group fixture
+/// (same H1/H2/group as GAT-21a) + H2 held + triggered H1. RED pre-fix:
+/// `Started` (`!triggered` guard skips the gate; group unconsulted).
+#[test]
+fn probe_408_gat21_triggered_under_held_bounces() {
+    use mangos_spells::defines::{aura as aura_type, effect, group_stack_rule};
+    const H1: u32 = 91986;
+    const H2: u32 = 91985;
+    const GROUP_H: u32 = 9001;
+    let mut stores = trace_stores();
+    for (id, bp) in [(H1, 10), (H2, 20)] {
+        let mut row = gate_spell(id);
+        row.custom = 0x004;
+        row.spell_level = 0;
+        let mut fx = fx1(effect::APPLY_AURA, 21, 0);
+        fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+        fx.base_points = bp;
+        row.effects[0] = fx;
+        stores.spells.spells.insert(row.id, row);
+    }
+    for (id, prev, first, rank) in [(H1, 0, H1, 1), (H2, H1, H1, 2)] {
+        stores.spells.spell_chains.insert(
+            id,
+            SpellChainNode {
+                prev,
+                first,
+                rank,
+                req: 0,
+            },
+        );
+    }
+    #[allow(clippy::cast_possible_wrap)]
+    stores.spells.install_spell_groups(
+        &[(GROUP_H, H1 as i32), (GROUP_H, H2 as i32)],
+        &[(GROUP_H, u32::from(group_stack_rule::POWERFULL_CHAIN))],
+    );
+    let mut fix = setup_with_stores(stores, 40825);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, H1);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let held = fix.stores.spells.get(H2).cloned().expect("H2 row");
+    fix.map
+        .apply_spell_aura(p1, &held, p2, None, [None, None, None], false, false);
+    assert_eq!(fix.map.aura_holders(p2).len(), 1, "precondition: H2 held");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        H1,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21b triggered H1 under H2 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_AURA_BOUNCED),
+        "triggered under held must bounce 7 (no skip); RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered denies emit no cast-result packet (EXC-GAT-29)"
+    );
+}
+
+/// JEF-408 GAT-21c: a positive aura with `MOUNT_CANCELS` cast on a MOUNTED
+/// victim must fail `BAD_TARGETS` (10) — C++
+/// (`Spell.cpp:5588-5590`). Staging: custom 91984 (positive `APPLY_AURA`
+/// FRIEND + `AURA_INTERRUPT_MOUNT_CANCELS` 0x20000) at `p2` with
+/// `UNIT_FIELD_MOUNTDISPLAYID` 100. RED pre-fix: `Started` (no mount arm).
+#[test]
+fn probe_408_gat21_mounted_victim_fails_10() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91984);
+    row.custom = 0x004;
+    row.aura_interrupt_flags = 0x0002_0000;
+    row.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40826);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map
+        .unit_base_mut(p2)
+        .expect("victim")
+        .values()
+        .set_u32(offsets::UNIT_FIELD_MOUNTDISPLAYID, 100);
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91984);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91984,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21c mounted victim => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "mounted victim with MOUNT_CANCELS must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-21 shapeshift leg: a positive aura with
+/// `SHAPESHIFTING_CANCELS` cast on a SHAPESHIFTED victim must
+/// fail `BAD_TARGETS` (10) — C++ (`Spell.cpp:5585-5587`,
+/// `IsShapeShifted` `Unit.cpp:6006-6015`: form nonzero with no
+/// `STANCE` flag). A stance-form victim (flags1 `STANCE`) is
+/// not shifted and the cast proceeds. Positivity gates only
+/// the bounce arm (`:5581`), so a NON-positive flagged aura
+/// fails 10 on the shifted victim too and proceeds with
+/// form 0. Staging: custom 91983 (positive `APPLY_AURA`
+/// FRIEND + interrupt `0x8000`) and 91979 (debuff twin, no
+/// custom) at `p2` with form byte 2 (`FORM_SHIFTED`,
+/// flags1 0), then 3 (`FORM_STANCE`), then 0. RED pre-fix:
+/// `Started` (no shapeshift arm).
+#[test]
+fn probe_408_gat21_shapeshifted_victim_fails_10() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91983);
+    row.custom = 0x004;
+    row.aura_interrupt_flags = 0x0000_8000;
+    row.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut neg = gate_spell(91979);
+    neg.attributes = 0x0400_0000; // SPELL_ATTR_AURA_IS_DEBUFF, bit 26
+    neg.aura_interrupt_flags = 0x0000_8000;
+    neg.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+    assert!(
+        !neg.is_positive_spell(),
+        "precondition: 91979 stages non-positive"
+    );
+    stores.spells.spells.insert(neg.id, neg);
+    let mut fix = setup_with_stores(stores, 40829);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map
+        .unit_base_mut(p2)
+        .expect("victim")
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, FORM_SHIFTED as u8);
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91983);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91983,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21 shifted victim => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "shifted victim with SHAPESHIFTING_CANCELS must fail 10; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+    // Stance direction: the same cast at a stance-form victim
+    // proceeds (stance is not shifted).
+    let _ = fix.map.drain_events();
+    fix.map
+        .unit_base_mut(p2)
+        .expect("victim")
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, FORM_STANCE as u8);
+    let outcome = fix.map.cast_spell(
+        p1,
+        91983,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21 stance victim => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "stance-form victim is not shifted: cast proceeds"
+    );
+    // Non-positive direction: the flagged debuff twin fails 10
+    // on the shifted victim (positivity gates only the bounce
+    // arm) and proceeds with form 0.
+    teach_only(&mut fix, p1, 91979);
+    let _ = fix.map.drain_events();
+    fix.map
+        .unit_base_mut(p2)
+        .expect("victim")
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, FORM_SHIFTED as u8);
+    let outcome = fix.map.cast_spell(
+        p1,
+        91979,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21 shifted victim, non-positive => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "shifted victim with flagged non-positive aura must fail 10"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+    let _ = fix.map.drain_events();
+    fix.map
+        .unit_base_mut(p2)
+        .expect("victim")
+        .values()
+        .set_byte(offsets::UNIT_FIELD_BYTES_1, 2, 0);
+    let outcome = fix.map.cast_spell(
+        p1,
+        91979,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-21 form-0 victim, non-positive => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "form-0 victim: flagged non-positive aura proceeds"
+    );
+}
+
+// ===== JEF-408 GAT-20 hostile-pair reaction fix (Batch-8b 10/11)
+// (fixer-staged, LIVE pins). Each asserts FIXED behavior per the C++
+// bodies cited; the RED set failed on pre-fix code (see slice report),
+// the guards stayed green both sides. =====
+
 /// JEF-408 GAT-20 explicit:19 re-proof: a friendly-mode spell (91005,
 /// mode 21) from a player at a creature still fails `BAD_TARGETS` (10)
 /// — the hostile pair denies on friendly modes. GREEN both (pre-fix

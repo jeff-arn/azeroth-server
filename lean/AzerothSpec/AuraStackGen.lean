@@ -220,6 +220,9 @@ def NT2 : Nat := 9455
 def GROUP_GP : Nat := 9001
 def GROUP_EX : Nat := 9002
 def GROUP_NT : Nat := 9003
+/-- Synthetic HoT rank group (JEF-408 GAT-21; shared with
+the Rust fixture by id). -/
+def GROUP_H : Nat := 9004
 /-- Castable channeled spell (EXC-AUR-24 pin). -/
 def CHCAST : Nat := 9460
 /-- Positive slot fillers 9470..9501 + overflow. -/
@@ -483,13 +486,15 @@ arm2; shared with the Rust fixture by id). -/
 def auraGroups : List SpellGroup :=
   [⟨GROUP_GP, [(GP1 : Int), (GP2 : Int)]⟩,
    ⟨GROUP_EX, [(EX1 : Int), (EX2 : Int)]⟩,
-   ⟨GROUP_NT, [(NT1 : Int), (NT2 : Int)]⟩]
+   ⟨GROUP_NT, [(NT1 : Int), (NT2 : Int)]⟩,
+   ⟨GROUP_H, [(H1 : Int), (H2 : Int)]⟩]
 
 /-- Stack rules over `auraGroups` (`(group, rule)` rows). -/
 def auraGroupRules : List (Nat × Nat) :=
   [(GROUP_GP, groupStackRulePowerfulChain),
    (GROUP_EX, groupStackRuleExclusive),
-   (GROUP_NT, groupStackRulePowerfulChain)]
+   (GROUP_NT, groupStackRulePowerfulChain),
+   (GROUP_H, groupStackRulePowerfulChain)]
 
 /-- Spell lookup in the fixture table. -/
 def spellRow (id : Nat) : SpellInfo :=

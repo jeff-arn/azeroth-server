@@ -4640,7 +4640,6 @@ impl Map {
     /// exposes it; JEF-408's GAT-21 arm consumes it for the
     /// cast `AURA_BOUNCED` gate. Pinned by the arm2 probe so
     /// the consumer lands on a proven query.
-    #[allow(dead_code)] // JEF-408's GAT-21 arm consumes this next.
     pub(crate) fn has_more_powerful_spell_active(&self, victim: ObjectGuid, spell_id: u32) -> bool {
         let more = self.stores.spells.list_more_powerful_spells(spell_id);
         if more.is_empty() {
@@ -4649,6 +4648,28 @@ impl Map {
         self.aura_holders(victim)
             .iter()
             .any(|holder| more.contains(&holder.spell_id))
+    }
+
+    /// Form-based shapeshift read (`Unit::IsShapeShifted`,
+    /// `Unit.cpp:6006-6015`): a nonzero
+    /// `UNIT_FIELD_BYTES_1` form byte whose
+    /// `shapeshift_forms` flags1 carries no `STANCE` bit.
+    /// A missing form row reads unshifted, as in C++
+    /// (no row, no exemption loss). Form-based, unlike
+    /// the aura-presence heuristic elsewhere.
+    pub(crate) fn is_shape_shifted(&self, guid: ObjectGuid) -> bool {
+        let form = self.unit_base(guid).map_or(0, |u| {
+            u.world
+                .object
+                .values()
+                .get_byte(offsets::UNIT_FIELD_BYTES_1, 2)
+        });
+        form > 0
+            && self
+                .stores
+                .shapeshift_forms
+                .get(&u32::from(form))
+                .is_some_and(|flags| flags & SHAPESHIFT_FLAG_STANCE == 0)
     }
 
     /// Apply-aura subset: build the holder

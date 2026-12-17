@@ -425,6 +425,14 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_xor_before_behind_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_triggered_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_group_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_neither_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_shapeshift_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_mount_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_unflagged_mounted_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_vote_before_interrupt_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_nonpositive_shift_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_nonpositive_unflagged_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_combat_face_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_range_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_combat_range_pin
