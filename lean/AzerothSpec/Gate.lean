@@ -681,6 +681,12 @@ structure CasterInfo where
   knowsRequested : Bool
   /-- `casts.contains_key(&caster)`. -/
   slotOccupied : Bool
+  /-- Held cast's `channeled` flag (false where the
+  slot is free). -/
+  slotHolderChanneled : Bool
+  /-- `original_caster.is_some_and(
+  ObjectGuid::is_game_object)` (`None` reads false). -/
+  originalCasterIsGO : Bool
   /-- `gcd_until_ms` (0 = never armed). -/
   gcdUntil : Nat
   /-- Shapeshift form byte (cooldown.rs:893-895). -/
@@ -1287,20 +1293,23 @@ def resolveDownrank (ctx : GateContext) (caster : CasterInfo)
     | none => (requested, true)
   else (requested, false)
 
-/-- P-GAT-6 current-cast slot (cast.rs:114-116; C++
+/-- P-GAT-6 current-cast slot (cast.rs:113-118; C++
 `prepare` :3477-3486 + `IsNonMeleeSpellCasted`,
-SpellCaster.cpp:1727-1745). PARTIAL.
+SpellCaster.cpp:1727-1745).
 
-Divergences kept:
-* EXC-GAT-12: Rust tests its single `casts` map where C++
-  tests generic-unfinished-undelayed casts and SKIPS
-  channeled and autorepeat casts and EXCLUDES melee; the
-  GO-original-caster exemption (prepare :3480) is absent.
-  Slot contents and phases are the cast-timer seam; only
-  occupancy enters here. -/
+EXC-GAT-12 CLOSED by 408-GAT-12: Rust denies only
+on a non-channeled holder and exempts GO original
+casters, matching the oracle's channeled skip and
+the :3480 exemption; the triggered skip matches
+`!m_IsTriggeredSpell`. The autorepeat, melee, and
+delayed exclusions are vacuous: no such slot or
+state exists in Rust. Slot contents and phases are
+the cast-timer seam; only occupancy enters here. -/
 def gateCastSlot (caster : CasterInfo)
     (opts : CastOptions) : Option Nat :=
-  if !opts.triggered && caster.slotOccupied then
+  if !opts.triggered && caster.slotOccupied
+      && !caster.slotHolderChanneled
+      && !caster.originalCasterIsGO then
     some failedSpellInProgress
   else none
 

@@ -133,6 +133,8 @@ def fxCaster : CasterInfo where
   unitFlags := 0
   knowsRequested := true
   slotOccupied := false
+  slotHolderChanneled := false
+  originalCasterIsGO := false
   gcdUntil := 0
   form := 0
   formFlags1 := none
@@ -1341,13 +1343,34 @@ theorem resolveDownrank_pending_pin :
 
 /-! ## P-GAT-6 cast slot -/
 
-/-- EXC-GAT-12 (named at `gateCastSlot`): occupancy alone
-fails a non-triggered cast with `SPELL_IN_PROGRESS`. -/
+/-- P-GAT-6 (EXC-GAT-12 CLOSED): a non-channeled
+holder fails a non-triggered, non-GO cast with
+`SPELL_IN_PROGRESS`. -/
 theorem gateCastSlot_of_occupied (c : CasterInfo)
     (o : CastOptions) (h1 : o.triggered = false)
-    (h2 : c.slotOccupied = true) :
+    (h2 : c.slotOccupied = true)
+    (h3 : c.slotHolderChanneled = false)
+    (h4 : c.originalCasterIsGO = false) :
     gateCastSlot c o = some failedSpellInProgress := by
-  simp [gateCastSlot, h1, h2]
+  simp [gateCastSlot, h1, h2, h3, h4]
+
+/-- P-GAT-6 (EXC-GAT-12 CLOSED): a channeled holder
+never blocks a non-triggered cast. -/
+theorem gateCastSlot_of_channeled (c : CasterInfo)
+    (o : CastOptions) (h1 : o.triggered = false)
+    (h2 : c.slotOccupied = true)
+    (h3 : c.slotHolderChanneled = true) :
+    gateCastSlot c o = none := by
+  simp [gateCastSlot, h1, h2, h3]
+
+/-- P-GAT-6 (EXC-GAT-12 CLOSED): a GO original caster
+exempts the cast from occupancy. -/
+theorem gateCastSlot_of_goCaster (c : CasterInfo)
+    (o : CastOptions) (h1 : o.triggered = false)
+    (h2 : c.slotOccupied = true)
+    (h3 : c.originalCasterIsGO = true) :
+    gateCastSlot c o = none := by
+  simp [gateCastSlot, h1, h2, h3]
 
 /-- P-GAT-6: triggered casts ignore the slot. -/
 theorem gateCastSlot_of_triggered (c : CasterInfo)

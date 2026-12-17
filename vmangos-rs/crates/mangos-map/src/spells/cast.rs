@@ -96,9 +96,24 @@ impl Map {
         } else {
             (spell_id, spell)
         };
-        // The current-cast slot gate applies only to
-        // non-triggered casts.
-        if !options.triggered && self.casts.contains_key(&caster) {
+        // Current-cast slot gate (`Spell::prepare`,
+        // `Spell.cpp:3477-3486`; EXC-GAT-12 CLOSED): a
+        // non-triggered cast fails
+        // `SPELL_FAILED_SPELL_IN_PROGRESS` (97) while
+        // the caster holds a non-channeled cast. The
+        // holder arm mirrors
+        // `IsNonMeleeSpellCasted(false, true, true)`
+        // (`SpellCaster.cpp:1727-1745`): a channeled
+        // holder never blocks, and a GO original
+        // caster exempts the cast (`:3480`). Triggered
+        // casts skip the gate, as in the oracle
+        // (`!m_IsTriggeredSpell`). The autorepeat,
+        // melee, and delayed exclusions are vacuous:
+        // no such slot or state exists in Rust.
+        if !options.triggered
+            && self.casts.get(&caster).is_some_and(|held| !held.channeled)
+            && !original_caster.is_some_and(ObjectGuid::is_game_object)
+        {
             return fail(self, cast_result::FAILED_SPELL_IN_PROGRESS);
         }
         // Projectile spells (`speed > 0`) cast

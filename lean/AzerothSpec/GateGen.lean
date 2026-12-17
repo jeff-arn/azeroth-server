@@ -707,6 +707,8 @@ def baseCaster : CasterInfo where
   unitFlags := 0
   knowsRequested := true
   slotOccupied := false
+  slotHolderChanneled := false
+  originalCasterIsGO := false
   gcdUntil := 0
   form := 0
   formFlags1 := none

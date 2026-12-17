@@ -212,6 +212,8 @@ full audit on every build.
 
 /-! ## P-GAT-6 cast slot -/
 #print axioms AzerothSpec.Gate.gateCastSlot_of_occupied
+#print axioms AzerothSpec.Gate.gateCastSlot_of_channeled
+#print axioms AzerothSpec.Gate.gateCastSlot_of_goCaster
 #print axioms AzerothSpec.Gate.gateCastSlot_of_triggered
 #print axioms AzerothSpec.Gate.gateCastSlot_of_free
 

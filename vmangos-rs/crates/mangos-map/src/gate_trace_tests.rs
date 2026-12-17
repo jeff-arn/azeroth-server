@@ -3603,7 +3603,9 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-10", step);
     }
-    // EXC-GAT-12: occupied slot reads 97.
+    // EXC-GAT-12 CLOSED (408-GAT-12): an occupied
+    // non-channeled slot reads 97 (channeled/GO
+    // skips are probe-only).
     if step.trace == "smoke" && step.idx == 11 {
         if step.gate != "deny:97" || !step.caster.slot {
             ctx.fail(format!("{here}: EXC-GAT-12: gate {}", step.gate));
@@ -6227,4 +6229,80 @@ fn probe_408_gat8_triggered_front_broadcasts() {
         failed_other >= 1,
         "triggered behind failure must broadcast FAILED_OTHER; RED pre-fix: absent"
     );
+}
+
+/// JEF-408 GAT-12a: a channeled cast in the slot does NOT block a new instant
+/// — C++ `IsNonMeleeSpellCasted(false, true, true)` skips channeled
+/// (`SpellCaster.cpp:1727-1745`). Staging: fabricated channeled holder +
+/// instant 91001. RED pre-fix: `Failed(97)` (single-map occupancy).
+#[test]
+fn probe_408_gat12_channel_then_instant_allows() {
+    let mut fix = setup(40815);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let mut held = fabricated_cast(91001, p1);
+    held.channeled = true;
+    fix.map.casts.insert(p1, held);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-12a channeled+instant => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "channeled holder must skip occupancy; RED pre-fix: Failed(97)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("408 GAT-12a wire: {} packets", packets.len());
+}
+
+/// JEF-408 GAT-12b: a GO-original-caster cast while the caster is busy starts
+/// — C++ `prepare` exempts `m_originalCasterGUID.IsGameObject()`
+/// (`Spell.cpp:3480`). Staging: fabricated busy slot + GO original caster +
+/// instant 91001. RED pre-fix: `Failed(97)`.
+#[test]
+fn probe_408_gat12_go_caster_while_busy_allows() {
+    let mut fix = setup(40816);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.casts.insert(p1, fabricated_cast(91020, p1));
+    let go = ObjectGuid::new(mangos_guid::HighGuid::GAMEOBJECT, 91_001);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell_with_original_caster(
+        p1,
+        go,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-12b GO-caster busy => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "GO original caster must skip occupancy; RED pre-fix: Failed(97)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("408 GAT-12b wire: {} packets", packets.len());
 }
