@@ -382,6 +382,10 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateDest_min_pin
 #print axioms AzerothSpec.Gate.gateDest_max_before_min_pin
 #print axioms AzerothSpec.Gate.gateDest_unset_los_skip_pin
+#print axioms AzerothSpec.Gate.gateDest_triggered_range_pin
+#print axioms AzerothSpec.Gate.gateDest_byaura_range_pin
+#print axioms AzerothSpec.Gate.gateDest_triggered_min_pin
+#print axioms AzerothSpec.Gate.gateDest_triggered_los_pin
 
 /-! ## Dest geometry pins (EXC-GAT-24 close) -/
 #print axioms AzerothSpec.Gate.destCoordsSet_set_pin
@@ -449,6 +453,11 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_too_close_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_custom_face_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_next_swing_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_triggered_range_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_byaura_range_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_triggered_min_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_byaura_combat_face_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_triggered_faces_pin
 
 /-! ## Range geometry pins (EXC-GAT-22/23 close) -/
 #print axioms AzerothSpec.Gate.strictRangeBonus_player

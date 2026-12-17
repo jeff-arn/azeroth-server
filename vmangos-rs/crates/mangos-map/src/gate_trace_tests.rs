@@ -8140,3 +8140,209 @@ fn probe_413_byaura_shredder_skips() {
     let packets = cast_result_packets(&mut fix);
     eprintln!("413 by-aura wire: {} packets", packets.len());
 }
+
+/// JEF-577 generic-max leg (golden range:4 shape + triggered): a
+/// triggered cast past max range skips the generic arm. Staging:
+/// 91004 (STD max 30) at hum 35yd out, triggered. RED pre-fix:
+/// `Failed(89)`.
+#[test]
+fn probe_577_generic_max_triggered_allows() {
+    let mut fix = setup(57710);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(true)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-35.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("577 generic-max triggered => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered past-max must skip the generic arm; RED pre-fix: Failed(89)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-577 generic-min leg (golden range:5 shape + triggered): a
+/// triggered cast inside min range skips the generic arm. Staging:
+/// 91077 (MIN5) at hum 3yd out, triggered. RED pre-fix:
+/// `Failed(118)`.
+#[test]
+fn probe_577_generic_min_triggered_allows() {
+    let mut fix = setup(57711);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(3.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91077);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91077,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("577 generic-min triggered => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered inside-min must skip the generic arm; RED pre-fix: Failed(118)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-577 combat-reach leg (golden range:2 shape + triggered): a
+/// triggered combat-range cast past melee reach skips the reach arm
+/// (facing already skips via `need_face`). Staging: 91074
+/// (`RANGE_COMBAT`) at hum 9yd out, triggered. RED pre-fix:
+/// `Failed(89)`.
+#[test]
+fn probe_577_combat_reach_triggered_allows() {
+    let mut fix = setup(57712);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(9.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91074);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91074,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("577 combat-reach triggered => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered past-reach must skip the combat arm; RED pre-fix: Failed(89)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-577 dest-range leg: a triggered dest cast past max range skips
+/// the dest arm (dest LOS still runs for triggered, per the oracle —
+/// the point sits on a proven-clear ray). Staging: 91015 (mode 8,
+/// STD max 30) at `Dest(-35, 5, 10)` (dist ~35.4), triggered. RED
+/// pre-fix: `Failed(89)`.
+#[test]
+fn probe_577_dest_range_triggered_allows() {
+    let mut fix = setup(57713);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91015);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91015,
+        CastTarget::Dest(Position::new(-35.0, 5.0, 10.0, 0.0)),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("577 dest-range triggered => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered past-max dest must skip the dest arm; RED pre-fix: Failed(89)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-577 by-aura leg (pins the `||by_aura` half of the wrap on the
+/// generic arm): a by-aura (non-triggered) cast past max range skips
+/// the generic arm. Staging: range:4 shape + `triggered_by_aura`,
+/// caster facing the victim (passes `need_face` either way). RED
+/// pre-fix: `Failed(89)`.
+#[test]
+fn probe_577_generic_max_byaura_allows() {
+    let mut fix = setup(57714);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(true)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-35.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered_by_aura: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("577 generic-max by-aura => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "by-aura past-max must skip the generic arm; RED pre-fix: Failed(89)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("577 generic-max by-aura wire: {} packets", packets.len());
+}

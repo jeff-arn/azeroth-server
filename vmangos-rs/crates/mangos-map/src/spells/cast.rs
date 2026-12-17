@@ -1056,6 +1056,13 @@ impl Map {
                     // `Dest` target CAN carry zero
                     // coords.)
                     if pos.x != 0.0 && pos.y != 0.0 && pos.z != 0.0 {
+                        // Triggered and aura-triggered
+                        // casts skip the dest range arms
+                        // with the rest of `CheckRange`
+                        // (`Spell.cpp:5833-5835`); the LOS
+                        // arm below stays unguarded
+                        // (`:5797` sits outside the skip).
+                        let check_range = !triggered && !triggered_by_aura;
                         // Dest range arm (`:7017-7023`,
                         // strict cast-time shape): the
                         // modded max plus the shared
@@ -1093,7 +1100,7 @@ impl Map {
                         let dy = cpos.y - pos.y;
                         let dz = cpos.z - pos.z;
                         let dist_sq = dx * dx + dy * dy + dz * dz;
-                        if dist_sq >= max_range * max_range {
+                        if check_range && dist_sq >= max_range * max_range {
                             return CastOutcome::Failed(cast_result::FAILED_OUT_OF_RANGE);
                         }
                         // Dest min gate (`:7021-7022`):
@@ -1105,7 +1112,7 @@ impl Map {
                         // kept). Equality passes
                         // (strict-`<`).
                         let raw_min = spell.range_min(&self.stores.spells.tables);
-                        if raw_min > 0.0 {
+                        if check_range && raw_min > 0.0 {
                             let min_dist = raw_min + radius;
                             if dist_sq < min_dist * min_dist {
                                 return CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE);
@@ -1506,8 +1513,8 @@ impl Map {
                     != 0;
                 // Facing gate (`CheckRange`,
                 // `Spell.cpp:6936-7013`, reached only
-                // when `!m_IsTriggeredSpell` per
-                // `Spell.cpp:5833`): melee combat-range
+                // when `!(triggered||by_aura)` per
+                // `Spell.cpp:5833-5835`): melee combat-range
                 // spells (any caster) and
                 // face-target-custom player casts need
                 // the caster facing the target. Pure
@@ -1515,6 +1522,7 @@ impl Map {
                 // the `IsFacingTarget` parity) — never
                 // conflated with vmap LOS.
                 let need_face = !triggered
+                    && !triggered_by_aura
                     && (spell.range_index == SPELL_RANGE_IDX_COMBAT
                         || (caster.is_player()
                             && spell.custom & SPELL_CUSTOM_FACE_TARGET != 0));
@@ -1537,8 +1545,11 @@ impl Map {
                 // reach check; all others use the generic
                 // max/min arms. The GO arm (`:6997-7002`)
                 // is excluded: `CastTarget` has no GO
-                // variant (named residual).
-                if !next_swing {
+                // variant (named residual). Triggered
+                // and aura-triggered casts skip the
+                // whole tail (`Spell.cpp:5833-5835`).
+                let check_range = !triggered && !triggered_by_aura;
+                if !next_swing && check_range {
                     if spell.range_index == SPELL_RANGE_IDX_COMBAT {
                         // Combat-range arm (`:6953-6976`;
                         // facing already checked above,

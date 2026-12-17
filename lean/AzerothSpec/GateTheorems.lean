@@ -2428,55 +2428,83 @@ theorem mode_total (m : Nat) :
 
 /-- P-GAT-18: non-destination targets skip. -/
 theorem gateDest_non_dest_pin :
-    gateDest fxCtx fxCaster fxSpell .selfCast = none := by decide
+    gateDest fxCtx fxCaster fxSpell .selfCast fxOpts = none := by decide
 
 /-- P-GAT-18: out-of-range destinations fail `OUT_OF_RANGE`. -/
 theorem gateDest_range_pin :
     gateDest { fxCtx with destDistExceeds := true } fxCaster
-      fxSpell (.dest 0 0 0) = some failedOutOfRange := by decide
+      fxSpell (.dest 0 0 0) fxOpts = some failedOutOfRange := by decide
 
 /-- P-GAT-18: player destination LOS fails `LINE_OF_SIGHT`. -/
 theorem gateDest_los_pin :
     gateDest { fxCtx with destLosClear := false } fxCaster
-      fxSpell (.dest 0 0 0) = some failedLineOfSight := by decide
+      fxSpell (.dest 0 0 0) fxOpts = some failedLineOfSight := by decide
 
 /-- P-GAT-18: the LOS arm is player-only —
 creature casters pass blocked destinations. -/
 theorem gateDest_creature_los_pin :
     gateDest { fxCtx with destLosClear := false }
       { fxCaster with isPlayerGuid := false } fxSpell
-      (.dest 0 0 0) = none := by decide
+      (.dest 0 0 0) fxOpts = none := by decide
 
 /-- P-GAT-18: LOS-ignoring spells pass blocked destinations. -/
 theorem gateDest_ignore_los_pin :
     gateDest { fxCtx with destLosClear := false } fxCaster
       { fxSpell with attributesEx2 := 0x0000_0004 }
-      (.dest 0 0 0) = none := by decide
+      (.dest 0 0 0) fxOpts = none := by decide
 
 /-- P-GAT-18 (EXC-GAT-24 close): unset dests skip every
 arm — out-of-range AND blocked votes still pass. -/
 theorem gateDest_unset_skip_pin :
     gateDest { fxCtx with destCoordsSet := false, destDistExceeds := true, destLosClear := false }
-      fxCaster fxSpell (.dest 0 0 0) = none := by decide
+      fxCaster fxSpell (.dest 0 0 0) fxOpts = none := by decide
 
 /-- P-GAT-18 (EXC-GAT-24 close): below-min dests fail
 `TOO_CLOSE`. -/
 theorem gateDest_min_pin :
     gateDest { fxCtx with destDistBelowMin := true }
-      fxCaster fxSpell (.dest 0 0 0)
+      fxCaster fxSpell (.dest 0 0 0) fxOpts
       = some failedTooClose := by decide
 
 /-- P-GAT-18 (EXC-GAT-24 close): max beats min
 (`:7019` precedes `:7021`). -/
 theorem gateDest_max_before_min_pin :
     gateDest { fxCtx with destDistExceeds := true, destDistBelowMin := true } fxCaster fxSpell
-      (.dest 0 0 0) = some failedOutOfRange := by decide
+      (.dest 0 0 0) fxOpts = some failedOutOfRange := by decide
 
 /-- P-GAT-18 (EXC-GAT-24 close): unset dests skip the
 LOS arm (`:5797` nonzero condition). -/
 theorem gateDest_unset_los_skip_pin :
     gateDest { fxCtx with destCoordsSet := false, destLosClear := false } fxCaster fxSpell
-      (.dest 0 0 0) = none := by decide
+      (.dest 0 0 0) fxOpts = none := by decide
+
+/-- JEF-577: triggered dest casts skip the max arm
+(`Spell.cpp:5833-5835`). -/
+theorem gateDest_triggered_range_pin :
+    gateDest { fxCtx with destDistExceeds := true } fxCaster
+      fxSpell (.dest 0 0 0) { fxOpts with triggered := true }
+      = none := by decide
+
+/-- JEF-577: by-aura dest casts skip the max arm
+(`Spell.cpp:5833-5835`). -/
+theorem gateDest_byaura_range_pin :
+    gateDest { fxCtx with destDistExceeds := true } fxCaster
+      fxSpell (.dest 0 0 0) { fxOpts with triggeredByAura := true }
+      = none := by decide
+
+/-- JEF-577: triggered dest casts skip the min arm too. -/
+theorem gateDest_triggered_min_pin :
+    gateDest { fxCtx with destDistBelowMin := true } fxCaster
+      fxSpell (.dest 0 0 0) { fxOpts with triggered := true }
+      = none := by decide
+
+/-- JEF-577: the dest LOS arm stays unguarded — a
+triggered cast at a blocked destination still fails
+`LINE_OF_SIGHT` (`:5797` sits outside the `:5833` skip). -/
+theorem gateDest_triggered_los_pin :
+    gateDest { fxCtx with destLosClear := false } fxCaster
+      fxSpell (.dest 0 0 0) { fxOpts with triggered := true }
+      = some failedLineOfSight := by decide
 
 /-! ## Dest geometry pins (EXC-GAT-24 close) -/
 
@@ -2950,6 +2978,52 @@ theorem checkExplicitUnit_next_swing_pin :
       { fxVictim with
         casterFacingVictim := false, rangeExceeded := true,
         distBelowMin := true } fxOpts 6 false = none := by decide
+
+/-- JEF-577: triggered casts skip the generic max arm
+(`Spell.cpp:5833-5835`; the combat reach arm rides the
+same vote). -/
+theorem checkExplicitUnit_triggered_range_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with rangeExceeded := true }
+      { fxOpts with triggered := true } 6 false
+      = none := by decide
+
+/-- JEF-577: by-aura casts skip the generic max arm
+(`Spell.cpp:5833-5835`). -/
+theorem checkExplicitUnit_byaura_range_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with rangeExceeded := true }
+      { fxOpts with triggeredByAura := true } 6 false
+      = none := by decide
+
+/-- JEF-577: triggered casts skip the generic min arm too. -/
+theorem checkExplicitUnit_triggered_min_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with rangeMinPositive := true } (.unit 2)
+      { fxVictim with distBelowMin := true }
+      { fxOpts with triggered := true } 6 false
+      = none := by decide
+
+/-- JEF-577: by-aura casts skip combat facing via the
+extended `needFace` (`:5835`; pre-fix this shape denied
+124). -/
+theorem checkExplicitUnit_byaura_combat_face_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with rangeIndex := 2 } (.unit 2)
+      { fxVictim with casterFacingVictim := false }
+      { fxOpts with triggeredByAura := true } 6 false
+      = none := by decide
+
+/-- JEF-577: the faces-caster arm stays unguarded — a
+triggered out-of-arc shape still fails `NOT_INFRONT`
+(`:5780` sits outside the `:5833` skip, so 54 fires
+for triggered casts in both engines). -/
+theorem checkExplicitUnit_triggered_faces_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributes := 0x0015_0010 } (.unit 2)
+      { fxVictim with inArcCaster := false }
+      { fxOpts with triggered := true } 25 false
+      = some failedNotInfront := by decide
 
 /-! ## Range geometry pins (EXC-GAT-22/23 close) -/
 

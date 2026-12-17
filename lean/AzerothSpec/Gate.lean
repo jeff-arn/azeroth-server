@@ -1962,14 +1962,22 @@ EXC-GAT-24 CLOSED by the 409-24 fix: unset-dest skip
 (:7017 all-nonzero), dest-min gate (:7021-7022), 3D
 `IsWithinDist3d` measurement (:7019), dest LOS nonzero
 condition (:5797), shared `:6995` max bonus, strict-`<`
-boundary. Order verbatim: skip, max, min, LOS. -/
+boundary. Order verbatim: skip, max, min, LOS.
+Triggered and aura-triggered casts skip the max/min
+arms with the rest of `CheckRange` (`Spell.cpp:5833-5835`,
+JEF-577); the LOS arm stays unguarded (`:5797` sits
+outside the skip). -/
 def gateDest (ctx : GateContext) (caster : CasterInfo)
-    (s : SpellInfo) (target : CastTarget) : Option Nat :=
+    (s : SpellInfo) (target : CastTarget) (opts : CastOptions) :
+    Option Nat :=
   match target with
   | .dest _ _ _ =>
+      let checkRange := !opts.triggered && !opts.triggeredByAura
       if !ctx.destCoordsSet then none
-      else if ctx.destDistExceeds then some failedOutOfRange
-      else if ctx.destDistBelowMin then some failedTooClose
+      else if checkRange && ctx.destDistExceeds then
+        some failedOutOfRange
+      else if checkRange && ctx.destDistBelowMin then
+        some failedTooClose
       else if caster.isPlayerGuid && !ignoreLineOfSight s
           && !ctx.destLosClear then
         some failedLineOfSight
@@ -2171,8 +2179,13 @@ Divergences kept, each at its arm:
   RANGE-mod diff at base 5.0 (cast.rs:1295-1320);
   `meleeSpellReach`/`meleeSpellInReach` above.
 The facing trigger conditions themselves (combat index any
-caster, custom bit player-only, non-triggered per :5833)
-and the next-swing skip (:6957-6958) MATCH. -/
+caster, custom bit player-only, non-triggered per :5833,
+by-aura per :5835, JEF-577) and the next-swing skip
+(:6957-6958) MATCH. Triggered and aura-triggered casts
+skip the whole range tail with the rest of `CheckRange`
+(`:5833-5835`, JEF-577); the faces-caster arm above stays
+unguarded (`:5780` sits outside the skip, so 54 fires
+for triggered casts in both engines). -/
 
 def checkExplicitUnit (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
@@ -2250,7 +2263,9 @@ def checkExplicitUnit (ctx : GateContext)
           | none =>
               let nextSwing := hasBit s.attributes attrOnNextSwing
                 || hasBit s.attributes attrOnNextSwingNoDamage
-              let needFace := !opts.triggered
+              let checkRange := !opts.triggered
+                && !opts.triggeredByAura
+              let needFace := checkRange
                 && (s.rangeIndex = spellRangeIdxCombat
                   || (caster.isPlayerGuid
                     && hasBit s.custom customFaceTarget))
@@ -2258,9 +2273,11 @@ def checkExplicitUnit (ctx : GateContext)
                   && s.rangeIndex = spellRangeIdxCombat
                   && needFace && !victim.casterFacingVictim then
                 some failedUnitNotInfront
-              else if !nextSwing && victim.rangeExceeded then
+              else if !nextSwing && checkRange
+                  && victim.rangeExceeded then
                 some failedOutOfRange
-              else if !nextSwing && v ≠ caster.guid
+              else if !nextSwing && checkRange
+                  && v ≠ caster.guid
                   && s.rangeMinPositive
                   && victim.distBelowMin then
                 some failedTooClose
@@ -2337,7 +2354,7 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
               else if inModes destModes mode then
                 match gateReagents ctx.spellTable caster s opts with
                 | some code => some code
-                | none => gateDest ctx caster s target
+                | none => gateDest ctx caster s target opts
               else if isScriptNearMode mode then
                 if ctx.scriptRowsEmpty then
                   some failedBadTargets
