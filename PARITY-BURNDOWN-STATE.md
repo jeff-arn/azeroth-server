@@ -1547,6 +1547,413 @@ COE no-project: 430,431,432,433,434,435,436,437,438,439,440,441 = 12 (not
   Awaiting parent gate/push;
   8b triage held for
   proposal approval.
+- PARENT PUSHED 8a (remote
+  49203357; 16/16 legs,
+  3927 theorems; wall_dir
+  flake did not bite; bring
+  back after 2 more commit-
+  time bites). 8b PROPOSAL
+  SENT: 408 (8-arm table:
+  GAT-21 consumes landed
+  535 lookup, GAT-18 narrowed
+  mask half, GAT-17 owns
+  409-25 residual, GAT-20
+  re-check at explicit:19)
+  + 406 (GAT-9/15) + 414
+  (GAT-29 suppression;
+  triage splits 1v2). Wave:
+  3 triage slices cap 3,
+  verdicts before fixers.
+  Tentative order 18-mask >
+  21 > 17 > rest > 406 >
+  414-last; size watch ~11
+  max with 414-to-8c cut
+  offered. 410/LOT/577-579
+  to 8c+. Awaiting GO.
+- 8b TRIAGE WAVE SPAWNED
+  (parent GO, conds a-g; no
+  pre-emptive cut): triage-
+  408 / t1hk (8-arm table;
+  post-8a re-verify all,
+  GAT-21 post-535, GAT-20
+  re-prove at explicit:19,
+  GAT-18 mask-half only,
+  merge-or-split per arm) +
+  triage-406 / t1hm (GAT-9
+  post-GAT-2 loci + GAT-15,
+  split 1v2) + triage-414 /
+  t1hn (suppression +
+  packet shape, blast
+  radius, wire legs, split
+  1v2). All first_message
+  sent. Outstanding: t1hk,
+  t1hm, t1hn (turn 0).
+  Rig queue: runtime legs
+  after verdicts (serial).
+  Next: collect 3 READYs,
+  reconcile, post verdicts
+  + arm table + fix order
+  to parent before any
+  fixer.
+- t1hm triage-406 READY:
+  both arms STILL-REPRO
+  proven (GAT-9 dead gate
+  :111-118 3 sub-cases;
+  GAT-15 power :224-248,
+  id67 pins 77); SPLIT 2
+  commits w/ locus proof;
+  runtime drafts (GAT-9
+  GO-traffic absence,
+  GAT-15 code byte);
+  boundary notes for
+  verdicts pkg: (i) GAT-29
+  wire residual, (ii)
+  :5482 passive skip at
+  has_cooldown (absorb vs
+  file), (iii) EXC-GAT-15
+  label split. Outstanding:
+  t1hk, t1hn.
+- t1hn triage-414 READY:
+  both arms STILL-REPRO
+  proven (suppression
+  closure :47-52; shape
+  cooldown.rs:106-114);
+  SPLIT 2 commits SHAPE
+  FIRST (145 vs 154 pin
+  edits); blast radius
+  A-F enumerated (20
+  callers, 9 triggered-
+  failure goldens of which
+  4 oracle-false EXC-GAT-
+  5/10/28, DRT + 8 non-
+  gate files); 577 disjoint
+  (coordinate order);
+  wire-byte runtime legs;
+  U1 PlayerLoading scope
+  open. Outstanding: t1hk.
+- t1hk triage-408 READY (2
+  msgs): all 8 STILL-REPRO
+  proven at post-8a bodies.
+  Narrowings: GAT-12
+  (channeled+GO live,
+  others vacuous); GAT-17
+  (inversion+code live,
+  dead+allow-dead CLOSED by
+  3bedfaef; Lean diverged
+  since, fix absorbs;
+  skinning residual MERGED
+  in-arm); GAT-18 mask-half
+  only, NO overlap w/
+  landed skip (no STOP);
+  GAT-20 xor re-proved at
+  explicit:19 (faction
+  unstageable); GAT-21
+  consumer gap intact
+  (lookup dead_code;
+  scope note: fix must
+  UNION vote+lookup +
+  H-group fixture).
+  ALL 8 SPLIT (within-arm
+  merges: 17+skin, 20
+  xor+pet, 21 triple).
+  Predicted flips:
+  behind:10 51->10,
+  explicit:2 101->10,
+  explicit:26/27/28 9->10,
+  bounce:2 allow->7;
+  explicit:12 stays 103.
+  Unresolved: real group
+  rows + 8613 bits need
+  MPQ/DB machine. Source
+  triage COMPLETE 3/3.
+  Next: runtime-8b serial
+  RED legs, then verdicts
+  to tracker + pkg to
+  parent.
+- runtime-8b / t1hp
+  spawned (sole writer;
+  brief sent): 5 406 legs
+  + 414 arm1 L0-L4 + arm2
+  L0-L3 (+L4 NOT-STAGED)
+  + loopback shifts + 408
+  legs incl GAT-20 attempt
+  (NOT-RUNNABLE allowed)
+  + GAT-17 raw-110 assert.
+  Outstanding: t1hp
+  (working) + t1hk/t1hm/
+  t1hn held READY.
+- t1hp progress: baseline
+  gate_trace 17/17 green;
+  406 RED 5/5 as predicted
+  (9a Started+GO2, 9b/c
+  Failed19, 15 Failed77,
+  15b Started). Now on 414.
+- t1hp progress: 414 gate
+  9/9 as predicted (L0
+  GREEN 5B; L1 RED 0pkt;
+  L2/L3 GREEN guards; L4
+  Failed70 order-doc;
+  ARM2-L0 GREEN OK-shape;
+  L1/L2/L3 RED 5B). Next:
+  loopback shifts, then
+  408.
+- t1hp progress: 414 DONE
+  (gate 9/9 + loopback RED
+  pickpocket 114vs2,
+  skinning 116vs2,
+  TRY_AGAIN same-shape;
+  patch reverted, green
+  restored; L4
+  NOT-STAGED). Now 408.
+- t1hp progress: 408 DONE
+  (17 probes: 14 RED + 3
+  GREEN as predicted;
+  GAT-20 NOT-RUNNABLE
+  no-faction infra;
+  GAT-21 3/3 RED; no
+  oracle stops). Final
+  verification running.
+- t1hp READY (all finals
+  quoted): 406 5/5 RED,
+  414 gate 5G+4R +
+  loopback REDs (temp
+  patch reverted) + L4
+  NOT-STAGED, 408 3G+14R.
+  gate_trace +1365/-0
+  single file, fmt+clippy
+  clean, default suites
+  unaffected. COORD
+  VERIFIED: diff stat
+  +1634/-0 total (worker
+  file only + 3 known);
+  31 probe fns; own
+  ignored-runs reproduce
+  8G/23R (extra = banked
+  409-skina); full-set
+  flips caught = wall_dir
+  race at :1677/:1693
+  (test-time only, small
+  sets stable 6/6).
+  Verdicts POSTED to
+  408/406/414 (all
+  Backlog). PACKAGE SENT
+  to parent: 11-commit
+  order (shape→406×2→
+  408×8) + Q1 suppression
+  defer (rec), Q2 absorb
+  (rec), Q3 GAT-20 static
+  evidence, Q4 synthetic
+  H-rows (rec), Q5 U1-out
+  (rec), Q6 17+skin merge.
+  Awaiting fix GO. Fixers
+  HELD.
+- Parent FIX GO: Q1 shape-
+  only defer approved;
+  Q2 absorb one-liner;
+  Q3 GAT-20 static
+  evidence w/ 3 conds;
+  Q4 synthetic H-rows;
+  Q5 U1 out; Q6 merge
+  confirmed; + COMMIT
+  ZERO wall_dir micro-fix
+  authorized (bit twice
+  at 8a commit time).
+  Order: micro-fix,
+  414-shape, 406×2,
+  408×8. t1hq fix-walldir
+  SPAWNED (design-impl,
+  test-only).
+- 617a2a2d LANDED (commit
+  zero): wall_dir per-test
+  isolation, hook gates
+  passed, holdout stashed
+  + restored clean.
+  t1hq reaped. t1hr
+  fix-414-shape SPAWNED
+  (shape only; GAT-29
+  open; L4 self-staged).
+- t1hr STOP on numbering:
+  brief labeled shape
+  EXC-GAT-30 but -29
+  bundles suppress+shape
+  and -30 is state arms
+  (spec:935-937, Gate:1173
+  /:2239 verified). COORD
+  RULED: narrow -29
+  (shape CLOSED, suppress
+  OPEN for 8c), narrow
+  Gate:1173 comment to
+  suppress half, -30
+  untouched. Naming
+  repair for landing
+  report. Fixer gated on.
+- t1hr READY (silent,
+  history): shape fix +
+  L4 staged + pins swept,
+  gates green. COORD
+  REVIEW: perm-flag OR
+  is oracle-FALSE (C++
+  returns stored flag;
+  IsSpellCDExpired false
+  for permanent) — ROUND-
+  TRIP sent (plain flag
+  + discriminating pin)
+  + stale cites :3402
+  refresh. Rest of diff
+  clean (no goldens,
+  cast.rs/Lean-def/-30
+  untouched, 27 sibling
+  ignores intact).
+- Round-trip part 1
+  APPLIED (plain flag +
+  L3b RED->green + cites).
+  COORD found part 2:
+  11 banked sibling byte
+  asserts still old-shape
+  (7b green-both FLIPPED
+  in my rerun). Fixer
+  updating all 11 +
+  full ignored re-run.
+- 753a2463 LANDED (8b
+  1/11 shape): hook +
+  lean/ci 16/16 at commit.
+  Staging: ARM2 appended
+  in HEAD, mid-file in
+  worktree (deletion churn
+  is the move; next
+  staging deletes sibling
+  bodies from worktree
+  copy). JEF-414 updated,
+  Backlog. t1hr reaped.
+  t1hs fix-406-gat9
+  SPAWNED (+Q2 one-liner;
+  GAT-15 out).
+  8b fix 2/11 LANDED
+  68b658d1 (GAT-9
+  bypasses + Q2;
+  EXC-GAT-9 closed,
+  GAT-13 passive half
+  closed; gate.jsonl +3,
+  cd.jsonl +3/2 flips;
+  Gate 390; dead-allow
+  0-packet residual;
+  GAT-15 legs ride).
+  JEF-406 stays open.
+  t1hs reaped.
+  t1ht fix-406-gat15
+  SPAWNED (adopt
+  in-tree legs; label
+  split on close).
+  Parent PASS on
+  68b658d1 WITH
+  CORRECTION: cd.jsonl
+  is 98->98, 2 flips,
+  0 adds (not +3);
+  correction posted on
+  JEF-406, commit
+  un-amended. LESSON:
+  count golden rows
+  first-hand per commit,
+  never repeat fixer
+  arithmetic unverified.
+  8b fix 3/11 LANDED
+  0d9021a5 (GAT-15
+  unknown-power 23;
+  EXC-GAT-15 SPLIT:
+  unknown CLOSED,
+  health/creature OPEN
+  residuals for parent
+  filing decision;
+  gate.jsonl 275->275
+  exactly id67 flipped
+  (counted); Gate 393
+  buckets 102/210/12/69
+  by full capture).
+  JEF-406 DONE (both
+  arms). t1ht reaped.
+  408 order: numeric
+  7-8-12-17-18-19-20-21
+  (no deps proven).
+  t1ht reaped. t1hv
+  fix-408-gat7 SPAWNED
+  (post-chain move +
+  flag maintain; 7c red,
+  7a/7b guards).
+  Parent PASS 0d9021a5 +
+  FILING RULING: pre-filed
+  verify at bodies (health
+  pool correct, op+code
+  diverge; no creature
+  check; CASTER_AURASTATE
+  =18 by count) -> both
+  real, shared locus ->
+  filed JEF-580 Backlog
+  P-JEF-11; cross-note on
+  JEF-406 (stays Done).
+  e1f92074 (408-GAT-7
+  aura-state flag read
+  post-chain; flag
+  maintained tick +
+  death-clear; goldens
+  byte-identical;
+  Gate 393->395 buckets
+  102/212/12/69 by full
+  capture; brief error
+  overruled per Tier-1:
+  power sits AFTER
+  check_target post-GAT-4).
+  t1hv reaped. t1hw
+  fix-408-gat8 SPAWNED
+  (behind-gate move +
+  broadcast; behind:10
+  flips 51->10).
+  GAT-8 STOP-AND-REPORT:
+  explicit-only move flips
+  behind:7 id110 51->allow
+  (mode-1 91038 custom-64
+  + unit target); coord
+  verified oracle-true 51
+  (C++ :5576 block is
+  mode-independent; :5740s
+  gates pass for player
+  caster + mode 1).
+  Fork (E)/(X)/(M) + coord
+  option (G) top-of-
+  check_target non-
+  explicit unit gate sent
+  to parent for ruling;
+  t1hw holding, tree
+  pristine. Parent RULING:
+  (G) APPROVED (X/E
+  rejected); conds: (1)
+  exactly id113 flips,
+  id110 stays 51; (2) new
+  Rust probe pins the
+  non-explicit arm; (3)
+  immunity residual +
+  loot/resurrect/pet
+  reachability stated
+  in-commit; (4) broadcast
+  wire-pinned unguarded
+  by triggered. t1hw
+  RESUMED. cf5cac7c
+  (408-GAT-8 behind move
+  + broadcast, ruling G;
+  explicit post-xor/bounce
+  + pre-dispatch non-
+  explicit gate; exactly
+  id113 51->10, id110/
+  id269 hold 51; Gate
+  395->400 buckets
+  102/218/12/68 by
+  capture; faces<behind
+  latent inversion named,
+  forced by arm order).
+  t1hw reaped. t1hx
+  fix-408-gat12 SPAWNED
+  (channeled skip + GO
+  exemption; smoke:11
+  holds 97).
 - Tracker fix-ups done: project P-JEF-11 set on all 18 adopted no-project
   issues (423,424,430-441,487,488,489,490) 2026-12-14.
 
@@ -1612,9 +2019,9 @@ Verdicts: `-` = not started.
 | JEF-397 | - | - | - | - | - | - | Backlog |
 | JEF-398 | - | - | - | - | - | - | Backlog |
 | JEF-405 | triage-405 / t1gv (held) | 1 READY | all 5 STILL-REPRO; C1 PROVED 1 commit; C2 SPLITS to 3 (GAT-2 / GAT-4 / GAT-11 disjoint loci+flips+thms) => 4 commits; flips dead:0 19->60, dead:1 19->97, combo:11 70->10, downrank:10 10->43, reagents pin 40->101 | RED 8/8 unit-level, all match goldens (GAT-1 100/Started; 2a 19/60; 2b 19/97; 3a 100/60; 3b 100/145; 4a 70/10; 4b 40/101; 11 10/43; wire byte asserted on non-triggered legs, t1h2) | fix-405-c1 / t1hf (reaped) + fix-405-gat11 / t1hj (reaped) | bce1869a C1 (LoC post-power !triggered; 3 flips; Gate 375->376; EXC-GAT-1/3 closed) + 2ad2e9d6 GAT-2 (seam split; restaged 2a->60 + 19 char-pin + 2b->97; flips dead:1 + smoke:4-input; Gate 376->386; EXC-GAT-2 closed; coord-verified: 6 probes, DRT, lean/ci.sh 16/16, hooks green; 3 legs held back) + d9335a81 GAT-4 (targets-first reorder + null-skip carve-out + early-arm round-trip; 1 flip combo:11; downrank:8 77; EXC-GAT-4 closed, EXC-GAT-18 narrowed open; Gate 386->385; coord-verified: 6 pins, DRT, lean/ci.sh 16/16, hooks green attempt 2; GAT-11 leg held back) + 74569612 GAT-11 (in-block 43 before hostile + deferred fallback round-trip + spec catalogue close; 1 flip id124 10->43; :8 77, :9 43; GAT-20 leg re-homed explicit:19; Gate net 0 at 385; coord-verified: 4/4 pins, DRT, lean/ci.sh 16/16, hooks green attempt 3 after 2 wall-race flakes) | Done |
-| JEF-406 | - | - | - | - | - | - | Backlog |
+| JEF-406 | triage-406 / t1hm | 1 READY | STILL-REPRODUCES proven (GAT-9 dead gate 3 sub-cases; GAT-15 unknown power :224-248) | RED proven 5/5 (t1hp) | fix-406-gat9 / t1hs (reaped) | 68b658d1 (GAT-9 bypasses+Q2; EXC-GAT-9 + GAT-13 passive half closed; gate.jsonl +3, cd.jsonl 98->98 ids 40/41 flipped per parent correction, Gate 390) + 0d9021a5 (GAT-15 unknown-power 23; EXC-GAT-15 split, health/creature OPEN residuals; gate.jsonl exactly id67 flipped, Gate 393 buckets 102/210/12/69 by capture); coord-verified both: legs green, red sets exact, hooks + lean/ci.sh 16/16 | Done |
 | JEF-407 | - | - | - | - | - | - | Backlog |
-| JEF-408 | - | - | - | - | - | - | Backlog |
+| JEF-408 | triage-408 / t1hk | 1 READY | all 8 arms STILL-REPRODUCES proven at post-8a bodies (GAT-7 flag read; GAT-8 behind pos+send; GAT-12 narrowed: channeled+GO live; GAT-17 narrowed: inversion+code live, allow-dead closed by 3bedfaef side effect; GAT-18 mask half only, no overlap w/ landed skip; GAT-19 triple: OR+args+self; GAT-20 xor re-proved at explicit:19; GAT-21 consumer gap, fixture needs H-group); SPLIT all 8 (within-arm merges: 17+skinning, 20 xor+pet, 21 triple) | RED 14 + GREEN 3 (7a/7b guards, 19ctrl; GAT-20 NOT-RUNNABLE no-faction; t1hp) | fix-408-gat7 / t1hv (reaped) + fix-408-gat19 / t1j0 (reaped) + fix-408-gat20 / t1j1 (reaped) | e1f92074 (GAT-7) + cf5cac7c (GAT-8 ruling-G move + broadcast; exactly id113 flips, id110/id269 hold; Gate 395->400); coord-verified: 4/4 legs + 19ctrl + DRT green first-hand, 400/400 sets + buckets by capture, emission sites 2, (G) model list == explicit list, cond-3 reachability at bodies; + 84627c20 (GAT-12 channeled-skip + GO exemption; zero golden flips, 275 rows byte-identical first-hand; Gate 400->402, buckets 102/220/12/68 by capture; fail tag kept bare per GAT-7/8 convention); coord-verified: oracle re-read, 2/2 adopted legs live-green, ignored set 5 guards + 10 RED, hook 16/16; + 1a552869 (GAT-17 alive-state inversion 110/10 + merged skinning arm; exactly 3 flips id128/200/238 101->10, inputs identical first-hand; Gate 402->410, buckets 103/227/12/68 by capture; 17c restaged to 110 via MPQ 8613 Targets=0x402, record sha re-derived first-hand; hook failed once on stale loopback corpse-pickpocket pin, round-tripped to 10, full workspace green on retry); coord-verified: oracle order+bodies, 110 enum-counted, 3/3 legs live-green, ignored set 5 guards + 7 RED, fail tag bare; + 86b5126c (GAT-18 mask half: non-friendly null-unit 9->10 + triggered skip, landed GAT-4 skip untouched pure-context; exactly 5 flips id152/153/154 + id265/267 itemcast 9->10, inputs identical first-hand with per-row item proof; aura20:4 stays 9 via GAT-7 arm, adjudicated; Gate 410->414, buckets 103/230/13/68 by capture; check_target span corrected to :753-1443 measured); coord-verified: 2/2 adopted legs live-green + GAT-4 pin holds 77, RED corroborated from diff minus-lines, ignored siblings intact, hook green; + 2aeca03f (GAT-19: check-time damage-OR dropped, pair-aware two-arg positivity incl self, EXC-GAT-19 CLOSED; zero golden moves, gate.jsonl 275 rows byte-identical first-hand via Lean-only pre-Rust regen; Gate 414->418, buckets 104/233/13/68 by capture; pin scoped instant-only per :1724 unguarded recheck, delayed positive damage-only named coordinator-owned residual; dispel check/exec skew dispel-only named; charm/original-faction dispel sub-arm unported named); coord-verified: 19a + 4 new pins live-green + entry unit test, 19ctrl ignored-green, 21a/b/c ignored-RED, hook green; 2 arms pending (GAT-20/21). PARENT COND on order (2aeca03f review): GAT-21 brief must re-prove predictions at post-GAT-20 code before writing, esp. bounce:2 allow->7 (GAT-20 rewrites the xor the bounce arm reads); any 21-probe failure-mode change under GAT-20 stops and reports pre-write. Q3 conditions bind on GAT-20. + 4f140b7f (GAT-20: enemy {6,53} / friendly {21,35,45,57,61} xor-proxy gates + mode-35 reroute to explicit-unit + pet/charmed positivity rule, Q3 static-proof shape; exactly 1 flip modes:5 id229 allow->deny:10, inputs identical first-hand; explicit:19 stays deny:10; Gate 418->426, buckets 104/241/13/68 by capture; mode-53 RED-first approved + mode-35 absorbed same-arm (coord-verified explicit sets + :5576/:5738-5747 + :2658/:6600); flip revision EMPTY->{modes:5} coord-ruled after DRT must-trip; pet-after-immunity order + faction/duel/PvP/FFA named residuals; mode-61 LOS find REFUTED pre-filing — IsIgnoreLosTarget zero C++ callers, dead code); coord-verified: RED 5 failed + 6 passed first-hand, 11/11 live-green, DRT green, 21a/b/c failure modes unchanged (Started want 7/7/10), holdouts pure-additive, hook green; 1 arm pending (GAT-21). IN-FLIGHT t1j2: post-GAT-20 re-proof ACCEPTED (21a/b/c modes unchanged Started want 7/7/10; bounce:2 derived at current bodies); flip set locked {id222 bounce:2 allow->deny:7} + 535-H-leg assert update + 0 aura flips; bounce 0-arg is oracle-faithful per :5581 (coord-corrected the residual label), shapeshift arm + probe approved, 535-held adoption approved. + e5bda1ad (GAT-21 11/11: bounce UNION chain-vote+group-lookup + no triggered skip + shapeshift/mount interrupt arms in oracle order; :5578 outer scope, :5581 positivity bounce-only (coord round-trip: fixer first nested interrupts under positivity, corrected); exactly 1 flip id222 bounce:2 allow->deny:7, inputs identical first-hand; aura 56 GROUP_H=9004 sync echoes, 0 verdict flips first-hand; 535-held adopted body-identical + arm2 H-leg Started->Failed(7); Gate 426->434, buckets 104/249/13/68 by capture; bounce 0-arg oracle-faithful per :5581, GAT-19 untouched; live-DB H pairing synthetic residual); coord-verified: restructured block at bodies + non-positive debuff twin, 21a/b/c + shapeshift live-green, gate DRT 63/0/6, aura suite 32/0/1, siblings 414 4G/1R + 535-arm1 RED + 19ctrl/skina GREEN, theorems=prints=434, hook green. ALL 8 ARMS LANDED, t1j2 reaped. CLOSED @8b-closeout per parent 1a552869 review: residual-(i) PROVEN UNREACHABLE, named disposition on JEF-408, no filing. DBC census (16,332 recs, 2-anchor validated cols): 30 death-only spells = 25 corpse-only (no unit target either engine) + 4 skinning (loot arm, in-scope) + 2584 (sole C++ cast Player.cpp:4636 triggered self; sole Rust cast script_hooks.rs:278 SelfCast triggered:true; :5593 !triggered guard skips it, both agree Started; not player-castable). Zero Ex3-0x1000 spells. Proof posted on JEF-408. | Done |
 | JEF-409 | triage-409 / t1gy (held) | 1 READY | 22/23/24/25res STILL-REPRO; 25skin RESOLVED via MPQ (8613 rangeIndex=12, min0/max5 => diverged-counterpart, route via corrected generic arm); 22+23 MERGE PROVED (same block/surface) => 3 commits; 572 arm consumed; GO-target excluded | RED 7/8 (22-Z Started/89; 22-bonus F89/Started; 23 F89/Started; 24-min Started/118; 24-unset F89/Started; 25-res F89/Started; skin-B Started/89; skin-A GREEN char-pin F89 both-deny, t1h2) | - | - | Backlog |
 | JEF-410 | - | - | - | - | - | - | Backlog |
 | JEF-411 | - | - | - | - | - | - | Backlog |
