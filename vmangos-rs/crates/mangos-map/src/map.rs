@@ -2904,6 +2904,10 @@ impl Map {
         // (`npc_escortAI`/`UpdateAI`).
         self.update_escorts(diff_ms);
         self.update_auras(diff_ms);
+        // Reactive expiry (`Unit::UpdateReactives`):
+        // lapsed overpower windows clear the warrior
+        // mark (timer + target + combo).
+        self.update_reactives();
         // group loot roll timeouts.
         self.update_loot_rolls();
         self.update_corpse_decay(diff_ms);

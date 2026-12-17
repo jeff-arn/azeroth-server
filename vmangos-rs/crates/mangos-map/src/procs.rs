@@ -1209,14 +1209,14 @@ impl Map {
             && self.unit_class_of(dealer) == CLASS_WARRIOR
         {
             // Expiry clears the mark (`UpdateReactives`
-            // `REACTIVE_OVERPOWER` arm, `Unit.cpp:9518`):
+            // `REACTIVE_OVERPOWER` arm, `Unit.cpp:9526`):
             // a lapsed window reads as no mark, so a
             // re-dodge after expiry starts from 0+1, not
             // stale+1 (t11y review observation). The
-            // sweep itself stays lazy — no per-tick
-            // reactive pass exists; every reader treats
-            // a dead deadline as absent, and this clear
-            // runs at the only producer.
+            // tick sweep (`update_reactives`) is the
+            // oracle path; this producer-side clear
+            // covers clock jumps without a tick (tests
+            // bumping `now_ms`, staged DRT inputs).
             let lapsed = self.unit_base(dealer).is_some_and(|u| {
                 u.reactive_overpower
                     .is_some_and(|(_, window)| window <= self.now_ms)
@@ -1227,6 +1227,42 @@ impl Map {
             self.add_combo_points(dealer, victim, 1);
             if let Some(unit) = self.unit_base_mut(dealer) {
                 unit.reactive_overpower = Some((victim, deadline));
+            }
+        }
+    }
+
+    /// Reactive expiry sweep (`Unit::UpdateReactives`,
+    /// `Unit.cpp:9496-9537`, overpower arm only): a
+    /// lapsed `REACTIVE_OVERPOWER` window clears the
+    /// mark — the timer, the target, and (warrior
+    /// players, `:9527`) the combo points. The
+    /// cast-time gate reads combo-target only
+    /// (`Spell.cpp:7108`); the window lives purely in
+    /// this clearing (EXC-GAT-6 CLOSED by 410-GAT-6).
+    /// Players only: the sole producer gates on
+    /// player + warrior, so no other unit can hold a
+    /// mark. The defense/hunter-parry arms keep
+    /// their lazy reads (`aura_state_target` treats
+    /// a dead deadline as absent).
+    pub(crate) fn update_reactives(&mut self) {
+        let now = self.now_ms;
+        let expired: Vec<ObjectGuid> = self
+            .players
+            .keys()
+            .copied()
+            .filter(|guid| {
+                self.unit_base(*guid).is_some_and(|u| {
+                    u.reactive_overpower
+                        .is_some_and(|(_, deadline)| deadline <= now)
+                })
+            })
+            .collect();
+        for guid in expired {
+            if let Some(unit) = self.unit_base_mut(guid) {
+                unit.reactive_overpower = None;
+            }
+            if guid.is_player() && self.unit_class_of(guid) == CLASS_WARRIOR {
+                self.clear_combo_points(guid);
             }
         }
     }

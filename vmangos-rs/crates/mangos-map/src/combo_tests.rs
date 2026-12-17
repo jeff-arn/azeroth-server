@@ -971,11 +971,12 @@ fn finisher_cast_clears_combo_on_hit() {
         victim,
     } = setup(7);
     map.add_combo_points(caster, victim, 3);
-    // The fixture caster is a warrior, whose finishers
-    // ride the dodge-triggered overpower window (JEF-289:
-    // `REACTIVE_OVERPOWER`): the raw mark alone does not
-    // enable the cast, so the test raises the dodge the
-    // oracle way before casting.
+    // The fixture caster is a warrior. The combo gate
+    // reads the mark alone (410-GAT-6: no cast-time
+    // reactive check — expiry clearing owns the
+    // window), so the raw mark already enables the
+    // cast; the test still raises the dodge the oracle
+    // way first, pinning the armed shape.
     map.raise_melee_procs(caster, victim, proc_ex::DODGE, 0, false);
     let outcome = map.cast_spell(
         caster,

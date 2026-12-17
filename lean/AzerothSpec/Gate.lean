@@ -1619,22 +1619,6 @@ def gateReagents (spells : List SpellInfo)
     some failedItemGone
   else none
 
-/-- Overpower liveness (cast.rs:204-211): non-warriors are
-always live; a warrior needs the reactive mark to be the
-unit target with a deadline strictly past `now`.
-
-Divergences kept:
-* EXC-GAT-6: no reactive-window check exists in C++
-  `CheckCast`/`CheckPower` as read (Rust-stricter);
-  U-GAT-4 (the `Unit.cpp:8966` region Rust cites was not
-  read) is named here. -/
-def overpowerLive (caster : CasterInfo)
-    (unitTarget : Option Nat) (now : Nat) : Bool :=
-  caster.classId ≠ classWarrior
-  || (match unitTarget, caster.reactiveVictim with
-      | some v, some r => r = v && caster.reactiveDeadline > now
-      | _, _ => false)
-
 /-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target
 list and the warrior `BAD_TARGETS` versus
@@ -1646,18 +1630,29 @@ EXC-GAT-5 CLOSED by 410-GAT-5: triggered casts skip
 the gate (C++ `CheckPower` early-outs them, :7105).
 The guard is `!triggered` ONLY, with no by-aura half
 (C++ checks `m_IsTriggeredSpell` alone, so a
-non-triggered by-aura cast still runs it). -/
+non-triggered by-aura cast still runs it).
+
+EXC-GAT-6 CLOSED by 410-GAT-6: the gate reads
+combo-target only (C++ `:7108` checks the combo
+target alone) — no cast-time reactive/deadline
+read, so the gate takes no clock. The 4s dodge
+window is enforced purely by `UpdateReactives`
+expiry clearing (`Unit.cpp:9496-9537`: timer +
+target cleared every tick, warrior combo dropped
+on the overpower arm), which has no gate-side
+model: `reactiveVictim`/`reactiveDeadline` stay
+as inputs (staged by the DRT, cleared by the
+Rust tick sweep). -/
 def gateCombo (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (opts : CastOptions)
-    (now : Nat) : Option Nat :=
+    : Option Nat :=
   if opts.triggered then none
   else if !(caster.isPlayerGuid && needsComboPoints s) then none
   else if !isExplicitComboTarget
       (effectAt s 0).implicitTargetA then none
   else
     let unitTarget := unitTargetOf target
-    if unitTarget ≠ some caster.comboTarget
-        || !overpowerLive caster unitTarget now then
+    if unitTarget ≠ some caster.comboTarget then
       some (if caster.classId = classWarrior then
         failedBadTargets else failedNoComboPoints)
     else none
@@ -2536,7 +2531,7 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateAuraState20 s target victim with
   | some code => some code
   | none =>
-  match gateCombo caster s target opts now with
+  match gateCombo caster s target opts with
   | some code => some code
   | none => gateScriptHook ctx
 

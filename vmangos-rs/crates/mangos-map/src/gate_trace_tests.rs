@@ -3669,10 +3669,16 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-5", step);
     }
-    // EXC-GAT-6: warrior reactive strictness (Rust-stricter,
-    // BAD_TARGETS split).
+    // EXC-GAT-6 CLOSED (410-GAT-6): the combo gate
+    // reads combo-target only (C++ `CheckPower` :7108);
+    // the overpower window is enforced by
+    // `update_reactives` expiry clearing
+    // (`Unit.cpp:9496-9537`). Off-victim still denies
+    // `BAD_TARGETS` (5); on-victim allows with a
+    // mismatched (7) or expired (8) mark.
     if step.trace == "combo" && (step.idx == 5 || step.idx == 7 || step.idx == 8) {
-        if step.gate != "deny:10" || step.caster.class != 1 {
+        let want = if step.idx == 5 { "deny:10" } else { "allow" };
+        if step.gate != want || step.caster.class != 1 {
             ctx.fail(format!("{here}: EXC-GAT-6: gate {}", step.gate));
         }
         ctx.hit("exc-gat-6", step);
@@ -3872,8 +3878,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("combo-arms", step);
     }
-    // Combo warrior liveness allows.
-    if step.trace == "combo" && (step.idx == 6 || step.idx == 9) {
+    // Combo warrior on-victim allows (the gate reads
+    // combo-target only: 7/8 allow with a mismatched or
+    // expired mark, 410-GAT-6).
+    if step.trace == "combo" && [6, 7, 8, 9].contains(&step.idx) {
         if step.gate != "allow" {
             ctx.fail(format!("{here}: combo-wlive: gate {}", step.gate));
         }
@@ -6657,6 +6665,7 @@ fn probe_408_gat19_damage_only_immune_starts() {
     let packets = cast_result_packets(&mut fix);
     eprintln!("408 GAT-19a wire: {} packets", packets.len());
 }
+
 /// JEF-408 GAT-19 instant pin: a positive INSTANT spell on a
 /// damage-only-immune victim starts AND hits — C++ has no
 /// execution gate on the instant path (the `:1724` recheck
@@ -8346,6 +8355,30 @@ fn probe_577_generic_max_byaura_allows() {
     eprintln!("577 generic-max by-aura wire: {} packets", packets.len());
 }
 
+// ===== Batch-8c runtime RED legs: JEF-410 GAT-5/6/14 (GAT-16 skipped
+// per the batch-split ruling pending). GAT-5: C++ `CheckPower`
+// returns OK early for triggered casts (`Spell.cpp:7105-7106`),
+// skipping the combo gate — the guard is `!triggered` ONLY (no
+// by-aura half; do NOT copy the 577 shape). GAT-6 CLOSED
+// (410-GAT-6): the overpower window — C++ enforces it
+// purely by EXPIRY CLEARING (`UpdateReactives`,
+// `Unit.cpp:9496-9537`: timer + target + warrior combo
+// cleared every tick) with NO cast-time reactive gate
+// (`:7108` checks combo-target only); Rust dropped the
+// `reactive==victim && deadline > now` conjunct and
+// sweeps expired marks in `update_reactives` every
+// tick. GAT-14: `CalculatePowerCost` parity
+// (`Spell.cpp:7028-7099`) — (a) the rank term (`perlevel *
+// (rank/5 - base)`, rank = skill value or creature level, capped at
+// `maxLevel*5`; Rust hardcodes rank 0), (b) the school flat mod
+// (`UNIT_FIELD_POWER_COST_MODIFIER`), (c) creature-level scaling
+// (`SPELL_ATTR_SCALES_WITH_CREATURE_LEVEL`), (d) the school pct mult
+// (`UNIT_FIELD_POWER_COST_MULTIPLIER`). Zero golden flips: (b)/(d)
+// goldens pin the HOLDER/spellmod path, never the unit fields; (a)
+// needs a creature caster (players read rank 0 without skill data).
+// (b)/(d) pin the field READ; aura maintenance of the fields is
+// triaged follow-up. =====
+
 /// JEF-410 GAT-5 (golden combo:10 / id95): a triggered finisher off
 /// the combo target must ALLOW — C++ `CheckPower` returns OK before
 /// the combo gate for triggered casts (`Spell.cpp:7105-7106`).
@@ -8385,6 +8418,116 @@ fn probe_410_gat5_triggered_finisher_off_target_allows() {
     assert!(
         packets.is_empty(),
         "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-410 GAT-6 gate leg: a warrior finisher at the combo target
+/// with NO reactive window (raw mark, never dodged) must START — C++
+/// `:7108` checks combo-target only; there is no cast-time
+/// reactive/deadline gate. Staging: warrior p1 + `add_combo_points`
+/// on hum + taught 91034, no dodge raised. RED pre-fix: `Failed(10)`
+/// (reactive `None` fails `overpower_live`).
+#[test]
+fn probe_410_gat6_raw_mark_enables_warrior_finisher() {
+    let mut fix = setup(41060);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 1);
+    teach_only(&mut fix, p1, 91034);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.add_combo_points(p1, hum, 1);
+    assert!(
+        fix.map
+            .unit_base(p1)
+            .is_some_and(|u| u.reactive_overpower.is_none()),
+        "precondition: no reactive window (raw mark only)"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91034,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("410 GAT-6 raw-mark finisher => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "raw combo mark must enable the finisher (no reactive gate); RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("410 GAT-6 raw-mark wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-6 clearing leg: past the 4s dodge deadline the warrior
+/// mark must be GONE — combo points, combo target, AND the reactive
+/// slot (`Unit.cpp:9504-9530` clears all three at expiry). Staging:
+/// warrior p1 dodged by p2 at t=0 (real `raise_melee_procs` path),
+/// then `tick` to t=5000. Reads (not the gate) pin the clearing: a
+/// post-expiry cast denies `Failed(10)` both pre-fix (dead deadline)
+/// and post-fix (cleared combo), so the gate cannot discriminate.
+/// Greens under either fix shape (tick sweep or lazy reader
+/// clearing). RED pre-fix: combo 1 + target + `Some` reactive.
+#[test]
+fn probe_410_gat6_expired_window_clears_mark() {
+    let mut fix = setup(41061);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(2.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 1);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .raise_melee_procs(p1, p2, mangos_spells::defines::proc_ex::DODGE, 0, false);
+    assert_eq!(
+        fix.map.combo_points(p1),
+        1,
+        "precondition: dodge marked 1 CP"
+    );
+    assert_eq!(
+        fix.map.combo_target(p1),
+        p2,
+        "precondition: dodge marked p2"
+    );
+    assert!(
+        fix.map
+            .unit_base(p1)
+            .is_some_and(|u| u.reactive_overpower.is_some()),
+        "precondition: reactive window open"
+    );
+    fix.map.tick(5000, 5000, 1_800_000_000);
+    eprintln!(
+        "410 GAT-6 post-expiry: cp={} target={:?} reactive={:?}",
+        fix.map.combo_points(p1),
+        fix.map.combo_target(p1),
+        fix.map.unit_base(p1).and_then(|u| u.reactive_overpower)
+    );
+    assert_eq!(
+        fix.map.combo_points(p1),
+        0,
+        "expired window must clear combo points; RED pre-fix: 1"
+    );
+    assert_eq!(
+        fix.map.combo_target(p1),
+        ObjectGuid::EMPTY,
+        "expired window must clear the combo target"
+    );
+    assert!(
+        fix.map
+            .unit_base(p1)
+            .is_some_and(|u| u.reactive_overpower.is_none()),
+        "expired window must clear the reactive slot"
     );
 }
 

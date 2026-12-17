@@ -4,7 +4,7 @@
 //! Tactical Mastery caps, druid remove-arm reset, form
 //! attack times) and the warrior dodge-triggered
 //! Overpower arm (combo mark + `REACTIVE_OVERPOWER`
-//! window, read by the finisher gate).
+//! window, cleared on expiry by the tick sweep).
 //!
 //! Behavior pins: cat entry switches to energy and
 //! zeroes it, bear entry preserves rage, stances cap
@@ -12,8 +12,9 @@
 //! restores mana + regular attack times, cat is 1000ms
 //! and bear 2500ms, Furor rolls the icon-238 dummy
 //! chance into 17099/17057, and a warrior finisher
-//! only lands while the dodge window on that victim
-//! is live.
+//! lands on the combo victim while the mark stands —
+//! the dodge window is enforced by expiry clearing,
+//! not a cast-time read (410-GAT-6).
 //!
 //! No DB, no extracted client data (fixture stores only).
 
@@ -684,7 +685,7 @@ fn overpower_dodge_marks_combo_and_window() {
 }
 
 #[test]
-fn overpower_gate_needs_live_window() {
+fn overpower_mark_enables_sweep_clears_expiry() {
     use mangos_spells::defines::cast_result;
     let mut fx = setup(12, WARRIOR, 1);
     let victim = add_victim(&mut fx, 8, WARRIOR, 1);
@@ -693,24 +694,28 @@ fn overpower_gate_needs_live_window() {
         let _ = map.drain_events();
         outcome
     };
-    // No mark, no window: the warrior finisher reads
+    // No mark: the warrior finisher reads
     // BAD_TARGETS (Overpower marking rides this path).
     assert_eq!(
         cast_on_victim(&mut fx.map, fx.caster),
         CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS),
         "unmarked overpower must be rejected"
     );
-    // A dodge opens both halves of the enable.
+    // A dodge marks the victim; the mark alone enables
+    // the cast (410-GAT-6: the gate reads combo-target
+    // only, no cast-time reactive check).
     fx.map
         .raise_melee_procs(fx.caster, victim, proc_ex::DODGE, 0, false);
     assert_eq!(
         cast_on_victim(&mut fx.map, fx.caster),
         CastOutcome::Started,
-        "marked overpower must cast inside the window"
+        "marked overpower must cast"
     );
-    // Re-mark, let the window lapse: the mark alone
-    // must not enable the cast (the oracle clears it
-    // on REACTIVE_OVERPOWER expiry).
+    // Re-mark, then tick past the deadline: the sweep
+    // clears the mark (`update_reactives`,
+    // `Unit.cpp:9496-9537`), so the cast fails on the
+    // cleared combo — expiry is enforced by clearing,
+    // not a cast-time deadline read.
     fx.map
         .raise_melee_procs(fx.caster, victim, proc_ex::DODGE, 0, false);
     assert_eq!(
@@ -718,11 +723,18 @@ fn overpower_gate_needs_live_window() {
         victim,
         "the re-mark must sit on the victim before the expiry check"
     );
-    fx.map.now_ms += 4001;
+    let now = fx.map.now_ms;
+    fx.map.tick(4001, now + 4001, 1_800_000_000);
+    let _ = fx.map.drain_events();
+    assert_eq!(
+        fx.map.combo_target(fx.caster),
+        ObjectGuid::EMPTY,
+        "the sweep must clear the expired mark"
+    );
     assert_eq!(
         cast_on_victim(&mut fx.map, fx.caster),
         CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS),
-        "expired overpower window must reject despite the mark"
+        "overpower past the swept window must be rejected"
     );
 }
 

@@ -286,8 +286,6 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_code_set
 
 /-! ## P-GAT-11 combo points -/
-#print axioms AzerothSpec.Gate.overpowerLive_of_not_warrior
-#print axioms AzerothSpec.Gate.overpowerLive_warrior_pins
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin
 #print axioms AzerothSpec.Gate.gateCombo_of_no_need_pin
 #print axioms AzerothSpec.Gate.gateCombo_of_nonexplicit_pin
@@ -296,7 +294,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateCombo_byaura_still_denies_pin
 #print axioms AzerothSpec.Gate.gateCombo_warrior_pin
 #print axioms AzerothSpec.Gate.gateCombo_right_victim_pin
-#print axioms AzerothSpec.Gate.gateCombo_warrior_dead_window_pin
+#print axioms AzerothSpec.Gate.gateCombo_warrior_raw_mark_pin
+#print axioms AzerothSpec.Gate.gateCombo_warrior_mark_ignored_pin
 
 /-! ## P-GAT-12 aura-state 20% -/
 #print axioms AzerothSpec.Gate.below20Pct_iff

@@ -422,7 +422,12 @@ impl Map {
         // explicitly selected unit target requires the
         // combo target to be that unit. Warriors read
         // `FAILED_BAD_TARGETS` (Overpower marking rides
-        // the same path client-side). Triggered casts
+        // the same path client-side, :7109). The gate
+        // reads combo-target ONLY — no cast-time
+        // reactive/deadline check (EXC-GAT-6 CLOSED by
+        // 410-GAT-6): the 4s dodge window is enforced
+        // purely by `update_reactives` expiry clearing
+        // (`Unit.cpp:9496-9537`). Triggered casts
         // skip the gate (`CheckPower` :7105-7106
         // early-outs `m_IsTriggeredSpell`; EXC-GAT-5
         // CLOSED) — the guard is `!triggered` ONLY,
@@ -450,21 +455,7 @@ impl Map {
                     | CastTarget::Item(_) => None,
                 };
                 let class = (self.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0) >> 8) & 0xFF;
-                // Overpower enable (`Unit.cpp:8966` attacker
-                // arm + `Spell.cpp:7109`): a warrior's combo
-                // mark only enables the cast while the 4s
-                // dodge window on that victim is live (the
-                // oracle clears the mark on
-                // `REACTIVE_OVERPOWER` expiry). JEF-289.
-                let overpower_live = class != 1
-                    || unit_target.is_some_and(|victim| {
-                        self.unit_base(caster).is_some_and(|u| {
-                            u.reactive_overpower.is_some_and(|(reactive, deadline)| {
-                                reactive == victim && deadline > self.now_ms
-                            })
-                        })
-                    });
-                if unit_target != Some(self.combo_target(caster)) || !overpower_live {
+                if unit_target != Some(self.combo_target(caster)) {
                     return fail(
                         self,
                         if class == 1 {

@@ -1343,9 +1343,10 @@ def reagentSteps : List StepDef :=
   ]
 
 /-- Batch B, combo points: skips, match/mismatch, warrior
-split, reactive strictness, triggered no-skip. Finisher
-vectors ride the humanoid victim (hostile to the player
-caster for the enemy mode). -/
+split, mark-only warrior reads (410-GAT-6: the reactive
+inputs are unread, expiry clearing owns the window).
+Finisher vectors ride the humanoid victim (hostile to
+the player caster for the enemy mode). -/
 def comboSteps : List StepDef :=
   [ { quietStep with reqId := 91034, casterIdx := 1, caster := { baseCaster with guid := symBeast, isPlayerGuid := false, hasPlayerRecord := false } }
   , { quietStep with caster := { baseCaster with comboTarget := symP1 } }
