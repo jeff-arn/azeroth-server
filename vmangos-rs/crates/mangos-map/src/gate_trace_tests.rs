@@ -3690,10 +3690,18 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-14", step);
     }
-    // EXC-GAT-15: health-pool costs fail NO_POWER on `<`
-    // like every pool; unknown power has no DONT_REPORT.
+    // EXC-GAT-15 (unknown-power half CLOSED by 406-GAT-15;
+    // health `<=`/CASTER_AURASTATE + creature exemption stay
+    // open): health-pool costs fail NO_POWER on `<` like
+    // every pool; unknown power fails DONT_REPORT.
     if step.trace == "power" && (step.idx == 3 || step.idx == 6 || step.idx == 13) {
-        let want = if step.idx == 3 { "allow" } else { "deny:77" };
+        let want = if step.idx == 3 {
+            "allow"
+        } else if step.idx == 13 {
+            "deny:23"
+        } else {
+            "deny:77"
+        };
         if step.gate != want {
             ctx.fail(format!("{here}: EXC-GAT-15: gate {}", step.gate));
         }
@@ -5844,7 +5852,6 @@ fn fix_406_q2_dead_passive_live_cd_allows() {
 /// (pre-414 5-byte shape; 414 shifts it to `b[5]`). RED pre-fix: `Failed(77)`
 /// + byte 77.
 #[test]
-#[ignore = "JEF-406 GAT-15: unknown power must fail 23 (red leg)"]
 fn probe_406_gat15_unknown_power_dont_report() {
     let mut fix = setup(40613);
     let p1 = fix.p1;
@@ -5882,7 +5889,6 @@ fn probe_406_gat15_unknown_power_dont_report() {
 /// regardless of cost (`Spell.cpp:7121-7125`). Staging: alive + custom 91991
 /// (pow 99, cost 0). RED pre-fix: `Started` (zero cost passes the pool read).
 #[test]
-#[ignore = "JEF-406 GAT-15b: zero-cost unknown power must fail 23 (red leg)"]
 fn probe_406_gat15b_zero_cost_unknown_power_dont_report() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91991);

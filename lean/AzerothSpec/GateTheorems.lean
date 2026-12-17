@@ -1526,12 +1526,15 @@ theorem gatePower_of_item (c : CasterInfo) (s : SpellInfo)
     gatePower c s o = none := by
   simp [gatePower, h]
 
-/-- P-GAT-9 single code: any denial is `NO_POWER`. -/
+/-- P-GAT-9 two codes (406-GAT-15 replaces the single-code
+form, EXC-GAT-15 unknown-power half CLOSED): a denial is
+`NO_POWER` (short pool) or `DONT_REPORT` (unknown type). -/
 theorem gatePower_some_code (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (x : Nat)
-    (h : gatePower c s o = some x) : x = failedNoPower := by
+    (h : gatePower c s o = some x) :
+    x = failedNoPower ∨ x = excGate7FailedDontReport := by
   unfold gatePower at h
-  split_ifs at h; simp_all
+  split_ifs at h <;> simp_all
 
 /-- P-GAT-9 pin: pool above cost passes (100 vs 50, zero mods
 through the cooldown seam's exact composition). -/
@@ -1583,6 +1586,38 @@ theorem gatePower_health_short_pin :
     attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
     attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
     fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 unknown-power half CLOSED (406-GAT-15): an
+unknown type (99) with positive cost fails `DONT_REPORT`
+before any amount check (golden power:13). -/
+theorem gatePower_unknown_dont_report_pin :
+    gatePower fxCaster
+      { fxSpell with powerType := 99, manaCost := 10 } fxOpts
+      = some excGate7FailedDontReport := by
+  norm_num [gatePower, AzerothSpec.Cast.powerHealth,
+    excGate7FailedDontReport, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 unknown-power half CLOSED (406-GAT-15): a
+zero-cost unknown type still fails `DONT_REPORT` — the
+validity arm fires regardless of cost (Rust probe-only,
+no golden row: sequential ids forbid a churn-free insert,
+GAT-4b precedent). -/
+theorem gatePower_unknown_zero_cost_dont_report_pin :
+    gatePower fxCaster
+      { fxSpell with powerType := 99, manaCost := 0 } fxOpts
+      = some excGate7FailedDontReport := by
+  norm_num [gatePower, AzerothSpec.Cast.powerHealth,
+    excGate7FailedDontReport, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 unknown-power half CLOSED (406-GAT-15):
+`MAX_POWERS` boundary — type 5 (the first unknown) fails
+`DONT_REPORT`. -/
+theorem gatePower_unknown_boundary_pin :
+    gatePower fxCaster
+      { fxSpell with powerType := 5, manaCost := 0 } fxOpts
+      = some excGate7FailedDontReport := by
+  norm_num [gatePower, AzerothSpec.Cast.powerHealth,
+    excGate7FailedDontReport, fxCaster, fxSpell, fxOpts]
 
 /-! ## P-GAT-10 reagents and totems -/
 

@@ -1386,16 +1386,20 @@ both MATCH (C++ :7034, prepare :3495
 range (EXC-GAT-4 CLOSED by 405-GAT-4, matching :5851).
 
 Divergences kept:
-* EXC-GAT-15: health-power casts fail `NO_POWER` on `<`
-  like every pool, where C++ fails `CASTER_AURASTATE` on
-  `≤` (:7115); the creature exemption (:7128-7131) and
-  the unknown-power `DONT_REPORT` (:7124) are absent —
-  an unknown type reads pool 0 here and fails `NO_POWER`
-  on any positive cost.
+* EXC-GAT-15 (unknown-power half CLOSED by 406-GAT-15):
+  health-power casts fail `NO_POWER` on `<` like every
+  pool, where C++ fails `CASTER_AURASTATE` on `≤`
+  (:7115); the creature exemption (:7128-7131) stays
+  absent. Unknown types (`≠ HEALTH`, `≥ MAX_POWERS`
+  5, `SharedDefines.h:160`) fail `DONT_REPORT` before
+  any amount check (:7120-7125).
 Cost terms themselves are GAT-14 at `powerCost`. -/
 def gatePower (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) : Option Nat :=
   if opts.triggered || opts.castItemEntry.isSome then none
+  else if s.powerType ≠ AzerothSpec.Cast.powerHealth
+      ∧ 5 ≤ s.powerType then
+    some AzerothSpec.Cooldown.excGate7FailedDontReport
   else
     let cost := moddedDuration caster.isPlayerGuid
       (cooldownInfo s) caster.costMods (powerCost s caster)

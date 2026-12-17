@@ -246,6 +246,9 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gatePower_short_pin
 #print axioms AzerothSpec.Gate.gatePower_health_exact_pin
 #print axioms AzerothSpec.Gate.gatePower_health_short_pin
+#print axioms AzerothSpec.Gate.gatePower_unknown_dont_report_pin
+#print axioms AzerothSpec.Gate.gatePower_unknown_zero_cost_dont_report_pin
+#print axioms AzerothSpec.Gate.gatePower_unknown_boundary_pin
 
 /-! ## P-GAT-10 reagents and totems -/
 #print axioms AzerothSpec.Gate.ignoreItemRequirements_of_not_triggered

@@ -246,6 +246,20 @@ impl Map {
         // returns 0 with a cast item); triggered casts
         // skip via the `!triggered` guard (`:5833`).
         if !options.triggered && options.cast_item.is_none() {
+            // Unknown power types fail silently before any
+            // amount check (`CheckPower`,
+            // `Spell.cpp:7120-7125`: `powerType >=
+            // MAX_POWERS` denies `DONT_REPORT`;
+            // `MAX_POWERS` is 5,
+            // `SharedDefines.h:160`). Health is exempt:
+            // the oracle checks it first (`:7113-7118`)
+            // and it never reaches the validity arm.
+            // The health `<=`/CASTER_AURASTATE shape and
+            // the creature exemption (`:7128-7131`) stay
+            // unmodeled (EXC-GAT-15 remainder).
+            if spell.power_type != power::HEALTH && spell.power_type >= 5 {
+                return fail(self, cast_result::FAILED_DONT_REPORT);
+            }
             let cost = spell.power_cost(
                 self.unit_power(caster, spell.power_type),
                 self.unit_max_power(caster, spell.power_type),
