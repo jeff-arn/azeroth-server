@@ -1545,15 +1545,22 @@ def isBehind (casterGuid : Nat) (victim : UnitTargetInfo) :
     && !victim.casting && !incapacitated
   !creatureFacingCaster && !victim.inArcCaster
 
-/-- P-GAT-13 behind-only (cast.rs:253-277; C++
-Spell.cpp:5772-5777). NEAR-EXACT: incapacitation mask,
-creature-facing rule, and PI arc (Object.h:612 default)
-match. A non-unit target passes silently.
+/-- P-GAT-13 behind-only (predicate + send
+cast.rs:681-720; C++ Spell.cpp:5772-5777). NEAR-EXACT:
+incapacitation mask, creature-facing rule, and PI arc
+(Object.h:612 default) match. A non-unit target passes
+silently.
 
-Divergences kept:
-* EXC-GAT-8: pre-target here where C++ runs it after
-  immunity (:5773); the `SendInterrupted(2)` side send
-  (:5775) is absent (packet OUT). -/
+EXC-GAT-8 CLOSED by 408-GAT-8: the gate runs inside
+`check_target` at two sites sharing this predicate —
+the explicit-unit arm after xor/bounce
+(cast.rs:1223-1240) and the (G) gate for non-explicit
+modes with unit targets (cast.rs:802-831, after
+loot/resurrect/pet, before the mode dispatch). The
+`SendInterrupted(2)` side send (:5775) is packet OUT
+of the model; Rust broadcasts it unguarded. Residual:
+no immunity runs before the (G) site (those modes
+evaluate none), where the oracle fails 103 first. -/
 def gateBehind (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo) :
     Option Nat :=
@@ -1566,10 +1573,11 @@ def gateBehind (caster : CasterInfo) (s : SpellInfo)
 
 /-! ## Target validation (`check_target`)
 
-Rust `check_target` (cast.rs:581-983) against C++
+Rust `check_target` (cast.rs:724-1378) against C++
 `CheckCast` target arms (:5576-5785, :5794-5800) and
 `CheckRange` (:6936-7030). Order verbatim: spell-loot,
-resurrect-corpse, pet presence, mode dispatch. -/
+resurrect-corpse, pet presence, the (G) behind gate for
+non-explicit modes (EXC-GAT-8 CLOSED), mode dispatch. -/
 
 /-- Skinning skill requirement (loot.rs:1203-1210):
 below skill 100 the requirement is `(level - 10) * 10`
@@ -1747,7 +1755,7 @@ def gatePetTarget (ctx : GateContext) (s : SpellInfo)
 
 /-! ## Mode dispatch (P-GAT-14) and its arms -/
 
-/-- P-GAT-14 target mode (cast.rs:648-652): the first
+/-- P-GAT-14 target mode (cast.rs:797-801): the first
 effect with `effect ≠ NONE` supplies `implicit_target_a`,
 else `UNIT_CASTER`. Mode 0 then behaves as caster-targeted.
 
@@ -1762,7 +1770,7 @@ def spellMode (s : SpellInfo) : Nat :=
   | some e => e.implicitTargetA
   | none => tgtUnitCaster
 
-/-- Caster-centered dispatch arm (cast.rs:656-718):
+/-- Caster-centered dispatch arm (cast.rs:835-911):
 these modes start with no target check. Totalities follow
 the Rust match list verbatim. -/
 def casterModes : List Nat :=
@@ -1770,12 +1778,12 @@ def casterModes : List Nat :=
     41, 43, 42, 55, 24, 7, 54, 33, 34, 56, 36, 2, 3, 4, 58,
     59, 62, 19, 63]
 
-/-- Ground-enumeration dispatch arm (cast.rs:728-740):
+/-- Ground-enumeration dispatch arm (cast.rs:921-1033):
 only a `Dest` target is range/LOS gated (P-GAT-18). -/
 def destModes : List Nat :=
   [16, 31, 15, 30, 28, 29, 8, 17, 39]
 
-/-- Explicit-unit dispatch arm (cast.rs:801):
+/-- Explicit-unit dispatch arm (cast.rs:1068-1362):
 `UNIT_ENEMY`, `UNIT_FRIEND`, `UNIT`, chain heal, raid,
 raid-and-class, script-near-caster (38), caster-target
 position (53). -/
@@ -1788,7 +1796,7 @@ def explicitUnitModes : List Nat :=
 def inModes (modes : List Nat) (mode : Nat) : Bool :=
   modes.any fun x => x == mode
 
-/-- Script-near-caster arm shape (cast.rs:787-792):
+/-- Script-near-caster arm shape (cast.rs:1043-1059):
 rowless casts fail closed (`CheckScriptTargeting`,
 Spell.cpp:650-665). -/
 def isScriptNearMode (mode : Nat) : Bool :=
@@ -1925,7 +1933,7 @@ def destTooClose (distSq rawMin radius : Rat) : Bool :=
   rawMin > 0 && distSq < (rawMin + radius)
     * (rawMin + radius)
 
-/-- Explicit-unit arm (cast.rs:801-980; C++ target block
+/-- Explicit-unit arm (cast.rs:1068-1362; C++ target block
 Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the
 P-GAT-14 dispatch tail. Order verbatim:
 
@@ -1936,7 +1944,9 @@ P-GAT-14 dispatch tail. Order verbatim:
 5. Downrank miss before the hostile-pair gate
    (P-GAT-19; EXC-GAT-11 CLOSED; C++ :5630-5635
    precedes the hostile rule :5728-5766).
-6. Hostile/friendly xor, aura-bounced.
+6. Hostile/friendly xor, aura-bounced, behind-only
+   (P-GAT-13; EXC-GAT-8 CLOSED; C++ :5772 after
+   :5755-5766 and :5581).
 7. Facing and range tail (combat face-first MATCH).
 
 Divergences kept, each at its arm:
@@ -1953,7 +1963,7 @@ Divergences kept, each at its arm:
   death-only spells, honors allow-dead, and uses
   `BAD_TARGETS` (:5706).
 * U-GAT-1: the D5 caster-source exemption equivalence
-  (cast.rs:828-835 against SpellEntry.h:926) is claimed in
+  (cast.rs:1132-1143 against SpellEntry.h:926) is claimed in
   Rust and was not verified against the loader table.
 * EXC-GAT-19: damage-immunity OR runs at check time where
   C++ runs it at execution (Spell.cpp:1174); self-cast
@@ -1966,11 +1976,11 @@ Divergences kept, each at its arm:
   shapeshift/mount interrupt arms (:5585-5590) absent.
 * EXC-GAT-22 CLOSED: the generic arm reads modded max
   + the strict bonus + ability leeway against the 3D
-  combat distance, min RAW (cast.rs:994-1015); the
+  combat distance, min RAW (cast.rs:1322-1351); the
   measurement is modeled above, the votes stay inputs.
 * EXC-GAT-23 CLOSED: combat-range spells route to
   `CanReachWithMeleeSpellAttack` with flat 1.0 + the
-  RANGE-mod diff at base 5.0 (cast.rs:960-985);
+  RANGE-mod diff at base 5.0 (cast.rs:1295-1320);
   `meleeSpellReach`/`meleeSpellInReach` above.
 The facing trigger conditions themselves (combat index any
 caster, custom bit player-only, non-triggered per :5833)
@@ -2020,6 +2030,8 @@ def checkExplicitUnit (ctx : GateContext)
               || isAreaEffectTarget e.implicitTargetB)
             && victim.chainHigherHeld then
           some failedAuraBounced
+        else if (gateBehind caster s target victim).isSome then
+          some failedNotBehind
         else match gateReagents ctx.spellTable caster s opts with
           | some code => some code
           | none =>
@@ -2060,10 +2072,11 @@ def checkExplicitUnit (ctx : GateContext)
     | _ => some failedBadImplicitTargets
 
 /-- Whole target validation (Rust `check_target`,
-cast.rs:665-1271): spell-loot, resurrect corpse, pet, mode
-dispatch. An unlisted mode fails `failedUnknown`. The
-downrank-miss flag threads into the explicit-unit arm only
-(EXC-GAT-11 CLOSED). -/
+cast.rs:724-1378): spell-loot, resurrect corpse, pet,
+the (G) behind gate for non-explicit modes
+(EXC-GAT-8 CLOSED), mode dispatch. An unlisted mode
+fails `failedUnknown`. The downrank-miss flag threads
+into the explicit-unit arm only (EXC-GAT-11 CLOSED). -/
 def checkTarget (ctx : GateContext) (caster : CasterInfo)
     (s : SpellInfo) (target : CastTarget)
     (victim : UnitTargetInfo) (opts : CastOptions)
@@ -2093,7 +2106,10 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
           | some code => some code
           | none =>
               let mode := spellMode s
-              if inModes casterModes mode then
+              if !inModes explicitUnitModes mode
+                  && (gateBehind caster s target victim).isSome then
+                some failedNotBehind
+              else if inModes casterModes mode then
                 gateReagents ctx.spellTable caster s opts
               else if inModes destModes mode then
                 match gateReagents ctx.spellTable caster s opts with
@@ -2213,9 +2229,6 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateShapeshift caster s opts with
   | some code => some code
   | none =>
-  match gateBehind caster s target victim with
-  | some code => some code
-  | none =>
   match checkTarget ctx caster s target victim opts
       lowlevelPending with
   | some code => some code
@@ -2239,8 +2252,9 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
 /-- Composed cast gate chain (Rust `cast_spell`,
 verdict half; C++ `prepare` :3458-3550 +
 `CheckCast` :5472-6573). Order verbatim:
-P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 13,
-target body (15, 16, 17, 14 with 10-inside, 19-in-block,
+P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8,
+target body (15, 16, 17, 13-(G) pre-dispatch, 14 with
+10-inside and 13-in-block post-xor/bounce, 19-in-block,
 and 18), 9, 3, 12, 11, 20, 21. First failure wins;
 `started` means execution begins (OUT).
 
@@ -2267,6 +2281,12 @@ Precedence exceptions (kept ones, none smoothed):
   reads the maintained flag and runs post-chain after
   power and loss-of-control, matching C++ :5868-5876
   after :5851/:5856.
+* EXC-GAT-8 CLOSED by 408-GAT-8: the behind gate runs
+  inside `check_target` — the explicit-unit arm after
+  xor/bounce plus the (G) gate for non-explicit modes
+  with unit targets — matching C++ :5772-5777 after
+  :5755-5770; the `SendInterrupted(2)` broadcast is
+  packet OUT (Rust sends it unguarded).
 * EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
   and aura arms with
   no Rust counterpart anywhere in this pipeline (cheat,

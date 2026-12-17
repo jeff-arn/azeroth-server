@@ -3670,10 +3670,13 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-7", step);
     }
-    // EXC-GAT-8: behind runs pre-target (51 beats the
-    // hostile-pair 10 on the friendly victim).
-    if step.trace == "behind" && step.idx == 10 {
-        if step.gate != "deny:51" || !step.victim.isplayer {
+    // EXC-GAT-8 CLOSED (408-GAT-8): behind runs post-xor
+    // (the hostile-pair 10 beats 51 on the friendly
+    // victim); the mode-1 custom-flag row still denies
+    // 51 via the (G) gate.
+    if step.trace == "behind" && (step.idx == 7 || step.idx == 10) {
+        let want = if step.idx == 10 { "deny:10" } else { "deny:51" };
+        if step.gate != want || (step.idx == 10 && !step.victim.isplayer) {
             ctx.fail(format!("{here}: EXC-GAT-8: gate {}", step.gate));
         }
         ctx.hit("exc-gat-8", step);
@@ -6039,4 +6042,189 @@ fn probe_408_gat7_execute_dead_denies() {
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-8 (golden behind:10 flips 51->10): a behind-only ENEMY spell
+/// cast from the front at a FRIENDLY (player-player) victim must fail the
+/// hostile-pair xor (10) — post-move the behind gate runs after immunity
+/// (`Spell.cpp:5773`), so xor fires first. Staging: duel front (victim faces
+/// caster) + 91037 at `p2`. RED pre-fix: `Failed(51)` (behind pre-target).
+#[test]
+fn probe_408_gat8_backstab_front_friendly_xor_first() {
+    let mut fix = setup(40813);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91037);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91037,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-8 front at friendly => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "front ENEMY at friendly must fail 10 (xor first); RED pre-fix: Failed(51)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-8 wire leg: a behind-only failure at a HOSTILE front victim
+/// still fails 51 post-move (xor passes, behind fires) AND broadcasts
+/// `SMSG_SPELL_FAILED_OTHER` (`Spell.cpp:5775` `SendInterrupted(2)`).
+/// Staging: player vs `hum` front + 91037. Outcome GREEN 51 both; broadcast
+/// RED absent pre-fix.
+#[test]
+fn probe_408_gat8_backstab_front_broadcasts() {
+    let mut fix = setup(40814);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91037);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91037,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-8 wire hostile front => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_BEHIND),
+        "hostile front must still fail 51 (xor passes, behind fires)"
+    );
+    let mut failed_other = 0;
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_SPELL_FAILED_OTHER {
+                failed_other += 1;
+            }
+        }
+    }
+    eprintln!("408 GAT-8 wire: FAILED_OTHER={failed_other} (want >=1)");
+    assert!(
+        failed_other >= 1,
+        "behind failure must broadcast FAILED_OTHER; RED pre-fix: absent"
+    );
+}
+
+/// JEF-408 GAT-8 (G) pin: a behind-only spell with a NON-explicit mode
+/// (91038: custom `0x040`, empty effects => mode 1) cast from the front
+/// at a hostile unit victim still fails 51 post-move — the (G) gate at
+/// the top of `check_target` (after loot/resurrect/pet, before the mode
+/// dispatch) covers non-explicit modes, matching C++ `:5576` (the unit
+/// block is mode-independent) — AND broadcasts `SMSG_SPELL_FAILED_OTHER`
+/// (`Spell.cpp:5775` `SendInterrupted(2)`). Staging: player vs `hum`
+/// front + 91038. RED pre-fix: outcome 51 via the pre-target arm but the
+/// broadcast absent.
+#[test]
+fn probe_408_gat8_mode1_custom_front_broadcasts() {
+    let mut fix = setup(40830);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91038);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91038,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-8 (G) mode-1 front => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_BEHIND),
+        "mode-1 behind-only front must fail 51 via the (G) gate"
+    );
+    let mut failed_other = 0;
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_SPELL_FAILED_OTHER {
+                failed_other += 1;
+            }
+        }
+    }
+    eprintln!("408 GAT-8 (G): FAILED_OTHER={failed_other} (want >=1)");
+    assert!(
+        failed_other >= 1,
+        "(G) behind failure must broadcast FAILED_OTHER; RED pre-fix: absent"
+    );
+}
+
+/// JEF-408 GAT-8 triggered wire leg: a triggered behind-only failure at a
+/// HOSTILE front victim still fails 51 (no triggered skip, matching C++
+/// `:5772` — no `!m_IsTriggeredSpell` guard there) AND still broadcasts
+/// `SMSG_SPELL_FAILED_OTHER` unguarded (`SendInterrupted(2)` likewise
+/// unguarded). Staging: triggered 91037 at `hum` front. RED pre-fix: the
+/// broadcast absent (outcome 51 both).
+#[test]
+fn probe_408_gat8_triggered_front_broadcasts() {
+    let mut fix = setup(40831);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91037);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91037,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-8 triggered hostile front => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_BEHIND),
+        "triggered hostile front must fail 51 (no triggered skip)"
+    );
+    let mut failed_other = 0;
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_SPELL_FAILED_OTHER {
+                failed_other += 1;
+            }
+        }
+    }
+    eprintln!("408 GAT-8 triggered: FAILED_OTHER={failed_other} (want >=1)");
+    assert!(
+        failed_other >= 1,
+        "triggered behind failure must broadcast FAILED_OTHER; RED pre-fix: absent"
+    );
 }

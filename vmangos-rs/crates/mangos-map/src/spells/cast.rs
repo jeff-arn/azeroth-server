@@ -165,44 +165,20 @@ impl Map {
         // Reagents run inside `check_target` (between
         // the target arms and the range tail) and combo
         // runs after it (both EXC-GAT-4 CLOSED).
-        // Behind-target gate: a from-behind-only
-        // spell fails `SPELL_FAILED_NOT_BEHIND` unless
-        // the caster is behind the unit target
-        // (strict: a creature whose current victim is
-        // the caster counts as facing it unless
-        // incapacitated or casting).
-        if spell.is_from_behind_only() {
-            if let CastTarget::Unit(victim) = target {
-                let flags = self.unit_value_u32(victim, offsets::UNIT_FIELD_FLAGS);
-                let incapacitated = flags
-                    & (UNIT_FLAG_STUNNED
-                        | UNIT_FLAG_CONFUSED
-                        | UNIT_FLAG_FLEEING
-                        | UNIT_FLAG_POSSESSED)
-                    != 0
-                    || self.unit_base(victim).is_some_and(|u| {
-                        u.has_unit_state(
-                            mangos_entities::unit::UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL,
-                        )
-                    });
-                let creature_facing_caster = self.creatures.contains_key(&victim)
-                    && self.unit_base(victim).and_then(|u| u.melee_victim) == Some(caster)
-                    && !self.casts.contains_key(&victim)
-                    && !incapacitated;
-                let behind = !creature_facing_caster
-                    && !self.has_in_arc(victim, caster, std::f32::consts::PI);
-                if !behind {
-                    return fail(self, cast_result::FAILED_NOT_BEHIND);
-                }
-            }
-        }
+        // Behind-target gate (EXC-GAT-8 CLOSED): a
+        // from-behind-only spell fails
+        // `SPELL_FAILED_NOT_BEHIND` plus the
+        // `FAILED_OTHER` broadcast (`Spell.cpp:5772-5777`)
+        // inside `check_target` — the explicit-unit arm
+        // (after the hostile-pair gate) and the (G)
+        // gate (other modes) below.
         // Target-faces-caster gate (`Spell.cpp:5780`):
         // the exact-attribute shape (`Attributes ==
         // 0x150010`) fails `SPELL_FAILED_NOT_INFRONT`
         // unless the unit target has the caster in its
-        // front arc. Orientation only, like the behind
-        // gate above; it runs inside `check_target`
-        // (after the immunity gate, as in the oracle).
+        // front arc. Orientation only; it runs inside
+        // `check_target` (after the immunity gate, as in
+        // the oracle).
         // Target validation (subset of CheckCast target
         // rules driven by effect 0's implicit target).
         if let CastOutcome::Failed(reason) = self.check_target(
@@ -702,6 +678,41 @@ impl Map {
         None
     }
 
+    /// Behind-only predicate (`IsBehindTarget`,
+    /// `Unit.cpp:3025-3038`): strict victim-facing — a
+    /// creature whose current victim is the caster
+    /// counts as facing it unless incapacitated or
+    /// itself casting; otherwise the PI arc decides.
+    /// Shared by the explicit-unit arm and the (G)
+    /// gate below (EXC-GAT-8 CLOSED).
+    fn is_behind_unit_target(&self, caster: ObjectGuid, victim: ObjectGuid) -> bool {
+        let flags = self.unit_value_u32(victim, offsets::UNIT_FIELD_FLAGS);
+        let incapacitated = flags
+            & (UNIT_FLAG_STUNNED | UNIT_FLAG_CONFUSED | UNIT_FLAG_FLEEING | UNIT_FLAG_POSSESSED)
+            != 0
+            || self.unit_base(victim).is_some_and(|u| {
+                u.has_unit_state(mangos_entities::unit::UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL)
+            });
+        let creature_facing_caster = self.creatures.contains_key(&victim)
+            && self.unit_base(victim).and_then(|u| u.melee_victim) == Some(caster)
+            && !self.casts.contains_key(&victim)
+            && !incapacitated;
+        !creature_facing_caster && !self.has_in_arc(victim, caster, std::f32::consts::PI)
+    }
+
+    /// `SendInterrupted(2)` (`Spell.cpp:4905-4914`):
+    /// `SMSG_SPELL_FAILED_OTHER` to the set — raw
+    /// caster guid + spell id, no arg word. Fires
+    /// unguarded: triggered behind-failures broadcast
+    /// too, as in the oracle (EXC-GAT-8 CLOSED).
+    fn send_spell_failed_other(&mut self, caster: ObjectGuid, spell_id: u32) {
+        let mut payload = PacketWriter::new();
+        payload.write_u64_le(caster.raw());
+        payload.write_u32_le(spell_id);
+        let packet = WorldPacket::with_body(op::SMSG_SPELL_FAILED_OTHER, payload.into_vec());
+        self.broadcast_movement(caster, &packet);
+    }
+
     #[allow(clippy::too_many_lines)] // one target-validation path
     #[allow(clippy::too_many_arguments)] // target context + reagents trigger (GAT-4) + downrank-miss flag (GAT-11)
     pub(crate) fn check_target(
@@ -782,6 +793,36 @@ impl Map {
             .iter()
             .find(|e| e.effect != effect::NONE)
             .map_or(tgt::UNIT_CASTER, |e| e.implicit_target_a);
+        // (G) behind gate for non-explicit modes
+        // (EXC-GAT-8 CLOSED): C++ `:5576` runs the
+        // unit block for ANY unit target, so a
+        // behind-only spell with a caster/dest/script
+        // mode fails 51 + the `FAILED_OTHER`
+        // broadcast here — after loot/resurrect/pet,
+        // before the mode dispatch (hence still
+        // before reagents/range). Residuals: no
+        // immunity runs before it on these modes
+        // (the oracle fails 103 first, `:5768`);
+        // skinning/insignia Started-outright shapes
+        // skip it (unstaged combination;
+        // pickpocket/pet-pass fall through to it).
+        if !matches!(
+            mode,
+            tgt::UNIT_ENEMY
+                | tgt::UNIT_FRIEND
+                | tgt::UNIT
+                | tgt::UNIT_FRIEND_CHAIN_HEAL
+                | tgt::UNIT_RAID
+                | tgt::UNIT_RAID_AND_CLASS
+                | tgt::UNIT_SCRIPT_NEAR_CASTER
+                | tgt::LOCATION_CASTER_TARGET_POSITION
+        ) && let CastTarget::Unit(victim) = target
+            && spell.is_from_behind_only()
+            && !self.is_behind_unit_target(caster, victim)
+        {
+            self.send_spell_failed_other(caster, spell.id);
+            return CastOutcome::Failed(cast_result::FAILED_NOT_BEHIND);
+        }
         // Target mode 0 (NONE in DBC) behaves as
         // caster-targeted for check purposes.
         match mode {
@@ -1172,6 +1213,24 @@ impl Map {
                     && self.chain_rank_compare(victim, spell).0
                 {
                     return CastOutcome::Failed(cast_result::FAILED_AURA_BOUNCED);
+                }
+                // Behind-target gate (`Spell.cpp:5772-5777`,
+                // EXC-GAT-8 CLOSED): a from-behind-only
+                // spell fails `SPELL_FAILED_NOT_BEHIND`
+                // unless the caster is behind the unit
+                // target, and broadcasts
+                // `SMSG_SPELL_FAILED_OTHER`
+                // (`SendInterrupted(2)`, `:5775`). Runs
+                // after the hostile-pair gate (so xor
+                // fires first) and the bounce gate
+                // (`:5581` precedes `:5772`), before
+                // reagents (`:5828`); no triggered
+                // skip, as in the oracle.
+                if spell.is_from_behind_only()
+                    && !self.is_behind_unit_target(caster, victim)
+                {
+                    self.send_spell_failed_other(caster, spell.id);
+                    return CastOutcome::Failed(cast_result::FAILED_NOT_BEHIND);
                 }
                 // Reagents between the target arms and
                 // the range tail (EXC-GAT-4 CLOSED:
