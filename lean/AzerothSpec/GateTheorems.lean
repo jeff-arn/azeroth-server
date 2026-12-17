@@ -2436,22 +2436,26 @@ theorem gateDest_range_pin :
       fxSpell (.dest 0 0 0) fxOpts = some failedOutOfRange := by decide
 
 /-- P-GAT-18: player destination LOS fails `LINE_OF_SIGHT`. -/
-theorem gateDest_los_pin :
-    gateDest { fxCtx with destLosClear := false } fxCaster
-      fxSpell (.dest 0 0 0) fxOpts = some failedLineOfSight := by decide
+theorem gateDestLos_pin :
+    gateDestLos { fxCtx with destLosClear := false } fxCaster
+      fxSpell (.dest 0 0 0) = some failedLineOfSight := by decide
 
 /-- P-GAT-18: the LOS arm is player-only —
 creature casters pass blocked destinations. -/
-theorem gateDest_creature_los_pin :
-    gateDest { fxCtx with destLosClear := false }
+theorem gateDestLos_creature_pin :
+    gateDestLos { fxCtx with destLosClear := false }
       { fxCaster with isPlayerGuid := false } fxSpell
-      (.dest 0 0 0) fxOpts = none := by decide
+      (.dest 0 0 0) = none := by decide
 
 /-- P-GAT-18: LOS-ignoring spells pass blocked destinations. -/
-theorem gateDest_ignore_los_pin :
-    gateDest { fxCtx with destLosClear := false } fxCaster
+theorem gateDestLos_ignore_pin :
+    gateDestLos { fxCtx with destLosClear := false } fxCaster
       { fxSpell with attributesEx2 := 0x0000_0004 }
-      (.dest 0 0 0) fxOpts = none := by decide
+      (.dest 0 0 0) = none := by decide
+
+/-- JEF-578: non-destination targets skip the LOS arm. -/
+theorem gateDestLos_non_dest_pin :
+    gateDestLos fxCtx fxCaster fxSpell .selfCast = none := by decide
 
 /-- P-GAT-18 (EXC-GAT-24 close): unset dests skip every
 arm — out-of-range AND blocked votes still pass. -/
@@ -2474,9 +2478,9 @@ theorem gateDest_max_before_min_pin :
 
 /-- P-GAT-18 (EXC-GAT-24 close): unset dests skip the
 LOS arm (`:5797` nonzero condition). -/
-theorem gateDest_unset_los_skip_pin :
-    gateDest { fxCtx with destCoordsSet := false, destLosClear := false } fxCaster fxSpell
-      (.dest 0 0 0) fxOpts = none := by decide
+theorem gateDestLos_unset_skip_pin :
+    gateDestLos { fxCtx with destCoordsSet := false, destLosClear := false } fxCaster fxSpell
+      (.dest 0 0 0) = none := by decide
 
 /-- JEF-577: triggered dest casts skip the max arm
 (`Spell.cpp:5833-5835`). -/
@@ -2497,14 +2501,6 @@ theorem gateDest_triggered_min_pin :
     gateDest { fxCtx with destDistBelowMin := true } fxCaster
       fxSpell (.dest 0 0 0) { fxOpts with triggered := true }
       = none := by decide
-
-/-- JEF-577: the dest LOS arm stays unguarded — a
-triggered cast at a blocked destination still fails
-`LINE_OF_SIGHT` (`:5797` sits outside the `:5833` skip). -/
-theorem gateDest_triggered_los_pin :
-    gateDest { fxCtx with destLosClear := false } fxCaster
-      fxSpell (.dest 0 0 0) { fxOpts with triggered := true }
-      = some failedLineOfSight := by decide
 
 /-! ## Dest geometry pins (EXC-GAT-24 close) -/
 
@@ -3107,6 +3103,59 @@ theorem checkTarget_dest_mode_pin :
         effects := [{ fxEnemyEffect with
           implicitTargetA := 16 }] } (.dest 0 0 0) fxVictim
       fxOpts false = some failedOutOfRange := by decide
+
+/-- JEF-578: dest LOS beats max range — a past-range blocked
+destination fails `LINE_OF_SIGHT` (`:5797` precedes `:5837`). -/
+theorem checkTarget_dest_los_before_range_pin :
+    checkTarget
+      { fxCtx with destDistExceeds := true, destLosClear := false }
+      fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 16 }] } (.dest 0 0 0) fxVictim
+      fxOpts false = some failedLineOfSight := by decide
+
+/-- JEF-578: dest LOS beats the min gate too. -/
+theorem checkTarget_dest_los_before_min_pin :
+    checkTarget
+      { fxCtx with destDistBelowMin := true, destLosClear := false }
+      fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 16 }] } (.dest 0 0 0) fxVictim
+      fxOpts false = some failedLineOfSight := by decide
+
+/-- JEF-578: dest LOS beats reagents — a reagent-missing blocked
+destination fails `LINE_OF_SIGHT`, not `ITEM_NOT_READY`
+(`:5797` precedes `CheckItems` at `:5826`). -/
+theorem checkTarget_dest_los_before_reagents_pin :
+    checkTarget { fxCtx with destLosClear := false } fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 16 }],
+        reagents := [(5, 2)] } (.dest 0 0 0) fxVictim
+      fxOpts false = some failedLineOfSight := by decide
+
+/-- JEF-578: reagents still beat dest range — items-before-range
+(EXC-GAT-4) is preserved by the reorder. -/
+theorem checkTarget_dest_reagents_before_range_pin :
+    checkTarget { fxCtx with destDistExceeds := true } fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 16 }],
+        reagents := [(5, 2)] } (.dest 0 0 0) fxVictim
+      fxOpts false = some failedItemNotReady := by decide
+
+/-- JEF-578 (replaces `gateDest_triggered_los_pin` at the
+pipeline): the dest LOS arm stays unguarded — a triggered cast
+at a blocked destination still fails `LINE_OF_SIGHT`. -/
+theorem checkTarget_dest_triggered_los_pin :
+    checkTarget { fxCtx with destLosClear := false } fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with
+          implicitTargetA := 16 }] } (.dest 0 0 0) fxVictim
+      { fxOpts with triggered := true } false
+      = some failedLineOfSight := by decide
 
 /-- Script-near without rows fails closed. -/
 theorem checkTarget_script_near_pin :

@@ -8346,3 +8346,41 @@ fn probe_577_generic_max_byaura_allows() {
     let packets = cast_result_packets(&mut fix);
     eprintln!("577 generic-max by-aura wire: {} packets", packets.len());
 }
+
+/// JEF-578 core leg: a dest cast past max range AND behind the wall
+/// must fail 42 (`LINE_OF_SIGHT`) — LOS runs before range. Staging:
+/// taught 91015 (mode 8, STD max 30, reagentless) at
+/// `Dest(35, 2, 10)`: dist ~35.1 denies range, and the ray crosses
+/// the `x = 10` wall plane inside its bounds (`y ~0.6` of `+/- 5`,
+/// `z 12` of `-15..35`). RED pre-fix: `Failed(89)`.
+#[test]
+fn probe_578_dest_range_wall_fails_los() {
+    let mut fix = setup(57810);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91015);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91015,
+        CastTarget::Dest(Position::new(35.0, 2.0, 10.0, 0.0)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("578 dest range+wall => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LINE_OF_SIGHT),
+        "dest past-range behind wall must fail 42 (LOS first); RED pre-fix: Failed(89)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 42, "wire byte must be 42");
+}

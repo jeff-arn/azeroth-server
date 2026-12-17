@@ -1029,12 +1029,28 @@ impl Map {
             | tgt::ENUM_UNITS_SCRIPT_AOE_AT_DEST_LOC
             | tgt::LOCATION_DATABASE
             | tgt::LOCATION_CASTER_FISHING_SPOT => {
+                // Dest LOS first (JEF-578, oracle-verbatim):
+                // C++ runs the `:5797` LOS block before
+                // `CheckItems` (`:5826`) and `CheckRange`
+                // (`:5837`), so a both-out-of-range-and-blocked
+                // dest cast fails 42, and a reagent-missing
+                // blocked dest cast fails 42 too. Guarded on
+                // `Dest` + all-nonzero coords + player caster +
+                // no-LOS-ignore; unguarded by triggered or
+                // aura-triggered (`:5797` sits outside the
+                // `:5833` skip).
+                if let CastTarget::Dest(pos) = target {
+                    if pos.x != 0.0 && pos.y != 0.0 && pos.z != 0.0
+                        && caster.is_player()
+                        && !spell.ignore_line_of_sight()
+                        && !self.point_los_clear(caster, pos.x, pos.y, pos.z + 2.0)
+                    {
+                        return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+                    }
+                }
                 // Reagents before dest range (EXC-GAT-4
                 // CLOSED: items-before-range preserved;
-                // dest LOS stays after range per the
-                // landed 409-24 order, so reagents also
-                // precedes LOS here — no golden covers
-                // dest reagents vs LOS).
+                // the LOS arm above runs first per JEF-578).
                 let reagent_opts = CastOptions {
                     triggered,
                     triggered_by_spell,
@@ -1045,14 +1061,13 @@ impl Map {
                 }
                 if let CastTarget::Dest(pos) = target {
                     // Unset-dest skip (`CheckRange`,
-                    // `Spell.cpp:7017`): the dest arm
-                    // runs only when ALL THREE dest
+                    // `Spell.cpp:7017`): the dest range arms
+                    // run only when ALL THREE dest
                     // coords are nonzero. A zero in any
                     // slot (incl. the all-zero shape)
-                    // skips range AND the `:5797` LOS
-                    // check, which carries the same
-                    // nonzero condition — the cast
-                    // starts. (Retires the D6 note: a
+                    // skips range (the `:5797` LOS arm above
+                    // carries the same nonzero condition) —
+                    // the cast starts. (Retires the D6 note: a
                     // `Dest` target CAN carry zero
                     // coords.)
                     if pos.x != 0.0 && pos.y != 0.0 && pos.z != 0.0 {
@@ -1060,7 +1075,7 @@ impl Map {
                         // casts skip the dest range arms
                         // with the rest of `CheckRange`
                         // (`Spell.cpp:5833-5835`); the LOS
-                        // arm below stays unguarded
+                        // arm above stays unguarded
                         // (`:5797` sits outside the skip).
                         let check_range = !triggered && !triggered_by_aura;
                         // Dest range arm (`:7017-7023`,
@@ -1118,20 +1133,9 @@ impl Map {
                                 return CastOutcome::Failed(cast_result::FAILED_TOO_CLOSE);
                             }
                         }
-                        // Ground-destination LOS
-                        // (`Spell.cpp:5797`): player
-                        // casts check the destination
-                        // unless the spell ignores LOS.
-                        // The nonzero-dest condition is
-                        // the arm guard above. Applies to
-                        // triggered casts too, as in the
-                        // oracle.
-                        if caster.is_player()
-                            && !spell.ignore_line_of_sight()
-                            && !self.point_los_clear(caster, pos.x, pos.y, pos.z + 2.0)
-                        {
-                            return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
-                        }
+                        // (Ground-destination LOS ran above
+                        // reagents per JEF-578; nothing
+                        // follows the min gate.)
                     }
                 }
                 CastOutcome::Started

@@ -1962,13 +1962,30 @@ EXC-GAT-24 CLOSED by the 409-24 fix: unset-dest skip
 (:7017 all-nonzero), dest-min gate (:7021-7022), 3D
 `IsWithinDist3d` measurement (:7019), dest LOS nonzero
 condition (:5797), shared `:6995` max bonus, strict-`<`
-boundary. Order verbatim: skip, max, min, LOS.
+boundary. Order verbatim (JEF-578, oracle-verbatim
+LOS-first): LOS, reagents, max, min — `:5797` precedes
+`CheckItems` (`:5826`) and `CheckRange` (`:5837`), so a
+both-out-of-range-and-blocked (or reagent-missing-and-blocked)
+dest cast fails `LINE_OF_SIGHT`.
 Triggered and aura-triggered casts skip the max/min
 arms with the rest of `CheckRange` (`Spell.cpp:5833-5835`,
 JEF-577); the LOS arm stays unguarded (`:5797` sits
 outside the skip). -/
-def gateDest (ctx : GateContext) (caster : CasterInfo)
-    (s : SpellInfo) (target : CastTarget) (opts : CastOptions) :
+def gateDestLos (ctx : GateContext) (caster : CasterInfo)
+    (s : SpellInfo) (target : CastTarget) : Option Nat :=
+  match target with
+  | .dest _ _ _ =>
+      if ctx.destCoordsSet && caster.isPlayerGuid
+          && !ignoreLineOfSight s && !ctx.destLosClear then
+        some failedLineOfSight
+      else none
+  | _ => none
+
+/-- P-GAT-18 destination range arm (JEF-578 split: the LOS
+conjunct above runs first in the pipeline, then reagents,
+then this max/min tail). -/
+def gateDest (ctx : GateContext) (_caster : CasterInfo)
+    (_s : SpellInfo) (target : CastTarget) (opts : CastOptions) :
     Option Nat :=
   match target with
   | .dest _ _ _ =>
@@ -1978,9 +1995,6 @@ def gateDest (ctx : GateContext) (caster : CasterInfo)
         some failedOutOfRange
       else if checkRange && ctx.destDistBelowMin then
         some failedTooClose
-      else if caster.isPlayerGuid && !ignoreLineOfSight s
-          && !ctx.destLosClear then
-        some failedLineOfSight
       else none
   | _ => none
 
@@ -2352,9 +2366,12 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
               else if inModes casterModes mode then
                 gateReagents ctx.spellTable caster s opts
               else if inModes destModes mode then
-                match gateReagents ctx.spellTable caster s opts with
+                match gateDestLos ctx caster s target with
                 | some code => some code
-                | none => gateDest ctx caster s target opts
+                | none =>
+                    match gateReagents ctx.spellTable caster s opts with
+                    | some code => some code
+                    | none => gateDest ctx caster s target opts
               else if isScriptNearMode mode then
                 if ctx.scriptRowsEmpty then
                   some failedBadTargets

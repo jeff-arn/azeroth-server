@@ -375,17 +375,17 @@ full audit on every build.
 /-! ## P-GAT-18 destination arm -/
 #print axioms AzerothSpec.Gate.gateDest_non_dest_pin
 #print axioms AzerothSpec.Gate.gateDest_range_pin
-#print axioms AzerothSpec.Gate.gateDest_los_pin
-#print axioms AzerothSpec.Gate.gateDest_creature_los_pin
-#print axioms AzerothSpec.Gate.gateDest_ignore_los_pin
+#print axioms AzerothSpec.Gate.gateDestLos_pin
+#print axioms AzerothSpec.Gate.gateDestLos_creature_pin
+#print axioms AzerothSpec.Gate.gateDestLos_ignore_pin
+#print axioms AzerothSpec.Gate.gateDestLos_non_dest_pin
 #print axioms AzerothSpec.Gate.gateDest_unset_skip_pin
 #print axioms AzerothSpec.Gate.gateDest_min_pin
 #print axioms AzerothSpec.Gate.gateDest_max_before_min_pin
-#print axioms AzerothSpec.Gate.gateDest_unset_los_skip_pin
+#print axioms AzerothSpec.Gate.gateDestLos_unset_skip_pin
 #print axioms AzerothSpec.Gate.gateDest_triggered_range_pin
 #print axioms AzerothSpec.Gate.gateDest_byaura_range_pin
 #print axioms AzerothSpec.Gate.gateDest_triggered_min_pin
-#print axioms AzerothSpec.Gate.gateDest_triggered_los_pin
 
 /-! ## Dest geometry pins (EXC-GAT-24 close) -/
 #print axioms AzerothSpec.Gate.destCoordsSet_set_pin
@@ -476,6 +476,11 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkTarget_loot_failed_pin
 #print axioms AzerothSpec.Gate.checkTarget_caster_mode_pin
 #print axioms AzerothSpec.Gate.checkTarget_dest_mode_pin
+#print axioms AzerothSpec.Gate.checkTarget_dest_los_before_range_pin
+#print axioms AzerothSpec.Gate.checkTarget_dest_los_before_min_pin
+#print axioms AzerothSpec.Gate.checkTarget_dest_los_before_reagents_pin
+#print axioms AzerothSpec.Gate.checkTarget_dest_reagents_before_range_pin
+#print axioms AzerothSpec.Gate.checkTarget_dest_triggered_los_pin
 #print axioms AzerothSpec.Gate.checkTarget_script_near_pin
 #print axioms AzerothSpec.Gate.checkTarget_script_rows_pin
 #print axioms AzerothSpec.Gate.checkTarget_explicit_pin
