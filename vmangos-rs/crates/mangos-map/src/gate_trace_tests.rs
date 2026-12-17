@@ -3926,9 +3926,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("downrank-keeps", step);
     }
-    // EXC-GAT-17: always-alive TARGETS_DEAD on a dead victim.
+    // EXC-GAT-17 CLOSED (408-GAT-17): a dead victim of a plain
+    // explicit-unit spell fails BAD_TARGETS (10, :5706); death-only
+    // shapes on live victims fail 110 (:5593, probe-only).
     if step.trace == "explicit" && step.idx == 2 {
-        if step.gate != "deny:101" || step.victim.alive {
+        if step.gate != "deny:10" || step.victim.alive {
             ctx.fail(format!("{here}: EXC-GAT-17: gate {}", step.gate));
         }
         ctx.hit("exc-gat-17", step);
@@ -4182,13 +4184,13 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
     }
     // Resurrect matrix: pass, missing, range-ignored LOS,
     // LOS, unit fallthroughs, effect-113 shape, dead-unit
-    // generic.
+    // generic (idx 7 reads 10 under 408-GAT-17, `:5706`).
     if step.trace == "resurrect" {
         let want = match step.idx {
             1 => "deny:10",
             2 => "deny:42",
             3 => "deny:42",
-            7 => "deny:101",
+            7 => "deny:10",
             _ => "allow",
         };
         if step.gate != want {
@@ -4238,14 +4240,15 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         ctx.hit("exc-gat-28", step);
     }
     // Script dispatch: holy-shock facing/friendly, conflagrate
-    // immolate, healthstone store/owner, targets-first order.
+    // immolate, healthstone store/owner, targets-first order
+    // (idx 8 reads 10 under 408-GAT-17, `:5706`).
     if step.trace == "script" {
         let want = match step.idx {
             1 | 4 | 5 | 6 => "allow",
             0 => "deny:124",
             2 => "deny:10",
             3 => "deny:103",
-            8 => "deny:101",
+            8 => "deny:10",
             _ => "deny:23",
         };
         if step.gate != want {
@@ -4953,11 +4956,12 @@ fn probe_405_gat4_combo_targets_first() {
 }
 
 /// JEF-405 GAT-4b (THEOREM pin, no golden): a reagent spell cast with
-/// missing reagents at a DEAD unit target must fail `TARGETS_DEAD` (101)
-/// — targets-first. Custom row 91999 (reagents 91601 x2 + ENEMY-implicit
-/// damage effect) in a store copy. Staging: inventory cleared + p2 dead.
-/// RED pre-fix: Failed(40) (reagents gate, `cast.rs:169`, before
-/// `check_target`, `:287`).
+/// missing reagents at a DEAD unit target must fail `BAD_TARGETS` (10)
+/// — targets-first (code moved 101->10 under 408-GAT-17, `:5706`).
+/// Custom row 91999 (reagents 91601 x2 + ENEMY-implicit damage effect)
+/// in a store copy. Staging: inventory cleared + p2 dead. RED pre-fix:
+/// Failed(40) (reagents gate, `cast.rs:169`, before `check_target`,
+/// `:287`).
 #[test]
 fn probe_405_gat4_reagents_targets_first() {
     let mut stores = trace_stores();
@@ -4996,13 +5000,13 @@ fn probe_405_gat4_reagents_targets_first() {
     eprintln!("405 GAT-4 reagents: missing+dead => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TARGETS_DEAD),
-        "reagent-missing cast at a dead target must fail 101 (targets first); RED pre-fix: Failed(40)"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "reagent-missing cast at a dead target must fail 10 (targets first); RED pre-fix: Failed(40)"
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(packets[0][5], 101, "wire byte must be 101");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
 }
 
 /// JEF-405 GAT-4 null-unit skip pin (GAT-18 sub-item, absorbed): a
@@ -6305,4 +6309,136 @@ fn probe_408_gat12_go_caster_while_busy_allows() {
     );
     let packets = cast_result_packets(&mut fix);
     eprintln!("408 GAT-12b wire: {} packets", packets.len());
+}
+
+/// JEF-408 GAT-17a: a death-only spell on a LIVE victim must fail
+/// `TARGET_NOT_DEAD` (110) — C++ `!triggered && IsDeathOnlySpell &&
+/// alive` (`Spell.cpp:5593-5594`). Staging: custom 91988 (EX3 ghost bit,
+/// ENEMY) at live `hum`.
+#[test]
+fn probe_408_gat17_death_only_on_live_fails_110() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91988);
+    row.attributes_ex3 = 0x1000;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40817);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim live");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91988);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91988,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-17a death-only on live => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TARGET_NOT_DEAD),
+        "death-only on live must fail 110; RED pre-fix: other (likely Started)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 110, "wire byte must be 110");
+}
+
+/// JEF-408 GAT-17b (golden explicit:2 flips 101->10): a normal spell on a
+/// DEAD victim must fail `BAD_TARGETS` (10) — C++
+/// `CanTargetAliveState` (`Spell.cpp:5706`), not `TARGETS_DEAD` (101, pet
+/// only `:5700`). Staging: 91004 at dead `hum`. RED pre-fix: `Failed(101)`.
+#[test]
+fn probe_408_gat17_explicit_dead_fails_10() {
+    let mut fix = setup(40818);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, false, 10, 0, 100, 0, false).expect("victim dead");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-17b dead victim => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "dead victim must fail 10 (alive-state); RED pre-fix: Failed(101)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-408 GAT-17c (RESTAGED, 434-class correction): skinning a LIVE
+/// victim with a death-only shape must fail `TARGET_NOT_DEAD` (110) —
+/// C++ `!triggered && IsDeathOnlySpell && alive` (`Spell.cpp:5593-5594`)
+/// runs inside the unit block, ahead of the skinning effect arm
+/// (`:6069`). The banked 10-expectation was oracle-false: `:5706`
+/// passes live non-death-only shapes to the loot arm (116), so a plain
+/// fixture can never read 10 here. Real 8613 settles it: MPQ read of
+/// dbc.MPQ Spell.dbc record 8613 shows `Targets = 0x402`
+/// (`UNIT|UNIT_DEAD`), `AttributesEx2 = 0`, `AttributesEx3 = 0`,
+/// `Effect0 = 95`, `TargetA0 = 25` — death-only via the `UNIT_DEAD`
+/// mask, hence live fails 110. Staging: custom 91989 (91063 clone +
+/// `0x402` targets, mirroring 8613's death bits; mode stays 6 — the
+/// skinning path returns before the mode dispatch, so 6-vs-25 is
+/// inert here) at live `hum` (no skinnable flag). RED pre-fix:
+/// `Failed(116)` (loot arm first).
+#[test]
+fn probe_408_gat17_live_skinning_fails_110() {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91063].clone();
+    row.id = 91989;
+    row.targets = 0x402;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40819);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim live");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91989);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91989,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("408 GAT-17c live skinning => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_TARGET_NOT_DEAD),
+        "death-only live skinning must fail 110; RED pre-fix: Failed(116)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 110, "wire byte must be 110");
 }

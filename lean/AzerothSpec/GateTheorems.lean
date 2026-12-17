@@ -102,6 +102,7 @@ def fxSpell : SpellInfo where
   preventionType := 0
   stances := 0
   stancesNot := 0
+  targets := 0
   targetAuraState := 0
   powerType := 0
   manaCost := 0
@@ -327,6 +328,9 @@ theorem failedStunned_eq : failedStunned = 100 := rfl
 
 /-- `SPELL_FAILED_TARGETS_DEAD = 101`. -/
 theorem failedTargetsDead_eq : failedTargetsDead = 101 := rfl
+
+/-- `SPELL_FAILED_TARGET_NOT_DEAD = 110`. -/
+theorem failedTargetNotDead_eq : failedTargetNotDead = 110 := rfl
 
 /-- `SPELL_FAILED_TARGET_AURASTATE = 103`. -/
 theorem failedTargetAurastate_eq :
@@ -2089,6 +2093,24 @@ theorem checkSkinningTarget_nonunit_pin :
       fxSkinVictim false
       = .failed failedBadTargets := by decide
 
+/-- EXC-GAT-17 CLOSED (named at `checkSkinningTarget`):
+a death-only skinning shape on a living victim fails
+`TARGET_NOT_DEAD` (`:5593` ahead of the loot arm;
+mirrors the restaged 17c probe). -/
+theorem checkSkinningTarget_deathOnly_live_pin :
+    checkSkinningTarget fxCtx fxCaster
+      { fxSkinSpell with targets := 0x402 } (.unit 2)
+      fxSkinVictim false = .failed failedTargetNotDead := by
+  decide
+
+/-- EXC-GAT-17 CLOSED: the triggered death-only skinning
+shape fails `BAD_TARGETS` (`:5706`). -/
+theorem checkSkinningTarget_deathOnly_triggered_live_pin :
+    checkSkinningTarget fxCtx fxCaster
+      { fxSkinSpell with attributesEx3 := 0x1000 } (.unit 2)
+      fxSkinVictim true = .failed failedBadTargets := by
+  decide
+
 /-- P-GAT-15 precedence: insignia beats pickpocket failure. -/
 theorem checkSpellLootTarget_insignia_first_pin :
     checkSpellLootTarget
@@ -2406,12 +2428,56 @@ theorem checkExplicitUnit_unpositioned_pin :
       { fxVictim with positioned := false } fxOpts 6 false
       = some failedBadTargets := by decide
 
-/-- EXC-GAT-17 (named at `checkExplicitUnit`): dead victims
-always fail `TARGETS_DEAD` (no alive-state inversion). -/
+/-- EXC-GAT-17 CLOSED (named at `checkExplicitUnit`):
+dead victims of a plain spell fail `BAD_TARGETS`
+(`:5706`, after LOS). -/
 theorem checkExplicitUnit_dead_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
       { fxVictim with alive := false } fxOpts 6 false
-      = some failedTargetsDead := by decide
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-17 CLOSED: a non-triggered death-only spell
+on a living victim fails `TARGET_NOT_DEAD` (`:5593`,
+ahead of LOS). -/
+theorem checkExplicitUnit_deathOnly_live_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributesEx3 := 0x1000 } (.unit 2)
+      fxVictim fxOpts 6 false
+      = some failedTargetNotDead := by decide
+
+/-- EXC-GAT-17 CLOSED: the dead-target `Targets` mask
+arm is death-only too (real 8613 carries
+`UNIT|UNIT_DEAD`). -/
+theorem checkExplicitUnit_deathOnly_targets_live_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with targets := 0x402 } (.unit 2)
+      fxVictim fxOpts 6 false
+      = some failedTargetNotDead := by decide
+
+/-- EXC-GAT-17 CLOSED: a triggered death-only cast on a
+living victim fails `BAD_TARGETS` (`:5706`; `:5593`
+skips triggered casts). -/
+theorem checkExplicitUnit_triggered_deathOnly_live_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributesEx3 := 0x1000 } (.unit 2)
+      fxVictim { fxOpts with triggered := true } 6 false
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-17 CLOSED: allow-dead shapes still pass on
+dead victims (the 3bedfaef sub-arm). -/
+theorem checkExplicitUnit_dead_allowDead_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributesEx2 := 0x1 } (.unit 2)
+      { fxVictim with alive := false } fxOpts 6 false
+      = none := by decide
+
+/-- EXC-GAT-17 CLOSED: death-only shapes pass on dead
+victims (the `CanTargetAliveState` inversion). -/
+theorem checkExplicitUnit_dead_deathOnly_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributesEx3 := 0x1000 } (.unit 2)
+      { fxVictim with alive := false } fxOpts 6 false
+      = none := by decide
 
 /-- Arm: blocked LOS fails `LINE_OF_SIGHT`. -/
 theorem checkExplicitUnit_los_pin :
@@ -2666,11 +2732,12 @@ theorem checkTarget_script_rows_pin :
           implicitTargetA := 46 }] } .selfCast fxVictim fxOpts false
       = none := by decide
 
-/-- Explicit modes run the explicit-unit arm. -/
+/-- Explicit modes run the explicit-unit arm (EXC-GAT-17
+CLOSED: dead plain victims fail `BAD_TARGETS`). -/
 theorem checkTarget_explicit_pin :
     checkTarget fxCtx fxCaster fxUnitSpell (.unit 2)
       { fxVictim with alive := false } fxOpts false
-      = some failedTargetsDead := by decide
+      = some failedBadTargets := by decide
 
 /-- Unlisted modes fail `failedUnknown` (dispatch fallthrough;
 mode totality's fifth arm). -/
@@ -3412,6 +3479,6 @@ a missing reagent — targets are checked before items. -/
 theorem checkCast_reagents_before_target_pin :
     checkCast fxCtx fxCaster (some fxReagentSpell)
       (.unit 2) { fxVictim with alive := false } fxOpts 0
-      emptyStore = .failed failedTargetsDead := by decide
+      emptyStore = .failed failedBadTargets := by decide
 
 end AzerothSpec.Gate

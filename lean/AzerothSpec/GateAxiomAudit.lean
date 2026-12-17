@@ -44,6 +44,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.excGat28FailedSpellUnavailable_eq
 #print axioms AzerothSpec.Gate.failedStunned_eq
 #print axioms AzerothSpec.Gate.failedTargetsDead_eq
+#print axioms AzerothSpec.Gate.failedTargetNotDead_eq
 #print axioms AzerothSpec.Gate.failedTargetAurastate_eq
 #print axioms AzerothSpec.Gate.failedTargetIsPlayer_eq
 #print axioms AzerothSpec.Gate.failedTargetNotLooted_eq
@@ -324,6 +325,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkSkinningTarget_range_pin
 #print axioms AzerothSpec.Gate.checkSkinningTarget_started_pin
 #print axioms AzerothSpec.Gate.checkSkinningTarget_nonunit_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_deathOnly_live_pin
+#print axioms AzerothSpec.Gate.checkSkinningTarget_deathOnly_triggered_live_pin
 #print axioms AzerothSpec.Gate.checkSpellLootTarget_insignia_first_pin
 #print axioms AzerothSpec.Gate.checkSpellLootTarget_fallthrough_pin
 
@@ -386,6 +389,11 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_nonunit_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_unpositioned_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_dead_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_deathOnly_live_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_deathOnly_targets_live_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_triggered_deathOnly_live_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_dead_allowDead_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_dead_deathOnly_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_los_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_self_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_ctype_pin

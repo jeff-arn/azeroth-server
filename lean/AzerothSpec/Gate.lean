@@ -250,6 +250,10 @@ def failedStunned : Nat := 100
 /-- `SPELL_FAILED_TARGETS_DEAD` (defines.rs:590). -/
 def failedTargetsDead : Nat := 101
 
+/-- `SPELL_FAILED_TARGET_NOT_DEAD` (defines.rs:694-697):
+death-only spell on a living unit target. -/
+def failedTargetNotDead : Nat := 110
+
 /-- `SPELL_FAILED_TARGET_AURASTATE` (defines.rs:591):
 positive-immunity arm. -/
 def failedTargetAurastate : Nat := 103
@@ -374,6 +378,21 @@ def attrEx2IgnoreLineOfSight : Nat := 0x0000_0004
 /-- `SPELL_ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED`
 (spells.rs `ATTR_EX2_ALLOW_WHILE_NOT_SHAPESHIFTED`, bit 19). -/
 def attrEx2AllowWhileNotShapeshifted : Nat := 0x0008_0000
+
+/-- `SPELL_ATTR_EX2_ALLOW_DEAD_TARGET` (entry.rs:949;
+SpellDefines.h:853 bit 0). -/
+def attrEx2AllowDeadTarget : Nat := 0x0000_0001
+
+/-- `SPELL_ATTR_EX3_ONLY_ON_GHOSTS` (entry.rs:932;
+SpellDefines.h:905 bit 12). -/
+def attrEx3OnlyOnGhosts : Nat := 0x0000_1000
+
+/-- Dead-target `Targets` mask arms (entry.rs:933-935;
+SpellDefines.h:106-112): corpse-enemy, unit-dead,
+corpse-ally. -/
+def tgtFlagCorpseEnemy : Nat := 0x0000_0200
+def tgtFlagUnitDead : Nat := 0x0000_0400
+def tgtFlagCorpseAlly : Nat := 0x0000_8000
 
 /-- `SPELL_CUSTOM_BEHIND_TARGET` (entry.rs:903). -/
 def customBehindTarget : Nat := 0x040
@@ -565,6 +584,8 @@ structure SpellInfo where
   stances : Nat
   /-- `stances_not`, fields[13]. -/
   stancesNot : Nat
+  /-- `targets`, fields[14]. -/
+  targets : Nat
   /-- `target_aura_state`, fields[18]. -/
   targetAuraState : Nat
   /-- `power_type`, fields[32]. -/
@@ -964,6 +985,24 @@ def isFromBehindOnly (s : SpellInfo) : Bool :=
 /-- `ignore_line_of_sight` (entry.rs:912-915). -/
 def ignoreLineOfSight (s : SpellInfo) : Bool :=
   hasBit s.attributesEx2 attrEx2IgnoreLineOfSight
+
+/-- `is_death_only_spell` (entry.rs:931-942;
+SpellEntry.h:879): the EX3 ghost bit, a dead-target
+cast mask arm, or spell 2584. -/
+def isDeathOnlySpell (s : SpellInfo) : Bool :=
+  hasBit s.attributesEx3 attrEx3OnlyOnGhosts
+    || hasBit s.targets tgtFlagCorpseEnemy
+    || hasBit s.targets tgtFlagUnitDead
+    || hasBit s.targets tgtFlagCorpseAlly
+    || s.id == 2584
+
+/-- `can_target_alive_state` (entry.rs:958-966;
+SpellEntry.h:883-889): death-only spells invert; other
+spells take living victims, or dead ones with the EX2
+dead-target bit. -/
+def canTargetAliveState (s : SpellInfo) (alive : Bool) : Bool :=
+  if isDeathOnlySpell s then !alive
+  else alive || hasBit s.attributesEx2 attrEx2AllowDeadTarget
 
 /-- `is_area_effect_target` (entry.rs:357-362; C++
 SpellEntry.h:374-398): the 15 area target ids. -/
@@ -1676,7 +1715,15 @@ rangeIndex-12 row (min 0 / max 5) — modded max + strict
 bonus + ability leeway against the 3D combat distance
 (`unitRangeExceeded` over `combatDist`); C++ skinning
 (:6069-6094) carries no range arm of its own. The vote
-stays a planted input (facing/LOS precedent). -/
+stays a planted input (facing/LOS precedent).
+
+EXC-GAT-17 CLOSED (same fix): the oracle's unit block
+runs ahead of the skinning effect arm, so a death-only
+skinning shape on a living victim fails
+`TARGET_NOT_DEAD` non-triggered (:5593), `BAD_TARGETS`
+triggered (:5706). Other shapes fall through to the
+loot arm (plain-shape dead victims reach it where C++
+:5706 reads 10 — residual; real 8613 is death-only). -/
 def checkSkinningTarget (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
@@ -1685,6 +1732,9 @@ def checkSkinningTarget (ctx : GateContext)
   else match target with
     | .unit _ =>
         if !victim.positioned then .failed failedBadTargets
+        else if isDeathOnlySpell s && victim.alive then
+          .failed (if triggered then failedBadTargets
+            else failedTargetNotDead)
         else if ctx.skinDistExceeds then
           .failed failedOutOfRange
         else match skinningCastError ctx caster victim
@@ -1967,10 +2017,14 @@ Divergences kept, each at its arm:
   `BAD_IMPLICIT_TARGETS` here where C++ skips the block
   and any mask failure is `BAD_TARGETS`
   (`ValidateExplicitTargetMask`, :5515; itself GAT-30).
-* EXC-GAT-17: always-alive `TARGETS_DEAD` where C++
-  `CanTargetAliveState` (SpellEntry.h:883-889) inverts for
-  death-only spells, honors allow-dead, and uses
-  `BAD_TARGETS` (:5706).
+* EXC-GAT-17 CLOSED by 408-GAT-17: death-only
+  spells on living victims fail `TARGET_NOT_DEAD`
+  non-triggered (:5593, ahead of LOS); the
+  `CanTargetAliveState` (SpellEntry.h:883-889) arm
+  (:5706, after LOS) fails `BAD_TARGETS` — dead
+  victims of plain spells, living victims of
+  triggered death-only casts — while death-only
+  and allow-dead shapes pass on the dead.
 * U-GAT-1: the D5 caster-source exemption equivalence
   (cast.rs:1132-1143 against SpellEntry.h:926) is claimed in
   Rust and was not verified against the loader table.
@@ -2004,10 +2058,14 @@ def checkExplicitUnit (ctx : GateContext)
   else match target with
     | .unit v =>
         if !victim.positioned then some failedBadTargets
-        else if !victim.alive then some failedTargetsDead
+        else if !opts.triggered && victim.alive
+            && isDeathOnlySpell s then
+          some failedTargetNotDead
         else if !opts.triggered && v ≠ caster.guid
             && !ignoreLineOfSight s && !victim.losClear then
           some failedLineOfSight
+        else if !canTargetAliveState s victim.alive then
+          some failedBadTargets
         else if v ≠ caster.guid
             && !checkTargetCreatureType s victim then
           some (if victim.isPlayer then failedTargetIsPlayer

@@ -519,6 +519,26 @@ impl Map {
         if self.unit_position(victim).is_none() {
             return Some(CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS));
         }
+        // Alive-state for death-only skinning
+        // (`Spell.cpp:5593-5594` + `:5706`, EXC-GAT-17
+        // CLOSED): the oracle's unit block runs ahead
+        // of the skinning effect arm (`:6069`), so a
+        // death-only skinning shape (real 8613 carries
+        // `Targets = UNIT|UNIT_DEAD`) on a living
+        // victim fails `TARGET_NOT_DEAD`
+        // non-triggered, `BAD_TARGETS` triggered.
+        // Other shapes fall through to the loot arm
+        // below (plain-shape dead victims reach it
+        // where C++ `:5706` reads 10 — residual; the
+        // production shape is death-only, so the
+        // observable behavior matches).
+        if spell.is_death_only_spell() && self.unit_base(victim).is_some_and(UnitBase::is_alive) {
+            return Some(CastOutcome::Failed(if triggered {
+                cast_result::FAILED_BAD_TARGETS
+            } else {
+                cast_result::FAILED_TARGET_NOT_DEAD
+            }));
+        }
         // Corrected range arm (EXC-GAT-25 shape (b),
         // the diverged counterpart of the `CheckRange`
         // generic max, `Spell.cpp:6982-7014`, for the
@@ -1129,14 +1149,14 @@ impl Map {
                         .players
                         .get(&victim)
                         .is_some_and(|p| p.player.unit.is_alive());
-                // Dead-target spells (`CanTargetDeadTarget`,
-                // `SpellEntry.h:881`) cast on dead
-                // explicit-unit targets (`Spell.cpp:5706`).
-                // Resurrection offers ride the corpse arm
-                // above; this exception covers dead-target
-                // unit spells without touching it.
-                if !alive && !spell.can_target_dead_target() {
-                    return CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD);
+                // Death-only on the living
+                // (`Spell.cpp:5593-5594`, EXC-GAT-17
+                // CLOSED): a non-triggered death-only
+                // spell on a living explicit-unit target
+                // fails `TARGET_NOT_DEAD`, ahead of LOS
+                // as in the oracle.
+                if !triggered && alive && spell.is_death_only_spell() {
+                    return CastOutcome::Failed(cast_result::FAILED_TARGET_NOT_DEAD);
                 }
                 // Unit LOS gate (`Spell.cpp:5621`): a
                 // non-triggered cast on another unit
@@ -1156,6 +1176,20 @@ impl Map {
                     && !self.unit_los_clear(caster, victim)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
+                }
+                // Alive-state (`CanTargetAliveState`,
+                // `SpellEntry.h:883-889`, at
+                // `Spell.cpp:5706`, EXC-GAT-17 CLOSED):
+                // an explicit-unit victim that fails its
+                // alive state fails `BAD_TARGETS` — dead
+                // victims of plain spells (101 is the pet
+                // arm's code, `:5700`), living victims of
+                // triggered death-only casts. Death-only
+                // and allow-dead shapes still pass on
+                // dead victims (resurrection offers ride
+                // the corpse arm above, untouched).
+                if !spell.can_target_alive_state(alive) {
+                    return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);
                 }
                 // Creature-type gate: explicit non-caster
                 // targets only; players get the dedicated

@@ -950,6 +950,21 @@ impl SpellEntry {
         self.attributes_ex2 & SPELL_ATTR_EX2_ALLOW_DEAD_TARGET != 0 || self.is_death_only_spell()
     }
 
+    /// `CanTargetAliveState` (`SpellEntry.h:883-889`):
+    /// death-only spells invert (they want the
+    /// victim dead); every other spell takes a
+    /// living victim, or a dead one with the EX2
+    /// dead-target bit.
+    #[must_use]
+    pub fn can_target_alive_state(&self, alive: bool) -> bool {
+        const SPELL_ATTR_EX2_ALLOW_DEAD_TARGET: u32 = 0x0000_0001;
+        if self.is_death_only_spell() {
+            !alive
+        } else {
+            alive || self.attributes_ex2 & SPELL_ATTR_EX2_ALLOW_DEAD_TARGET != 0
+        }
+    }
+
     /// `IsDeathPersistentSpell` (`SpellEntry.h:891`;
     /// the 1.12.1 arm): the EX3 death-persistent bit.
     /// Death-persistent auras both land on and survive
@@ -3275,6 +3290,48 @@ mod spell_specific_tests {
         assert!(!persistent.is_death_only_spell());
         assert!(!persistent.can_target_dead_target());
         assert!(persistent.is_death_persistent_spell());
+    }
+
+    // `CanTargetAliveState` (`SpellEntry.h:883-889`):
+    // the death-only inversion plus the allow-dead
+    // arm, over both victim states.
+    #[test]
+    fn alive_state_predicate_mirrors_oracle() {
+        let plain = SpellEntry {
+            id: 9401,
+            ..Default::default()
+        };
+        assert!(plain.can_target_alive_state(true));
+        assert!(!plain.can_target_alive_state(false));
+
+        let allow_dead = SpellEntry {
+            id: 9401,
+            attributes_ex2: 0x0000_0001,
+            ..Default::default()
+        };
+        assert!(allow_dead.can_target_alive_state(true));
+        assert!(allow_dead.can_target_alive_state(false));
+
+        for shape in [
+            SpellEntry {
+                id: 9401,
+                attributes_ex3: 0x0000_1000,
+                ..Default::default()
+            },
+            SpellEntry {
+                id: 9401,
+                targets: 0x0000_0400,
+                ..Default::default()
+            },
+            SpellEntry {
+                id: 2584,
+                ..Default::default()
+            },
+        ] {
+            assert!(shape.is_death_only_spell());
+            assert!(!shape.can_target_alive_state(true));
+            assert!(shape.can_target_alive_state(false));
+        }
     }
 
     /// JEF-535 arm1: NS-shaped synthetic row (fam 2, `MOD_STAT`/`ta1`,

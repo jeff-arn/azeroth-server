@@ -691,6 +691,10 @@ pub mod cast_result {
     pub const FAILED_STUNNED: u8 = 100;
     pub const FAILED_SPELL_IN_PROGRESS: u8 = 97;
     pub const FAILED_TARGETS_DEAD: u8 = 101;
+    /// `SPELL_FAILED_TARGET_NOT_DEAD` (110): a
+    /// death-only spell on a living unit target
+    /// (`Spell.cpp:5593-5594`).
+    pub const FAILED_TARGET_NOT_DEAD: u8 = 110;
     pub const FAILED_TARGET_AURASTATE: u8 = 103;
     /// `SPELL_FAILED_LOW_CASTLEVEL` (44).
     pub const FAILED_LOW_CASTLEVEL: u8 = 44;

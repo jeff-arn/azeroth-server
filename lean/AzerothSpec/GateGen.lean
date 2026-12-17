@@ -138,7 +138,7 @@ def gQuiet : SpellInfo :=
   { id := 91001, category := 0, attributes := 0
     attributesEx := 0, attributesEx2 := 0, attributesEx3 := 0
     custom := 0, preventionType := 0, stances := 0
-    stancesNot := 0, targetAuraState := 0, powerType := 0
+    stancesNot := 0, targets := 0, targetAuraState := 0, powerType := 0
     manaCost := 0, manaCostPerLevel := 0, baseLevel := 0
     manaCostPercentage := 0, rangeIndex := 77
     targetCreatureType := 0, recoveryTime := 0

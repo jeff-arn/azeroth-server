@@ -9509,7 +9509,8 @@ async fn skinning_round_trip() {
 /// untouched; take + release then re-cast refills
 /// quest-only (gold 0, no items); the kill wipes the
 /// mark and the body loots; pickpocketing the corpse
-/// fails at cast with `TARGETS_DEAD`.
+/// fails at cast with `BAD_TARGETS` (10, the `:5706`
+/// alive-state inversion — 408-GAT-17).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)] // scripted packet sequence
 async fn pickpocket_round_trip() {
@@ -9716,9 +9717,10 @@ async fn pickpocket_round_trip() {
     release_window(&mut client, pick, "pick victim body").await;
 
     // The corpse is no longer pickpocketable: the
-    // generic alive gate fails the cast with
-    // TARGETS_DEAD (101).
-    expect_cast_fail(&mut client, 9212, pick, 101, "corpse pickpocket").await;
+    // `:5706` alive-state inversion fails the cast
+    // with BAD_TARGETS (10) — the pickpocket shape is
+    // neither death-only nor allow-dead (408-GAT-17).
+    expect_cast_fail(&mut client, 9212, pick, 10, "corpse pickpocket").await;
 }
 
 /// GO chest loot (`CMSG_GAMEOBJ_USE` 177 + send-loot

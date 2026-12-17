@@ -754,10 +754,12 @@ fn unit_los_open_ray_starts() {
 }
 
 /// A normal explicit-unit cast on a dead victim fails
-/// with `FAILED_TARGETS_DEAD` (JEF-478 keeps the
-/// rejection for non-dead-target spells).
+/// with `FAILED_BAD_TARGETS` (`Spell.cpp:5706`; the code
+/// moved 101->10 under 408-GAT-17 — 101 is the pet arm's
+/// code. JEF-478 keeps the rejection for non-dead-target
+/// spells).
 #[test]
-fn explicit_unit_dead_victim_normal_spell_fails_targets_dead() {
+fn explicit_unit_dead_victim_normal_spell_fails_bad_targets() {
     let mut fx = setup_pair(31);
     if let Some(u) = fx.map.unit_base_mut(fx.victim) {
         u.death_state = DeathState::JustDied;
@@ -773,7 +775,7 @@ fn explicit_unit_dead_victim_normal_spell_fails_targets_dead() {
     );
     assert_eq!(
         outcome,
-        CastOutcome::Failed(cast_result::FAILED_TARGETS_DEAD)
+        CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS)
     );
 }
 
