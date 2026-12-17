@@ -255,6 +255,9 @@ theorem failedBadImplicitTargets_eq :
 /-- `SPELL_FAILED_BAD_TARGETS = 10`. -/
 theorem failedBadTargets_eq : failedBadTargets = 10 := rfl
 
+/-- `SPELL_FAILED_CASTER_AURASTATE = 18`. -/
+theorem failedCasterAurastate_eq : failedCasterAurastate = 18 := rfl
+
 /-- `SPELL_FAILED_CASTER_DEAD = 19`. -/
 theorem failedCasterDead_eq : failedCasterDead = 19 := rfl
 
@@ -1702,13 +1705,15 @@ theorem gatePower_of_item (c : CasterInfo) (s : SpellInfo)
     gatePower c s o = none := by
   simp [gatePower, h]
 
-/-- P-GAT-9 two codes (406-GAT-15 replaces the single-code
-form, EXC-GAT-15 unknown-power half CLOSED): a denial is
-`NO_POWER` (short pool) or `DONT_REPORT` (unknown type). -/
+/-- P-GAT-9 three codes (580 replaces the two-code form,
+EXC-GAT-15 CLOSED): a denial is `NO_POWER` (short pool),
+`DONT_REPORT` (unknown type), or `CASTER_AURASTATE`
+(short health). -/
 theorem gatePower_some_code (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (x : Nat)
     (h : gatePower c s o = some x) :
-    x = failedNoPower ∨ x = excGate7FailedDontReport := by
+    x = failedNoPower ∨ x = excGate7FailedDontReport
+      ∨ x = failedCasterAurastate := by
   unfold gatePower at h
   split_ifs at h <;> simp_all
 
@@ -1734,11 +1739,40 @@ theorem gatePower_short_pin :
     attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
     fxCaster, fxSpell, fxOpts]
 
-/-- EXC-GAT-15 (named at `gatePower`): health-power casts use
-the same strict `<` as every pool, so pool equal to cost
-passes (C++ fails `CASTER_AURASTATE` on `≤`). -/
+/-- EXC-GAT-15 CLOSED (580): health-power casts fail
+`CASTER_AURASTATE` on `≤`, so health equal to cost
+denies (golden power:3/7 shape, probe 580a1/a3). -/
 theorem gatePower_health_exact_pin :
-    gatePower { fxCaster with powerForSpell := 50 }
+    gatePower { fxCaster with powerForSpell := 50, health := 50 }
+      { fxSpell with
+        manaCost := 50,
+        powerType := AzerothSpec.Cast.powerHealth } fxOpts
+      = some failedCasterAurastate := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 CLOSED (580): health-power one short fails
+`CASTER_AURASTATE`, never `NO_POWER` (golden power:6,
+probe 580a2). -/
+theorem gatePower_health_short_pin :
+    gatePower { fxCaster with powerForSpell := 49, health := 49 }
+      { fxSpell with
+        manaCost := 50,
+        powerType := AzerothSpec.Cast.powerHealth } fxOpts
+      = some failedCasterAurastate := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 CLOSED (580): health-power one above cost
+passes (probe 580a4 guard). -/
+theorem gatePower_health_above_pin :
+    gatePower { fxCaster with powerForSpell := 51, health := 51 }
       { fxSpell with
         manaCost := 50,
         powerType := AzerothSpec.Cast.powerHealth } fxOpts
@@ -1747,21 +1781,68 @@ theorem gatePower_health_exact_pin :
     ignoresCasterMods, spellModApply, truncToNat, ratFloor,
     attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
     attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
-    fxCaster, fxSpell, fxOpts]
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
 
-/-- EXC-GAT-15 pin: health-power one short fails `NO_POWER`,
-never a distinct health code. -/
-theorem gatePower_health_short_pin :
-    gatePower { fxCaster with powerForSpell := 49 }
-      { fxSpell with
-        manaCost := 50,
-        powerType := AzerothSpec.Cast.powerHealth } fxOpts
+/-- EXC-GAT-15 CLOSED (580): a non-pet creature with no
+create-mana skips the mana amount check (probe 580b1;
+probe-only — no golden stages a short creature caster,
+GAT-4b precedent). -/
+theorem gatePower_creature_mana_exempt_pin :
+    gatePower { fxCaster with
+      isPlayerGuid := false, hasPlayerRecord := false,
+      powerForSpell := 0, createMana := 0 }
+      { fxSpell with manaCost := 100 } fxOpts
+      = none := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 CLOSED (580): a non-pet creature skips the
+amount check for non-mana powers regardless of pools
+(probe 580b2; probe-only, GAT-4b precedent). -/
+theorem gatePower_creature_rage_exempt_pin :
+    gatePower { fxCaster with
+      isPlayerGuid := false, hasPlayerRecord := false,
+      powerForSpell := 0 }
+      { fxSpell with powerType := 1, manaCost := 50 } fxOpts
+      = none := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 CLOSED (580): a registered pet short on
+mana still fails `NO_POWER` (probe 580b3 guard;
+probe-only, GAT-4b precedent). -/
+theorem gatePower_pet_short_pin :
+    gatePower { fxCaster with
+      isPlayerGuid := false, hasPlayerRecord := false,
+      isPet := true, powerForSpell := 0, createMana := 0 }
+      { fxSpell with manaCost := 100 } fxOpts
       = some failedNoPower := by
   norm_num [gatePower, powerCost, moddedDuration,
     ignoresCasterMods, spellModApply, truncToNat, ratFloor,
     attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
     attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
-    fxCaster, fxSpell, fxOpts]
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
+
+/-- EXC-GAT-15 CLOSED (580): a create-mana creature short
+on mana still fails `NO_POWER` (probe 580b4 guard;
+probe-only, GAT-4b precedent). -/
+theorem gatePower_creature_manapool_short_pin :
+    gatePower { fxCaster with
+      isPlayerGuid := false, hasPlayerRecord := false,
+      powerForSpell := 0 }
+      { fxSpell with manaCost := 100 } fxOpts
+      = some failedNoPower := by
+  norm_num [gatePower, powerCost, moddedDuration,
+    ignoresCasterMods, spellModApply, truncToNat, ratFloor,
+    attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
+    attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
+    failedCasterAurastate, fxCaster, fxSpell, fxOpts]
 
 /-- EXC-GAT-15 unknown-power half CLOSED (406-GAT-15): an
 unknown type (99) with positive cost fails `DONT_REPORT`

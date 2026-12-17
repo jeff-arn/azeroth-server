@@ -659,6 +659,11 @@ pub mod cast_result {
     pub const FAILED_BAD_TARGETS: u8 = 10;
     pub const FAILED_FIZZLE: u8 = 29;
     pub const FAILED_CASTER_DEAD: u8 = 19;
+    /// `SPELL_FAILED_CASTER_AURASTATE` (18): the health
+    /// power arm (`Spell.cpp:7113-7118`;
+    /// enum-counted from the `= 0x00` anchor at
+    /// 1.12.1, `SpellDefines.h:351-372`).
+    pub const FAILED_CASTER_AURASTATE: u8 = 18;
     pub const FAILED_IMMUNE: u8 = 34;
     /// `SPELL_FAILED_ITEM_GONE` (38): the totem-item arm.
     pub const FAILED_ITEM_GONE: u8 = 38;

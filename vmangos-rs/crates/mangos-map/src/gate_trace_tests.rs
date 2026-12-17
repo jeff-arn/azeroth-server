@@ -3712,18 +3712,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-14", step);
     }
-    // EXC-GAT-15 (unknown-power half CLOSED by 406-GAT-15;
-    // health `<=`/CASTER_AURASTATE + creature exemption stay
-    // open): health-pool costs fail NO_POWER on `<` like
-    // every pool; unknown power fails DONT_REPORT.
+    // EXC-GAT-15 CLOSED (unknown-power half by 406-GAT-15;
+    // health `<=`/CASTER_AURASTATE + creature exemption by
+    // 580): health-pool costs fail CASTER_AURASTATE on `<=`;
+    // unknown power fails DONT_REPORT.
     if step.trace == "power" && (step.idx == 3 || step.idx == 6 || step.idx == 13) {
-        let want = if step.idx == 3 {
-            "allow"
-        } else if step.idx == 13 {
-            "deny:23"
-        } else {
-            "deny:77"
-        };
+        let want = if step.idx == 13 { "deny:23" } else { "deny:18" };
         if step.gate != want {
             ctx.fail(format!("{here}: EXC-GAT-15: gate {}", step.gate));
         }
@@ -3797,9 +3791,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("shape-pass-arms", step);
     }
-    // Power boundaries: flat 99/100 plus the percent splits.
+    // Power boundaries: flat 99/100 plus the percent splits
+    // (health rows 6/7 fail CASTER_AURASTATE under 580).
     if step.trace == "power" && [0, 1, 4, 5, 6, 7, 8, 9].contains(&step.idx) {
-        let want = if step.idx % 2 == 0 {
+        let want = if step.idx == 6 || step.idx == 7 {
+            "deny:18"
+        } else if step.idx % 2 == 0 {
             "deny:77"
         } else {
             "allow"
@@ -8613,4 +8610,359 @@ fn probe_579b_self_unit_cast_starts() {
     );
     let packets = cast_result_packets(&mut fix);
     eprintln!("579b self wire: {} packets", packets.len());
+}
+
+// ===== Batch-8c runtime RED legs: JEF-580 power health-shape +
+// creature exemption (coordinator-triaged, `#[ignore]`d for fixer
+// adoption, MERGE 1 commit — the GAT-15 health/creature residuals).
+// C++ `CheckPower` (`Spell.cpp:7113-7131`): HEALTH power fails
+// `CASTER_AURASTATE` (18) when `health <= cost` (else OK, skipping
+// the rest); non-pet creatures casting mana spells without
+// create-mana, or any non-mana power, skip the amount check. Rust
+// has neither arm. DRT flips: id57 allow->18, id60 77->18, id61
+// allow->18. Guards pin the fix boundaries (green both sides). =====
+
+/// JEF-580 Arm1(a) (golden id57): hp==cost on a HEALTH use-all spell
+/// must fail 18 — C++ compares `<=` (`Spell.cpp:7115`). Staging: p1
+/// casting 91022 (ex `USE_ALL`, HEALTH; cost = full hp) at hp 50.
+/// RED pre-fix: Started (proceeds past power).
+#[test]
+fn probe_580a1_health_use_all_equal_fails_18() {
+    let mut fix = setup(58010);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91022);
+    set_pools(&mut fix.map, p1, power::HEALTH, 50, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91022,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("580a1 hp==cost use-all => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(18),
+        "hp==cost health must fail 18; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 18, "wire byte must be 18");
+}
+
+/// JEF-580 Arm1(b) (golden id60): hp==cost-1 on a HEALTH pct spell
+/// must fail 18 (not 77). Staging: p1 + 91024 (pct 50 HEALTH, cost
+/// `50*80/100` = 40) at hp 39. RED pre-fix: `Failed(77)` (generic
+/// amount check).
+#[test]
+fn probe_580a2_health_pct_short_fails_18() {
+    let mut fix = setup(58011);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91024);
+    set_pools(&mut fix.map, p1, power::HEALTH, 39, 80, 100, 80).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91024,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("580a2 hp==cost-1 pct => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(18),
+        "hp 39 vs cost 40 must fail 18; RED pre-fix: Failed(77)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 18, "wire byte must be 18");
+}
+
+/// JEF-580 Arm1(c) (golden id61): hp==cost on a HEALTH pct spell must
+/// fail 18 — the `<=` boundary on the pct cost path. Staging: p1 +
+/// 91024 (cost 40) at hp 40. RED pre-fix: Started.
+#[test]
+fn probe_580a3_health_pct_equal_fails_18() {
+    let mut fix = setup(58012);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91024);
+    set_pools(&mut fix.map, p1, power::HEALTH, 40, 80, 100, 80).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91024,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("580a3 hp==cost pct => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(18),
+        "hp==cost pct must fail 18; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 18, "wire byte must be 18");
+}
+
+/// JEF-580 Arm1 guard: hp==cost+1 on a HEALTH pct spell proceeds on
+/// BOTH sides (strict `<=`: 41 > 40 pays). Staging: p1 + 91024 (cost
+/// 40) at hp 41. GREEN both by design; pins the fix boundary.
+#[test]
+fn probe_580a4_health_pct_above_pays() {
+    let mut fix = setup(58013);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91024);
+    set_pools(&mut fix.map, p1, power::HEALTH, 41, 80, 100, 80).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91024,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("580a4 hp==cost+1 pct => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "hp 41 vs cost 40 must pay (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("580a4 wire: {} packets", packets.len());
+}
+
+/// JEF-580 Arm1 guard (golden id54 twin): player mana-short stays
+/// `Failed(77)` on BOTH sides — the health arm must not touch mana.
+/// Staging: p1 + 91020 (cost 100) at mana 99. GREEN both by design.
+#[test]
+fn probe_580a5_mana_short_stays_77() {
+    let mut fix = setup(58014);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91020);
+    set_pools(&mut fix.map, p1, 0, 99, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91020,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("580a5 mana-short => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
+        "mana-short must stay 77 (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 77, "wire byte must be 77");
+}
+
+/// JEF-580 Arm2 mana leg: a non-pet creature with `create_mana` 0
+/// casting a mana spell it cannot afford must PROCEED past power
+/// (`Spell.cpp:7128-7131`). Staging: hum (mana 0, `create_mana` 0)
+/// casting `skip_known` 91020 (cost 100) at `Unit(p2)`.
+/// RED pre-fix: `Failed(77)`.
+#[test]
+fn probe_580b1_creature_no_mana_skips_power() {
+    let mut fix = setup(58020);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 0, 100, 0, 100).expect("pools");
+    assert!(
+        !fix.map.is_pet(hum),
+        "precondition: hum is not a registered pet"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91020,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("580b1 manaless creature mana spell => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "manaless creature must skip the mana amount check; RED pre-fix: Failed(77)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-580 Arm2 rage leg: a non-pet creature casting a RAGE spell it
+/// cannot afford must PROCEED past power (non-mana powers exempt
+/// regardless of pools, `:7130`). Staging: hum (rage 0/100,
+/// `create_mana` 0) + `skip_known` 91025 (pct 50 rage, cost 50) at
+/// `Unit(p2)`. RED pre-fix: `Failed(77)`.
+#[test]
+fn probe_580b2_creature_rage_skips_power() {
+    let mut fix = setup(58021);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, power::RAGE, 0, 100, 0, 100).expect("pools");
+    assert!(
+        !fix.map.is_pet(hum),
+        "precondition: hum is not a registered pet"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91025,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("580b2 creature rage spell => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "creature rage must skip the amount check; RED pre-fix: Failed(77)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-580 Arm2 guard: a REGISTERED pet short on mana stays
+/// `Failed(77)` on BOTH sides (pets are not exempt, `:7128`).
+/// Staging: `summon_pet_effect` beast (mana 0, `create_mana` 0) +
+/// 91020 at `Unit(p2)`. GREEN both by design.
+#[test]
+fn probe_580b3_pet_short_stays_77() {
+    let mut fix = setup(58022);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let pet = fix
+        .map
+        .summon_pet_effect(p1, 91001, T_BEAST, 10)
+        .expect("pet summon registers");
+    assert_eq!(fix.map.pet_of(p1), Some(pet), "precondition: pet is live");
+    assert!(fix.map.is_pet(pet), "precondition: pet reads as pet");
+    set_unit_life(&mut fix.map, pet, true, 10, 100, 100, 0, false).expect("pet life");
+    set_pools(&mut fix.map, pet, 0, 0, 100, 0, 100).expect("pet pools");
+    fix.map
+        .teleport_unit_within_map(pet, Position::new(1.0, 0.0, 10.0, orient(false)));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        pet,
+        91020,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("580b3 pet short => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
+        "pet short on mana must stay 77 (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-580 Arm2 guard: a `create_mana` 100 creature short on mana
+/// stays `Failed(77)` on BOTH sides (the exemption needs
+/// create-mana 0). Staging: hum (mana 0, `create_mana` 100) + 91020
+/// at `Unit(p2)`. GREEN both by design.
+#[test]
+fn probe_580b4_creature_with_mana_short_stays_77() {
+    let mut fix = setup(58023);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 0, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91020,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("580b4 manapool creature short => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
+        "create-mana creature short must stay 77 (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
 }

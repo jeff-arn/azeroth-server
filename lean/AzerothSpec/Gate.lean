@@ -162,6 +162,10 @@ def failedBadTargets : Nat := 10
 /-- `SPELL_FAILED_CASTER_DEAD` (defines.rs:558). -/
 def failedCasterDead : Nat := 19
 
+/-- `SPELL_FAILED_CASTER_AURASTATE` (defines.rs:662-666):
+the health power arm (`Spell.cpp:7113-7118`). -/
+def failedCasterAurastate : Nat := 18
+
 /-- `SPELL_FAILED_CONFUSED` (defines.rs:585). -/
 def failedConfused : Nat := 22
 
@@ -704,6 +708,11 @@ structure CasterInfo where
   isPlayerGuid : Bool
   /-- `self.player(caster)` resolves (reagent gate). -/
   hasPlayerRecord : Bool
+  /-- `self.is_pet(caster)` (pet registry; pets are
+  UNIT-high, `HighGuid::PET` never minted). Default
+  false: no golden row stages a pet caster
+  (probe-only, GAT-4b precedent). -/
+  isPet : Bool := false
   /-- `unit_base(caster)` resolves. -/
   unitPresent : Bool
   /-- `is_alive()` where a unit record exists. -/
@@ -1533,14 +1542,15 @@ both MATCH (C++ :7034, prepare :3495
 `dropModCharge = false`). Runs after targets, items, and
 range (EXC-GAT-4 CLOSED by 405-GAT-4, matching :5851).
 
-Divergences kept:
-* EXC-GAT-15 (unknown-power half CLOSED by 406-GAT-15):
-  health-power casts fail `NO_POWER` on `<` like every
-  pool, where C++ fails `CASTER_AURASTATE` on `≤`
-  (:7115); the creature exemption (:7128-7131) stays
-  absent. Unknown types (`≠ HEALTH`, `≥ MAX_POWERS`
-  5, `SharedDefines.h:160`) fail `DONT_REPORT` before
-  any amount check (:7120-7125).
+EXC-GAT-15 CLOSED (unknown-power half by 406-GAT-15,
+health/creature remainder by 580): health-power casts
+fail `CASTER_AURASTATE` on `≤` and pass outright above
+(:7113-7118); non-pet creatures casting a power they
+lack skip the amount check (:7128-7131; pets read via
+the registry, `isPet`, default false — no golden row
+stages a pet caster). Unknown types (`≠ HEALTH`,
+`≥ MAX_POWERS` 5, `SharedDefines.h:160`) fail
+`DONT_REPORT` before any amount check (:7120-7125).
 Cost terms themselves are GAT-14 at `powerCost`. -/
 def gatePower (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) : Option Nat :=
@@ -1551,7 +1561,13 @@ def gatePower (caster : CasterInfo) (s : SpellInfo)
   else
     let cost := moddedDuration caster.isPlayerGuid
       (cooldownInfo s) caster.costMods (powerCost s caster)
-    if caster.powerForSpell < cost then some failedNoPower
+    if s.powerType = AzerothSpec.Cast.powerHealth then
+      if caster.health ≤ cost then some failedCasterAurastate
+      else none
+    else if !caster.isPlayerGuid && !caster.isPet
+        && ((s.powerType = powerMana && caster.createMana = 0)
+          || s.powerType ≠ powerMana) then none
+    else if caster.powerForSpell < cost then some failedNoPower
     else none
 
 /-- `ignore_item_requirements` (cast.rs:1659-1669; C++

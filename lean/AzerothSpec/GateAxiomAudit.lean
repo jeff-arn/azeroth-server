@@ -19,6 +19,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.failedAuraBounced_eq
 #print axioms AzerothSpec.Gate.failedBadImplicitTargets_eq
 #print axioms AzerothSpec.Gate.failedBadTargets_eq
+#print axioms AzerothSpec.Gate.failedCasterAurastate_eq
 #print axioms AzerothSpec.Gate.failedCasterDead_eq
 #print axioms AzerothSpec.Gate.failedConfused_eq
 #print axioms AzerothSpec.Gate.failedFleeing_eq
@@ -261,6 +262,11 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gatePower_short_pin
 #print axioms AzerothSpec.Gate.gatePower_health_exact_pin
 #print axioms AzerothSpec.Gate.gatePower_health_short_pin
+#print axioms AzerothSpec.Gate.gatePower_health_above_pin
+#print axioms AzerothSpec.Gate.gatePower_creature_mana_exempt_pin
+#print axioms AzerothSpec.Gate.gatePower_creature_rage_exempt_pin
+#print axioms AzerothSpec.Gate.gatePower_pet_short_pin
+#print axioms AzerothSpec.Gate.gatePower_creature_manapool_short_pin
 #print axioms AzerothSpec.Gate.gatePower_unknown_dont_report_pin
 #print axioms AzerothSpec.Gate.gatePower_unknown_zero_cost_dont_report_pin
 #print axioms AzerothSpec.Gate.gatePower_unknown_boundary_pin

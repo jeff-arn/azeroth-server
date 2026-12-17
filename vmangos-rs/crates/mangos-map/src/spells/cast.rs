@@ -311,10 +311,8 @@ impl Map {
             // `MAX_POWERS` is 5,
             // `SharedDefines.h:160`). Health is exempt:
             // the oracle checks it first (`:7113-7118`)
-            // and it never reaches the validity arm.
-            // The health `<=`/CASTER_AURASTATE shape and
-            // the creature exemption (`:7128-7131`) stay
-            // unmodeled (EXC-GAT-15 remainder).
+            // and it never reaches the validity arm
+            // (EXC-GAT-15 CLOSED).
             if spell.power_type != power::HEALTH && spell.power_type >= 5 {
                 return fail(self, cast_result::FAILED_DONT_REPORT);
             }
@@ -338,8 +336,33 @@ impl Map {
                     Some(&mut applied_mods),
                 )
                 .max(0.0) as u32;
-            if self.unit_power(caster, spell.power_type) < cost {
-                return fail(self, cast_result::FAILED_NO_POWER);
+            // Health as power is checked first
+            // (`:7113-7118`): `health <= cost` fails
+            // `CASTER_AURASTATE`, else the cast passes
+            // power outright, skipping the rest.
+            if spell.power_type == power::HEALTH {
+                if self.unit_power(caster, spell.power_type) <= cost {
+                    return fail(self, cast_result::FAILED_CASTER_AURASTATE);
+                }
+            } else {
+                // Creatures may cast spells needing a
+                // power they lack (`:7128-7131`):
+                // non-pet creatures skip the amount
+                // check for non-mana powers, and for
+                // mana when they hold no create-mana.
+                // Pets are UNIT-high here
+                // (`HighGuid::PET` is never minted),
+                // so the registry read carries the
+                // `!IsPet()` half.
+                let create_mana = self.unit_base(caster).map_or(0, |u| u.create_mana);
+                let lacks_power = match spell.power_type {
+                    power::MANA => create_mana == 0,
+                    _ => true,
+                };
+                let exempt = caster.is_creature() && !self.is_pet(caster) && lacks_power;
+                if !exempt && self.unit_power(caster, spell.power_type) < cost {
+                    return fail(self, cast_result::FAILED_NO_POWER);
+                }
             }
         }
         // Cast prevention by loss-of-control flags,
