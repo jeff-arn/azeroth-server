@@ -2122,17 +2122,18 @@ def inBounceScope (s : SpellInfo) : Bool :=
 Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the
 P-GAT-14 dispatch tail. Order verbatim:
 
-1. Mode-38 script-rows, unit required, positioned, alive.
+1. Mode-38 script-rows, unit required, positioned.
 2. Unit LOS (MATCH trigger conditions; U-GAT-1 below).
-3. Creature type (EXACT, `checkTargetCreatureType`).
-4. Positive immunity, faces-caster (EXACT shape).
-5. Downrank miss before the hostile-pair gate
-   (P-GAT-19; EXC-GAT-11 CLOSED; C++ :5630-5635
-   precedes the hostile rule :5728-5766).
-6. Hostile/friendly xor, aura-bounced, behind-only
+3. Downrank miss post-LOS/pre-alive (P-GAT-19;
+   EXC-GAT-11 CLOSED; C++ :5630-5635 precedes
+   the :5706+ run).
+4. Alive-state, creature type (EXACT,
+   `checkTargetCreatureType`), positive immunity,
+   faces-caster (EXACT shape).
+5. Hostile/friendly xor, aura-bounced, behind-only
    (P-GAT-13; EXC-GAT-8 CLOSED; C++ :5772 after
    :5755-5766 and :5581).
-7. Facing and range tail (combat face-first MATCH).
+6. Facing and range tail (combat face-first MATCH).
 
 Divergences kept, each at its arm:
 * EXC-GAT-18 NARROWED (stays OPEN; the full
@@ -2218,6 +2219,8 @@ def checkExplicitUnit (ctx : GateContext)
         else if !opts.triggered && v ≠ caster.guid
             && !ignoreLineOfSight s && !victim.losClear then
           some failedLineOfSight
+        else if lowlevelPending then
+          some failedLowlevel
         else if !canTargetAliveState s victim.alive then
           some failedBadTargets
         else if v ≠ caster.guid
@@ -2231,8 +2234,6 @@ def checkExplicitUnit (ctx : GateContext)
             && s.attributes = facesCasterAttributes
             && !victim.inArcCaster then
           some failedNotInfront
-        else if lowlevelPending then
-          some failedLowlevel
         else if (mode = tgtUnitEnemy
               || mode = tgtLocationCasterTargetPosition)
             && !isHostilePair caster.isPlayerGuid
@@ -2480,7 +2481,7 @@ store threads through for call-shape stability; the tail
 consumes it nowhere since the spell-CD arm moved to
 `checkCast` (EXC-GAT-2 CLOSED). The downrank-miss flag
 threads into `checkTarget` (EXC-GAT-11 CLOSED: the miss
-fires in-block, before the hostile-pair gate). -/
+fires in-block, post-LOS/pre-alive). -/
 def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
     (s : SpellInfo) (target : CastTarget)
     (victim : UnitTargetInfo) (opts : CastOptions)
@@ -2538,8 +2539,8 @@ Precedence exceptions (kept ones, none smoothed):
   sub-item (EXC-GAT-18 narrowed, stays OPEN for the
   mask-failure half with JEF-408).
 * EXC-GAT-11 CLOSED by 405-GAT-11: the downrank miss
-  fires in-block before the hostile-pair gate, matching
-  C++ :5630-5635 before :5728-5766.
+  fires in-block post-LOS/pre-alive, matching
+  C++ :5630-5635 before the :5706+ run.
 * EXC-GAT-7 CLOSED by 408-GAT-7: the aura-state gate
   reads the maintained flag and runs post-chain after
   power and loss-of-control, matching C++ :5868-5876

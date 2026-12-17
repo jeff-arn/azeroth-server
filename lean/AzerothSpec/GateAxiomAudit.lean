@@ -425,6 +425,10 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_faces_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_dead_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_ctype_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_immune_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_faces_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_enemy_friendly_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_friend_hostile_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_friend_friendly_pin

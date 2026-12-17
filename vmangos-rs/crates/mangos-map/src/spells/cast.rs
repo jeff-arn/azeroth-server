@@ -114,8 +114,9 @@ impl Map {
         // the resolved rank carries the power cost, GO
         // id, and aura; the failure packet keeps the
         // requested id. `None` (no rank qualifies) arms
-        // the in-target-block LOWLEVEL miss, read before
-        // the hostile-pair gate (EXC-GAT-11 CLOSED).
+        // the in-target-block LOWLEVEL miss, read
+        // post-LOS/pre-alive (`Spell.cpp:5630-5635`,
+        // before the `:5706+` run; EXC-GAT-11 CLOSED).
         let mut lowlevel_fail = false;
         let (spell_id, spell) = if caster.is_player()
             && !options.triggered
@@ -1283,6 +1284,16 @@ impl Map {
                 {
                     return CastOutcome::Failed(cast_result::FAILED_LINE_OF_SIGHT);
                 }
+                // Auto-downrank miss (`Spell.cpp:5630-5635`):
+                // no chain rank qualifies for the target's
+                // level, so the requested spell fails
+                // LOWLEVEL here, post-LOS/pre-alive —
+                // before the `:5706+` alive/ctype/hostile/
+                // immunity/behind/faces run (EXC-GAT-11
+                // CLOSED).
+                if lowlevel_pending {
+                    return CastOutcome::Failed(cast_result::FAILED_LOWLEVEL);
+                }
                 // Alive-state (`CanTargetAliveState`,
                 // `SpellEntry.h:883-889`, at
                 // `Spell.cpp:5706`, EXC-GAT-17 CLOSED):
@@ -1336,14 +1347,6 @@ impl Map {
                     && !self.has_in_arc(victim, caster, std::f32::consts::PI)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_NOT_INFRONT);
-                }
-                // Auto-downrank miss (`Spell.cpp:5630-5635`):
-                // no chain rank qualifies for the target's
-                // level, so the requested spell fails
-                // LOWLEVEL here, before the hostile-pair
-                // gate (EXC-GAT-11 CLOSED).
-                if lowlevel_pending {
-                    return CastOutcome::Failed(cast_result::FAILED_LOWLEVEL);
                 }
                 // Explicit-enemy hostility gate
                 // (`IsExplicitNegativeTarget {6,53}`,

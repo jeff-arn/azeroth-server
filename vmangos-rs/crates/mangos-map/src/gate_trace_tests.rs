@@ -8384,3 +8384,196 @@ fn probe_578_dest_range_wall_fails_los() {
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 42, "wire byte must be 42");
 }
+
+/// Insert a probe-local 2-rank chain (R1 91978 @30, R2 91979 @50)
+/// shaped by `shape` (JEF-579 Arm-A helper). R2 carries the requested
+/// spell id; victim level 5 always misses (`5+10 < 30`, `prev 0`).
+fn downrank_chain_579(stores: &mut WorldStores, shape: &dyn Fn(&mut SpellEntry)) {
+    let mut r1 = gate_spell(91978);
+    r1.spell_level = 30;
+    r1.custom = 0x004;
+    r1.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+    let mut r2 = gate_spell(91979);
+    r2.spell_level = 50;
+    r2.custom = 0x004;
+    r2.effects[0] = fx1(effect::APPLY_AURA, 21, 0);
+    shape(&mut r2);
+    stores.spells.spells.insert(r1.id, r1);
+    stores.spells.spells.insert(r2.id, r2);
+    stores.spells.spell_chains.insert(
+        91978,
+        SpellChainNode {
+            prev: 0,
+            first: 91978,
+            rank: 1,
+            req: 0,
+        },
+    );
+    stores.spells.spell_chains.insert(
+        91979,
+        SpellChainNode {
+            prev: 91978,
+            first: 91978,
+            rank: 2,
+            req: 0,
+        },
+    );
+}
+
+/// JEF-579 Arm A ctype leg: pending + player-victim ctype miss must
+/// fail 43 — LOWLEVEL runs pre-ctype post-move. Staging: custom R2
+/// (`target_creature_type` 1, beast bit, missing the player humanoid
+/// bit) at live level-5 p2. RED pre-fix: `Failed(109)`.
+#[test]
+fn probe_579a_pending_ctype_fails_lowlevel() {
+    let mut stores = trace_stores();
+    downrank_chain_579(&mut stores, &|r2: &mut SpellEntry| {
+        r2.target_creature_type = 1;
+    });
+    let mut fix = setup_with_stores(stores, 57910);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 5, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91979);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91979,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("579a pending+ctype => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "pending+ctype must fail 43 (LOWLEVEL pre-ctype); RED pre-fix: Failed(109)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
+}
+
+/// JEF-579 Arm A immunity leg: pending + spell-immune victim must fail
+/// 43. Staging: custom R2 (school 1 / mech 1, mirroring proven-103
+/// 91042) at live level-5 `imm`. RED pre-fix: `Failed(103)`.
+#[test]
+fn probe_579a_pending_immunity_fails_lowlevel() {
+    let mut stores = trace_stores();
+    downrank_chain_579(&mut stores, &|r2: &mut SpellEntry| {
+        r2.school = 1;
+        r2.mechanic = 1;
+    });
+    let mut fix = setup_with_stores(stores, 57911);
+    let p1 = fix.p1;
+    let imm = fix.imm;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, imm);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, imm, true, 5, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91979);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91979,
+        CastTarget::Unit(imm),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("579a pending+immunity => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "pending+immunity must fail 43; RED pre-fix: Failed(103)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
+}
+
+/// JEF-579 Arm A faces leg: pending + victim-facing-away must fail 43.
+/// Staging: custom R2 (`attributes` exactly `0x150010`, the `:5780`
+/// mirror) at live level-5 hum with the caster behind the victim.
+/// RED pre-fix: `Failed(54)`.
+#[test]
+fn probe_579a_pending_faces_fails_lowlevel() {
+    let mut stores = trace_stores();
+    downrank_chain_579(&mut stores, &|r2: &mut SpellEntry| {
+        r2.attributes = 0x0015_0010;
+    });
+    let mut fix = setup_with_stores(stores, 57912);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(2.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 5, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91979);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91979,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("579a pending+faces => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "pending+faces must fail 43; RED pre-fix: Failed(54)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
+}
+
+/// JEF-579 Arm A alive leg: pending + dead victim must fail 43.
+/// Staging: fixture 91080 (downrank:9 shape) at DEAD level-5 p2.
+/// RED pre-fix: `Failed(10)` (alive-state).
+#[test]
+fn probe_579a_pending_dead_fails_lowlevel() {
+    let mut fix = setup(57913);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, false, 5, 0, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91080);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91080,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("579a pending+dead => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "pending+dead must fail 43; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
+}

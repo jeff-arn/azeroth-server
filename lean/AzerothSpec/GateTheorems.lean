@@ -2751,6 +2751,36 @@ theorem checkExplicitUnit_lowlevel_before_hostile_pin :
     checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
       fxVictim fxOpts 21 true = some failedLowlevel := by decide
 
+/-- JEF-579 arm A: the pending miss beats the alive-state
+gate — a dead victim denies 43, not 10. -/
+theorem checkExplicitUnit_lowlevel_before_dead_pin :
+    checkExplicitUnit fxCtx fxCaster fxUnitSpell (.unit 2)
+      { fxVictim with alive := false } fxOpts 6 true
+      = some failedLowlevel := by decide
+
+/-- JEF-579 arm A: the pending miss beats the creature-type
+gate — a ctype mismatch denies 43. -/
+theorem checkExplicitUnit_lowlevel_before_ctype_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with targetCreatureType := 1 } (.unit 2)
+      fxVictim fxOpts 6 true = some failedLowlevel := by decide
+
+/-- JEF-579 arm A: the pending miss beats the immunity
+gate — a spell-immune victim denies 43, not 103. -/
+theorem checkExplicitUnit_lowlevel_before_immune_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with isPositive := true } (.unit 2)
+      { fxVictim with spellImmune := true } fxOpts 25 true
+      = some failedLowlevel := by decide
+
+/-- JEF-579 arm A: the pending miss beats the faces-caster
+gate — an out-of-arc victim denies 43, not 54. -/
+theorem checkExplicitUnit_lowlevel_before_faces_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxUnitSpell with attributes := 0x0015_0010 } (.unit 2)
+      { fxVictim with inArcCaster := false } fxOpts 25 true
+      = some failedLowlevel := by decide
+
 /-- EXC-GAT-20 CLOSED: enemy mode on a same-side
 victim fails by the player-xor alone. -/
 theorem checkExplicitUnit_enemy_friendly_pin :
@@ -3967,9 +3997,13 @@ def fxReagentSpell : SpellInfo :=
   { fxUnitSpell with reagents := [(5, 2)] }
 
 /-- Precedence pin (EXC-GAT-4 CLOSED): a dead target beats
-a missing reagent — targets are checked before items. -/
+a missing reagent — targets are checked before items. The
+requested row is seeded so the downrank lookup keeps
+(an empty table would miss and arm a pending LOWLEVEL
+that fires first post-579A, confounding the pin). -/
 theorem checkCast_reagents_before_target_pin :
-    checkCast fxCtx fxCaster (some fxReagentSpell)
+    checkCast { fxCtx with spellTable := [fxReagentSpell] } fxCaster
+      (some fxReagentSpell)
       (.unit 2) { fxVictim with alive := false } fxOpts 0
       emptyStore = .failed failedBadTargets := by decide
 
