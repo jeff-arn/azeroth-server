@@ -1377,8 +1377,8 @@ def behindSteps : List StepDef :=
 
 /-- Batch B, downrank: swap proof, keep proofs (fast,
 passive, allow-bit, unranked, unshaped), triggered/item/
-non-unit keeps, LOWLEVEL, deferral (EXC-GAT-11), mid-walk
-basis. -/
+non-unit keeps, LOWLEVEL in-block (EXC-GAT-11 CLOSED),
+mid-walk basis. -/
 def downrankSteps : List StepDef :=
   [ { quietStep with reqId := 91050, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, level := 5 }, caster := { baseCaster with powerForSpell := 60 } }
   , { quietStep with reqId := 91050, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, level := 25 }, caster := { baseCaster with powerForSpell := 60 } }

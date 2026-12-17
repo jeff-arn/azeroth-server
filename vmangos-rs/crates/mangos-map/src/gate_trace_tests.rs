@@ -65,8 +65,8 @@
 //! before targets), -5
 //! (triggered combo deny), -6 (reactive deadline strict), -7
 //! (live 20% pass with no aura), -8 (behind before targets), -9
-//! (triggered dead pass), -10 (unknown code 145), -11 (LOWLEVEL
-//! deferral), -12 (slot occupancy), -13 (passive GCD deny),
+//! (triggered dead pass), -10 (unknown code 145), -11 CLOSED
+//! (in-block LOWLEVEL miss), -12 (slot occupancy), -13 (passive GCD deny),
 //! -14 (rank-0 per-level cost), -15 (health `<` boundary), -16
 //! (reagent arm), -17 (dead victim), -18 (missing unit 9), -19
 //! (damage-immunity OR), -20 (hostile xor), -21 (bounce + trigger
@@ -3568,11 +3568,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-8", step);
     }
-    // EXC-GAT-11: lowlevel deferral (pending resolves after
-    // the target gates: 43 on pass, 10 on target fail).
+    // EXC-GAT-11 CLOSED (405-GAT-11): the pending miss
+    // fails in-block (both pairs deny 43: friendly :9 and
+    // hostile :10; the hostile-pair 10 no longer masks it).
     if step.trace == "downrank" && (step.idx == 9 || step.idx == 10) {
-        let want = if step.idx == 9 { "deny:43" } else { "deny:10" };
-        if step.gate != want {
+        if step.gate != "deny:43" {
             ctx.fail(format!("{here}: EXC-GAT-11: gate {}", step.gate));
         }
         ctx.hit("exc-gat-11", step);
@@ -3603,8 +3603,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         ctx.hit("exc-gat-16", step);
     }
     // EXC-GAT-20: xor hostility (enemy mode passes on the
-    // hostile humanoid; friend mode fails 10 on it).
-    if (step.trace == "combo" && step.idx == 3) || (step.trace == "downrank" && step.idx == 10) {
+    // hostile humanoid; friend mode fails 10 on it — the
+    // friend leg moved to explicit:19 since downrank:10 now
+    // denies 43 via the in-block LOWLEVEL miss).
+    if (step.trace == "combo" && step.idx == 3) || (step.trace == "explicit" && step.idx == 19) {
         let want = if step.trace == "combo" {
             "allow"
         } else {
@@ -5075,4 +5077,172 @@ fn probe_405_gat4_insignia_reagents_pin() {
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 40, "wire byte must be 40");
+}
+
+/// JEF-405 GAT-11 (golden downrank:10): casting 91080 (rank 2, lvl 50)
+/// at a level-5 creature must fail LOWLEVEL (43) — the in-target-block
+/// downrank miss fires before the hostile-pair gate. Staging: hum at
+/// level 5 + knows 91080. RED pre-fix: Failed(10) (target gates first,
+/// `lowlevel_fail` checked after at `cast.rs:300`).
+#[test]
+fn probe_405_gat11_downrank_in_target_block() {
+    let mut fix = setup(4058);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 5, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91080);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91080,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-11 downrank:10: rank2 at lvl5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "downrank miss must fail 43 (in-target-block); RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 43, "wire byte must be 43");
+}
+
+/// JEF-405 GAT-11 control: rank-adequate hostile target still fails
+/// the hostile-pair gate (10) — the in-block LOWLEVEL arm only fires
+/// when no rank qualifies. Same staging as the probe, victim at
+/// level 45 (45 + 10 >= 50: fast case, no pending miss).
+#[test]
+fn fix_405_gat11_adequate_rank_still_hostile() {
+    let mut fix = setup(4059);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 45, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91080);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91080,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-11 control: rank2 at lvl45 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "adequate rank must not trip LOWLEVEL; hostile pair still fails 10"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 10, "wire byte must be 10");
+}
+
+/// JEF-405 GAT-11 friendly polarity: rank 2 91080 at a level-5
+/// player victim fails LOWLEVEL (43) — the in-block miss fires for
+/// friendly pairs too (golden downrank:9 stays 43).
+#[test]
+fn fix_405_gat11_friendly_inadequate_lowlevel() {
+    let mut fix = setup(4060);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 5, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91080);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91080,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-11 friendly: rank2 at lvl5 player => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "friendly inadequate rank must fail 43 in-block"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 43, "wire byte must be 43");
+}
+
+/// JEF-405 GAT-11 fallback: a non-unit-arm mode (63 =
+/// `LOCATION_UNIT_POSITION`, caster-centered) with a unit target
+/// and no qualifying rank fails LOWLEVEL (43) via the deferred
+/// fallback. Rank shape rides effect 1 (`APPLY_AURA` friend);
+/// mode rides effect 0. Staging: hum level 5 + knows 91995.
+/// RED pre-restore: Started (deleting the fallback regressed
+/// non-unit-arm Unit+pending to Started).
+#[test]
+fn fix_405_gat11_nonunit_mode_deferred_fallback() {
+    let mut stores = trace_stores();
+    for (id, lvl, cost) in [(91994, 40, 10), (91995, 50, 10)] {
+        let mut e = gate_spell(id);
+        e.custom = 0x004;
+        e.spell_level = lvl;
+        e.mana_cost = cost;
+        e.effects[0] = fx1(effect::APPLY_AURA, 63, 0);
+        e.effects[1] = fx1(effect::APPLY_AURA, 21, 0);
+        stores.spells.spells.insert(e.id, e);
+    }
+    for (id, prev, first, rank) in [(91994, 0, 91994, 1), (91995, 91994, 91994, 2)] {
+        stores.spells.spell_chains.insert(
+            id,
+            SpellChainNode {
+                prev,
+                first,
+                rank,
+                req: 0,
+            },
+        );
+    }
+    let mut fix = setup_with_stores(stores, 4063);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 5, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91995);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91995,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("405 GAT-11 fallback: mode63 rank2 at lvl5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "non-unit-arm Unit+pending must fail 43 via the deferred fallback"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 43, "wire byte must be 43");
 }

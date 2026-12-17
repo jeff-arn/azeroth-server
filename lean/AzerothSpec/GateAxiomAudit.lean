@@ -381,6 +381,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkExplicitUnit_immune_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_damage_immune_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_faces_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_lowlevel_before_hostile_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_enemy_friendly_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_friend_hostile_pin
 #print axioms AzerothSpec.Gate.checkExplicitUnit_bounced_pin
@@ -416,8 +418,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.checkTarget_of_loot_started
 #print axioms AzerothSpec.Gate.checkTarget_of_loot_failed
 
-/-! ## Post-target gates (P-GAT-19..P-GAT-21) -/
-#print axioms AzerothSpec.Gate.gateLowlevel_pins
+/-! ## Post-target gates (P-GAT-20..P-GAT-21) -/
 #print axioms AzerothSpec.Gate.scriptCheckCastNames_length
 #print axioms AzerothSpec.Gate.gateScriptHook_eq
 #print axioms AzerothSpec.Gate.avTeamIndex_pins
@@ -439,7 +440,6 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_power
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_control
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_combo
-#print axioms AzerothSpec.Gate.gatesAfterSlot_first_lowlevel
 #print axioms AzerothSpec.Gate.gatesAfterSlot_first_script
 #print axioms AzerothSpec.Gate.gatesAfterSlot_last_battleground
 #print axioms AzerothSpec.Gate.gatesAfterSlot_none_iff

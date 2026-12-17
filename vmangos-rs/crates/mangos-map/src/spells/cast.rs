@@ -60,8 +60,9 @@ impl Map {
         // Auto-downrank for low-level unit targets:
         // the resolved rank carries the power cost, GO
         // id, and aura; the failure packet keeps the
-        // requested id. `None` (no rank qualifies) fails
-        // LOWLEVEL after the target gates.
+        // requested id. `None` (no rank qualifies) arms
+        // the in-target-block LOWLEVEL miss, read before
+        // the hostile-pair gate (EXC-GAT-11 CLOSED).
         let mut lowlevel_fail = false;
         let (spell_id, spell) = if caster.is_player()
             && !options.triggered
@@ -211,6 +212,7 @@ impl Map {
             options.triggered,
             options.triggered_by_aura,
             options.triggered_by_spell,
+            lowlevel_fail,
         ) {
             return fail(self, reason);
         }
@@ -322,9 +324,9 @@ impl Map {
                 }
             }
         }
-        // Auto-downrank miss: no chain rank qualifies
-        // for the target's level. The original
-        // (requested) spell fails LOWLEVEL.
+        // Deferred fallback for modes that never reach the
+        // in-block arm: a non-unit-arm Unit+pending cast fails
+        // LOWLEVEL here, as pre-fix (EXC-GAT-11 CLOSED).
         if lowlevel_fail {
             return fail(self, cast_result::FAILED_LOWLEVEL);
         }
@@ -659,7 +661,7 @@ impl Map {
     }
 
     #[allow(clippy::too_many_lines)] // one target-validation path
-    #[allow(clippy::too_many_arguments)] // target context + reagents trigger (GAT-4)
+    #[allow(clippy::too_many_arguments)] // target context + reagents trigger (GAT-4) + downrank-miss flag (GAT-11)
     pub(crate) fn check_target(
         &mut self,
         caster: ObjectGuid,
@@ -669,6 +671,7 @@ impl Map {
         triggered: bool,
         triggered_by_aura: bool,
         triggered_by_spell: u32,
+        lowlevel_pending: bool,
     ) -> CastOutcome {
         if let Some(outcome) = self.check_spell_loot_target(
             caster,
@@ -1090,6 +1093,14 @@ impl Map {
                     && !self.has_in_arc(victim, caster, std::f32::consts::PI)
                 {
                     return CastOutcome::Failed(cast_result::FAILED_NOT_INFRONT);
+                }
+                // Auto-downrank miss (`Spell.cpp:5630-5635`):
+                // no chain rank qualifies for the target's
+                // level, so the requested spell fails
+                // LOWLEVEL here, before the hostile-pair
+                // gate (EXC-GAT-11 CLOSED).
+                if lowlevel_pending {
+                    return CastOutcome::Failed(cast_result::FAILED_LOWLEVEL);
                 }
                 if mode == tgt::UNIT_ENEMY && !Self::is_hostile_pair(caster, victim) {
                     return CastOutcome::Failed(cast_result::FAILED_BAD_TARGETS);

@@ -1136,7 +1136,8 @@ def selectRankWalk (spells : List SpellInfo)
 from SpellHandler.cpp:316-333). P-GAT-5 mechanism MATCH:
 fast case, passive and allow-low-level keep, rank-shape and
 ranked checks, prev-walk, `none` = C++ `nullptr`. The
-deferred failure precedence is GAT-11 at `gateLowlevel`.
+in-block failure precedence is pinned at
+`checkExplicitUnit` (EXC-GAT-11 CLOSED).
 A missing requested row is `none` here (the composition
 only calls this after P-GAT-1 resolves the row). -/
 def selectAuraRankForLevel (spells : List SpellInfo)
@@ -1256,8 +1257,9 @@ target whose spell lacks the allow-low-level bit. A
 different qualifying rank swaps the effective row (missing
 resolved row keeps the requested row, as
 `unwrap_or(spell)`); no qualifying rank keeps the row and
-arms the deferred flag read at `gateLowlevel` (P-GAT-19,
-GAT-11). The failure packet keeps the requested id
+arms the flag read in-block by `checkExplicitUnit`
+(P-GAT-19; EXC-GAT-11 CLOSED). The failure packet keeps
+the requested id
 (cast.rs:36-39); packet bytes are OUT, so only the
 effective row and the flag are returned. -/
 def resolveDownrank (ctx : GateContext) (caster : CasterInfo)
@@ -1904,8 +1906,11 @@ P-GAT-14 dispatch tail. Order verbatim:
 2. Unit LOS (MATCH trigger conditions; U-GAT-1 below).
 3. Creature type (EXACT, `checkTargetCreatureType`).
 4. Positive immunity, faces-caster (EXACT shape).
-5. Hostile/friendly xor, aura-bounced.
-6. Facing and range tail (combat face-first MATCH).
+5. Downrank miss before the hostile-pair gate
+   (P-GAT-19; EXC-GAT-11 CLOSED; C++ :5630-5635
+   precedes the hostile rule :5728-5766).
+6. Hostile/friendly xor, aura-bounced.
+7. Facing and range tail (combat face-first MATCH).
 
 Divergences kept, each at its arm:
 * EXC-GAT-18 NARROWED (stays OPEN, JEF-408 owns the
@@ -1946,7 +1951,8 @@ and the next-swing skip (:6957-6958) MATCH. -/
 def checkExplicitUnit (ctx : GateContext)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
-    (opts : CastOptions) (mode : Nat) : Option Nat :=
+    (opts : CastOptions) (mode : Nat)
+    (lowlevelPending : Bool) : Option Nat :=
   if mode = tgtUnitScriptNearCaster && ctx.scriptRowsEmpty
     then some failedBadTargets
   else match target with
@@ -1967,6 +1973,8 @@ def checkExplicitUnit (ctx : GateContext)
             && s.attributes = facesCasterAttributes
             && !victim.inArcCaster then
           some failedNotInfront
+        else if lowlevelPending then
+          some failedLowlevel
         else if mode = tgtUnitEnemy
             && !isHostilePair caster.isPlayerGuid
               victim.isPlayer then
@@ -2025,13 +2033,14 @@ def checkExplicitUnit (ctx : GateContext)
     | _ => some failedBadImplicitTargets
 
 /-- Whole target validation (Rust `check_target`,
-cast.rs:589-983): spell-loot, resurrect corpse, pet, mode
-dispatch. An unlisted mode fails `failedUnknown`
-(cast.rs:981). -/
+cast.rs:665-1271): spell-loot, resurrect corpse, pet, mode
+dispatch. An unlisted mode fails `failedUnknown`. The
+downrank-miss flag threads into the explicit-unit arm only
+(EXC-GAT-11 CLOSED). -/
 def checkTarget (ctx : GateContext) (caster : CasterInfo)
     (s : SpellInfo) (target : CastTarget)
-    (victim : UnitTargetInfo) (opts : CastOptions) :
-    Option Nat :=
+    (victim : UnitTargetInfo) (opts : CastOptions)
+    (lowlevelPending : Bool) : Option Nat :=
   match checkSpellLootTarget ctx caster s target victim
       opts.triggered with
   | .started =>
@@ -2069,22 +2078,13 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
                 else gateReagents ctx.spellTable caster s opts
               else if inModes explicitUnitModes mode then
                 checkExplicitUnit ctx caster s target victim
-                  opts mode
+                  opts mode lowlevelPending
               else
                 match gateReagents ctx.spellTable caster s opts with
                 | some code => some code
                 | none => some failedUnknown
 
-/-! ## Post-target gates (P-GAT-19..P-GAT-21) -/
-
-/-- P-GAT-19 deferred low-level (cast.rs:300-302; C++
-Spell.cpp:5630-5635 in the target block).
-
-Divergences kept:
-* EXC-GAT-11: deferred until after every target gate
-  here where C++ fails inside the target block. -/
-def gateLowlevel (pending : Bool) : Option Nat :=
-  if pending then some failedLowlevel else none
+/-! ## Post-target gates (P-GAT-20..P-GAT-21) -/
 
 /-- Script dispatch table (check_cast.rs:15-43): the 15
 `script_name` arms routed to `OnCheckCast` helpers. The
@@ -2172,7 +2172,9 @@ the resolved (post-downrank) spell row. First failure
 wins; `none` starts the cast. Helper for `checkCast`. The
 store threads through for call-shape stability; the tail
 consumes it nowhere since the spell-CD arm moved to
-`checkCast` (EXC-GAT-2 CLOSED). -/
+`checkCast` (EXC-GAT-2 CLOSED). The downrank-miss flag
+threads into `checkTarget` (EXC-GAT-11 CLOSED: the miss
+fires in-block, before the hostile-pair gate). -/
 def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
     (s : SpellInfo) (target : CastTarget)
     (victim : UnitTargetInfo) (opts : CastOptions)
@@ -2190,7 +2192,8 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateBehind caster s target victim with
   | some code => some code
   | none =>
-  match checkTarget ctx caster s target victim opts with
+  match checkTarget ctx caster s target victim opts
+      lowlevelPending with
   | some code => some code
   | none =>
   match gatePower caster s opts with
@@ -2202,9 +2205,6 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
   match gateCombo caster s target now with
   | some code => some code
   | none =>
-  match gateLowlevel lowlevelPending with
-  | some code => some code
-  | none =>
   match gateScriptHook ctx with
   | some code => some code
   | none => gateBattleground ctx caster s
@@ -2213,9 +2213,9 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
 verdict half; C++ `prepare` :3458-3550 +
 `CheckCast` :5472-6573). Order verbatim:
 P-GAT-1, 4, 5 (resolve), 6, 7-spellCD, 2, 7-GCD, 8, 12, 13,
-target body (15, 16, 17, 14 with 10-inside and 18), 9, 3,
-11, 19, 20, 21. First failure wins; `started` means execution
-begins (OUT).
+target body (15, 16, 17, 14 with 10-inside, 19-in-block,
+and 18), 9, 3, 11, 20, 21. First failure wins; `started`
+means execution begins (OUT).
 
 Precedence exceptions (kept ones, none smoothed):
 * EXC-GAT-2 CLOSED by 405-GAT-2: slot, spell-cooldown
@@ -2233,6 +2233,9 @@ Precedence exceptions (kept ones, none smoothed):
   Null-unit friendly-self skip absorbed as a named GAT-18
   sub-item (EXC-GAT-18 narrowed, stays OPEN for the
   mask-failure half with JEF-408).
+* EXC-GAT-11 CLOSED by 405-GAT-11: the downrank miss
+  fires in-block before the hostile-pair gate, matching
+  C++ :5630-5635 before :5728-5766.
 * EXC-GAT-30, EXC-GAT-31, EXC-GAT-32: C++ state, effect,
   and aura arms with
   no Rust counterpart anywhere in this pipeline (cheat,
