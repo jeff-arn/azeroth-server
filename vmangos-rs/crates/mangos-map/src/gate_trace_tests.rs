@@ -110,6 +110,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use mangos_db::character_load::{
     CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow, SpellRow,
@@ -1752,9 +1753,19 @@ fn write_wall_vmaps(dir: &std::path::Path) {
     std::fs::write(dir.join("wall.vmo"), &vmo).expect("vmo");
 }
 
+static WALL_SEQ: AtomicU64 = AtomicU64::new(0);
+
 fn wall_dir(tag: &str) -> PathBuf {
+    // Per-invocation unique dir: parallel tests share one process (one pid)
+    // and one tag ("gate"), so pid-only names race remove/create/write
+    // (AlreadyExists / vmtree InvalidInput flakes). Thread id + an atomic
+    // sequence make every setup() call own its dir; the remove only clears
+    // a stale dir from a reused pid, never a sibling test's live dir.
+    let seq = WALL_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tid = format!("{:?}", std::thread::current().id());
+    let tid: String = tid.chars().filter(char::is_ascii_digit).collect();
     let mut dir = std::env::temp_dir();
-    dir.push(format!("gate_los_{tag}_{}", std::process::id()));
+    dir.push(format!("gate_los_{tag}_{}_{tid}_{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     write_wall_vmaps(&dir);
     dir
