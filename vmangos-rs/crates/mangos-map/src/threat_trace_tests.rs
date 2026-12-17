@@ -3476,6 +3476,7 @@ fn fix_390_effect_taunt_dont_report_skips_arm() {
         "dont-report keeps effects_ok true (handler-local return)"
     );
     let mut expected = spell.id.to_le_bytes().to_vec();
+    expected.push(2);
     expected.push(cast_result::FAILED_DONT_REPORT);
     assert_eq!(
         b7_packets_to(&map.drain_events(), p0, opcode_id::SMSG_CAST_RESULT,),

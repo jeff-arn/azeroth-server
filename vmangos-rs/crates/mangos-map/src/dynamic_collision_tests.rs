@@ -804,6 +804,7 @@ fn dynamic_wall_blocks_cast_at_wire_gate() {
     let results = packets_to(&events, caster, opcode_id::SMSG_CAST_RESULT);
     assert_eq!(results.len(), 1, "one cast result");
     let mut expected = WALL_SPELL.to_le_bytes().to_vec();
+    expected.push(2);
     expected.push(cast_result::FAILED_LINE_OF_SIGHT);
     assert_eq!(results[0], expected, "LINE_OF_SIGHT failure bytes");
     // Despawn reopens the ray (no stale model).

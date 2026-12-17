@@ -9227,10 +9227,11 @@ async fn skinning_round_trip() {
             }
             if let Some((_, b)) = batch.iter().find(|(op, b)| {
                 *op == opcode_id::SMSG_CAST_RESULT
-                    && b.len() >= 5
+                    && b.len() >= 6
                     && u32::from_le_bytes(b[0..4].try_into().expect("spell")) == spell
             }) {
-                assert_eq!(b[4], reason, "{what}: cast result");
+                assert_eq!(b[4], 2, "{what}: cast status");
+                assert_eq!(b[5], reason, "{what}: cast result");
                 return;
             }
         }
@@ -9402,12 +9403,13 @@ async fn skinning_round_trip() {
             }
             if let Some((_, b)) = batch.iter().find(|(op, b)| {
                 *op == opcode_id::SMSG_CAST_RESULT
-                    && b.len() >= 5
+                    && b.len() >= 6
                     && u32::from_le_bytes(b[0..4].try_into().expect("spell")) == 9211
             }) {
                 // TRY_AGAIN is the only legal failure
                 // here; the next cast retries it.
-                assert_eq!(b[4], 122, "skinning retry reason");
+                assert_eq!(b[4], 2, "skinning retry status");
+                assert_eq!(b[5], 122, "skinning retry reason");
                 post_cast.extend(batch);
                 break;
             }
@@ -9540,10 +9542,11 @@ async fn pickpocket_round_trip() {
             }
             if let Some((_, b)) = batch.iter().find(|(op, b)| {
                 *op == opcode_id::SMSG_CAST_RESULT
-                    && b.len() >= 5
+                    && b.len() >= 6
                     && u32::from_le_bytes(b[0..4].try_into().expect("spell")) == spell
             }) {
-                assert_eq!(b[4], reason, "{what}: cast result");
+                assert_eq!(b[4], 2, "{what}: cast status");
+                assert_eq!(b[5], reason, "{what}: cast result");
                 return;
             }
         }

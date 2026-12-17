@@ -933,7 +933,9 @@ generic max, resurrect range deleted) (`checkSkinningTarget`,
 insignia extension (`checkInsigniaTarget`); -27 charm fallback
 (`gatePetTarget`); -28 BG code/scope/position/coverage
 (`gateBattleground`, `failedAvRustLiteral`); -29 triggered packet
-suppression + packet shape (`emitsFailurePacket`; all other code
+suppression (stays OPEN for 8c) + packet shape (CLOSED by the
+414-shape fix: `u32 id + u8 status + u8 problem` + on-event `u32`,
+`Spell.cpp:4536-4576`) (`emitsFailurePacket`; all other code
 values verified by enum count, SpellDefines.h:350-526); EXC-GAT-30, EXC-GAT-31, EXC-GAT-32 unmodeled C++ state/effect/aura arms, -33 landing re-check
 (`checkCast`); -34 single-mode collapse (`spellMode`).
 

@@ -102,13 +102,60 @@ impl Map {
         }
     }
 
-    /// Cast-result send (failures only here).
+    /// Cast-result send (`Spell::SendCastResult`,
+    /// `Spell.cpp:4536-4576`): `u32 id + u8 status` (`2` =
+    /// fail, `0` = OK-or-DNR) `+ u8 problem` on the fail
+    /// arm, plus the `NOT_READY + COOLDOWN_ON_EVENT` `u32`
+    /// stored permanent-hold flag (present ? flag : false).
+    /// Rust's internal `OK` is
+    /// the wire `0` itself (the success call passes it
+    /// directly; C++ branches on the internal-only
+    /// `SPELL_CAST_OK = 0xFF`, `SpellDefines.h:525`, and
+    /// likewise sends `0`). Attribute lookup is inside:
+    /// every call site already passes the requested spell
+    /// id. Unknown ids read zero attrs (plain fail
+    /// shape). The FOCUS/AREA/EQUIPPED arg words stay
+    /// unimplemented: those verdicts have no
+    /// `cast_result` const and are unproducible.
     pub(crate) fn send_cast_result(&mut self, caster: ObjectGuid, spell_id: u32, result: u8) {
+        const ATTR_PASSIVE: u32 = 0x40;
+        const ATTR_EX2_DO_NOT_REPORT_SPELL_FAILURE: u32 = 0x80;
+        let (passive, dnr, on_event) =
+            self.stores
+                .spells
+                .get(spell_id)
+                .map_or((false, false, false), |spell| {
+                    (
+                        spell.attributes & ATTR_PASSIVE != 0,
+                        spell.attributes_ex2 & ATTR_EX2_DO_NOT_REPORT_SPELL_FAILURE != 0,
+                        spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0,
+                    )
+                });
         let mut payload = PacketWriter::new();
         payload.write_u32_le(spell_id);
-        payload.write_u8(result);
-        // No extra-reason reasons are produced by the
-        // subset (equipment/reagent/etc.).
+        if result != 0 && !dnr {
+            payload.write_u8(2);
+            payload.write_u8(if passive {
+                cast_result::FAILED_DONT_REPORT
+            } else {
+                result
+            });
+            if result == cast_result::FAILED_NOT_READY && on_event {
+                // Present ? stored flag : false
+                // (`SpellCaster.cpp:2240-2248`: only
+                // present-and-not-expired reads the flag;
+                // permanent never expires
+                // (`SpellCaster.h:123-128`), so no expiry
+                // term — a live non-permanent hold sends 0.
+                let permanent = self
+                    .cooldowns
+                    .get(&(caster, spell_id))
+                    .is_some_and(|entry| entry.permanent);
+                payload.write_u32_le(u32::from(permanent));
+            }
+        } else {
+            payload.write_u8(0);
+        }
         let packet = WorldPacket::with_body(op::SMSG_CAST_RESULT, payload.into_vec());
         self.send_to_player(caster, packet);
     }

@@ -430,7 +430,8 @@ fn interrupt_matching_id_fails_cast() {
     let events = map.drain_events();
     let results = packets_to(&events, viewer, opcode_id::SMSG_CAST_RESULT);
     assert_eq!(results.len(), 1, "one CAST_RESULT to the caster");
-    assert_eq!(results[0][4], cast_result::FAILED_INTERRUPTED);
+    assert_eq!(results[0][4], 2, "status byte must be 2");
+    assert_eq!(results[0][5], cast_result::FAILED_INTERRUPTED);
     assert_eq!(
         packets_to(&events, viewer, opcode_id::SMSG_SPELL_FAILURE).len(),
         1,

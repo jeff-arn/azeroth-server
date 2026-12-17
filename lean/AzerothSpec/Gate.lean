@@ -1170,16 +1170,15 @@ a failure code. -/
 def gateUnknownSpell (requested : Option SpellInfo) : Bool :=
   requested.isNone
 
-/-- EXC-GAT-29 (packet shape, codes only): the Rust `fail`
-closure suppresses ALL triggered failure packets
-(cast.rs:40-45: send only when `!triggered`), while C++
-sends failures even for triggered casts (only the OK path
-skips, Spell.cpp:4530) with the wider packet
-`u32 + status + code + arg words` (:4536-4576, including
-the passive-to-23 remap :4541-4544 and on-event arg
-:4547-4550) against the Rust `u32 + u8`
-(cooldown.rs:104-112). Verdicts below are unaffected; this
-pins only whether a failure packet is emitted. -/
+/-- EXC-GAT-29 (triggered suppression OPEN; shape half CLOSED
+by the 414-shape fix): the Rust `fail` closure suppresses ALL
+triggered failure packets (cast.rs:40-45: send only when
+`!triggered`), while C++ sends failures even for triggered
+casts (only the OK path skips, Spell.cpp:4530). The wire
+shape now matches C++ (`u32 id + u8 status + u8 problem` +
+on-event `u32`, Spell.cpp:4536-4576, in `send_cast_result`).
+Verdicts below are unaffected; this pins only whether a
+failure packet is emitted. -/
 def emitsFailurePacket (opts : CastOptions) : Bool :=
   !opts.triggered
 

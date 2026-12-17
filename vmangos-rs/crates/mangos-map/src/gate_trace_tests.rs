@@ -54,8 +54,11 @@
 //! * The verdict diffs exactly (`Started` vs `Failed(code)` vs
 //!   `UnknownSpell`). Failure packets are decoded too: a
 //!   non-triggered deny must emit exactly one `SMSG_CAST_RESULT`
-//!   carrying the requested id and the golden code (the downrank
-//!   id pin), while a triggered deny must emit none (EXC-GAT-29).
+//!   carrying the requested id, status 2, and the problem byte
+//!   (the golden code, except passive rows send 23, on-event
+//!   `NOT_READY` appends the `u32` perm flag, and `ex2 0x80` rows
+//!   collapse to the OK shape; the downrank id pin), while a
+//!   triggered deny must emit none (EXC-GAT-29).
 //!
 //! Named divergence pins (one exact predicate each, hit lists
 //! asserted non-empty at the end; the Lean model matches the Rust
@@ -3396,11 +3399,20 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
     if !ok {
         ctx.fail(format!("{tag}: golden {want} != real {outcome:?}"));
     }
-    // Cast-result pins (`cast.rs:42`, `cast.rs:2177`): the packet
-    // fires exactly when the cast is non-triggered with a player
-    // caster. Denies carry the REQUESTED id; allows carry the
-    // EFFECTIVE (post-downrank) id plus code 0 (success close);
-    // triggered casts and unknown spells emit none (EXC-GAT-29).
+    // Cast-result pins (`cast.rs:47-52` fail closure,
+    // `cast.rs:2520-2521` success send,
+    // `cooldown.rs:send_cast_result`): the packet fires exactly
+    // when the cast is non-triggered with a player caster. Denies
+    // carry the REQUESTED id; allows carry the EFFECTIVE
+    // (post-downrank) id plus code 0 (success close); triggered
+    // casts and unknown spells emit none (EXC-GAT-29). Wire shape
+    // (`Spell.cpp:4536-4576`, the EXC-GAT-29 shape half): allows
+    // are the 5-byte OK shape (`u32 id + u8 0`); denies are 6-byte
+    // (`u32 id + 02 + problem`) with passive rows sending 23 for
+    // any verdict, except `NOT_READY + COOLDOWN_ON_EVENT` rows,
+    // which append the `u32` stored permanent-hold flag
+    // (present ? flag : false; 10 bytes), and `ex2 0x80` rows,
+    // which collapse to the OK shape.
     let mut results = Vec::new();
     for event in fix.map.drain_events() {
         if let crate::map::MapEvent::Packet { packet, .. } = event {
@@ -3415,34 +3427,99 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
             ctx.fail(format!("{tag}: {} cast-result packets", results.len()));
         } else {
             let body = &results[0];
-            if body.len() != 5 {
-                ctx.fail(format!("{tag}: cast-result len {}", body.len()));
-            } else {
-                let id = u32::from_le_bytes([body[0], body[1], body[2], body[3]]);
-                let code = body[4];
-                let want_id = if want == "allow" {
-                    step.eff_id
-                } else {
-                    step.req_id
-                };
-                if id != want_id {
-                    ctx.fail(format!(
-                        "{tag}: cast-result id {id} != {} {}",
-                        if want == "allow" {
-                            "effective"
-                        } else {
-                            "requested"
-                        },
-                        want_id
-                    ));
+            let id = match body.as_slice() {
+                [a, b, c, d, ..] => u32::from_le_bytes([*a, *b, *c, *d]),
+                _ => {
+                    ctx.fail(format!("{tag}: cast-result len {}", body.len()));
+                    u32::MAX
                 }
-                let want_code = if want == "allow" {
-                    "0".to_owned()
-                } else {
-                    want.strip_prefix("deny:").unwrap_or("?").to_owned()
+            };
+            let want_id = if want == "allow" {
+                step.eff_id
+            } else {
+                step.req_id
+            };
+            if id != want_id {
+                ctx.fail(format!(
+                    "{tag}: cast-result id {id} != {} {}",
+                    if want == "allow" {
+                        "effective"
+                    } else {
+                        "requested"
+                    },
+                    want_id
+                ));
+            }
+            if want == "allow" {
+                if body.len() != 5 {
+                    ctx.fail(format!("{tag}: cast-result len {}", body.len()));
+                } else if body[4] != 0 {
+                    ctx.fail(format!("{tag}: cast-result status {} != 0", body[4]));
+                }
+            } else {
+                let deny_code: u8 = match want.strip_prefix("deny:").unwrap_or("?").parse() {
+                    Ok(code) => code,
+                    Err(_) => {
+                        ctx.fail(format!("{tag}: cast-result unparseable gate {want}"));
+                        return;
+                    }
                 };
-                if code.to_string() != want_code {
-                    ctx.fail(format!("{tag}: cast-result code {code} != {want_code}"));
+                let passive = step.req_row.attr & 0x40 != 0;
+                let dnr = step.req_row.ex2 & 0x80 != 0;
+                let on_event = step.req_row.attr & 0x0200_0000 != 0;
+                if dnr {
+                    if body.len() != 5 {
+                        ctx.fail(format!("{tag}: cast-result len {}", body.len()));
+                    } else if body[4] != 0 {
+                        ctx.fail(format!(
+                            "{tag}: cast-result collapse status {} != 0",
+                            body[4]
+                        ));
+                    }
+                } else if deny_code == 60 && on_event {
+                    if body.len() != 10 {
+                        ctx.fail(format!("{tag}: cast-result len {}", body.len()));
+                    } else {
+                        if body[4] != 2 || body[5] != 60 {
+                            ctx.fail(format!(
+                                "{tag}: cast-result status/problem {:02x?} != [02, 3c]",
+                                &body[4..6]
+                            ));
+                        }
+                        let mut want_perm = 0u32;
+                        for row in &step.store {
+                            let Ok(cg) = fix.sym_to_guid(row.caster) else {
+                                continue;
+                            };
+                            if cg == caster
+                                && row.key == step.req_id
+                                && (row.perm || row.expiry > step.now)
+                            {
+                                want_perm = u32::from(row.perm);
+                            }
+                        }
+                        if body[6..10] != want_perm.to_le_bytes() {
+                            ctx.fail(format!(
+                                "{tag}: cast-result perm {:02x?} != {want_perm:08x}",
+                                &body[6..10]
+                            ));
+                        }
+                    }
+                } else {
+                    let want_problem = if passive { 23 } else { deny_code };
+                    if body.len() != 6 {
+                        ctx.fail(format!("{tag}: cast-result len {}", body.len()));
+                    } else {
+                        if body[4] != 2 {
+                            ctx.fail(format!("{tag}: cast-result status {} != 2", body[4]));
+                        }
+                        if body[5] != want_problem {
+                            ctx.fail(format!(
+                                "{tag}: cast-result problem {} != {want_problem}",
+                                body[5]
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -4638,7 +4715,8 @@ fn probe_405_gat2_dead_caster_cooldown_first() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 60, "wire byte must be 60");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 60, "wire byte must be 60");
 }
 
 /// JEF-405 GAT-2 GCD characterization pin (golden dead:0, stays
@@ -4678,7 +4756,8 @@ fn probe_405_gat2_dead_caster_gcd_second() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 19, "wire byte must be 19");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 19, "wire byte must be 19");
 }
 
 /// JEF-405 GAT-2b (golden dead:1): a dead caster with a cast in the slot
@@ -4715,7 +4794,8 @@ fn probe_405_gat2_dead_caster_slot_first() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 97, "wire byte must be 97");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 97, "wire byte must be 97");
 }
 
 /// JEF-405 GAT-3a (golden control:7): a stunned caster with GCD 1500
@@ -4752,7 +4832,8 @@ fn probe_405_gat3_loc_cooldown_first() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 60, "wire byte must be 60");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 60, "wire byte must be 60");
 }
 
 /// JEF-405 GAT-3b (golden precedence:1): a stunned caster casting an
@@ -4792,7 +4873,8 @@ fn probe_405_gat3_loc_known_first() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 145, "wire byte must be 145");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 145, "wire byte must be 145");
 }
 
 /// JEF-405 GAT-4a (golden combo:11): a finisher (91034, ex 0x100000)
@@ -4831,7 +4913,8 @@ fn probe_405_gat4_combo_targets_first() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 10, "wire byte must be 10");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
 }
 
 /// JEF-405 GAT-4b (THEOREM pin, no golden): a reagent spell cast with
@@ -4883,7 +4966,8 @@ fn probe_405_gat4_reagents_targets_first() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 101, "wire byte must be 101");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 101, "wire byte must be 101");
 }
 
 /// JEF-405 GAT-4 null-unit skip pin (GAT-18 sub-item, absorbed): a
@@ -4920,7 +5004,8 @@ fn probe_405_gat4_null_unit_skip_pins_power() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 77, "wire byte must be 77");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 77, "wire byte must be 77");
 }
 
 /// Round-trip pin 1/3 (resurrect + reagents): a resurrect-corpse cast
@@ -4969,7 +5054,8 @@ fn probe_405_gat4_resurrect_reagents_pin() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 40, "wire byte must be 40");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 40, "wire byte must be 40");
 }
 
 /// Round-trip pin 2/3 (skinning + reagents): a skinning cast with a
@@ -5039,7 +5125,8 @@ fn probe_405_gat4_skinning_reagents_pin() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 40, "wire byte must be 40");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 40, "wire byte must be 40");
 }
 
 /// Round-trip pin 3/3 (insignia + reagents): a skin-player-corpse cast
@@ -5087,7 +5174,8 @@ fn probe_405_gat4_insignia_reagents_pin() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 40, "wire byte must be 40");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 40, "wire byte must be 40");
 }
 
 /// JEF-405 GAT-11 (golden downrank:10): casting 91080 (rank 2, lvl 50)
@@ -5124,7 +5212,8 @@ fn probe_405_gat11_downrank_in_target_block() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 43, "wire byte must be 43");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
 }
 
 /// JEF-405 GAT-11 control: rank-adequate hostile target still fails
@@ -5160,7 +5249,8 @@ fn fix_405_gat11_adequate_rank_still_hostile() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 10, "wire byte must be 10");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
 }
 
 /// JEF-405 GAT-11 friendly polarity: rank 2 91080 at a level-5
@@ -5195,7 +5285,8 @@ fn fix_405_gat11_friendly_inadequate_lowlevel() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 43, "wire byte must be 43");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
 }
 
 /// JEF-405 GAT-11 fallback: a non-unit-arm mode (63 =
@@ -5255,5 +5346,288 @@ fn fix_405_gat11_nonunit_mode_deferred_fallback() {
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 43, "wire byte must be 43");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
+}
+
+// JEF-414 packet-shape pins (ARM2, adopted live).
+/// JEF-414 ARM2-L0 (JEF-299): a successful instant keeps the 5-byte `OK`
+/// shape (`u32 id + u8 0`, `Spell.cpp:4546`) — GREEN both pre/post shape fix.
+/// Staging: alive + 91001 `Unit` non-triggered.
+#[test]
+fn probe_414_arm2_l0_success_ok_shape_stays() {
+    let mut fix = setup(41420);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM2-L0 success => {outcome:?}");
+    assert_eq!(outcome, CastOutcome::Started, "clean cast must start");
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0].len(), 5, "OK shape stays 5 bytes");
+    assert_eq!(packets[0][4], 0, "status byte must be 0");
+    eprintln!("414 ARM2-L0 wire bytes: {:02x?}", packets[0]);
+}
+
+/// JEF-414 ARM2-L1 (mirrors golden explicit:3): an `LOS` failure must emit
+/// the 6-byte shape (`u32 id + 02 + 2a`, `Spell.cpp:4541-4543`). Staging:
+/// caster origin + victim wall spot `(20,0,10)` + 91004. RED pre-fix: 5-byte
+/// body `[id]2a`.
+#[test]
+fn probe_414_arm2_l1_los_failure_shifted_shape() {
+    let mut fix = setup(41421);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(20.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM2-L1 wall LOS => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LINE_OF_SIGHT),
+        "wall-blocked cast must fail 42"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("414 ARM2-L1 wire bytes: {:02x?}", packets[0]);
+    assert_eq!(
+        packets[0].len(),
+        6,
+        "failure shape must be 6 bytes; RED pre-fix: 5"
+    );
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 42, "reason byte must be 42");
+}
+
+/// JEF-414 ARM2-L2 (golden gcdcd:8): a passive `NOT_READY` keeps verdict 60
+/// but the wire problem byte must be `DONT_REPORT` (23) — C++ sends
+/// `passive ? 23 : result` (`Spell.cpp:4543`). Staging: alive + GCD 1500 +
+/// 91051 (passive). RED pre-fix: body code 60 (5-byte `[id]3c`).
+#[test]
+fn probe_414_arm2_l2_passive_notready_shifted_code() {
+    let mut fix = setup(41422);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91051);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91051,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM2-L2 passive GCD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "passive with live GCD must fail 60"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("414 ARM2-L2 wire bytes: {:02x?}", packets[0]);
+    assert_eq!(packets[0].len(), 6, "failure shape must be 6 bytes");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(
+        packets[0][5], 23,
+        "passive problem byte must be 23; RED pre-fix: 60"
+    );
+}
+
+/// JEF-414 ARM2-L3 (golden gcdcd:4): a cooldown-on-event `NOT_READY` must
+/// emit the 10-byte shape (`u32 id + 02 + 3c + u32 perm`,
+/// `Spell.cpp:4546-4549`) with the live permanent-hold flag (0 here: empty
+/// store, GCD-led deny). Staging: alive + GCD 1500 + 91061 (on-event). RED
+/// pre-fix: 5-byte body.
+#[test]
+fn probe_414_arm2_l3_onevent_notready_perm_flag() {
+    let mut fix = setup(41423);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91061);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91061,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM2-L3 on-event GCD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "on-event with live GCD must fail 60"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("414 ARM2-L3 wire bytes: {:02x?}", packets[0]);
+    assert_eq!(
+        packets[0].len(),
+        10,
+        "on-event shape must be 10 bytes; RED pre-fix: 5"
+    );
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 60, "reason byte must be 60");
+    assert_eq!(
+        &packets[0][6..10],
+        &[0, 0, 0, 0],
+        "perm flag must be live (0: no hold)"
+    );
+}
+
+/// JEF-414 ARM2-L4 (fresh-staged): a `DO_NOT_REPORT_SPELL_FAILURE`
+/// (`ex2 0x80`) `NOT_READY` collapses to the 5-byte OK shape (`u32 id +
+/// u8 0`, `Spell.cpp:4541-4542 + :4572-4573`) while the verdict stays 60.
+/// Staging: alive + GCD 1500 + custom row 91993 (`ex2 0x80`). RED
+/// pre-fix: 5-byte body `[id]3c` (status byte reads the verdict).
+#[test]
+fn probe_414_arm2_l4_dnr_notready_ok_shape() {
+    const ATTR_EX2_DO_NOT_REPORT_SPELL_FAILURE: u32 = 0x80;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91993);
+    row.attributes_ex2 |= ATTR_EX2_DO_NOT_REPORT_SPELL_FAILURE;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41424);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91993);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91993,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM2-L4 DNR GCD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "DNR with live GCD must fail 60"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("414 ARM2-L4 wire bytes: {:02x?}", packets[0]);
+    assert_eq!(
+        packets[0].len(),
+        5,
+        "DNR collapse must be 5 bytes (OK shape)"
+    );
+    assert_eq!(
+        u32::from_le_bytes([packets[0][0], packets[0][1], packets[0][2], packets[0][3]]),
+        91993,
+        "collapse carries the requested id"
+    );
+    assert_eq!(
+        packets[0][4], 0,
+        "collapse status byte must be 0; RED pre-fix: 60"
+    );
+}
+
+/// JEF-414 ARM2-L3b (fresh-staged): a cooldown-on-event `NOT_READY`
+/// with a live NON-permanent entry sends perm `u32` 0 — C++ sends
+/// the stored permanent flag gated on present-and-not-expired
+/// (`SpellCaster.cpp:2240-2248` + `SpellCaster.h:123-128`), so a
+/// live non-permanent hold reads 0. Staging: alive + forced
+/// (non-permanent) live plant on 91061 (on-event) + cast 91061.
+/// RED pre-fix: perm `u32` 1 (the `||` expiry term).
+#[test]
+fn probe_414_arm2_l3b_onevent_live_nonperm_perm_zero() {
+    let mut fix = setup(41425);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91061);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    // Forced plant: a live NON-permanent entry (forced adds pass
+    // `permanent=false` explicitly).
+    let entry = fix.stores.spells.get(91061).cloned().expect("91061 row");
+    fix.map
+        .add_cooldowns(p1, &entry, &mut Vec::new(), Some(8000));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91061,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM2-L3b forced live => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "live spell CD must fail 60"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("414 ARM2-L3b wire bytes: {:02x?}", packets[0]);
+    assert_eq!(packets[0].len(), 10, "on-event shape must be 10 bytes");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 60, "reason byte must be 60");
+    assert_eq!(
+        &packets[0][6..10],
+        &[0, 0, 0, 0],
+        "live non-perm hold sends perm 0; RED pre-fix: 1"
+    );
 }

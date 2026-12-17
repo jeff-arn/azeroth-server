@@ -444,6 +444,7 @@ fn fishing_cast_without_water_fails_not_fishable() {
     expected_ok.push(0);
     assert_eq!(results[0], expected_ok, "success result precedes GO");
     let mut expected = FISHING_SPELL.to_le_bytes().to_vec();
+    expected.push(2);
     expected.push(cast_result::FAILED_NOT_FISHABLE);
     assert_eq!(results[1], expected, "NOT_FISHABLE for dry land");
     assert!(

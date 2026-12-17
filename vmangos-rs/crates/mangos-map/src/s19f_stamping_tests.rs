@@ -363,9 +363,10 @@ fn life_tap_lethal_fizzles() {
     );
     let results = packets_to(&map.drain_events(), caster, opcode_id::SMSG_CAST_RESULT);
     assert_eq!(results.len(), 1, "one cast-result packet");
-    assert_eq!(results[0].len(), 5, "spell id + result byte");
+    assert_eq!(results[0].len(), 6, "spell id + status + problem");
+    assert_eq!(results[0][4], 2, "status byte must be 2");
     assert_eq!(
-        results[0][4],
+        results[0][5],
         cast_result::FAILED_FIZZLE,
         "lethal tap fizzles"
     );
