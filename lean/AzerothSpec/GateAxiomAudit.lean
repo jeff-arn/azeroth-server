@@ -220,6 +220,8 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.resolveDownrank_allow_low_pin
 #print axioms AzerothSpec.Gate.resolveDownrank_swap_pin
 #print axioms AzerothSpec.Gate.resolveDownrank_pending_pin
+#print axioms AzerothSpec.Gate.resolveDownrank_self_unit_pin
+#print axioms AzerothSpec.Gate.resolveDownrank_self_swap_pin
 
 /-! ## P-GAT-6 cast slot -/
 #print axioms AzerothSpec.Gate.gateCastSlot_of_occupied

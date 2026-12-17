@@ -1403,8 +1403,12 @@ different qualifying rank swaps the effective row (missing
 resolved row keeps the requested row, as
 `unwrap_or(spell)`); no qualifying rank keeps the row and
 arms the flag read in-block by `checkExplicitUnit`
-(P-GAT-19; EXC-GAT-11 CLOSED). The failure packet keeps
-the requested id
+(P-GAT-19; EXC-GAT-11 CLOSED) — except for a self
+unit-cast, which never arms (JEF-579 arm B: C++
+:5611-5613 gates the :5630-5635 miss on
+non_caster_target, while handler :331 selects for every
+unit target, so the swap half still runs for self). The
+failure packet keeps the requested id
 (cast.rs:36-39); packet bytes are OUT, so only the
 effective row and the flag are returned. -/
 def resolveDownrank (ctx : GateContext) (caster : CasterInfo)
@@ -1422,7 +1426,10 @@ def resolveDownrank (ctx : GateContext) (caster : CasterInfo)
         if id ≠ requested.id then
           ((lookupSpell ctx.spellTable id).getD requested, false)
         else (requested, false)
-    | none => (requested, true)
+    | none =>
+        match target with
+        | .unit v => (requested, v != caster.guid)
+        | _ => (requested, true)
   else (requested, false)
 
 /-- P-GAT-6 current-cast slot (cast.rs:113-118; C++

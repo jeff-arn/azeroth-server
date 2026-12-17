@@ -114,7 +114,9 @@ impl Map {
         // the resolved rank carries the power cost, GO
         // id, and aura; the failure packet keeps the
         // requested id. `None` (no rank qualifies) arms
-        // the in-target-block LOWLEVEL miss, read
+        // the in-target-block LOWLEVEL miss for a
+        // non-caster target — self-casts never arm
+        // (`Spell.cpp:5611-5613`; JEF-579 arm B) — read
         // post-LOS/pre-alive (`Spell.cpp:5630-5635`,
         // before the `:5706+` run; EXC-GAT-11 CLOSED).
         let mut lowlevel_fail = false;
@@ -136,7 +138,16 @@ impl Map {
                     (id, resolved)
                 }
                 None => {
-                    lowlevel_fail = true;
+                    // Arm B: a self-cast never arms the
+                    // miss (`Spell.cpp:5611-5613` gates
+                    // the whole region on
+                    // non_caster_target). The swap half
+                    // above still runs for self — the
+                    // handler selects for every unit
+                    // target (`SpellHandler.cpp:331`).
+                    if victim != caster {
+                        lowlevel_fail = true;
+                    }
                     (spell_id, spell)
                 }
                 Some(_) => (spell_id, spell),

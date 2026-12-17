@@ -1466,6 +1466,34 @@ theorem resolveDownrank_pending_pin :
         id := 100, spellLevel := 50,
         effects := [fxRankEffect] }).2 = true := by decide
 
+/-- JEF-579 arm B: a self unit-cast never arms the
+in-block flag, even when no rank qualifies (C++
+:5611-5613 gates the :5630-5635 miss on
+non_caster_target). -/
+theorem resolveDownrank_self_unit_pin :
+    (resolveDownrank
+      { fxCtx with
+        spellTable := fxRankSpells, chainTable := fxRankChains }
+      fxCaster fxOpts (.unit 1) 9
+      { fxSpell with
+        id := 100, spellLevel := 50,
+        effects := [fxRankEffect] })
+      = ({ fxSpell with
+        id := 100, spellLevel := 50,
+        effects := [fxRankEffect] }, false) := by decide
+
+/-- JEF-579 arm B: the swap half still runs for a self
+unit-cast (C++ handler :331 selects for every unit
+target) — only the miss arming is self-gated. -/
+theorem resolveDownrank_self_swap_pin :
+    (resolveDownrank
+      { fxCtx with
+        spellTable := fxRankSpells, chainTable := fxRankChains }
+      fxCaster fxOpts (.unit 1) 10
+      { fxSpell with
+        id := 100, spellLevel := 50,
+        effects := [fxRankEffect] }).1.id = 90 := by decide
+
 /-! ## P-GAT-6 cast slot -/
 
 /-- P-GAT-6 (EXC-GAT-12 CLOSED): a non-channeled
