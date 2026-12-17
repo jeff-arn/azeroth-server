@@ -786,20 +786,24 @@ theorem checkTargetCreatureType_mask_pins :
 
 /-! ## Power cost (P-GAT-9 body) -/
 
-/-- EXC-GAT-14 (named at `powerCost`): the flat arm is the
-rank-0 form `manaCost + manaCostPerLevel * (-baseLevel)`.
-No rank input exists in the signature; this pins the exact
-equation on the non-use-all-mana, no-percentage branch. -/
+/-- EXC-GAT-14 rank arm CLOSED (410-GAT-14a, named at
+`powerCost`): the flat arm is the ranked form
+`manaCost + manaCostPerLevel * (spellRank / 5 - baseLevel)`
+(`Spell.cpp:7051`), on the non-use-all-mana,
+no-percentage branch. -/
 theorem powerCost_flat_eq (s : SpellInfo) (c : CasterInfo)
     (hall : hasBit s.attributesEx attrExUseAllMana = false)
     (hpct : s.manaCostPercentage = 0) :
     powerCost s c
       = (if (s.manaCost : Int)
-            + (s.manaCostPerLevel : Int) * (-(s.baseLevel : Int))
+            + (s.manaCostPerLevel : Int)
+              * (((spellRank s c / 5 : Nat) : Int)
+                - (s.baseLevel : Int))
             < 0 then 0
           else ((s.manaCost : Int)
             + (s.manaCostPerLevel : Int)
-              * (-(s.baseLevel : Int))).toNat) := by
+              * (((spellRank s c / 5 : Nat) : Int)
+                - (s.baseLevel : Int))).toNat) := by
   unfold powerCost
   simp [hall, hpct]
 
@@ -824,8 +828,8 @@ theorem powerCost_flat_pin :
     powerCost { fxSpell with manaCost := 50 } fxCaster = 50 := by
   decide
 
-/-- EXC-GAT-14 pin: per-level term at base level 10,
-`100 + 5 * (-10) = 50`. -/
+/-- Rank-0 player read pin (14a-closed shape): per-level
+term at base level 10, `100 + 5 * (0 - 10) = 50`. -/
 theorem powerCost_per_level_pin :
     powerCost { fxSpell with
       manaCost := 100, manaCostPerLevel := 5,
@@ -860,6 +864,66 @@ theorem powerCost_flat_plus_pct_pin :
     powerCost { fxSpell with
       manaCost := 5, manaCostPercentage := 10 } fxCaster
       = 15 := by decide
+
+/-- EXC-GAT-14a: players read rank 0 at any level (the C++
+skill value is unmodeled). -/
+theorem spellRank_player_eq_zero (s : SpellInfo)
+    (c : CasterInfo) (h : c.isPlayerGuid = true) :
+    spellRank s c = 0 := by
+  unfold spellRank
+  simp [h]
+
+/-- EXC-GAT-14a: creatures read the caster level uncapped
+(`maxLevel` 0 disables the cap). -/
+theorem spellRank_creature_level_pin :
+    spellRank { fxSpell with maxSpellLevel := 0 }
+      { fxCaster with
+        isPlayerGuid := false, casterLevel := 10 }
+      = 10 := by decide
+
+/-- EXC-GAT-14a: the `maxLevel * 5` cap clamps high levels. -/
+theorem spellRank_creature_cap_pin :
+    spellRank { fxSpell with maxSpellLevel := 10 }
+      { fxCaster with
+        isPlayerGuid := false, casterLevel := 60 }
+      = 50 := by decide
+
+/-- EXC-GAT-14a: levels below the cap pass through. -/
+theorem spellRank_creature_below_cap_pin :
+    spellRank { fxSpell with maxSpellLevel := 10 }
+      { fxCaster with
+        isPlayerGuid := false, casterLevel := 10 }
+      = 10 := by decide
+
+/-- EXC-GAT-14a: the 91026 shape at creature rank 10 costs
+40 (`50 + 10 * (10 / 5 - 3)`); the probe asserts the gate
+denies a 39 pool. -/
+theorem powerCost_creature_rank_pin :
+    powerCost { fxSpell with
+      manaCost := 50, manaCostPerLevel := 10,
+      baseLevel := 3, maxSpellLevel := 0 }
+      { fxCaster with
+        isPlayerGuid := false, casterLevel := 10 }
+      = 40 := by decide
+
+/-- EXC-GAT-14a: the 91026 shape at player rank 0 costs 20
+(`50 + 10 * (0 - 3)`); golden power:10/11 pin this read. -/
+theorem powerCost_player_rank_zero_pin :
+    powerCost { fxSpell with
+      manaCost := 50, manaCostPerLevel := 10,
+      baseLevel := 3, maxSpellLevel := 0 }
+      fxCaster = 20 := by decide
+
+/-- EXC-GAT-14a: a capped rank flows through the cost
+equation (`maxLevel` 1 clamps rank 60 to 5:
+`50 + 10 * (5 / 5 - 3) = 30`). -/
+theorem powerCost_rank_cap_pin :
+    powerCost { fxSpell with
+      manaCost := 50, manaCostPerLevel := 10,
+      baseLevel := 3, maxSpellLevel := 1 }
+      { fxCaster with
+        isPlayerGuid := false, casterLevel := 60 }
+      = 30 := by decide
 
 /-! ## Shapeshift body (P-GAT-8) -/
 

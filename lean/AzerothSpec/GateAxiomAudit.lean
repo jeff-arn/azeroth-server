@@ -133,6 +133,13 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.powerCost_pct_health_pin
 #print axioms AzerothSpec.Gate.powerCost_pct_other_pin
 #print axioms AzerothSpec.Gate.powerCost_flat_plus_pct_pin
+#print axioms AzerothSpec.Gate.spellRank_player_eq_zero
+#print axioms AzerothSpec.Gate.spellRank_creature_level_pin
+#print axioms AzerothSpec.Gate.spellRank_creature_cap_pin
+#print axioms AzerothSpec.Gate.spellRank_creature_below_cap_pin
+#print axioms AzerothSpec.Gate.powerCost_creature_rank_pin
+#print axioms AzerothSpec.Gate.powerCost_player_rank_zero_pin
+#print axioms AzerothSpec.Gate.powerCost_rank_cap_pin
 
 /-! ## Shapeshift body (P-GAT-8) -/
 #print axioms AzerothSpec.Gate.shapeshiftCastError_code_set

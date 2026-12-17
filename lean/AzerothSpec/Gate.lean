@@ -609,6 +609,10 @@ structure SpellInfo where
   manaCostPerLevel : Nat
   /-- `base_level`, fields[29]. -/
   baseLevel : Nat
+  /-- `max_level`, fields[28]. 0 disables the rank cap
+  (oracle `maxLevel > 0` guard, `Unit.cpp:5332`). Default 0:
+  unstaged in goldens (probe-only, GAT-4b precedent). -/
+  maxSpellLevel : Nat := 0
   /-- `mana_cost_percentage`, fields[132]. -/
   manaCostPercentage : Nat
   /-- `range_index`, fields[37]. -/
@@ -746,6 +750,13 @@ structure CasterInfo where
   createMana : Nat
   /-- `create_health` (0 where no unit record). -/
   createHealth : Nat
+  /-- `unit_level(caster)` (0 where no unit record; GO
+  levels never read — Rust gates the rank read on
+  creature-or-pet). Default 0: no golden stages a leveled
+  creature caster (probe-only, GAT-4b precedent); the
+  staged creature rows all carry per-level-0 spells, so the
+  default is verdict-inert. -/
+  casterLevel : Nat := 0
   /-- Collected COST-mod sums (op 14), no charge drops at
   the check (`drop_charge = false`). -/
   costMods : SpellModSums
@@ -1136,22 +1147,39 @@ def checkTargetCreatureType (s : SpellInfo)
 
 /-! ## Power cost and shapeshift bodies (P-GAT-8, P-GAT-9) -/
 
-/-- `power_cost` (entry.rs:567-598; C++
+/-- `GetSpellRank` for the power-cost rank arm
+(`power_cost_rank`, cast.rs; `Unit::GetSpellRank`,
+`Unit.cpp:5332`; EXC-GAT-14 rank arm CLOSED by 410-GAT-14a):
+creatures read the caster level capped at
+`maxLevel * 5`; players read 0 (the C++ skill value,
+`Player.cpp:20270`, is unmodeled — Rust carries no skill
+values). GO casters are unstaged in the rank arm (Rust
+reads 0 there; the oracle takes a `Unit*`). -/
+def spellRank (s : SpellInfo) (caster : CasterInfo) : Nat :=
+  if caster.isPlayerGuid then 0
+  else if s.maxSpellLevel > 0
+    ∧ caster.casterLevel ≥ s.maxSpellLevel * 5 then
+    s.maxSpellLevel * 5
+  else caster.casterLevel
+
+/-- `power_cost` (entry.rs:573-605; C++
 `CalculatePowerCost`, Spell.cpp:7028-7100). Use-all-mana
 drains the whole pool (health reads the full health value);
-otherwise flat plus rank-0 per-level plus the percentage arm
+otherwise flat plus ranked per-level plus the percentage arm
 on create health (health), create mana (mana), or max power
 (everything else), floored at 0. Integer division is Rust
 `u32` division on the percentage arm; the flat arm is the
-Rust `i32` sum `manaCost + manaCostPerLevel * (-baseLevel)`,
-carried exactly.
+Rust `i32` sum
+`manaCost + manaCostPerLevel * (rank / 5 - baseLevel)`
+(`Spell.cpp:7051`), carried exactly.
 
-Named divergences, kept:
-* EXC-GAT-14: the per-level term uses rank 0
-  (entry.rs:584-585) where C++ uses `GetSpellRank` (:7051);
-  the C++ flat school modifier (:7080), creature-level
-  scaling (:7088), and percent multiplier (:7093) have no
-  Rust counterpart and none here.
+Divergences:
+* EXC-GAT-14 rank arm CLOSED by 410-GAT-14a: the per-level
+  term uses `spellRank` where the old code used rank 0.
+  Kept: the C++ flat school modifier (:7080),
+  creature-level scaling (:7088), and percent multiplier
+  (:7093) have no Rust counterpart and none here (arms
+  14b/14c/14d stay open).
 The spell-mod half (COST op, no charge drop at the check)
 is `gatePower` via the cooldown seam's `moddedDuration`. -/
 def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
@@ -1160,8 +1188,10 @@ def powerCost (s : SpellInfo) (caster : CasterInfo) : Nat :=
       caster.health
     else caster.powerForSpell
   else
+    let rank := spellRank s caster
     let flat : Int := (s.manaCost : Int)
-      + (s.manaCostPerLevel : Int) * (-(s.baseLevel : Int))
+      + (s.manaCostPerLevel : Int)
+        * (((rank / 5 : Nat) : Int) - (s.baseLevel : Int))
     let pct : Nat :=
       if s.manaCostPercentage ≠ 0 then
         let base : Nat :=

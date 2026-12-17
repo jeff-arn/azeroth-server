@@ -30,6 +30,25 @@ const SPELL_ATTR_PASSIVE: u32 = 0x0000_0040;
 const SPELL_ATTR_ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
 
 impl Map {
+    /// Power-cost spell rank (`Unit::GetSpellRank`,
+    /// `Unit.cpp:5332`): creatures and pets read the caster
+    /// level capped at `maxLevel * 5`. Players read 0 — the C++
+    /// `Player::GetSpellRank` skill value (`Player.cpp:20270`)
+    /// with no skill data modeled — and every other guid kind
+    /// keeps rank 0 too (the oracle takes a `Unit*`, so GO
+    /// levels never scale cost).
+    fn power_cost_rank(&self, caster: ObjectGuid, spell: &SpellEntry) -> u32 {
+        if !caster.is_creature_or_pet() {
+            return 0;
+        }
+        let level = self.unit_level(caster);
+        if spell.max_level > 0 && level >= spell.max_level * 5 {
+            spell.max_level * 5
+        } else {
+            level
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // one prepare path
     pub fn cast_spell(
         &mut self,
@@ -322,6 +341,7 @@ impl Map {
                 self.unit_value_u32(caster, offsets::UNIT_FIELD_HEALTH),
                 self.unit_base(caster).map_or(0, |u| u.create_mana),
                 self.unit_base(caster).map_or(0, |u| u.create_health),
+                self.power_cost_rank(caster, &spell),
             );
             // Cost mods at the power check never
             // drop a charge (the take site does).
@@ -2674,6 +2694,7 @@ impl Map {
                 self.unit_value_u32(caster, offsets::UNIT_FIELD_HEALTH),
                 self.unit_base(caster).map_or(0, |u| u.create_mana),
                 self.unit_base(caster).map_or(0, |u| u.create_health),
+                self.power_cost_rank(caster, &spell),
             );
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let power_cost = self

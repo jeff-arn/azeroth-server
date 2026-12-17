@@ -559,10 +559,16 @@ impl SpellEntry {
         tables.ranges.get(&self.range_index).map_or(0.0, |r| r.min)
     }
 
-    /// Power cost subset: flat + per-level (rank 0) + percentage
-    /// arm on create mana for mana, create health for health, max
-    /// power for the rest. No spell mods or cost auras. The
-    /// use-all-mana attribute drains the full pool.
+    /// Power cost subset: flat + ranked per-level
+    /// (`manaCost + manaCostPerLevel * (rank / 5 - baseLevel)`,
+    /// `Spell.cpp:7051`) + percentage arm on create mana for
+    /// mana, create health for health, max power for the rest.
+    /// No spell mods or cost auras. The use-all-mana attribute
+    /// drains the full pool. `spell_rank` is the C++
+    /// `GetSpellRank` read: creature level capped at
+    /// `maxLevel * 5` (`Unit.cpp:5332`), player skill value or 0
+    /// (`Player.cpp:20270`) — callers pass 0 for players since
+    /// Rust models no skill values.
     #[must_use]
     pub fn power_cost(
         &self,
@@ -571,6 +577,7 @@ impl SpellEntry {
         caster_health: u32,
         create_mana: u32,
         create_health: u32,
+        spell_rank: u32,
     ) -> u32 {
         const ATTR_EX_USE_ALL_MANA: u32 = 0x0000_0002;
         if self.attributes_ex & ATTR_EX_USE_ALL_MANA != 0 {
@@ -581,8 +588,8 @@ impl SpellEntry {
             };
         }
         #[allow(clippy::cast_possible_wrap)]
-        let mut cost: i32 =
-            self.mana_cost as i32 + self.mana_cost_per_level as i32 * -(self.base_level as i32);
+        let mut cost: i32 = self.mana_cost as i32
+            + self.mana_cost_per_level as i32 * (spell_rank as i32 / 5 - self.base_level as i32);
         if self.mana_cost_percentage != 0 {
             let base = match self.power_type {
                 p if p == crate::defines::power::HEALTH => create_health,
@@ -2816,11 +2823,28 @@ mod tests {
         let mut entry = entry_with([SpellEffectData::default(); 3]);
         entry.mana_cost_percentage = 100;
         entry.power_type = crate::defines::power::MANA;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500), 1200);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0), 1200);
         entry.power_type = crate::defines::power::HEALTH;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500), 1500);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0), 1500);
         entry.power_type = crate::defines::power::ENERGY;
-        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500), 3000);
+        assert_eq!(entry.power_cost(500, 3000, 2000, 1200, 1500, 0), 3000);
+    }
+
+    #[test]
+    fn ranked_per_level_cost_scales_with_rank() {
+        // `Spell.cpp:7051`: cost 50, per-level 10, base 3
+        // (the 91026 shape). Rank 0 (the player read) pays
+        // 20; rank 10 (a level-10 creature) pays 40.
+        let mut entry = entry_with([SpellEffectData::default(); 3]);
+        entry.mana_cost = 50;
+        entry.mana_cost_per_level = 10;
+        entry.base_level = 3;
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 0), 20);
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 10), 40);
+        // `maxLevel` caps the rank the caller passes, but a
+        // capped rank still flows through the same equation:
+        // rank 5 (cap for `maxLevel` 1) pays 30.
+        assert_eq!(entry.power_cost(0, 100, 100, 100, 100, 5), 30);
     }
 
     #[test]

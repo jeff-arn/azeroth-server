@@ -8531,6 +8531,47 @@ fn probe_410_gat6_expired_window_clears_mark() {
     );
 }
 
+/// JEF-410 GAT-14(a) rank leg: a level-10 CREATURE casting 91026
+/// (cost 50, per-level 10, base 3, `maxLevel` 0) pays
+/// `50 + 10 * (10/5 - 3)` = 40 — C++ ranks creatures by level
+/// (`Unit::GetSpellRank`, `Unit.cpp:5332`); players without skill
+/// data read rank 0 (the Rust shape today, pinned by power:10/11).
+/// Staging: hum (level 10, mana 39, `create_mana` 100 so the 580
+/// exemption cannot engage) + `skip_known` 91026 at `Unit(p2)`.
+/// RED pre-fix: Started (rank-0 cost 20).
+#[test]
+fn probe_410_gat14a_creature_rank_scales_cost() {
+    let mut fix = setup(41070);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 39, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91026,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("410 GAT-14(a) creature rank cost => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
+        "level-10 creature must pay rank cost 40 (39 short); RED pre-fix: Started (rank-0 cost 20)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
 /// JEF-578 core leg: a dest cast past max range AND behind the wall
 /// must fail 42 (`LINE_OF_SIGHT`) — LOS runs before range. Staging:
 /// taught 91015 (mode 8, STD max 30, reagentless) at

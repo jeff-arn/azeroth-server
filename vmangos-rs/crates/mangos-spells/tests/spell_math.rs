@@ -70,9 +70,9 @@ fn spell_math_matches_oracle() {
             e.id
         );
         // Oracle power cost used 1000 for every pool
-        // arm (max, health, create mana/health).
+        // arm (max, health, create mana/health) at rank 0.
         assert_eq!(
-            e.power_cost(0, 1000, 1000, 1000, 1000),
+            e.power_cost(0, 1000, 1000, 1000, 1000, 0),
             case.expected_power_cost,
             "power cost spell {} ({})",
             e.id,
