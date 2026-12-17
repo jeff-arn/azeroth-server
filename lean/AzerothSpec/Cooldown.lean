@@ -423,13 +423,16 @@ def hasCooldown (s : Store) (now caster : Nat) (spell : SpellCooldownInfo)
     && optionActive now (lookup s caster (categoryKey category))
   spellCd || catCd
 
-/-- GCD-5: the cast gate (Rust `cast.rs:107-109` +
-`:123-129`, sequenced around the dead gate with EXC-GAT-2
+/-- GCD-5: the cast gate (Rust `cast.rs:120-122` +
+`:143-154`, sequenced around the dead gate with EXC-GAT-2
 CLOSED): for a
 non-triggered cast, an active GCD counter or an active cooldown
 fails the cast with `FAILED_NOT_READY`; `none` means the cast
 passes this gate (other gates are outside the seam). C++ fails
 through `CheckCast`'s `HasGCD` test (`Spell.cpp:5497-5502`).
+The cooldown half exempts passive spells (`Spell.cpp:5482`;
+GAT-13 passive half CLOSED by 406-GAT-9) while the GCD half
+keeps no exemption, matching C++.
 EXC-GATE-11 (scoping): the C++ cooldown gate is player-only and
 exempts autorepeat; the Rust gate keys any caster, so the model
 takes an opaque caster and checks player-ness nowhere (it gates
@@ -439,7 +442,8 @@ def castGate (gcdUntil now : Nat) (triggered : Bool) (s : Store)
     (caster : Nat) (spell : SpellCooldownInfo)
     (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Option Nat :=
   if !triggered && (gcdActive gcdUntil now
-      || hasCooldown s now caster spell itemEntry itemRows) then
+      || (!isPassive spell
+        && hasCooldown s now caster spell itemEntry itemRows)) then
     some failedNotReady
   else none
 

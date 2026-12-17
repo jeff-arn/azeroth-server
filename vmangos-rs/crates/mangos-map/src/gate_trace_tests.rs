@@ -143,7 +143,7 @@ use crate::stores::WorldStores;
 use crate::vmaps::INTERNAL_MID;
 
 /// Expected golden-step count. Bump together with the generator.
-const EXPECTED_STEPS: u32 = 272;
+const EXPECTED_STEPS: u32 = 275;
 
 /// Symbolic guids (mirrored from `GateGen.lean`).
 const SYM_P1: u32 = 11;
@@ -1272,6 +1272,13 @@ fn trace_stores() -> WorldStores {
     e.reagents[0] = I_REAGENT as i32;
     e.reagent_counts[0] = 1;
     push(e);
+    // Allow-while-dead probe (dead-gate bypass, 406-GAT-9): request-row
+    // staged only, mirroring `GateGen.gAllowDead` (not in `tableIds`, so
+    // the golden `table` echo stays byte-identical).
+    push(SpellEntry {
+        attributes: 0x0080_0000,
+        ..gate_spell(91083)
+    });
     // Rowless script-near probes (no script-target rows fail closed).
     for (id, a) in [(91084, 38), (91085, 40)] {
         let mut e = gate_spell(id);
@@ -3400,9 +3407,16 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
         ctx.fail(format!("{tag}: golden {want} != real {outcome:?}"));
     }
     // Cast-result pins (`cast.rs:47-52` fail closure,
-    // `cast.rs:2520-2521` success send,
+    // `cast.rs:2544-2545` success send,
     // `cooldown.rs:send_cast_result`): the packet fires exactly
-    // when the cast is non-triggered with a player caster. Denies
+    // when the cast is non-triggered with a player caster —
+    // except allows from a DEAD caster, which emit none:
+    // `execute_cast` returns early for dead non-triggered
+    // casters (`cast.rs:2273-2278`) before the success send.
+    // (Residual: whether C++ would send GO + the success close
+    // for a dead bypass-cast is unstageable there — passives
+    // are never player-cast — so the DRT records current Rust
+    // execution, and pins only the verdict here.) Denies
     // carry the REQUESTED id; allows carry the EFFECTIVE
     // (post-downrank) id plus code 0 (success close); triggered
     // casts and unknown spells emit none (EXC-GAT-29). Wire shape
@@ -3421,7 +3435,10 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
             }
         }
     }
-    let expect_packet = !step.opts.triggered && caster.is_player() && want != "unknown";
+    let expect_packet = !step.opts.triggered
+        && caster.is_player()
+        && want != "unknown"
+        && (want != "allow" || step.caster.alive);
     if expect_packet {
         if results.len() != 1 {
             ctx.fail(format!("{tag}: {} cast-result packets", results.len()));
@@ -5630,4 +5647,275 @@ fn probe_414_arm2_l3b_onevent_live_nonperm_perm_zero() {
         &[0, 0, 0, 0],
         "live non-perm hold sends perm 0; RED pre-fix: 1"
     );
+}
+
+// ===== Batch-8b runtime RED legs: JEF-406 dead gate (GAT-9) + power (GAT-15)
+// (coordinator-triaged, `#[ignore]`d for fixer adoption). Each asserts FIXED
+// behavior; RED pre-fix matches the predicted buggy observation quoted in
+// its message. Staging mirrors `install_step` exactly. =====
+
+/// JEF-406 GAT-9a: a dead aura-triggered cast must fail `DONT_REPORT` (23) —
+/// the C++ dead check (`Spell.cpp:5489-5495`) only bypasses triggered
+/// non-`byaura` casts, returning 23 for `byaura`. Staging: dead + triggered +
+/// `byaura` + cost-0 instant 91001. Wire: zero `SMSG_CAST_RESULT` (triggered
+/// silence, EXC-GAT-29); the discriminating signal is `SMSG_SPELL_GO`
+/// presence (RED `Started`) versus absence (fixed `Failed`). RED pre-fix:
+/// `Started` + GO present.
+#[test]
+fn probe_406_gat9a_dead_triggered_byaura_dont_report() {
+    let mut fix = setup(40610);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            triggered_by_aura: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("406 GAT-9a dead+triggered+byaura => {outcome:?}");
+    let mut cast_packets = Vec::new();
+    let mut go_count = 0;
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_CAST_RESULT {
+                cast_packets.push(packet.body().to_vec());
+            }
+            if packet.opcode() == op::SMSG_SPELL_GO {
+                go_count += 1;
+            }
+        }
+    }
+    eprintln!("406 GAT-9a wire: cast={} go={go_count}", cast_packets.len());
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "dead aura-triggered cast must fail 23; RED pre-fix: Started"
+    );
+    assert!(
+        cast_packets.is_empty(),
+        "triggered denies emit no cast-result packet (EXC-GAT-29)"
+    );
+    assert_eq!(
+        go_count, 0,
+        "failed cast emits no GO; RED pre-fix: GO present"
+    );
+}
+
+/// JEF-406 GAT-9b: a dead caster casting a passive spell (non-triggered) must
+/// be ALLOWED — the C++ dead check skips `SPELL_ATTR_PASSIVE`
+/// (`Spell.cpp:5490`). Staging: dead + 91051 (passive, cost 10) +
+/// non-triggered. RED pre-fix: `Failed(19)`.
+#[test]
+fn probe_406_gat9b_dead_passive_allows() {
+    let mut fix = setup(40611);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91051);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91051,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("406 GAT-9b dead+passive => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "dead caster with passive must allow; RED pre-fix: Failed(19)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("406 GAT-9b wire: {} cast-result packets", packets.len());
+}
+
+/// JEF-406 GAT-9c: a dead caster casting an `ALLOW_CAST_WHILE_DEAD` spell
+/// (non-triggered) must be ALLOWED — the C++ dead check bypasses
+/// `SPELL_ATTR_ALLOW_CAST_WHILE_DEAD` (`SpellDefines.h:800`,
+/// `Spell.cpp:5490`). Staging: dead + custom 91990 (91001 clone + allow-dead
+/// bit) + non-triggered. RED pre-fix: `Failed(19)`.
+#[test]
+fn probe_406_gat9c_dead_allow_while_dead_allows() {
+    const ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91990);
+    row.attributes |= ALLOW_CAST_WHILE_DEAD;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40612);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91990);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91990,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("406 GAT-9c dead+allow-dead => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "dead caster with allow-while-dead must allow; RED pre-fix: Failed(19)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("406 GAT-9c wire: {} cast-result packets", packets.len());
+}
+
+/// JEF-406 Q2 (absorbed one-liner, GAT-13 passive-cooldown half): a dead
+/// caster casting a passive spell with a LIVE spell cooldown must still be
+/// ALLOWED — the C++ cooldown arm skips passive spells (`Spell.cpp:5482`),
+/// so post-GAT-9 the dead-gate passive bypass stays reachable. Staging:
+/// dead + 91051 (passive, cost 10) + non-triggered + live spell CD
+/// (expiry 8000 @ now 0). RED pre-fix: `Failed(60)` (the spell-CD arm
+/// fires before the dead gate).
+#[test]
+fn fix_406_q2_dead_passive_live_cd_allows() {
+    let mut fix = setup(40615);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, false, 60, 100, 100, 0, false).expect("caster dead");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91051);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.cooldowns.insert(
+        (p1, 91051),
+        crate::map::CooldownEntry {
+            expiry_ms: 8000,
+            item_id: 0,
+            permanent: false,
+            category: 0,
+            spell_id: 91051,
+        },
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91051,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("406 Q2 dead+passive+live-CD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "dead caster with passive + live CD must allow; RED pre-fix: Failed(60)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("406 Q2 wire: {} cast-result packets", packets.len());
+}
+
+/// JEF-406 GAT-15 (golden id67, power:13): an unknown power type (99) with
+/// cost 10 must fail `DONT_REPORT` (23) — C++ `CheckPower` returns 23 for
+/// `powerType >= MAX_POWERS` (`Spell.cpp:7121-7125`) before the pool read.
+/// Staging: alive + 91028 (pow 99, cost 10). Wire: one packet, code byte 23
+/// (pre-414 5-byte shape; 414 shifts it to `b[5]`). RED pre-fix: `Failed(77)`
+/// + byte 77.
+#[test]
+#[ignore = "JEF-406 GAT-15: unknown power must fail 23 (red leg)"]
+fn probe_406_gat15_unknown_power_dont_report() {
+    let mut fix = setup(40613);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91028);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91028,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("406 GAT-15 pow99 cost10 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "unknown power must fail 23; RED pre-fix: Failed(77)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 23, "wire byte must be 23");
+}
+
+/// JEF-406 GAT-15b: a zero-cost unknown power type must still fail
+/// `DONT_REPORT` (23) — the C++ unknown-type arm fires before the pool read
+/// regardless of cost (`Spell.cpp:7121-7125`). Staging: alive + custom 91991
+/// (pow 99, cost 0). RED pre-fix: `Started` (zero cost passes the pool read).
+#[test]
+#[ignore = "JEF-406 GAT-15b: zero-cost unknown power must fail 23 (red leg)"]
+fn probe_406_gat15b_zero_cost_unknown_power_dont_report() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91991);
+    row.power_type = 99;
+    row.mana_cost = 0;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 40614);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91991);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91991,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("406 GAT-15b pow99 cost0 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "zero-cost unknown power must fail 23; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 23, "wire byte must be 23");
 }

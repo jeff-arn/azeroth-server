@@ -174,9 +174,13 @@ full audit on every build.
 
 /-! ## P-GAT-2 dead caster -/
 #print axioms AzerothSpec.Gate.gateDeadCaster_of_dead
+#print axioms AzerothSpec.Gate.gateDeadCaster_of_triggered_byaura
 #print axioms AzerothSpec.Gate.gateDeadCaster_of_alive
+#print axioms AzerothSpec.Gate.gateDeadCaster_of_passive
+#print axioms AzerothSpec.Gate.gateDeadCaster_of_allow_while_dead
 #print axioms AzerothSpec.Gate.gateDeadCaster_of_triggered
 #print axioms AzerothSpec.Gate.gateDeadCaster_eq_some_iff
+#print axioms AzerothSpec.Gate.gateDeadCaster_eq_some_dontReport_iff
 #print axioms AzerothSpec.Gate.gateDeadCaster_pins
 
 /-! ## P-GAT-3 loss of control -/
@@ -224,6 +228,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateSpellCooldown_some_code
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_triggered
 #print axioms AzerothSpec.Gate.gateSpellCooldown_empty_store_pin
+#print axioms AzerothSpec.Gate.gateSpellCooldown_of_passive
 #print axioms AzerothSpec.Gate.gateGcd_some_code
 #print axioms AzerothSpec.Gate.gateGcd_of_triggered
 #print axioms AzerothSpec.Gate.gateGcd_boundary_pin

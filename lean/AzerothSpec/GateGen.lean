@@ -531,6 +531,13 @@ def gStances4 : SpellInfo :=
 def gPassiveReag : SpellInfo :=
   { gQuiet with id := 91082, attributes := attrPassiveBit, reagents := [(91601, 1)] }
 
+/-- Allow-while-dead probe (dead-gate bypass, EXC-GAT-9
+CLOSED by 406-GAT-9). Staged via request rows only, not the
+installed table, so the `table` echo — and every existing
+golden line — stays byte-identical. -/
+def gAllowDead : SpellInfo :=
+  { gQuiet with id := 91083, attributes := attrAllowCastWhileDead }
+
 /-- Rowless script-near unit probe (38 without script rows). -/
 def gMode38Rowless : SpellInfo :=
   { gQuiet with id := 91084, effects := [fx 2 38 0 true] }
@@ -630,6 +637,7 @@ def spellById : Nat → SpellInfo
   | 91080 => gRankH2
   | 91081 => gStances4
   | 91082 => gPassiveReag
+  | 91083 => gAllowDead
   | 91084 => gMode38Rowless
   | 91085 => gMode40Rowless
   | _ => gQuiet
@@ -1617,6 +1625,17 @@ def triggeredSteps : List StepDef :=
   , { quietStep with reqId := 91071, victimIdx := 2, victim := { baseVictim with casterFacingVictim := false }, stance := { baseStance with casterO := true }, opts := { baseOpts with triggered := true }, ctx := { baseCtx with scriptVerdict := some 124 } }
   ]
 
+/-- Batch D+1, dead-gate bypass matrix (EXC-GAT-9 CLOSED by
+406-GAT-9; appended last so earlier ids never shift):
+deadgate:0 denies 23 (dead aura-triggered), deadgate:1
+allows (dead passive), deadgate:2 allows (dead
+allow-while-dead). -/
+def deadgateSteps : List StepDef :=
+  [ { quietStep with caster := { baseCaster with unitAlive := false }, opts := { baseOpts with triggered := true, triggeredByAura := true } }
+  , { quietStep with reqId := 91051, caster := { baseCaster with unitAlive := false } }
+  , { quietStep with reqId := 91083, caster := { baseCaster with unitAlive := false } }
+  ]
+
 def traces : List TraceDef :=
   [ { name := "smoke", steps := smokeSteps }
   , { name := "dead", steps := deadSteps }
@@ -1644,6 +1663,7 @@ def traces : List TraceDef :=
   , { name := "precedence", steps := precedenceSteps }
   , { name := "itemcast", steps := itemcastSteps }
   , { name := "triggered", steps := triggeredSteps }
+  , { name := "deadgate", steps := deadgateSteps }
   ]
 
 /-- The golden trace JSONL lines, IDs assigned sequentially from 0. -/

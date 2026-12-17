@@ -641,13 +641,15 @@ theorem castGate_denied_of_gcd (gu now : Nat) (s : Store) (c : Nat)
     castGate gu now false s c sp ie rows = some failedNotReady := by
   simp [castGate, gcdActive, h]
 
-/-- An active cooldown alone denies a non-triggered cast with
-`FAILED_NOT_READY`. -/
+/-- An active cooldown alone denies a non-triggered
+non-passive cast with `FAILED_NOT_READY` (GAT-13 passive
+half CLOSED by 406-GAT-9: passives skip this half). -/
 theorem castGate_denied_of_cooldown (gu now : Nat) (s : Store) (c : Nat)
     (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+    (hp : isPassive sp = false)
     (h : hasCooldown s now c sp ie rows = true) :
     castGate gu now false s c sp ie rows = some failedNotReady := by
-  simp [castGate, h]
+  simp [castGate, hp, h]
 
 /-- Both halves inactive means the gate passes (`none`; other cast
 gates are outside the seam). -/
@@ -665,7 +667,7 @@ theorem castGate_some_code (gu now : Nat) (tr : Bool) (s : Store) (c x : Nat)
     (h : castGate gu now tr s c sp ie rows = some x) :
     x = failedNotReady := by
   by_cases hc : (!tr && (gcdActive gu now ||
-      hasCooldown s now c sp ie rows)) = true
+      (!isPassive sp && hasCooldown s now c sp ie rows))) = true
   · simp [castGate, hc] at h
     exact h.symm
   · simp [castGate, hc] at h
@@ -707,7 +709,7 @@ theorem castGate_entry_boundary_denied (expiry : Nat) (h : 1 ≤ expiry) :
         [] = some failedNotReady := by
   simp [castGate, gcdActive, hasCooldown, optionActive, entryActive,
     timedEntry, cooldownDurations, noCatSpell, lookup, insert, remove,
-    emptyStore]
+    emptyStore, isPassive, attrPassive]
   omega
 
 /-- Gate boundary ALLOWED on a timed entry: the same attempt at

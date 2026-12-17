@@ -326,8 +326,14 @@ def preventionPacify : Nat := 2
 
 /-- `SPELL_ATTR_PASSIVE` (cooldown.rs:219; cooldown seam
 `attrPassive`). The reagent gate and the rank fast cases test
-it; P-GAT-7's missing passive exemption is GAT-13. -/
+it; the dead gate and the spell-CD arm bypass on it
+(EXC-GAT-9 CLOSED, GAT-13 passive half CLOSED by 406-GAT-9). -/
 def attrPassiveBit : Nat := attrPassive
+
+/-- `SPELL_ATTR_ALLOW_CAST_WHILE_DEAD` (cast.rs:30;
+C++ `SpellDefines.h:800`): dead-gate bypass
+(EXC-GAT-9 CLOSED by 406-GAT-9). -/
+def attrAllowCastWhileDead : Nat := 0x0080_0000
 
 /-- `SPELL_ATTR_NOT_SHAPESHIFT`, Attributes bit 16
 (spells.rs `ATTR_NOT_SHAPESHIFT`). -/
@@ -1182,22 +1188,24 @@ failure packet is emitted. -/
 def emitsFailurePacket (opts : CastOptions) : Bool :=
   !opts.triggered
 
-/-- P-GAT-2 dead caster (cast.rs:114-117; C++
-Spell.cpp:5489-5495). PARTIAL. Order at this seam matches
+/-- P-GAT-2 dead caster (cast.rs:131-142; C++
+Spell.cpp:5489-5495). EXACT. Order at this seam matches
 C++ (EXC-GAT-2 CLOSED by 405-GAT-2: slot, then the
 spell-cooldown arm, then dead, then the GCD arm;
 EXC-GAT-4 CLOSED by 405-GAT-4 for the power/reagents/combo
-tail).
-
-Divergences kept:
-* EXC-GAT-9: no passive or `ALLOW_CAST_WHILE_DEAD`
-  (SpellDefines.h:800) bypass; a dead aura-triggered cast
-  PROCEEDS here (triggered skips wholesale) where C++
-  returns `DONT_REPORT` (:5492). -/
-def gateDeadCaster (caster : CasterInfo)
+tail). EXC-GAT-9 CLOSED by 406-GAT-9: passive and
+`ALLOW_CAST_WHILE_DEAD` (SpellDefines.h:800) bypass, only
+triggered non-`byaura` casts skip, and a dead
+aura-triggered cast fails `DONT_REPORT` (:5492). -/
+def gateDeadCaster (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) : Option Nat :=
-  if !casterAlive caster && !opts.triggered then
-    some failedCasterDead
+  if !casterAlive caster
+      && !(hasBit s.attributes attrPassiveBit)
+      && !(hasBit s.attributes attrAllowCastWhileDead)
+      && !(opts.triggered && !opts.triggeredByAura) then
+    some (if opts.triggeredByAura then
+      AzerothSpec.Cooldown.excGate7FailedDontReport
+      else failedCasterDead)
   else none
 
 /-- P-GAT-3 loss-of-control flags (cast.rs:150-172; C++
@@ -1313,9 +1321,12 @@ Named exceptions riding here, all kept:
   leans to a parity fix; no fix is modeled here.
 * EXC-GATE-11 (cooldown seam): C++ gates players only and
   exempts autorepeat; Rust keys any caster.
-* EXC-GAT-13: no passive exemption (:5482), no silence
-  lockout (`CheckLockout`, SpellCaster.cpp:2165-2175 via
-  :2225), no BG `WAIT_LEAVE` `DONT_REPORT` (:5505-5508).
+* EXC-GAT-13: passive exemption (:5482) CLOSED by
+  406-GAT-9 (at `gateSpellCooldown`; the GCD arm keeps no
+  exemption, matching C++); no silence lockout
+  (`CheckLockout`, SpellCaster.cpp:2165-2175 via :2225),
+  no BG `WAIT_LEAVE` `DONT_REPORT` (:5505-5508) — both
+  halves stay OPEN.
 The pipeline sequences the two arms around the dead gate
 (EXC-GAT-2 CLOSED): `gateSpellCooldown` runs before dead,
 `gateGcd` first inside `gatesAfterSlot`; this joint form
@@ -1327,16 +1338,18 @@ def gateGcdCooldown (caster : CasterInfo) (s : SpellInfo)
     now opts.triggered store caster.guid (cooldownInfo s)
     opts.castItemEntry opts.castItemRows
 
-/-- P-GAT-7 spell-cooldown arm (cast.rs:107-109; C++
+/-- P-GAT-7 spell-cooldown arm (cast.rs:120-122; C++
 Spell.cpp:5481-5486, `IsSpellReady`
 SpellCaster.cpp:2202-2229). Runs after the slot check and
 before the dead gate (EXC-GAT-2 CLOSED): the `hasCooldown`
 half of `castGate` over `cooldownInfo` — compose, do not
-remodel. -/
+remodel — plus the passive exemption (:5482; GAT-13
+passive half CLOSED by 406-GAT-9). -/
 def gateSpellCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
-  if !opts.triggered && hasCooldown store now caster.guid
+  if !opts.triggered && !(hasBit s.attributes attrPassiveBit)
+      && hasCooldown store now caster.guid
       (cooldownInfo s) opts.castItemEntry opts.castItemRows then
     some failedNotReady
   else none
@@ -2264,7 +2277,7 @@ def checkCast (ctx : GateContext) (caster : CasterInfo)
           match gateSpellCooldown caster s opts now store with
           | some code => .failed code
           | none =>
-          match gateDeadCaster caster opts with
+          match gateDeadCaster caster s opts with
           | some code => .failed code
           | none =>
               match gatesAfterSlot ctx caster s target victim

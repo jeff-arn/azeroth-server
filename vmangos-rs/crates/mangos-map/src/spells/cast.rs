@@ -22,6 +22,12 @@ const SPELL_ATTR_ON_NEXT_SWING: u32 = 0x0000_0400;
 /// `SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE`
 /// (`SpellDefines.h:779`, D5).
 const SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE: u32 = 0x0000_0004;
+/// `SPELL_ATTR_PASSIVE` (`SpellDefines.h:783`, D6):
+/// dead-gate and spell-cooldown bypass.
+const SPELL_ATTR_PASSIVE: u32 = 0x0000_0040;
+/// `SPELL_ATTR_ALLOW_CAST_WHILE_DEAD`
+/// (`SpellDefines.h:800`, D23): dead-gate bypass.
+const SPELL_ATTR_ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
 
 impl Map {
     #[allow(clippy::too_many_lines)] // one prepare path
@@ -101,20 +107,38 @@ impl Map {
         // Charged spell modifiers dropped for this
         // cast.
         let mut applied_mods: Vec<(u32, u8)> = Vec::new();
+        // Spell attribute bypasses read by the
+        // cooldown and dead arms below (`CheckCast`
+        // :5482 + :5489-5495).
+        let passive = spell.attributes & SPELL_ATTR_PASSIVE != 0;
         // Spell-cooldown arm first (`CheckCast`
         // Spell.cpp:5481-5486, before the dead check
         // :5489-5495; EXC-GAT-2 CLOSED): a dead caster
         // with a live spell cooldown fails here.
-        if !options.triggered && self.has_cooldown(caster, &spell, options.cast_item) {
+        // Passive spells skip the arm (`:5482`; the
+        // GCD arm below keeps no such exemption).
+        if !options.triggered && !passive && self.has_cooldown(caster, &spell, options.cast_item) {
             return fail(self, cast_result::FAILED_NOT_READY);
         }
         // Dead-caster gate (`CheckCast` :5489-5495;
         // EXC-GAT-2 CLOSED): after the spell-cooldown
-        // arm, before GCD. Triggered casts skip the
-        // gate (EventAI DEATH casts like Eject Sneed).
+        // arm, before GCD. Passive and
+        // allow-while-dead spells bypass, as do
+        // triggered non-aura casts (EventAI DEATH
+        // casts like Eject Sneed); a dead
+        // aura-triggered cast fails `DONT_REPORT`
+        // (EXC-GAT-9 CLOSED).
         let alive = self.unit_base_mut(caster).is_some_and(|u| u.is_alive());
-        if !alive && !options.triggered {
-            return fail(self, cast_result::FAILED_CASTER_DEAD);
+        let dead_bypass = passive
+            || spell.attributes & SPELL_ATTR_ALLOW_CAST_WHILE_DEAD != 0
+            || (options.triggered && !options.triggered_by_aura);
+        if !alive && !dead_bypass {
+            let reason = if options.triggered_by_aura {
+                cast_result::FAILED_DONT_REPORT
+            } else {
+                cast_result::FAILED_CASTER_DEAD
+            };
+            return fail(self, reason);
         }
         if !options.triggered {
             // GCD arm (`CheckCast` :5497-5502, after the

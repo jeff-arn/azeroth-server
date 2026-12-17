@@ -1081,40 +1081,100 @@ theorem emitsFailurePacket_triggered_pin :
 
 /-! ## P-GAT-2 dead caster -/
 
-/-- P-GAT-2: dead and non-triggered fails `CASTER_DEAD`. -/
+/-- P-GAT-2: dead, non-bypassed, non-triggered fails
+`CASTER_DEAD` (EXC-GAT-9 CLOSED by 406-GAT-9). -/
 theorem gateDeadCaster_of_dead (c : CasterInfo)
-    (o : CastOptions) (h1 : casterAlive c = false)
-    (h2 : o.triggered = false) :
-    gateDeadCaster c o = some failedCasterDead := by
-  simp [gateDeadCaster, h1, h2]
+    (s : SpellInfo) (o : CastOptions)
+    (h1 : casterAlive c = false)
+    (hp : hasBit s.attributes attrPassiveBit = false)
+    (ha : hasBit s.attributes attrAllowCastWhileDead = false)
+    (h2 : o.triggered = false)
+    (hb : o.triggeredByAura = false) :
+    gateDeadCaster c s o = some failedCasterDead := by
+  simp [gateDeadCaster, h1, hp, ha, h2, hb]
+
+/-- P-GAT-2: a dead aura-triggered cast fails `DONT_REPORT`
+(EXC-GAT-9 CLOSED by 406-GAT-9). -/
+theorem gateDeadCaster_of_triggered_byaura (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions)
+    (h1 : casterAlive c = false)
+    (hp : hasBit s.attributes attrPassiveBit = false)
+    (ha : hasBit s.attributes attrAllowCastWhileDead = false)
+    (hb : o.triggeredByAura = true) :
+    gateDeadCaster c s o = some excGate7FailedDontReport := by
+  simp [gateDeadCaster, h1, hp, ha, hb]
 
 /-- P-GAT-2: a living caster passes. -/
 theorem gateDeadCaster_of_alive (c : CasterInfo)
-    (o : CastOptions) (h : casterAlive c = true) :
-    gateDeadCaster c o = none := by
+    (s : SpellInfo) (o : CastOptions)
+    (h : casterAlive c = true) :
+    gateDeadCaster c s o = none := by
   simp [gateDeadCaster, h]
 
-/-- EXC-GAT-9 (named at `gateDeadCaster`): a dead triggered
-cast proceeds past this gate. Pinned as Rust behaves. -/
+/-- P-GAT-2: passive spells bypass the dead gate
+(EXC-GAT-9 CLOSED by 406-GAT-9). -/
+theorem gateDeadCaster_of_passive (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions)
+    (hp : hasBit s.attributes attrPassiveBit = true) :
+    gateDeadCaster c s o = none := by
+  simp [gateDeadCaster, hp]
+
+/-- P-GAT-2: allow-while-dead spells bypass the dead gate
+(EXC-GAT-9 CLOSED by 406-GAT-9). -/
+theorem gateDeadCaster_of_allow_while_dead (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions)
+    (ha : hasBit s.attributes attrAllowCastWhileDead = true) :
+    gateDeadCaster c s o = none := by
+  simp [gateDeadCaster, ha]
+
+/-- P-GAT-2 (EXC-GAT-9 CLOSED by 406-GAT-9): only a dead
+triggered NON-`byaura` cast proceeds past this gate. -/
 theorem gateDeadCaster_of_triggered (c : CasterInfo)
-    (o : CastOptions) (h : o.triggered = true) :
-    gateDeadCaster c o = none := by
-  simp [gateDeadCaster, h]
+    (s : SpellInfo) (o : CastOptions) (h : o.triggered = true)
+    (hb : o.triggeredByAura = false) :
+    gateDeadCaster c s o = none := by
+  simp [gateDeadCaster, h, hb]
 
-/-- P-GAT-2 characterization: the gate fails exactly on
-dead-and-non-triggered, with the single code 19. -/
+/-- P-GAT-2 characterization: the gate fails 19 exactly on
+dead, non-bypassed, non-triggered, non-`byaura`. -/
 theorem gateDeadCaster_eq_some_iff (c : CasterInfo)
-    (o : CastOptions) :
-    gateDeadCaster c o = some failedCasterDead
-      ↔ (casterAlive c = false ∧ o.triggered = false) := by
+    (s : SpellInfo) (o : CastOptions) :
+    gateDeadCaster c s o = some failedCasterDead
+      ↔ (casterAlive c = false
+        ∧ hasBit s.attributes attrPassiveBit = false
+        ∧ hasBit s.attributes attrAllowCastWhileDead = false
+        ∧ o.triggered = false ∧ o.triggeredByAura = false) := by
   unfold gateDeadCaster
-  split_ifs with h <;> simp_all
+  split_ifs with h <;> simp_all [excGate7FailedDontReport, failedCasterDead]
 
-/-- P-GAT-2 concrete pin: dead baseline fails, alive passes. -/
+/-- P-GAT-2 characterization: the gate fails `DONT_REPORT`
+exactly on dead, non-bypassed, `byaura` (`byaura` unsets
+the triggered skip whatever `triggered` reads). -/
+theorem gateDeadCaster_eq_some_dontReport_iff (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) :
+    gateDeadCaster c s o = some excGate7FailedDontReport
+      ↔ (casterAlive c = false
+        ∧ hasBit s.attributes attrPassiveBit = false
+        ∧ hasBit s.attributes attrAllowCastWhileDead = false
+        ∧ o.triggeredByAura = true) := by
+  unfold gateDeadCaster
+  split_ifs with h <;> simp_all [excGate7FailedDontReport, failedCasterDead]
+
+/-- P-GAT-2 concrete pins: dead baseline fails 19, dead
+`byaura` fails 23, passive and allow-while-dead pass,
+alive passes. -/
 theorem gateDeadCaster_pins :
-    gateDeadCaster { fxCaster with unitAlive := false } fxOpts
+    gateDeadCaster { fxCaster with unitAlive := false } fxSpell fxOpts
         = some failedCasterDead
-      ∧ gateDeadCaster fxCaster fxOpts = none := by decide
+      ∧ gateDeadCaster { fxCaster with unitAlive := false } fxSpell
+          { fxOpts with triggered := true, triggeredByAura := true }
+        = some excGate7FailedDontReport
+      ∧ gateDeadCaster { fxCaster with unitAlive := false }
+          { fxSpell with attributes := attrPassiveBit } fxOpts = none
+      ∧ gateDeadCaster { fxCaster with unitAlive := false }
+          { fxSpell with attributes := attrAllowCastWhileDead } fxOpts
+        = none
+      ∧ gateDeadCaster fxCaster fxSpell fxOpts = none := by decide
 
 /-! ## P-GAT-3 loss of control -/
 
@@ -1400,6 +1460,15 @@ theorem gateSpellCooldown_of_triggered (c : CasterInfo)
 theorem gateSpellCooldown_empty_store_pin :
     gateSpellCooldown fxCaster fxSpell fxOpts 0
       emptyStore = none := by decide
+
+/-- P-GAT-7 spell-CD arm: passive spells bypass (GAT-13
+passive half CLOSED by 406-GAT-9). -/
+theorem gateSpellCooldown_of_passive (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store)
+    (hp : hasBit s.attributes attrPassiveBit = true) :
+    gateSpellCooldown c s o now store = none := by
+  simp [gateSpellCooldown, hp]
 
 /-- P-GAT-7 GCD arm single code: any denial is
 `FAILED_NOT_READY`. -/
@@ -2892,7 +2961,7 @@ theorem checkCast_unknown_iff (ctx : GateContext)
       cases gateKnownSpell c o <;>
         cases gateCastSlot c o <;>
         cases gateSpellCooldown c s o now store <;>
-        cases gateDeadCaster c o <;>
+        cases gateDeadCaster c s o <;>
         cases gatesAfterSlot ctx c s t v o now store p <;> simp
 
 /-- Head of chain: a dead-caster failure is the verdict
@@ -2906,7 +2975,7 @@ theorem checkCast_failed_of_dead (ctx : GateContext)
     (h1 : gateKnownSpell c o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = none)
-    (h : gateDeadCaster c o = some code) :
+    (h : gateDeadCaster c s o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
   simp [checkCast, hres, h1, h2, h3, h]
@@ -2960,7 +3029,7 @@ theorem checkCast_failed_of_tail (ctx : GateContext)
     (h1 : gateKnownSpell c o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = none)
-    (h4 : gateDeadCaster c o = none)
+    (h4 : gateDeadCaster c s o = none)
     (h5 : gatesAfterSlot ctx c s t v o now store p
         = some code) :
     checkCast ctx c (some r) t v o now store
@@ -2983,7 +3052,7 @@ theorem checkCast_started_iff (ctx : GateContext)
           ∧ gateKnownSpell c o = none
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
-          ∧ gateDeadCaster c o = none
+          ∧ gateDeadCaster c s o = none
           ∧ gatesAfterSlot ctx c s t v o now store p = none := by
   cases req with
   | none => simp [checkCast]
@@ -3018,8 +3087,8 @@ theorem checkCast_started_iff (ctx : GateContext)
                 t v o now store p code hres h1 h2 hd
               rw [h] at hf
               simp at hf
-        have h4 : gateDeadCaster c o = none := by
-          cases hd : gateDeadCaster c o with
+        have h4 : gateDeadCaster c s o = none := by
+          cases hd : gateDeadCaster c s o with
           | none => rfl
           | some code =>
               have hf := checkCast_failed_of_dead ctx c r s t v o
@@ -3060,7 +3129,7 @@ theorem checkCast_started_all_gates (ctx : GateContext)
           ∧ gateKnownSpell c o = none
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
-          ∧ gateDeadCaster c o = none
+          ∧ gateDeadCaster c s o = none
           ∧ gateGcd c o now = none
           ∧ gateShapeshift c s o = none
           ∧ gateAuraState20 s t v = none
@@ -3176,8 +3245,8 @@ theorem checkCast_started_pin :
       attrEx3IgnoreCasterModifiers, cooldownInfo, hasBit,
       attrExUseAllMana, powerMana, AzerothSpec.Cast.powerHealth,
       fxCaster, fxSpell, fxOpts]
-  have hdead : gateDeadCaster fxCaster fxOpts = none :=
-    gateDeadCaster_pins.2
+  have hdead : gateDeadCaster fxCaster fxSpell fxOpts = none :=
+    gateDeadCaster_pins.2.2.2.2
   have hres := resolveDownrank_self_pin
   have htgt := checkTarget_caster_mode_pin
   have hloc : gateLossOfControl fxCaster fxSpell fxOpts = none := by
