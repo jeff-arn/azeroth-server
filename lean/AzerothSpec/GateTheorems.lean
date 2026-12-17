@@ -1271,47 +1271,70 @@ theorem gateLossOfControl_code_set (c : CasterInfo)
 
 /-- EXC-GAT-10 unknown-drop CLOSED (named at
 `gateKnownSpell`): a non-triggered client-path cast of an
-untaught spell hits the known-miss marker (`failedUnknown`,
+untaught spell hits the handler-miss marker (`failedUnknown`,
 145); `checkCast` maps it to silent `.unknownSpell`. -/
-theorem gateKnownSpell_of_unknown (c : CasterInfo)
+theorem gateKnownSpell_of_unknown (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (h0 : o.triggered = false)
     (h1 : o.skipKnown = false)
     (h2 : o.castItemEntry = none)
     (h3 : c.knowsRequested = false) :
-    gateKnownSpell c o = some failedUnknown := by
+    gateKnownSpell c s o = some failedUnknown := by
   simp [gateKnownSpell, h0, h1, h2, h3]
 
-/-- P-GAT-4: triggered casts skip the known check (no known
-check in C++ `CheckCast`). -/
-theorem gateKnownSpell_of_triggered (c : CasterInfo)
+/-- EXC-GAT-10 passive half CLOSED (named at
+`gateKnownSpell`): a non-triggered client-path cast of a
+passive spell by a player hits the handler-miss marker,
+even when taught (C++ drops `IsPassiveSpell()` in the
+same handler `||`). -/
+theorem gateKnownSpell_of_passive (c : CasterInfo) (s : SpellInfo)
+    (o : CastOptions) (h0 : o.triggered = false)
+    (h1 : o.skipKnown = false)
+    (h2 : o.castItemEntry = none)
+    (h3 : c.isPlayerGuid = true)
+    (h4 : hasBit s.attributes attrPassiveBit = true) :
+    gateKnownSpell c s o = some failedUnknown := by
+  simp [gateKnownSpell, h0, h1, h2, h3, h4]
+
+/-- P-GAT-4: triggered casts skip the handler check (no
+known/passive check in C++ `CheckCast`). -/
+theorem gateKnownSpell_of_triggered (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (h : o.triggered = true) :
-    gateKnownSpell c o = none := by
+    gateKnownSpell c s o = none := by
   simp [gateKnownSpell, h]
 
 /-- P-GAT-4: `skip_known` passes. -/
-theorem gateKnownSpell_of_skip (c : CasterInfo)
+theorem gateKnownSpell_of_skip (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (h : o.skipKnown = true) :
-    gateKnownSpell c o = none := by
+    gateKnownSpell c s o = none := by
   simp [gateKnownSpell, h]
 
 /-- P-GAT-4: item casts pass. -/
-theorem gateKnownSpell_of_item (c : CasterInfo)
+theorem gateKnownSpell_of_item (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (e : Nat)
     (h : o.castItemEntry = some e) :
-    gateKnownSpell c o = none := by
+    gateKnownSpell c s o = none := by
   simp [gateKnownSpell, h]
 
-/-- P-GAT-4: known spells pass. -/
-theorem gateKnownSpell_of_known (c : CasterInfo)
-    (o : CastOptions) (h : c.knowsRequested = true) :
-    gateKnownSpell c o = none := by
-  simp [gateKnownSpell, h]
+/-- P-GAT-4: known non-passive spells pass. -/
+theorem gateKnownSpell_of_known (c : CasterInfo) (s : SpellInfo)
+    (o : CastOptions) (h : c.knowsRequested = true)
+    (hp : hasBit s.attributes attrPassiveBit = false) :
+    gateKnownSpell c s o = none := by
+  simp [gateKnownSpell, h, hp]
 
-/-- EXC-GAT-10 (narrowed open for passive + self-negative):
+/-- P-GAT-4: creatures pass the passive arm (the C++
+handler is player-only; creatures cast direct). -/
+theorem gateKnownSpell_of_creature_passive (c : CasterInfo) (s : SpellInfo)
+    (o : CastOptions) (h : c.isPlayerGuid = false)
+    (hk : c.knowsRequested = true) :
+    gateKnownSpell c s o = none := by
+  simp [gateKnownSpell, h, hk]
+
+/-- EXC-GAT-10 (narrowed open for self-negative only):
 the gate never returns the recorded `NOT_KNOWN` code. -/
-theorem gateKnownSpell_ne_notKnown (c : CasterInfo)
+theorem gateKnownSpell_ne_notKnown (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) :
-    gateKnownSpell c o ≠ some failedNotKnown := by
+    gateKnownSpell c s o ≠ some failedNotKnown := by
   unfold gateKnownSpell
   split_ifs <;> simp [failedUnknown, failedNotKnown]
 
@@ -3321,18 +3344,20 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
 /-! ## Composed pipeline: `checkCast` totality -/
 
 /-- Unknown spells are the missing-row verdict plus the
-silent known-miss (EXC-GAT-10 unknown-drop CLOSED): no
-later gate returns silent. -/
+silent handler-miss (EXC-GAT-10 unknown-drop + passive
+halves CLOSED): no later gate returns silent. -/
 theorem checkCast_unknown_iff (ctx : GateContext)
     (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) :
     checkCast ctx c req t v o now store = .unknownSpell
-      ↔ req.isNone ∨ (gateKnownSpell c o).isSome := by
+      ↔ match req with
+        | none => True
+        | some r => (gateKnownSpell c r o).isSome := by
   cases req with
   | none => simp [checkCast]
   | some r =>
-      cases hk : gateKnownSpell c o with
+      cases hk : gateKnownSpell c r o with
       | some code =>
           simp [checkCast, hk]
       | none =>
@@ -3353,7 +3378,7 @@ theorem checkCast_failed_of_dead (ctx : GateContext)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
-    (h1 : gateKnownSpell c o = none)
+    (h1 : gateKnownSpell c r o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = none)
     (h : gateDeadCaster c s o = some code) :
@@ -3361,15 +3386,16 @@ theorem checkCast_failed_of_dead (ctx : GateContext)
       = .failed code := by
   simp [checkCast, hres, h1, h2, h3, h]
 
-/-- Head of chain: the known-spell miss drops silently
-(EXC-GAT-10 unknown-drop CLOSED; EXC-GAT-3 CLOSED: control
-moved post-power, so the known gate now beats it;
-EXC-GAT-2 CLOSED: known beats dead, matching the handler). -/
+/-- Head of chain: the handler miss drops silently
+(EXC-GAT-10 unknown-drop + passive halves CLOSED; EXC-GAT-3
+CLOSED: control moved post-power, so the handler gate now
+beats it; EXC-GAT-2 CLOSED: handler beats dead, matching
+the C++ handler). -/
 theorem checkCast_unknown_of_known (ctx : GateContext)
     (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
-    (h : gateKnownSpell c o = some code) :
+    (h : gateKnownSpell c r o = some code) :
     checkCast ctx c (some r) t v o now store
       = .unknownSpell := by
   simp [checkCast, h]
@@ -3379,7 +3405,7 @@ theorem checkCast_failed_of_slot (ctx : GateContext)
     (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
-    (h1 : gateKnownSpell c o = none)
+    (h1 : gateKnownSpell c r o = none)
     (h2 : gateCastSlot c o = some code) :
     checkCast ctx c (some r) t v o now store
       = .failed code := by
@@ -3394,7 +3420,7 @@ theorem checkCast_failed_of_spellcd (ctx : GateContext)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
-    (h1 : gateKnownSpell c o = none)
+    (h1 : gateKnownSpell c r o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = some code) :
     checkCast ctx c (some r) t v o now store
@@ -3407,7 +3433,7 @@ theorem checkCast_failed_of_tail (ctx : GateContext)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
     (hres : resolveDownrank ctx c o t v.level r = (s, p))
-    (h1 : gateKnownSpell c o = none)
+    (h1 : gateKnownSpell c r o = none)
     (h2 : gateCastSlot c o = none)
     (h3 : gateSpellCooldown c s o now store = none)
     (h4 : gateDeadCaster c s o = none)
@@ -3430,7 +3456,7 @@ theorem checkCast_started_iff (ctx : GateContext)
     checkCast ctx c req t v o now store = .started
       ↔ ∃ r s p, req = some r
           ∧ resolveDownrank ctx c o t v.level r = (s, p)
-          ∧ gateKnownSpell c o = none
+          ∧ gateKnownSpell c r o = none
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
           ∧ gateDeadCaster c s o = none
@@ -3444,8 +3470,8 @@ theorem checkCast_started_iff (ctx : GateContext)
       simp only [Option.some.injEq]
       constructor
       · intro h
-        have h1 : gateKnownSpell c o = none := by
-          cases hd : gateKnownSpell c o with
+        have h1 : gateKnownSpell c r o = none := by
+          cases hd : gateKnownSpell c r o with
           | none => rfl
           | some code =>
               have hf := checkCast_unknown_of_known ctx c r t v o
@@ -3508,7 +3534,7 @@ theorem checkCast_started_all_gates (ctx : GateContext)
     checkCast ctx c req t v o now store = .started
       ↔ ∃ r s p, req = some r
           ∧ resolveDownrank ctx c o t v.level r = (s, p)
-          ∧ gateKnownSpell c o = none
+          ∧ gateKnownSpell c r o = none
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
           ∧ gateDeadCaster c s o = none
@@ -3632,8 +3658,8 @@ theorem checkCast_started_pin :
   have htgt := checkTarget_caster_mode_pin
   have hloc : gateLossOfControl fxCaster fxSpell fxOpts = none := by
     decide
-  have hknown : gateKnownSpell fxCaster fxOpts = none :=
-    gateKnownSpell_of_known _ _ rfl
+  have hknown : gateKnownSpell fxCaster fxSpell fxOpts = none :=
+    gateKnownSpell_of_known _ _ _ rfl rfl
   have hslot : gateCastSlot fxCaster fxOpts = none :=
     gateCastSlot_of_free _ _ rfl
   have hspellcd : gateSpellCooldown fxCaster fxSpell fxOpts 0

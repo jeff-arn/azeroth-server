@@ -1347,26 +1347,29 @@ def gateLossOfControl (caster : CasterInfo)
     some failedPacified
   else none
 
-/-- P-GAT-4 known spell (cast.rs:60-71; C++
+/-- P-GAT-4 known spell + passive handler drop (cast.rs:60-79; C++
 SpellHandler.cpp:299-306). EXC-GAT-10 unknown-drop CLOSED:
 a client-path cast of an untaught spell drops silently
 (`.unknownSpell`, no packet), like the C++ handler return;
 triggered casts skip (no known check in C++ `CheckCast`).
-The gate still returns `failedUnknown` (145) as the
-known-miss marker; `checkCast` maps it to silent.
+EXC-GAT-10 passive half CLOSED: a client-path cast of a
+taught passive spell drops silently too (C++ drops
+`IsPassiveSpell()` in the same handler `||`), player-only
+(the C++ handler is a player-session handler; creatures
+cast direct). The gate still returns `failedUnknown` (145)
+as the handler-miss marker; `checkCast` maps it to silent.
 
 Narrowed open:
-* EXC-GAT-10 (passive half): Rust has no passive-cast
-  refusal (C++ drops passives at :300).
 * EXC-GAT-10 (self-negative half): the handler
   self-negative `BAD_TARGETS` arm
   (SpellHandler.cpp:320-328) is absent.
-  Those handler arms stay OUT. -/
-def gateKnownSpell (caster : CasterInfo)
+  That handler arm stays OUT. -/
+def gateKnownSpell (caster : CasterInfo) (spell : SpellInfo)
     (opts : CastOptions) : Option Nat :=
   if !opts.triggered && !opts.skipKnown
       && opts.castItemEntry.isNone
-      && !caster.knowsRequested then
+      && (!caster.knowsRequested
+        || (caster.isPlayerGuid && hasBit spell.attributes attrPassiveBit)) then
     some failedUnknown
   else none
 
@@ -2503,7 +2506,7 @@ def checkCast (ctx : GateContext) (caster : CasterInfo)
   match requested with
   | none => .unknownSpell
   | some r =>
-      match gateKnownSpell caster opts with
+      match gateKnownSpell caster r opts with
       | some _ => .unknownSpell
       | none =>
           let (s, lowlevelPending) := resolveDownrank ctx

@@ -57,16 +57,20 @@ impl Map {
             CastOutcome::Failed(reason)
         };
 
-        // Handler known-spell gate (`SpellHandler.cpp:299-306`;
-        // EXC-GAT-10 unknown-drop CLOSED): a client-path cast of
-        // an untaught spell drops silently (no packet), like the
-        // C++ handler return. Triggered casts skip (no known
+        // Handler known-spell + passive gate (`SpellHandler.cpp:299-306`;
+        // EXC-GAT-10 unknown-drop + passive halves CLOSED): a client-path cast
+        // of an untaught or passive spell drops silently (no packet), like the
+        // C++ handler return. Triggered casts skip (no known/passive
         // check in C++ `CheckCast`), as do item casts and
-        // `skip_known` callers (self-res, creatures).
+        // `skip_known` callers (self-res, internal). The passive arm is
+        // player-only (the C++ handler is a player-session handler;
+        // creatures cast direct and `player_knows_spell` already
+        // exempts them from the known arm).
+        let passive_drop = caster.is_player() && spell.attributes & SPELL_ATTR_PASSIVE != 0;
         if !options.triggered
             && !options.skip_known
             && options.cast_item.is_none()
-            && !self.player_knows_spell(caster, spell_id)
+            && (!self.player_knows_spell(caster, spell_id) || passive_drop)
         {
             return CastOutcome::UnknownSpell;
         }

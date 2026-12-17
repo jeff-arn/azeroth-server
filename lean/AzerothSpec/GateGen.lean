@@ -1262,8 +1262,9 @@ def slotSteps : List StepDef :=
 
 /-- Batch A, GCD/cooldown keys: boundaries, EXC-GATE-7 pins
 (on-event and by-aura carry 60), creature gating
-(EXC-GATE-11), the passive no-exemption (EXC-GAT-13), and
-the item-row pick. -/
+(EXC-GATE-11), the passive no-exemption (EXC-GAT-13;
+gcdcd:8 now drops silent at the 407b handler gate before
+reaching GCD), and the item-row pick. -/
 def gcdcdSteps : List StepDef :=
   [ { quietStep with now := 7999, reqId := 91059, store := [(symP1, 91059, { expiryMs := 8000, itemId := 0, permanent := false, category := 0, spellId := 0 })] }
   , { quietStep with now := 8000, reqId := 91059, store := [(symP1, 91059, { expiryMs := 8000, itemId := 0, permanent := false, category := 0, spellId := 0 })] }
@@ -1325,7 +1326,9 @@ def powerSteps : List StepDef :=
   ]
 
 /-- Batch B, reagents and totems: counts, passive/creature
-skips, the triggered master rules, slot-0 zero. -/
+skips (reagent:4 now drops silent at the 407b handler gate
+before reaching reagents), the triggered master rules,
+slot-0 zero. -/
 def reagentSteps : List StepDef :=
   [ { quietStep with reqId := 91030, caster := { baseCaster with itemCounts := [(91601, 1)] } }
   , { quietStep with reqId := 91030, caster := { baseCaster with itemCounts := [(91601, 2)] } }
@@ -1387,9 +1390,10 @@ def behindSteps : List StepDef :=
   ]
 
 /-- Batch B, downrank: swap proof, keep proofs (fast,
-passive, allow-bit, unranked, unshaped), triggered/item/
-non-unit keeps, LOWLEVEL in-block (EXC-GAT-11 CLOSED),
-mid-walk basis. -/
+passive — downrank:2 now drops silent at the 407b handler
+gate before reaching downrank — allow-bit, unranked,
+unshaped), triggered/item/non-unit keeps, LOWLEVEL
+in-block (EXC-GAT-11 CLOSED), mid-walk basis. -/
 def downrankSteps : List StepDef :=
   [ { quietStep with reqId := 91050, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, level := 5 }, caster := { baseCaster with powerForSpell := 60 } }
   , { quietStep with reqId := 91050, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, level := 25 }, caster := { baseCaster with powerForSpell := 60 } }
@@ -1632,8 +1636,10 @@ def triggeredSteps : List StepDef :=
 /-- Batch D+1, dead-gate bypass matrix (EXC-GAT-9 CLOSED by
 406-GAT-9; appended last so earlier ids never shift):
 deadgate:0 denies 23 (dead aura-triggered), deadgate:1
-allows (dead passive), deadgate:2 allows (dead
-allow-while-dead). -/
+drops silent (dead passive client-path hits the 407b
+handler passive drop; the dead-bypass pin lives in the
+live 406-GAT-9b test, restaged to `skip_known`),
+deadgate:2 allows (dead allow-while-dead). -/
 def deadgateSteps : List StepDef :=
   [ { quietStep with caster := { baseCaster with unitAlive := false }, opts := { baseOpts with triggered := true, triggeredByAura := true } }
   , { quietStep with reqId := 91051, caster := { baseCaster with unitAlive := false } }

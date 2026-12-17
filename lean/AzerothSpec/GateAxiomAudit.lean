@@ -198,10 +198,12 @@ full audit on every build.
 
 /-! ## P-GAT-4 known spell -/
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_unknown
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_passive
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_triggered
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_skip
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_item
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_known
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_creature_passive
 #print axioms AzerothSpec.Gate.gateKnownSpell_ne_notKnown
 
 /-! ## P-GAT-5 downrank resolution -/

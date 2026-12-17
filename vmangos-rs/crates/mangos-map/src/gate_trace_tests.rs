@@ -3627,9 +3627,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("slot-triggered-skip", step);
     }
-    // EXC-GAT-13: passive spells take the GCD deny (no exemption).
+    // EXC-GAT-13 + 407b handler drop: passive client-path casts drop
+    // silent before reaching GCD (the GCD arm itself keeps no passive
+    // exemption — now internal-only, unpinned by goldens since L2 moved
+    // to pet-76 for the suppression handoff).
     if step.trace == "gcdcd" && step.idx == 8 {
-        if step.gate != "deny:60" || step.req_row.attr & 0x40 == 0 {
+        if step.gate != "unknown" || step.req_row.attr & 0x40 == 0 {
             ctx.fail(format!("{here}: EXC-GAT-13: gate {}", step.gate));
         }
         ctx.hit("exc-gat-13", step);
@@ -3847,9 +3850,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("reagent-arms", step);
     }
-    // Reagent skips: counts met, totem met, passive,
-    // creature, triggered masters.
-    if step.trace == "reagent" && [1, 3, 4, 5, 6, 8, 9].contains(&step.idx) {
+    // Reagent skips: counts met, totem met, creature,
+    // triggered masters (reagent:4 passive moved to the 407b handler
+    // drop — `unknown`, no longer reaching reagents).
+    if step.trace == "reagent" && [1, 3, 5, 6, 8, 9].contains(&step.idx) {
         if step.gate != "allow" {
             ctx.fail(format!("{here}: reagent-skips: gate {}", step.gate));
         }
@@ -3923,10 +3927,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("downrank-swap", step);
     }
-    // Downrank keep proofs: fast, passive, allow-bit,
-    // unranked, triggered, item, non-unit, mid-walk.
-    if step.trace == "downrank" && [1, 2, 3, 4, 5, 6, 7, 8, 11].contains(&step.idx) {
-        let want = if [2, 3, 5, 6, 7].contains(&step.idx) {
+    // Downrank keep proofs: fast, allow-bit, unranked,
+    // triggered, item, non-unit, mid-walk (downrank:2 passive moved
+    // to the 407b handler drop — `unknown`, no longer reaching
+    // downrank).
+    if step.trace == "downrank" && [1, 3, 4, 5, 6, 7, 8, 11].contains(&step.idx) {
+        let want = if [3, 5, 6, 7].contains(&step.idx) {
             "allow"
         } else {
             "deny:77"
@@ -5495,13 +5501,25 @@ fn probe_414_arm2_l1_los_failure_shifted_shape() {
     assert_eq!(packets[0][5], 42, "reason byte must be 42");
 }
 
-/// JEF-414 ARM2-L2 (golden gcdcd:8): a passive `NOT_READY` keeps verdict 60
-/// but the wire problem byte must be `DONT_REPORT` (23) — C++ sends
-/// `passive ? 23 : result` (`Spell.cpp:4543`). Staging: alive + GCD 1500 +
-/// 91051 (passive). RED pre-fix: body code 60 (5-byte `[id]3c`).
+/// JEF-414 ARM2-L2 (was golden gcdcd:8, now decoupled): a triggered passive
+/// `NO_PET` failure stays wire-silent pre-suppression — C++ sends triggered
+/// failures (`Spell.cpp:4522-4533`), but Rust suppresses them until the
+/// 414-suppression commit lands. Restaged by JEF-407 arm (b): the handler
+/// passive drop silences client-path passives, and triggered casts skip the
+/// GCD gate (both sides, `Spell.cpp:5498`), so the pin moved from
+/// passive+GCD-60 to passive+pet-76 to keep a triggered passive failure.
+/// Staging: alive + triggered + no pet + custom passive 91070 (pet-target).
+/// HANDOFF: the 414-suppression commit flips this to emit (1 packet, 6-byte,
+/// problem byte `DONT_REPORT` 23 per the passive shift `Spell.cpp:4543`).
 #[test]
 fn probe_414_arm2_l2_passive_notready_shifted_code() {
-    let mut fix = setup(41422);
+    const ATTR_PASSIVE: u32 = 0x40;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91070);
+    row.attributes |= ATTR_PASSIVE;
+    row.effects[0] = fx1(2, 5, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41422);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
@@ -5509,32 +5527,28 @@ fn probe_414_arm2_l2_passive_notready_shifted_code() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);
-    teach_only(&mut fix, p1, 91051);
+    teach_only(&mut fix, p1, 91070);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
-    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
     let _ = fix.map.drain_events();
     let outcome = fix.map.cast_spell(
         p1,
-        91051,
+        91070,
         CastTarget::Unit(p2),
         CastOptions {
+            triggered: true,
             ..Default::default()
         },
     );
-    eprintln!("414 ARM2-L2 passive GCD => {outcome:?}");
+    eprintln!("414 ARM2-L2 passive pet => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
-        "passive with live GCD must fail 60"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_PET),
+        "triggered passive with no pet must fail 76"
     );
     let packets = cast_result_packets(&mut fix);
-    assert_eq!(packets.len(), 1, "one cast-result packet");
-    eprintln!("414 ARM2-L2 wire bytes: {:02x?}", packets[0]);
-    assert_eq!(packets[0].len(), 6, "failure shape must be 6 bytes");
-    assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(
-        packets[0][5], 23,
-        "passive problem byte must be 23; RED pre-fix: 60"
+    assert!(
+        packets.is_empty(),
+        "triggered failure stays silent pre-suppression (0 packets); 414-suppression flips to emit"
     );
 }
 
@@ -5761,10 +5775,13 @@ fn probe_406_gat9a_dead_triggered_byaura_dont_report() {
     );
 }
 
-/// JEF-406 GAT-9b: a dead caster casting a passive spell (non-triggered) must
+/// JEF-406 GAT-9b: a dead caster casting a passive spell (internal path) must
 /// be ALLOWED — the C++ dead check skips `SPELL_ATTR_PASSIVE`
 /// (`Spell.cpp:5490`). Staging: dead + 91051 (passive, cost 10) +
-/// non-triggered. RED pre-fix: `Failed(19)`.
+/// `skip_known` (non-triggered internal; restaged by JEF-407 arm (b) — the
+/// handler passive drop silences client-path passives, so the pin moved
+/// internal to keep reaching the dead gate; `triggered` would also bypass
+/// via the triggered arm, weakening the pin). RED pre-fix: `Failed(19)`.
 #[test]
 fn probe_406_gat9b_dead_passive_allows() {
     let mut fix = setup(40611);
@@ -5783,6 +5800,7 @@ fn probe_406_gat9b_dead_passive_allows() {
         91051,
         CastTarget::Unit(p2),
         CastOptions {
+            skip_known: true,
             ..Default::default()
         },
     );
@@ -5841,9 +5859,11 @@ fn probe_406_gat9c_dead_allow_while_dead_allows() {
 /// caster casting a passive spell with a LIVE spell cooldown must still be
 /// ALLOWED — the C++ cooldown arm skips passive spells (`Spell.cpp:5482`),
 /// so post-GAT-9 the dead-gate passive bypass stays reachable. Staging:
-/// dead + 91051 (passive, cost 10) + non-triggered + live spell CD
-/// (expiry 8000 @ now 0). RED pre-fix: `Failed(60)` (the spell-CD arm
-/// fires before the dead gate).
+/// dead + 91051 (passive, cost 10) + `skip_known` (non-triggered internal;
+/// restaged by JEF-407 arm (b) — the handler passive drop silences
+/// client-path passives, so the pin moved internal to keep reaching the
+/// cooldown + dead gates) + live spell CD (expiry 8000 @ now 0). RED
+/// pre-fix: `Failed(60)` (the spell-CD arm fires before the dead gate).
 #[test]
 fn fix_406_q2_dead_passive_live_cd_allows() {
     let mut fix = setup(40615);
@@ -5872,6 +5892,7 @@ fn fix_406_q2_dead_passive_live_cd_allows() {
         91051,
         CastTarget::Unit(p2),
         CastOptions {
+            skip_known: true,
             ..Default::default()
         },
     );
@@ -7785,5 +7806,92 @@ fn probe_407a_nontriggered_unknown_silent() {
     assert!(
         packets.is_empty(),
         "client unknown must drop silently; RED pre-fix: 1 packet"
+    );
+}
+
+/// JEF-407 arm (b), client half: a client-path cast of a TAUGHT
+/// passive spell must drop SILENTLY — C++ drops
+/// `IsPassiveSpell()` in the handler (`SpellHandler.cpp:300`), same
+/// arm as untaught. Only the wire is pinned (fixer picks the outcome
+/// shape). Staging: taught 91051 (passive, cost 10) + no GCD.
+/// SIBLING WARNING: the 407(b) fix also silences live
+/// `probe_414_arm2_l2` (passive + GCD asserts 1 packet); that pin
+/// must move to a triggered cast post-414. RED pre-fix: Started + 1
+/// success packet.
+#[test]
+fn probe_407b_passive_client_silent() {
+    let mut fix = setup(40712);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91051);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91051,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("407b client passive => {outcome:?}");
+    let packets = cast_result_packets(&mut fix);
+    eprintln!(
+        "407b client passive wire: {} packets (want 0); RED pre-fix: 1",
+        packets.len()
+    );
+    assert!(
+        packets.is_empty(),
+        "client passive must drop silently; RED pre-fix: 1 packet"
+    );
+}
+
+/// JEF-407 arm (b), internal half ("internal allows both sides"): a
+/// triggered cast of an UNTAUGHT passive must proceed — triggered
+/// skips the known check (arm (a)) and the passive drop is
+/// handler-only. Staging: knows-cleared + triggered 91051 at `p2`.
+/// RED pre-fix: `Failed(145)`.
+#[test]
+fn probe_407b_triggered_passive_untaught_allowed() {
+    let mut fix = setup(40713);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .spells
+        .clear();
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91051,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("407b triggered untaught passive => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered untaught passive must start; RED pre-fix: Failed(145)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
     );
 }
