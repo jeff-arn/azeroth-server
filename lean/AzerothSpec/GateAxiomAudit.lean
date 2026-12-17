@@ -198,6 +198,7 @@ full audit on every build.
 
 /-! ## P-GAT-4 known spell -/
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_unknown
+#print axioms AzerothSpec.Gate.gateKnownSpell_of_triggered
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_skip
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_item
 #print axioms AzerothSpec.Gate.gateKnownSpell_of_known
@@ -496,7 +497,7 @@ full audit on every build.
 /-! ## Composed pipeline: `checkCast` totality -/
 #print axioms AzerothSpec.Gate.checkCast_unknown_iff
 #print axioms AzerothSpec.Gate.checkCast_failed_of_dead
-#print axioms AzerothSpec.Gate.checkCast_failed_of_known
+#print axioms AzerothSpec.Gate.checkCast_unknown_of_known
 #print axioms AzerothSpec.Gate.checkCast_failed_of_slot
 #print axioms AzerothSpec.Gate.checkCast_failed_of_spellcd
 #print axioms AzerothSpec.Gate.checkCast_failed_of_tail

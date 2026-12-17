@@ -102,7 +102,10 @@ impl World {
     /// non-triggered cast like the oracle), then clears. Only
     /// the 1.6.1+ field arm exists at this build; the setter
     /// (soulstone-style resurrection spells) lands with the
-    /// aura/spell lane that grants it.
+    /// aura/spell lane that grants it. Skips the handler-only
+    /// known check (EXC-GAT-10): C++ casts direct, bypassing
+    /// `HandleCastSpellOpcode`, so an untaught soulstone victim
+    /// still resurrects instead of silent-dropping.
     pub(super) fn on_self_res(&mut self, id: SessionId) {
         use mangos_map::spells::{CastOptions, CastTarget};
         use mangos_protocol::update_field_table::offsets;
@@ -125,7 +128,15 @@ impl World {
             return;
         }
         if let Some(map) = self.maps.get_mut(&map_key) {
-            map.cast_spell(guid, spell, CastTarget::SelfCast, CastOptions::default());
+            map.cast_spell(
+                guid,
+                spell,
+                CastTarget::SelfCast,
+                CastOptions {
+                    skip_known: true,
+                    ..Default::default()
+                },
+            );
             if let Some(player) = map.player_mut(guid) {
                 player
                     .unit

@@ -291,7 +291,8 @@ theorem failedNotBehind_eq : failedNotBehind = 51 := rfl
 theorem failedNotInfront_eq : failedNotInfront = 54 := rfl
 
 /-- `SPELL_FAILED_NOT_KNOWN = 56`, the recorded-but-unused
-code (GAT-10: the known-spell gate sends `failedUnknown`). -/
+code (GAT-10: the known-spell gate silences; `failedUnknown`
+is still sent by the unlisted-mode fallthrough). -/
 theorem failedNotKnown_eq : failedNotKnown = 56 := rfl
 
 /-- The P-GAT-7 code is the cooldown seam's
@@ -1268,14 +1269,24 @@ theorem gateLossOfControl_code_set (c : CasterInfo)
 
 /-! ## P-GAT-4 known spell -/
 
-/-- EXC-GAT-10 (named at `gateKnownSpell`): unknown spells
-fail with `failedUnknown` (145) through the normal packet. -/
+/-- EXC-GAT-10 unknown-drop CLOSED (named at
+`gateKnownSpell`): a non-triggered client-path cast of an
+untaught spell hits the known-miss marker (`failedUnknown`,
+145); `checkCast` maps it to silent `.unknownSpell`. -/
 theorem gateKnownSpell_of_unknown (c : CasterInfo)
-    (o : CastOptions) (h1 : o.skipKnown = false)
+    (o : CastOptions) (h0 : o.triggered = false)
+    (h1 : o.skipKnown = false)
     (h2 : o.castItemEntry = none)
     (h3 : c.knowsRequested = false) :
     gateKnownSpell c o = some failedUnknown := by
-  simp [gateKnownSpell, h1, h2, h3]
+  simp [gateKnownSpell, h0, h1, h2, h3]
+
+/-- P-GAT-4: triggered casts skip the known check (no known
+check in C++ `CheckCast`). -/
+theorem gateKnownSpell_of_triggered (c : CasterInfo)
+    (o : CastOptions) (h : o.triggered = true) :
+    gateKnownSpell c o = none := by
+  simp [gateKnownSpell, h]
 
 /-- P-GAT-4: `skip_known` passes. -/
 theorem gateKnownSpell_of_skip (c : CasterInfo)
@@ -1296,8 +1307,8 @@ theorem gateKnownSpell_of_known (c : CasterInfo)
     gateKnownSpell c o = none := by
   simp [gateKnownSpell, h]
 
-/-- EXC-GAT-10 stays open: the gate never returns the
-recorded `NOT_KNOWN` code. -/
+/-- EXC-GAT-10 (narrowed open for passive + self-negative):
+the gate never returns the recorded `NOT_KNOWN` code. -/
 theorem gateKnownSpell_ne_notKnown (c : CasterInfo)
     (o : CastOptions) :
     gateKnownSpell c o ≠ some failedNotKnown := by
@@ -3309,25 +3320,30 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
 
 /-! ## Composed pipeline: `checkCast` totality -/
 
-/-- Unknown spells are exactly the missing-row verdict. -/
+/-- Unknown spells are the missing-row verdict plus the
+silent known-miss (EXC-GAT-10 unknown-drop CLOSED): no
+later gate returns silent. -/
 theorem checkCast_unknown_iff (ctx : GateContext)
     (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) :
     checkCast ctx c req t v o now store = .unknownSpell
-      ↔ req = none := by
+      ↔ req.isNone ∨ (gateKnownSpell c o).isSome := by
   cases req with
   | none => simp [checkCast]
   | some r =>
-      obtain ⟨s, p, hres⟩ : ∃ s p,
-          resolveDownrank ctx c o t v.level r = (s, p) :=
-        ⟨_, _, rfl⟩
-      simp [checkCast, hres]
-      cases gateKnownSpell c o <;>
-        cases gateCastSlot c o <;>
-        cases gateSpellCooldown c s o now store <;>
-        cases gateDeadCaster c s o <;>
-        cases gatesAfterSlot ctx c s t v o now store p <;> simp
+      cases hk : gateKnownSpell c o with
+      | some code =>
+          simp [checkCast, hk]
+      | none =>
+          obtain ⟨s, p, hres⟩ : ∃ s p,
+              resolveDownrank ctx c o t v.level r = (s, p) :=
+            ⟨_, _, rfl⟩
+          simp [checkCast, hk, hres]
+          cases gateCastSlot c o <;>
+            cases gateSpellCooldown c s o now store <;>
+            cases gateDeadCaster c s o <;>
+            cases gatesAfterSlot ctx c s t v o now store p <;> simp
 
 /-- Head of chain: a dead-caster failure is the verdict
 (EXC-GAT-2 CLOSED: dead runs after the slot check and the
@@ -3345,17 +3361,17 @@ theorem checkCast_failed_of_dead (ctx : GateContext)
       = .failed code := by
   simp [checkCast, hres, h1, h2, h3, h]
 
-/-- Head of chain: the known-spell failure is first
-(EXC-GAT-3 CLOSED: control moved post-power, so the known
-gate now beats it; EXC-GAT-2 CLOSED: known beats dead,
-matching the handler). -/
-theorem checkCast_failed_of_known (ctx : GateContext)
+/-- Head of chain: the known-spell miss drops silently
+(EXC-GAT-10 unknown-drop CLOSED; EXC-GAT-3 CLOSED: control
+moved post-power, so the known gate now beats it;
+EXC-GAT-2 CLOSED: known beats dead, matching the handler). -/
+theorem checkCast_unknown_of_known (ctx : GateContext)
     (c : CasterInfo) (r : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (code : Nat)
     (h : gateKnownSpell c o = some code) :
     checkCast ctx c (some r) t v o now store
-      = .failed code := by
+      = .unknownSpell := by
   simp [checkCast, h]
 
 /-- Head of chain: the slot failure follows downranking. -/
@@ -3432,7 +3448,7 @@ theorem checkCast_started_iff (ctx : GateContext)
           cases hd : gateKnownSpell c o with
           | none => rfl
           | some code =>
-              have hf := checkCast_failed_of_known ctx c r t v o
+              have hf := checkCast_unknown_of_known ctx c r t v o
                 now store code hd
               rw [h] at hf
               simp at hf
@@ -3665,15 +3681,16 @@ theorem checkCast_dead_before_gcd_pin :
       (some fxSpell) .selfCast fxVictim fxOpts 0 emptyStore
       = .failed failedCasterDead := by decide
 
-/-- Precedence pin (EXC-GAT-3 CLOSED): unknown beats
-stunned — `failedUnknown` is recorded, not the control
-code, since the known gate runs before post-power control. -/
+/-- Precedence pin (EXC-GAT-3 CLOSED, EXC-GAT-10
+unknown-drop CLOSED): unknown beats stunned — silent
+`.unknownSpell` is recorded, not the control code, since
+the known gate runs before post-power control. -/
 theorem checkCast_known_before_control_pin :
     checkCast fxCtx
       { fxCaster with
         unitFlags := 0x0004_0000, knowsRequested := false }
       (some fxSpell) .selfCast fxVictim fxOpts 0 emptyStore
-      = .failed failedUnknown := by decide
+      = .unknownSpell := by decide
 
 /-- Reagent-carrying unit spell fixture (precedence pin). -/
 def fxReagentSpell : SpellInfo :=

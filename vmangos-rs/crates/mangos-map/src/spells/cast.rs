@@ -57,11 +57,18 @@ impl Map {
             CastOutcome::Failed(reason)
         };
 
-        if !options.skip_known
+        // Handler known-spell gate (`SpellHandler.cpp:299-306`;
+        // EXC-GAT-10 unknown-drop CLOSED): a client-path cast of
+        // an untaught spell drops silently (no packet), like the
+        // C++ handler return. Triggered casts skip (no known
+        // check in C++ `CheckCast`), as do item casts and
+        // `skip_known` callers (self-res, creatures).
+        if !options.triggered
+            && !options.skip_known
             && options.cast_item.is_none()
             && !self.player_knows_spell(caster, spell_id)
         {
-            return fail(self, cast_result::FAILED_UNKNOWN);
+            return CastOutcome::UnknownSpell;
         }
         // Auto-downrank for low-level unit targets:
         // the resolved rank carries the power cost, GO

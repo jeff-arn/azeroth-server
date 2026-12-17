@@ -3597,9 +3597,16 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-9", step);
     }
-    // EXC-GAT-10: untaught reads 145 (plain and triggered).
-    if (step.trace == "smoke" && step.idx == 9) || (step.trace == "known" && step.idx == 2) {
-        if step.gate != "deny:145" || step.caster.knows {
+    // EXC-GAT-10 unknown-drop CLOSED (407a): plain untaught
+    // drops silently, triggered untaught allows.
+    if step.trace == "smoke" && step.idx == 9 {
+        if step.gate != "unknown" || step.caster.knows {
+            ctx.fail(format!("{here}: EXC-GAT-10: gate {}", step.gate));
+        }
+        ctx.hit("exc-gat-10", step);
+    }
+    if step.trace == "known" && step.idx == 2 {
+        if step.gate != "allow" || step.caster.knows || !step.opts.triggered {
             ctx.fail(format!("{here}: EXC-GAT-10: gate {}", step.gate));
         }
         ctx.hit("exc-gat-10", step);
@@ -4285,11 +4292,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         ctx.hit("av-arms", step);
     }
     // Precedence: dead/control/known/slot/gcd/shape/power/
-    // script pairs, earlier failure wins.
+    // script pairs, earlier failure wins (known wins silently
+    // post-407a).
     if step.trace == "precedence" {
         let want = match step.idx {
             0 => "deny:19",
-            1 | 2 => "deny:145",
+            1 | 2 => "unknown",
             3 | 5 => "deny:97",
             4 | 6 | 7 => "deny:60",
             _ => "allow",
@@ -4316,10 +4324,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("itemcast-arms", step);
     }
-    // Triggered matrix: known/behind/script run, dead skips.
+    // Triggered matrix: known skips (407a), behind/script
+    // run, dead skips.
     if step.trace == "triggered" {
         let want = match step.idx {
-            0 => "deny:145",
+            0 => "allow",
             1 => "deny:51",
             2 => "allow",
             _ => "deny:124",
@@ -4890,9 +4899,10 @@ fn probe_405_gat3_loc_cooldown_first() {
 }
 
 /// JEF-405 GAT-3b (golden precedence:1): a stunned caster casting an
-/// UNKNOWN spell at self must fail UNKNOWN (145) — the known gate runs
-/// before near-last `LoC`. Staging: flags 0x40000 + knows=false + `SelfCast`
-/// + 91001. RED pre-fix: Failed(100).
+/// UNKNOWN spell at self must drop SILENTLY — the known gate runs
+/// before near-last `LoC` (407a: silent `UnknownSpell`, was 145).
+/// Staging: flags 0x40000 + knows=false + `SelfCast` + 91001.
+/// RED pre-fix: Failed(100).
 #[test]
 fn probe_405_gat3_loc_known_first() {
     let mut fix = setup(4055);
@@ -4921,13 +4931,14 @@ fn probe_405_gat3_loc_known_first() {
     eprintln!("405 GAT-3 precedence:1: stun+unknown self => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_UNKNOWN),
-        "stunned unknown self-cast must fail 145 (known first); RED pre-fix: Failed(100)"
+        CastOutcome::UnknownSpell,
+        "stunned unknown self-cast must drop silently (known first); 407a: was Failed(145)"
     );
     let packets = cast_result_packets(&mut fix);
-    assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(packets[0][5], 145, "wire byte must be 145");
+    assert!(
+        packets.is_empty(),
+        "client unknown must drop silently (0 packets)"
+    );
 }
 
 /// JEF-405 GAT-4a (golden combo:11): a finisher (91034, ex 0x100000)
@@ -5953,6 +5964,52 @@ fn probe_406_gat15b_zero_cost_unknown_power_dont_report() {
     assert_eq!(packets.len(), 1, "one cast-result packet");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
     assert_eq!(packets[0][5], 23, "wire byte must be 23");
+}
+
+// ===== Batch-8b runtime RED legs: JEF-414 suppression (ARM1) + shape (ARM2)
+// (coordinator-triaged, `#[ignore]`d for fixer adoption). ARM1 asserts the
+// C++ suppression rule (`Spell.cpp:4522-4533`: only `OK + triggered` and
+// loading/non-player stay silent; triggered failures SEND). ARM2 asserts the
+// C++ wire shape (`Spell.cpp:4536-4547`: `u32 id + u8 status + u8 problem`
+// plus the `NOT_READY + COOLDOWN_ON_EVENT` `u32` perm flag). =====
+
+/// JEF-414 ARM1-L0 control (restaged by 407a): a non-triggered
+/// pet-missing cast fails `NO_PET` (76) with one packet — GREEN both
+/// pre/post suppression fix. Staging: alive + taught 91070 + no pet
+/// at `Unit(p2)`. (Pre-407a staging was knows-cleared 91001 failing
+/// 145; 407a silenced unknown, so the control moved to a taught
+/// failure that still sends.)
+#[test]
+#[ignore = "JEF-414 ARM1-L0: non-triggered pet-missing sends (control, green both)"]
+fn probe_414_arm1_l0_nontriggered_unknown_sends() {
+    let mut fix = setup(41410);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91070);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91070,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM1-L0 non-triggered pet-missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_PET),
+        "pet-missing must fail 76"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("414 ARM1-L0 wire bytes: {:02x?}", packets[0]);
 }
 
 /// JEF-408 GAT-7a: an alive 19%-hp victim passes the 20% aura-state gate —
@@ -7628,5 +7685,105 @@ fn probe_408_gat20_pet_negative_friendly_denies() {
     assert!(
         packets.is_empty(),
         "creature caster sends no cast-result packet"
+    );
+}
+
+// ===== Batch-8c runtime RED legs: JEF-407 handler-path arms (a/b/c)
+// (coordinator-triaged, `#[ignore]`d for fixer adoption). C++ checks
+// known-spell, passive, and self-negative ONLY in the client opcode
+// handler (`SpellHandler.cpp:291-328`): unknown ids and untaught or
+// passive spells are dropped silently (no `SMSG_CAST_RESULT`), and an
+// explicit negative unit target on self fails `BAD_TARGETS` (10) with
+// a packet. Internal (triggered) casts skip all three checks. The
+// handler shape in `cast_spell` is `!triggered && !skip_known &&
+// cast_item.is_none()` (only `on_cast_spell`/`on_self_res` call with
+// `Default`); every other internal caller passes `skip_known` or
+// `triggered`. =====
+
+/// JEF-407 arm (a), triggered half (golden known:2/triggered:0): a
+/// triggered cast of an untaught spell must proceed — C++ has no
+/// known check outside the client handler, so triggered unknown
+/// ALLOWS. Staging: knows-cleared + triggered 91001 `SelfCast`.
+/// RED pre-fix: `Failed(145)`.
+#[test]
+fn probe_407a_triggered_unknown_allowed() {
+    let mut fix = setup(40710);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .spells
+        .clear();
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::SelfCast,
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("407a triggered unknown self => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered unknown must start (no known check off-handler); RED pre-fix: Failed(145)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-407 arm (a), client half (golden smoke:4,9 + precedence:1,2):
+/// a client-path cast of an untaught spell must drop SILENTLY — C++
+/// returns from the handler with no packet
+/// (`SpellHandler.cpp:299-306`). Only the wire is pinned: the outcome
+/// shape is `UnknownSpell` (shared with the unknown-id arm).
+/// Companion to banked `probe_414_arm1_l0` (restaged by this fix
+/// to a taught pet-missing control). RED pre-fix: 1 packet.
+#[test]
+fn probe_407a_nontriggered_unknown_silent() {
+    let mut fix = setup(40711);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .spells
+        .clear();
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("407a client unknown self => {outcome:?}");
+    let packets = cast_result_packets(&mut fix);
+    eprintln!(
+        "407a client unknown wire: {} packets (want 0); RED pre-fix: 1",
+        packets.len()
+    );
+    assert!(
+        packets.is_empty(),
+        "client unknown must drop silently; RED pre-fix: 1 packet"
     );
 }

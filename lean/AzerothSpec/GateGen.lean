@@ -1248,7 +1248,8 @@ def controlSteps : List StepDef :=
   ]
 
 /-- Batch A, known paths: cast-item bypass, creature-caster
-pass, and the triggered no-skip. -/
+pass, and the triggered skip (EXC-GAT-10 unknown-drop
+CLOSED — triggered unknown allows). -/
 def knownSteps : List StepDef :=
   [ { quietStep with caster := { baseCaster with knowsRequested := false }, opts := { baseOpts with castItemEntry := some 91604, castItemRows := [] } }
   , { quietStep with casterIdx := 1, caster := { baseCaster with guid := symBeast, isPlayerGuid := false, hasPlayerRecord := false } }
@@ -1618,8 +1619,9 @@ def itemcastSteps : List StepDef :=
   , { quietStep with reqId := 91067, targetKind := 4, victimIdx := 9, stance := { baseStance with victim := none } }
   ]
 
-/-- Batch D, triggered matrix: known/behind/script
-no-exemptions, the dead-gate skip. -/
+/-- Batch D, triggered matrix: known skips (EXC-GAT-10
+unknown-drop CLOSED), behind/script no-exemptions, the
+dead-gate skip. -/
 def triggeredSteps : List StepDef :=
   [ { quietStep with targetKind := 0, victimIdx := 0, victim := selfVictim, stance := { baseStance with victim := none }, caster := { baseCaster with knowsRequested := false }, opts := { baseOpts with triggered := true } }
   , { quietStep with reqId := 91037, victimIdx := 2, victim := baseVictim, opts := { baseOpts with triggered := true } }

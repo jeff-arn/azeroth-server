@@ -1347,19 +1347,25 @@ def gateLossOfControl (caster : CasterInfo)
     some failedPacified
   else none
 
-/-- P-GAT-4 known spell (cast.rs:74-79; C++
-SpellHandler.cpp:300-306). DIVERGENT code and wire.
+/-- P-GAT-4 known spell (cast.rs:60-71; C++
+SpellHandler.cpp:299-306). EXC-GAT-10 unknown-drop CLOSED:
+a client-path cast of an untaught spell drops silently
+(`.unknownSpell`, no packet), like the C++ handler return;
+triggered casts skip (no known check in C++ `CheckCast`).
+The gate still returns `failedUnknown` (145) as the
+known-miss marker; `checkCast` maps it to silent.
 
-Divergences kept:
-* EXC-GAT-10: Rust sends `failedUnknown` (145) through the
-  normal failure packet where C++ silently drops the cast
-  in the handler; Rust has no passive-cast refusal (C++
-  drops passives at :300), and the handler self-negative
-  `BAD_TARGETS` arm (SpellHandler.cpp:320-328) is absent.
-  Handler arms stay OUT except this pin. -/
+Narrowed open:
+* EXC-GAT-10 (passive half): Rust has no passive-cast
+  refusal (C++ drops passives at :300).
+* EXC-GAT-10 (self-negative half): the handler
+  self-negative `BAD_TARGETS` arm
+  (SpellHandler.cpp:320-328) is absent.
+  Those handler arms stay OUT. -/
 def gateKnownSpell (caster : CasterInfo)
     (opts : CastOptions) : Option Nat :=
-  if !opts.skipKnown && opts.castItemEntry.isNone
+  if !opts.triggered && !opts.skipKnown
+      && opts.castItemEntry.isNone
       && !caster.knowsRequested then
     some failedUnknown
   else none
@@ -2498,7 +2504,7 @@ def checkCast (ctx : GateContext) (caster : CasterInfo)
   | none => .unknownSpell
   | some r =>
       match gateKnownSpell caster opts with
-      | some code => .failed code
+      | some _ => .unknownSpell
       | none =>
           let (s, lowlevelPending) := resolveDownrank ctx
             caster opts target victim.level r
