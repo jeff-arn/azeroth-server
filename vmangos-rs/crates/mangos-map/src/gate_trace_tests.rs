@@ -9922,16 +9922,17 @@ fn probe_410_gat16b_consumable_one_not_full_allows() {
 
 /// JEF-410 GAT-16b target-item: wrong-class item target must fail
 /// `EQUIPPED_ITEM_CLASS` (25) — C++ `!IsFitToSpellRequirements`
-/// (`Spell.cpp:7266-7267`). Staging: spell 91816 (`EquippedItemClass` 2=WEAPON),
-/// item proto 91806 class 0, row guid 7001 slot 5, `CastTarget::Item(7001)`.
+/// (`Spell.cpp:7266-7267`). Staging: spell 91816 (`EquippedItemClass` 2=WEAPON,
+/// FRIEND mode at the non-hostile player so the verdict isolates
+/// the `CheckItems` arm), item proto 91806 class 0, row guid 7001
+/// slot 5, `CastTarget::Item(7001)`.
 /// RED pre-fix: `Failed(10)` (explicit-unit null-item arm, no fit check).
 #[test]
-#[ignore = "JEF-410 GAT-16b: wrong-class item target must fail 25 (RED 10)"]
 fn probe_410_gat16b_target_item_wrong_class_fails_25() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91816);
     row.equipped_item_class = 2;
-    row.effects[0] = fx1(2, 6, 0);
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     stores.item_prototypes.insert_for_tests(ItemPrototype {
         item_id: 91806,
@@ -9979,14 +9980,14 @@ fn probe_410_gat16b_target_item_wrong_class_fails_25() {
 /// JEF-410 GAT-16b target-item triggered twin: same wrong-class target with
 /// `triggered:true` must fail silent `DONT_REPORT` (23) — C++
 /// `m_IsTriggeredSpell && !(mask&TRADE) ? DONT_REPORT` (`Spell.cpp:7266-7267`).
-/// Staging mirrors the 25 leg. RED pre-fix: `Started` (triggered null-item skip).
+/// Staging mirrors the 25 leg (FRIEND mode, non-hostile victim).
+/// RED pre-fix: `Started` (triggered null-item skip).
 #[test]
-#[ignore = "JEF-410 GAT-16b: triggered wrong-class item must fail 23 (RED Started)"]
 fn probe_410_gat16b_target_item_wrong_class_triggered_fails_23() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91816);
     row.equipped_item_class = 2;
-    row.effects[0] = fx1(2, 6, 0);
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     stores.item_prototypes.insert_for_tests(ItemPrototype {
         item_id: 91806,
@@ -10038,14 +10039,14 @@ fn probe_410_gat16b_target_item_wrong_class_triggered_fails_23() {
 
 /// JEF-410 GAT-16b target-item: unresolvable item guid must fail `ITEM_GONE`
 /// (38) — C++ `!getItemTarget()` (`Spell.cpp:7263-7264`). Staging: same spell
-/// 91816, no inventory row for guid 7999. RED pre-fix: `Failed(10)`.
+/// 91816 (FRIEND mode, non-hostile victim), no inventory row for guid 7999.
+/// RED pre-fix: `Failed(10)`.
 #[test]
-#[ignore = "JEF-410 GAT-16b: missing item guid must fail 38 (RED 10)"]
 fn probe_410_gat16b_target_item_missing_fails_38() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91816);
     row.equipped_item_class = 2;
-    row.effects[0] = fx1(2, 6, 0);
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41068);
     let p1 = fix.p1;
@@ -10084,17 +10085,18 @@ fn probe_410_gat16b_target_item_missing_fails_38() {
 }
 
 /// JEF-410 GAT-16b target-item guard: non-player caster with an item target
-/// must fail `BAD_TARGETS` (10) — C++ `!IsPlayer()` (`Spell.cpp:7260-7261`).
-/// Staging: hum (creature) + 91816 at `Item(7001)` with `skip_known`.
+/// must fail `BAD_TARGETS` (10) — the oracle's `!IsPlayer()` arm
+/// (`Spell.cpp:7260-7261`) is unreachable behind `:7176-7178`, so the
+/// explicit arm keeps the mask failure here. Staging: hum (creature) +
+/// 91816 (FRIEND mode) at `Item(7001)` with `skip_known`.
 /// GREEN both (Rust explicit-unit arm already returns 10); pins the non-player
 /// half.
 #[test]
-#[ignore = "JEF-410 GAT-16b: creature item-target stays 10 (GREEN both)"]
 fn probe_410_gat16b_target_item_nonplayer_fails_10() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91816);
     row.equipped_item_class = 2;
-    row.effects[0] = fx1(2, 6, 0);
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     stores.item_prototypes.insert_for_tests(ItemPrototype {
         item_id: 91806,
@@ -10134,23 +10136,24 @@ fn probe_410_gat16b_target_item_nonplayer_fails_10() {
 
 /// JEF-410 GAT-16b equipped: `EquippedItemClass` spell with nothing equipped
 /// must fail `EQUIPPED_ITEM_CLASS` (25) — C++ `!HasItemFitToSpellRequirements`
-/// (`Spell.cpp:7281-7296`). Staging: spell 91817 (`EquippedItemClass` 2),
-/// inventory cleared, `Unit(p2)`. RED pre-fix: `Started` (no equipped arm).
+/// (`Spell.cpp:7281-7296`). Staging: spell 91817 (`EquippedItemClass` 2,
+/// FRIEND mode at the non-hostile player so the verdict isolates the
+/// `CheckItems` arm), inventory cleared, `Unit(p2)`.
+/// RED pre-fix: `Started` (no equipped arm).
 #[test]
-#[ignore = "JEF-410 GAT-16b: nothing equipped must fail 25 (RED Started)"]
 fn probe_410_gat16b_equipped_missing_fails_25() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91817);
     row.equipped_item_class = 2;
-    row.effects[0] = fx1(2, 6, 0);
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41070);
     let p1 = fix.p1;
-    let hum = fix.hum;
+    let p2 = fix.p2;
     fix.map.now_ms = 0;
-    park_duel(&mut fix, p1, hum);
+    park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
-    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);
     teach_only(&mut fix, p1, 91817);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
@@ -10164,7 +10167,7 @@ fn probe_410_gat16b_equipped_missing_fails_25() {
     let outcome = fix.map.cast_spell(
         p1,
         91817,
-        CastTarget::Unit(hum),
+        CastTarget::Unit(p2),
         CastOptions {
             ..Default::default()
         },
@@ -10183,16 +10186,15 @@ fn probe_410_gat16b_equipped_missing_fails_25() {
 /// JEF-410 GAT-16b equipped `HELD_ITEM_ONLY`: item target not in mainhand must
 /// fail `MAINHAND_EMPTY` (45) — C++ `HELD_ITEM_ONLY && slot!=MAINHAND`
 /// (`Spell.cpp:7269-7270`, `SPELL_ATTR_HELD_ITEM_ONLY` 0x200). Staging: spell
-/// 91818 (HELD bit + class 2), item 91806 slot 5, `Item(7001)`. RED pre-fix:
-/// `Failed(10)`.
+/// 91818 (HELD bit + class 2, FRIEND mode at the non-hostile player),
+/// item 91806 slot 5, `Item(7001)`. RED pre-fix: `Failed(10)`.
 #[test]
-#[ignore = "JEF-410 GAT-16b: held-only off-mainhand must fail 45 (RED 10)"]
 fn probe_410_gat16b_held_only_off_main_fails_45() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91818);
     row.attributes = 0x200;
     row.equipped_item_class = 2;
-    row.effects[0] = fx1(2, 6, 0);
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     stores.item_prototypes.insert_for_tests(ItemPrototype {
         item_id: 91806,
@@ -10239,23 +10241,26 @@ fn probe_410_gat16b_held_only_off_main_fails_45() {
 
 /// JEF-410 GAT-16b equipped EX3 mainhand (1.12.1 live): `EX3_REQUIRES_MAIN_HAND`
 /// (0x400, `SpellDefines.h:902`) with no fitting item must fail
-/// `EQUIPPED_ITEM_CLASS_MAINHAND` (26). Staging: spell 91819 (EX3 0x400),
-/// inventory cleared. RED pre-fix: `Started`.
+/// `EQUIPPED_ITEM_CLASS_MAINHAND` (26). Staging: spell 91819 (EX3 0x400 +
+/// class 2 — the oracle only enters the EX3 arms when the fit fails, and
+/// class -1 always fits — FRIEND mode at the non-hostile player so the
+/// verdict isolates the `CheckItems` arm), inventory cleared.
+/// RED pre-fix: `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16b: EX3 mainhand must fail 26 (RED Started)"]
 fn probe_410_gat16b_ex3_mainhand_fails_26() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91819);
     row.attributes_ex3 = 0x400;
-    row.effects[0] = fx1(2, 6, 0);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41072);
     let p1 = fix.p1;
-    let hum = fix.hum;
+    let p2 = fix.p2;
     fix.map.now_ms = 0;
-    park_duel(&mut fix, p1, hum);
+    park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
-    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);
     teach_only(&mut fix, p1, 91819);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
@@ -10269,7 +10274,7 @@ fn probe_410_gat16b_ex3_mainhand_fails_26() {
     let outcome = fix.map.cast_spell(
         p1,
         91819,
-        CastTarget::Unit(hum),
+        CastTarget::Unit(p2),
         CastOptions {
             ..Default::default()
         },
@@ -10288,22 +10293,22 @@ fn probe_410_gat16b_ex3_mainhand_fails_26() {
 /// JEF-410 GAT-16b equipped EX3 offhand (1.12.1 live): `EX3_REQUIRES_OFFHAND`
 /// (0x1000000, `SpellDefines.h:919`) with no fitting item must fail
 /// `EQUIPPED_ITEM_CLASS_OFFHAND` (27). Staging mirrors the 26 leg (spell
-/// 91820). RED pre-fix: `Started`.
+/// 91820 + class 2, FRIEND mode, non-hostile victim). RED pre-fix: `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16b: EX3 offhand must fail 27 (RED Started)"]
 fn probe_410_gat16b_ex3_offhand_fails_27() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91820);
     row.attributes_ex3 = 0x0100_0000;
-    row.effects[0] = fx1(2, 6, 0);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 21, 0);
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41073);
     let p1 = fix.p1;
-    let hum = fix.hum;
+    let p2 = fix.p2;
     fix.map.now_ms = 0;
-    park_duel(&mut fix, p1, hum);
+    park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
-    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);
     teach_only(&mut fix, p1, 91820);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
@@ -10317,7 +10322,7 @@ fn probe_410_gat16b_ex3_offhand_fails_27() {
     let outcome = fix.map.cast_spell(
         p1,
         91820,
-        CastTarget::Unit(hum),
+        CastTarget::Unit(p2),
         CastOptions {
             ..Default::default()
         },

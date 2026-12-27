@@ -323,6 +323,21 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_consumable_one_not_full_pin
 #print axioms AzerothSpec.Gate.gateReagents_consumable_last_full_pin
 #print axioms AzerothSpec.Gate.gateReagents_consumable_nonConsumable_pin
+#print axioms AzerothSpec.Gate.targetItemDeny_cases
+#print axioms AzerothSpec.Gate.equippedItemDeny_cases
+#print axioms AzerothSpec.Gate.gateItemArms_cases
+#print axioms AzerothSpec.Gate.gateReagentTail_cases
+#print axioms AzerothSpec.Gate.gateReagents_target_item_wrong_class_pin
+#print axioms AzerothSpec.Gate.gateReagents_target_item_triggered_pin
+#print axioms AzerothSpec.Gate.gateReagents_target_item_triggered_trade_pin
+#print axioms AzerothSpec.Gate.gateReagents_target_item_missing_pin
+#print axioms AzerothSpec.Gate.gateReagents_target_item_held_off_main_pin
+#print axioms AzerothSpec.Gate.gateReagents_equipped_missing_pin
+#print axioms AzerothSpec.Gate.gateReagents_equipped_ex3_mainhand_pin
+#print axioms AzerothSpec.Gate.gateReagents_equipped_ex3_offhand_pin
+#print axioms AzerothSpec.Gate.gateReagents_target_item_no_demand_pin
+#print axioms AzerothSpec.Gate.gateReagents_target_item_fitted_mainhand_pin
+#print axioms AzerothSpec.Gate.gateReagents_equipped_fitted_weapon_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin

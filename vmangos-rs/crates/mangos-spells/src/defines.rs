@@ -691,6 +691,26 @@ pub mod cast_result {
     /// enum counts 0..145 with `CANT_BE_PROSPECTED` at
     /// 13 shifting the tail).
     pub const FAILED_NO_CHARGES_REMAIN: u8 = 68;
+    /// `SPELL_FAILED_EQUIPPED_ITEM_CLASS` (25): the
+    /// target-item fit arm (`Spell.cpp:7266-7267`) and the
+    /// equipped-item else arm (`Spell.cpp:7296`) — first-hand
+    /// enum count at 1.12.1, `SpellDefines.h:381` (same
+    /// all-gates-true count as the 68 pin above).
+    pub const FAILED_EQUIPPED_ITEM_CLASS: u8 = 25;
+    /// `SPELL_FAILED_EQUIPPED_ITEM_CLASS_MAINHAND` (26):
+    /// the EX3 main-hand arm (`Spell.cpp:7287-7289`,
+    /// `SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_5_1` true at
+    /// 1.12.1, `SpellDefines.h:383`).
+    pub const FAILED_EQUIPPED_ITEM_CLASS_MAINHAND: u8 = 26;
+    /// `SPELL_FAILED_EQUIPPED_ITEM_CLASS_OFFHAND` (27):
+    /// the EX3 off-hand arm (`Spell.cpp:7291-7294`,
+    /// `SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_9_4` true at
+    /// 1.12.1, `SpellDefines.h:386`).
+    pub const FAILED_EQUIPPED_ITEM_CLASS_OFFHAND: u8 = 27;
+    /// `SPELL_FAILED_MAINHAND_EMPTY` (45): the
+    /// `HELD_ITEM_ONLY` arm (`Spell.cpp:7269-7270`,
+    /// `SpellDefines.h:405`).
+    pub const FAILED_MAINHAND_EMPTY: u8 = 45;
     /// `SPELL_FAILED_TARGET_IS_PLAYER` (109): the
     /// creature-type gate's player arm.
     pub const FAILED_TARGET_IS_PLAYER: u8 = 109;
@@ -789,6 +809,10 @@ mod cast_result_tests {
         // so only this pair moves.
         assert_eq!(cast_result::FAILED_ALREADY_AT_FULL_HEALTH, 1);
         assert_eq!(cast_result::FAILED_ALREADY_AT_FULL_POWER, 2);
+        assert_eq!(cast_result::FAILED_EQUIPPED_ITEM_CLASS, 25);
+        assert_eq!(cast_result::FAILED_EQUIPPED_ITEM_CLASS_MAINHAND, 26);
+        assert_eq!(cast_result::FAILED_EQUIPPED_ITEM_CLASS_OFFHAND, 27);
+        assert_eq!(cast_result::FAILED_MAINHAND_EMPTY, 45);
         assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
         assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
         assert_eq!(cast_result::FAILED_NO_CHARGES_REMAIN, 68);

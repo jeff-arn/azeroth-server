@@ -186,6 +186,29 @@ def failedFleeing : Nat := 30
 /-- `SPELL_FAILED_ITEM_GONE` (defines.rs:560-561): totem arm. -/
 def failedItemGone : Nat := 38
 
+/-- `SPELL_FAILED_EQUIPPED_ITEM_CLASS` (25): the target-item
+fit arm (`Spell.cpp:7266-7267`) and the equipped-item else arm
+(`:7296`) — first-hand enum count at 1.12.1
+(`SpellDefines.h:381`; every `SUPPORTED_CLIENT_BUILD` gate
+true, so `CANT_BE_PROSPECTED` sits at 13 and shifts the tail). -/
+def failedEquippedItemClass : Nat := 25
+
+/-- `SPELL_FAILED_EQUIPPED_ITEM_CLASS_MAINHAND` (26): the EX3
+main-hand arm (`Spell.cpp:7287-7289`,
+`SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_5_1` true at 1.12.1,
+`SpellDefines.h:383`). -/
+def failedEquippedMainhand : Nat := 26
+
+/-- `SPELL_FAILED_EQUIPPED_ITEM_CLASS_OFFHAND` (27): the EX3
+off-hand arm (`Spell.cpp:7291-7294`,
+`SUPPORTED_CLIENT_BUILD > CLIENT_BUILD_1_9_4` true at 1.12.1,
+`SpellDefines.h:386`). -/
+def failedEquippedOffhand : Nat := 27
+
+/-- `SPELL_FAILED_MAINHAND_EMPTY` (45): the `HELD_ITEM_ONLY`
+arm (`Spell.cpp:7269-7270`, `SpellDefines.h:405`). -/
+def failedMainhandEmpty : Nat := 45
+
 /-- `SPELL_FAILED_ITEM_NOT_READY` (defines.rs:562-564): reagent
 arm (`SPELL_FAILED_REAGENTS` is never emitted server-side). -/
 def failedItemNotReady : Nat := 40
@@ -417,6 +440,46 @@ def attrEx2AllowDeadTarget : Nat := 0x0000_0001
 SpellDefines.h:905 bit 12). -/
 def attrEx3OnlyOnGhosts : Nat := 0x0000_1000
 
+/-- `SPELL_ATTR_HELD_ITEM_ONLY` (SpellDefines.h:786
+bit 9). -/
+def attrHeldItemOnly : Nat := 0x0000_0200
+
+/-- `SPELL_ATTR_EX3_REQUIRES_MAIN_HAND_WEAPON`
+(SpellDefines.h:902 bit 10). -/
+def attrEx3RequiresMainHandWeapon : Nat := 0x0000_0400
+
+/-- `SPELL_ATTR_EX3_REQUIRES_OFFHAND_WEAPON` (spells.rs:257;
+SpellDefines.h:919 bit 24). -/
+def attrEx3RequiresOffhandWeapon : Nat := 0x0100_0000
+
+/-- `SPELL_ATTR_EX2_AUTO_REPEAT` (wands; SpellDefines.h:858
+bit 5). -/
+def attrEx2AutoRepeat : Nat := 0x0000_0020
+
+/-- `TARGET_FLAG_ITEM` (SpellDefines.h:101). -/
+def tgtFlagItem : Nat := 0x0000_0010
+
+/-- `TARGET_FLAG_TRADE_ITEM` (SpellDefines.h:109). -/
+def tgtFlagTradeItem : Nat := 0x0000_1000
+
+/-- `EquipmentSlots` (Player.h:483-503). -/
+def slotEquipmentStart : Nat := 0
+def slotMainhand : Nat := 15
+def slotOffhand : Nat := 16
+def slotRanged : Nat := 17
+def slotTabard : Nat := 18
+
+/-- Item classes (`ItemPrototype.h:139-141`). -/
+def itemClassWeapon : Nat := 2
+def itemClassArmor : Nat := 4
+
+/-- `INVTYPE_CLOAK` (ItemPrototype.h:118). -/
+def invTypeCloak : Nat := 16
+
+/-- `SPELL_DAMAGE_CLASS_RANGED`
+(`SpellEntry::GetWeaponAttackType`, SpellEntry.cpp:431). -/
+def dmgClassRanged : Nat := 3
+
 /-- Dead-target `Targets` mask arms (entry.rs:933-935;
 SpellDefines.h:106-112): corpse-enemy, unit-dead,
 corpse-ally. -/
@@ -531,6 +594,10 @@ def npcShredderA2 : Nat := 13416
 
 /-- `NPC_SHREDDER_H2` (bg_av.rs:269). -/
 def npcShredderH2 : Nat := 13378
+
+/-- Enchant Cloak - Minor Agility (the 13419 cloak exception,
+`Item.cpp:943-946`). -/
+def enchantCloakMinorAgility : Nat := 13419
 
 /-! ## Target vocabulary
 
@@ -694,6 +761,20 @@ structure SpellInfo where
   no golden row stages interrupt flags (probe-only;
   golden verdicts never read it). -/
   auraInterruptFlags : Nat := 0
+  /-- `equipped_item_class` (`SpellEntry`, `Item.cpp:939`):
+  -1 means no item demand. The target-item and equipped
+  arms run only for demanding spells, so demand-less golden
+  rows keep their pre-existing verdicts
+  (notably `itemcast:5` id264). -/
+  equippedItemClass : Int := -1
+  /-- `equipped_item_subclass_mask` (`Item.cpp:953-958`). -/
+  equippedItemSubClassMask : Nat := 0
+  /-- `equipped_item_inventory_mask` (`Item.cpp:961-966`). -/
+  equippedItemInventoryMask : Nat := 0
+  /-- `dmg_class` (drives `GetWeaponAttackType`,
+  `SpellEntry.cpp:431`). Default 0: no golden row reads the
+  attack type (probe-only), so the default is verdict-inert. -/
+  dmgClass : Nat := 0
 deriving DecidableEq
 
 /-- Cooldown-seam projection of the spell row (P-GAT-7
@@ -726,6 +807,43 @@ def unitTargetOf : CastTarget → Option Nat
   | .unit g => some g
   | _ => none
 
+/-- Resolved item-target row: the instance the item target
+guid points at, with its template class facts. Staged only
+by theorem fixtures (goldens never carry it, so the default
+`none` keeps every golden verdict). -/
+structure ItemTargetRow where
+  /-- Template class (`ItemPrototype.Class`). -/
+  itemClass : Nat := 0
+  /-- Template subclass (`ItemPrototype.SubClass`). -/
+  itemSubClass : Nat := 0
+  /-- Template inventory type (`ItemPrototype.InventoryType`). -/
+  invType : Nat := 0
+  /-- Worn slot (`Item.GetSlot`); mainhand is 15. -/
+  slot : Nat := 0
+  /-- Broken (`Item.IsBroken`: max durability with a zero
+  reading). -/
+  broken : Bool := false
+deriving Repr, DecidableEq
+
+/-- One equipped inventory row, gate projection (Rust
+`InventoryRow` + `ItemPrototype` class facts). -/
+structure EquippedRow where
+  /-- Worn slot (`Item.GetSlot`). -/
+  slot : Nat := 0
+  /-- Instance guid (ignore-weapon compare). -/
+  guid : Nat := 0
+  /-- Template class (`ItemPrototype.Class`). -/
+  itemClass : Nat := 0
+  /-- Template subclass (`ItemPrototype.SubClass`). -/
+  itemSubClass : Nat := 0
+  /-- Template inventory type
+  (`ItemPrototype.InventoryType`). -/
+  invType : Nat := 0
+  /-- `Item.IsBroken` projection (max durability with a
+  zero reading). -/
+  broken : Bool := false
+deriving Repr, DecidableEq
+
 /-- Caller-side cast overrides (Rust `CastOptions`,
 spells.rs:293-314, minus `custom_base_points`, OUT per the
 file header). `castItemRows` are the cast item prototype's
@@ -735,9 +853,10 @@ part in gate verdicts. `castItemInTrade`, `castItemProto`
 prototype), and `castItemCharges` (slot-aligned instance
 charges) carry the GAT-16a cast-item head; `castItemClass`
 carries the GAT-16b consumable scan (`none` = class
-unknown); all four keep golden defaults
-(false/none/`[]`/none), so golden inputs are
-unchanged. `triggeredByAuraSpell` is stored on
+unknown); `itemTargetInTrade` and `itemTargetRow` carry the
+GAT-16b target-item arm (`false`/`none` = non-trade /
+unresolvable). All keep golden defaults, so golden inputs
+are unchanged. `triggeredByAuraSpell` is stored on
 the cast but no gate branches on it. -/
 structure CastOptions where
   /-- `triggered`. -/
@@ -764,6 +883,16 @@ structure CastOptions where
   none: the golden schema carries no item-class field, so
   golden inputs never fire the arm. -/
   castItemClass : Option Nat := none
+  /-- Item-target trade mark: the `TARGET_FLAG_TRADE_ITEM`
+  half of the `triggered && !(mask&TRADE)` ternary on all
+  four target-item returns. Default false: the golden schema
+  carries no trade bit, and trade plumbing is unmodeled, so
+  golden inputs never take the trade half. -/
+  itemTargetInTrade : Bool := false
+  /-- Resolved item-target row (`getItemTarget` hit facts):
+  `none` = unresolvable guid (fires `ITEM_GONE` on demanding
+  spells). Default none. -/
+  itemTargetRow : Option ItemTargetRow := none
   /-- `triggered_by_aura_spell` (0 = none; unread here). -/
   triggeredByAuraSpell : Nat
   /-- `triggered_by_spell` (0 = none). -/
@@ -855,6 +984,11 @@ structure CasterInfo where
   /-- Item counts by template entry
   (`quest_item_count`, first match). -/
   itemCounts : List (Nat × Nat)
+  /-- Equipped rows by worn slot (the equipped-item scan
+  input; Rust reads `deferred.inventory` + `ItemPrototype`
+  class facts). Default `[]`: goldens stage no worn rows,
+  so golden inputs never fire the scan arms. -/
+  equippedRows : List EquippedRow := []
 deriving DecidableEq
 
 /-- Caster liveness as Rust reads it
@@ -1825,6 +1959,143 @@ def consumableDeny (s : SpellInfo) (target : CastTarget)
   else if consumableHasOpen s.effects victim then none
   else consumableLastFull s.effects victim
 
+/-- Reagent/totem tail (`Spell.cpp:7315-7366`): the
+triggered-master skip, then missing reagent to
+`ITEM_NOT_READY` (40) and missing totem item to
+`ITEM_GONE` (38). Split out so the code-set proof reasons
+about the arms without unfolding the scan loops. -/
+def gateReagentTail (spells : List SpellInfo) (caster : CasterInfo)
+    (s : SpellInfo) (opts : CastOptions) : Option Nat :=
+  if ignoreItemRequirements spells opts then none
+  else if s.reagents.any fun p =>
+      p.1 > 0 && itemCount caster.itemCounts p.1.toNat < bumpedRequired opts p
+    then some failedItemNotReady
+  else if s.totems.any fun t =>
+      t ≠ 0 && itemCount caster.itemCounts t = 0 then
+    some failedItemGone
+  else none
+
+/-- Target-item fit (`Item::IsFitToSpellRequirements`,
+`Item.cpp:939-966`): class with the 13419 cloak exception,
+subclass mask, and the inventory-type mask (item-target
+sources only, `TARGET_FLAG_ITEM`). Shared by the
+target-item arm and the equipped scan below. -/
+def itemFitsSpellRequirements (s : SpellInfo)
+    (row : ItemTargetRow) : Bool :=
+  let classOk :=
+    if s.equippedItemClass == -1 then true
+    else if s.id == enchantCloakMinorAgility
+        && row.invType == invTypeCloak then true
+    else if s.equippedItemClass != (row.itemClass : Int)
+        && s.id != enchantCloakMinorAgility then false
+    else if s.equippedItemSubClassMask != 0
+        && s.equippedItemSubClassMask &&& (1 <<< row.itemSubClass) == 0 then
+      false
+    else true
+  let invOk :=
+    s.equippedItemInventoryMask == 0
+      || !hasBit s.targets tgtFlagItem
+      || s.equippedItemInventoryMask &&& (1 <<< row.invType) != 0
+  classOk && invOk
+
+/-- Target-item arm (`Spell.cpp:7257-7271` player half):
+unresolvable guid to `ITEM_GONE` (38), fit failure to
+`EQUIPPED_ITEM_CLASS` (25), `HELD_ITEM_ONLY` off-mainhand
+to `MAINHAND_EMPTY` (45); triggered casts fail silent
+unless the item target is a trade-slot item. Scoped to
+item-demanding spells (`EquippedItemClass != -1`):
+demand-less rows pass here, preserving the pre-existing
+allow on shapes the targets phase already passed (notably
+`itemcast:5` id264). The `:7260` non-player sub-arm is
+unreachable in practice — the oracle returns `OK` for
+non-players at `:7176-7178` and the player gate above keeps
+them out — so only the player half runs. -/
+def targetItemDeny (s : SpellInfo) (target : CastTarget)
+    (opts : CastOptions) : Option Nat :=
+  match target with
+  | .item _ =>
+    if s.equippedItemClass == -1 then none
+    else
+      let silent := opts.triggered && !opts.itemTargetInTrade
+      let fail := fun code => some (if silent
+        then AzerothSpec.Cooldown.excGate7FailedDontReport else code)
+      match opts.itemTargetRow with
+      | none => fail failedItemGone
+      | some row =>
+        if !itemFitsSpellRequirements s row then
+          fail failedEquippedItemClass
+        else if hasBit s.attributes attrHeldItemOnly
+            && row.slot != slotMainhand then
+          fail failedMainhandEmpty
+        else none
+  | _ => none
+
+/-- Equipped-item scan predicate
+(`Player::HasItemFitToSpellReqirements`,
+`Player.cpp:19535-19578`): weapon slots `MAINHAND..TABARD`
+minus the attack-type ignore, armor slots `HEAD..MAINHAND`
+plus offhand shield plus ranged. `GetWeaponAttackType`
+(`SpellEntry.cpp:431`): ranged damage class or auto-repeat
+wands read ranged (no ignore); off-hand-attributed melee
+ignores the main hand; everything else ignores the off hand
+(`GetWeaponForAttack` with the useable/broken checks off —
+a broken candidate still counts as the ignore weapon, while
+`IsBroken` items never satisfy the scan). -/
+def equippedFitExists (s : SpellInfo) (caster : CasterInfo) : Bool :=
+  let ranged := s.dmgClass == dmgClassRanged
+    || hasBit s.attributesEx2 attrEx2AutoRepeat
+  let ignoreSlot :=
+    if ranged then none
+    else if hasBit s.attributesEx3 attrEx3RequiresOffhandWeapon then
+      some slotMainhand
+    else some slotOffhand
+  let ignoreGuid : Option Nat :=
+    match ignoreSlot with
+    | none => none
+    | some slot =>
+      (caster.equippedRows.find? fun r =>
+        r.slot == slot && r.itemClass == itemClassWeapon).map fun r => r.guid
+  let fitsSlot := fun slot =>
+    match caster.equippedRows.find? fun r => r.slot == slot with
+    | none => false
+    | some row =>
+      ignoreGuid != some row.guid
+        && !row.broken
+        && itemFitsSpellRequirements s
+          { itemClass := row.itemClass, itemSubClass := row.itemSubClass,
+            invType := row.invType, slot := row.slot, broken := row.broken }
+  if s.equippedItemClass == (itemClassWeapon : Int) then
+    [slotMainhand, slotOffhand, slotRanged].any fitsSlot
+  else if s.equippedItemClass == (itemClassArmor : Int) then
+    (List.range slotMainhand).any fitsSlot
+      || fitsSlot slotOffhand
+      || fitsSlot slotRanged
+  else s.equippedItemClass < 0
+
+/-- Equipped-item else arm (`Spell.cpp:7281-7298`): fails
+silent on triggered casts, then the EX3 main/offhand arms
+(both live at the 1.12.1 build), else `EQUIPPED_ITEM_CLASS`. -/
+def equippedItemDeny (s : SpellInfo) (caster : CasterInfo)
+    (opts : CastOptions) : Option Nat :=
+  if equippedFitExists s caster then none
+  else if opts.triggered then
+    some AzerothSpec.Cooldown.excGate7FailedDontReport
+  else if hasBit s.attributesEx3 attrEx3RequiresMainHandWeapon then
+    some failedEquippedMainhand
+  else if hasBit s.attributesEx3 attrEx3RequiresOffhandWeapon then
+    some failedEquippedOffhand
+  else some failedEquippedItemClass
+
+/-- CheckItems item block (`Spell.cpp:7257-7298`): the
+target-item arm for item targets, the equipped-item else
+arm otherwise. Runs after the consumable scan and before
+the triggered-master skip, as in the oracle. -/
+def gateItemArms (s : SpellInfo) (target : CastTarget)
+    (caster : CasterInfo) (opts : CastOptions) : Option Nat :=
+  match target with
+  | .item _ => targetItemDeny s target opts
+  | _ => equippedItemDeny s caster opts
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -1847,9 +2118,20 @@ the consumable full-health/full-power scan (:7204-7253)
 MATCHES — class-0 cast item on a unit target, pet-aimed
 slots skipped, full heal to 1 / bad-misc-or-full-power
 energize to 2, a not-full arm passing outright, ahead of
-the triggered-master skip, as in the oracle. Still OPEN:
-target-item (:7258-7271), equipped-item (:7272-7298),
-focus (:7300-7313), create-item (:7372-7394),
+the triggered-master skip, as in the oracle. NARROWED
+FURTHER by 410-GAT-16b target-item + equipped: the
+target-item arm (:7257-7271) MATCHES — unresolvable guid to
+38, fit failure to 25, `HELD_ITEM_ONLY` off-mainhand to 45,
+triggered casts silent unless the trade-slot bit is set,
+scoped to item-demanding spells so demand-less rows keep
+their pre-existing verdicts — and the equipped-item else
+arm (:7272-7298) MATCHES — weapon/armor scan with the
+attack-type ignore, triggered silent, EX3 main to 26 /
+offhand to 27 (both arms live at the 1.12.1 build), else
+25. The `:7260` non-player sub-arm stays unreachable (the
+oracle returns `OK` for non-players at `:7176-7178`; both
+sides keep the explicit-arm mask failure for it). Still
+OPEN: focus (:7300-7313), create-item (:7372-7394),
 enchant (:7395+). -/
 
 def gateReagents (spells : List SpellInfo)
@@ -1871,14 +2153,9 @@ def gateReagents (spells : List SpellInfo)
     some failedNoChargesRemain
   else if let some code := consumableDeny s target victim opts then
     some code
-  else if ignoreItemRequirements spells opts then none
-  else if s.reagents.any fun p =>
-      p.1 > 0 && itemCount caster.itemCounts p.1.toNat < bumpedRequired opts p
-    then some failedItemNotReady
-  else if s.totems.any fun t =>
-      t ≠ 0 && itemCount caster.itemCounts t = 0 then
-    some failedItemGone
-  else none
+  else if let some code := gateItemArms s target caster opts then
+    some code
+  else gateReagentTail spells caster s opts
 
 /-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target

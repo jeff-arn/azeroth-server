@@ -2240,7 +2240,102 @@ theorem consumableDeny_cases (s : SpellInfo) (t : CastTarget)
   · exact Or.inl rfl
   · rcases consumableLastFull_cases s.effects v with h|h|h <;> simp [h]
 
-/-- P-GAT-10 code set: only 40, 38, 68, 1, 2, or pass. -/
+/-- Target-item arm cases: none, 38, 25, 45, or 23. -/
+theorem targetItemDeny_cases (s : SpellInfo) (t : CastTarget)
+    (o : CastOptions) :
+    targetItemDeny s t o = none
+      ∨ targetItemDeny s t o = some failedItemGone
+      ∨ targetItemDeny s t o = some failedEquippedItemClass
+      ∨ targetItemDeny s t o = some failedMainhandEmpty
+      ∨ targetItemDeny s t o = some excGate7FailedDontReport := by
+  cases t with
+  | selfCast => exact Or.inl rfl
+  | unit g => exact Or.inl rfl
+  | dest x y z => exact Or.inl rfl
+  | corpse g => exact Or.inl rfl
+  | item guid =>
+    simp only [targetItemDeny]
+    by_cases h1 : s.equippedItemClass == -1
+    · simp_all
+    · cases o.itemTargetRow with
+      | none =>
+        simp only [h1]
+        by_cases hs : o.triggered && !o.itemTargetInTrade
+        · simp_all
+        · simp_all
+      | some row =>
+        simp only [h1]
+        by_cases hf : !itemFitsSpellRequirements s row
+        · by_cases hs : o.triggered && !o.itemTargetInTrade
+          · simp_all
+          · simp_all
+        · by_cases hh : hasBit s.attributes attrHeldItemOnly
+            && row.slot != slotMainhand
+          · by_cases hs : o.triggered && !o.itemTargetInTrade
+            · simp_all
+            · simp_all
+          · simp_all
+
+/-- Equipped-item arm cases: none, 25, 26, 27, or 23. -/
+theorem equippedItemDeny_cases (s : SpellInfo) (c : CasterInfo)
+    (o : CastOptions) :
+    equippedItemDeny s c o = none
+      ∨ equippedItemDeny s c o = some failedEquippedItemClass
+      ∨ equippedItemDeny s c o = some failedEquippedMainhand
+      ∨ equippedItemDeny s c o = some failedEquippedOffhand
+      ∨ equippedItemDeny s c o = some excGate7FailedDontReport := by
+  simp only [equippedItemDeny]
+  by_cases hf : equippedFitExists s c
+  · simp_all
+  · by_cases ht : o.triggered
+    · simp_all
+    · by_cases hm : hasBit s.attributesEx3
+        attrEx3RequiresMainHandWeapon
+      · simp_all
+      · by_cases ho : hasBit s.attributesEx3
+          attrEx3RequiresOffhandWeapon
+        · simp_all
+        · simp_all
+
+/-- Item-block cases: none, 38, 25, 26, 27, 45,
+or 23. -/
+theorem gateItemArms_cases (s : SpellInfo) (t : CastTarget)
+    (c : CasterInfo) (o : CastOptions) :
+    gateItemArms s t c o = none
+      ∨ gateItemArms s t c o = some failedItemGone
+      ∨ gateItemArms s t c o = some failedEquippedItemClass
+      ∨ gateItemArms s t c o = some failedEquippedMainhand
+      ∨ gateItemArms s t c o = some failedEquippedOffhand
+      ∨ gateItemArms s t c o = some failedMainhandEmpty
+      ∨ gateItemArms s t c o = some excGate7FailedDontReport := by
+  cases t with
+  | selfCast =>
+    rcases equippedItemDeny_cases s c o with h|h|h|h|h <;>
+      simp only [gateItemArms, h] <;> simp_all
+  | unit g =>
+    rcases equippedItemDeny_cases s c o with h|h|h|h|h <;>
+      simp only [gateItemArms, h] <;> simp_all
+  | dest x y z =>
+    rcases equippedItemDeny_cases s c o with h|h|h|h|h <;>
+      simp only [gateItemArms, h] <;> simp_all
+  | corpse g =>
+    rcases equippedItemDeny_cases s c o with h|h|h|h|h <;>
+      simp only [gateItemArms, h] <;> simp_all
+  | item guid =>
+    rcases targetItemDeny_cases s (.item guid) o with h|h|h|h|h <;>
+      simp only [gateItemArms, h] <;> simp_all
+
+/-- Reagent/totem tail cases: none, 40, or 38. -/
+theorem gateReagentTail_cases (spells : List SpellInfo)
+    (c : CasterInfo) (s : SpellInfo) (o : CastOptions) :
+    gateReagentTail spells c s o = none
+      ∨ gateReagentTail spells c s o = some failedItemNotReady
+      ∨ gateReagentTail spells c s o = some failedItemGone := by
+  unfold gateReagentTail
+  split_ifs <;> simp_all
+
+/-- P-GAT-10 code set: only 40, 38, 68, 1, 2, 25,
+26, 27, 45, 23, or pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) :
@@ -2249,11 +2344,39 @@ theorem gateReagents_code_set (spells : List SpellInfo)
       ∨ gateReagents spells c s t v o = some failedItemGone
       ∨ gateReagents spells c s t v o = some failedNoChargesRemain
       ∨ gateReagents spells c s t v o = some failedAlreadyAtFullHealth
-      ∨ gateReagents spells c s t v o = some failedAlreadyAtFullPower := by
+      ∨ gateReagents spells c s t v o = some failedAlreadyAtFullPower
+      ∨ gateReagents spells c s t v o = some failedEquippedItemClass
+      ∨ gateReagents spells c s t v o = some failedEquippedMainhand
+      ∨ gateReagents spells c s t v o = some failedEquippedOffhand
+      ∨ gateReagents spells c s t v o = some failedMainhandEmpty
+      ∨ gateReagents spells c s t v o
+        = some excGate7FailedDontReport := by
   have hc := consumableDeny_cases s t v o
-  rcases hc with h|h|h <;>
-    simp only [gateReagents, bumpedRequired, h] <;>
-    split_ifs <;> simp_all
+  have hi := gateItemArms_cases s t c o
+  have htl := gateReagentTail_cases spells c s o
+  simp only [gateReagents]
+  -- Phase 1: consumable and item arms. `split_ifs` is the
+  -- last step here so the `simp_all` below stays chain-final
+  -- (flexible-tactic lint).
+  rcases hc with hc1|hc1|hc1 <;>
+    rcases hi with hi1|hi1|hi1|hi1|hi1|hi1|hi1 <;>
+    simp only [hc1, hi1] <;>
+    split_ifs
+  -- Phase 2: close every leaf, all goals (`all_goals`:
+  -- a bare tactic would close only the first leaf).
+  -- Decided gates strip `False` disjuncts (`false_or`) down
+  -- to a reflexive equality that `simp only` closes by
+  -- `rfl` (`true_or` covers a surfaced `True`); the
+  -- pass-through shape sees no progress and falls through
+  -- to the tail cases. `simp only` throughout: the
+  -- flexible-tactic lint forbids `simp_all` mid-chain, and
+  -- `simp only` mirrors the existing `simp only [.., h]`
+  -- case-lemma uses above.
+  all_goals (first
+    | simp only [true_or, false_or, or_true]
+    | (rcases htl with htl1|htl1|htl1 <;>
+        simp only [htl1] <;>
+        simp only [true_or, or_true]))
 
 /-- GAT-16b pin: a heal-effect consumable on a full-health
 unit target fails `ALREADY_AT_FULL_HEALTH`. -/
@@ -2374,6 +2497,125 @@ theorem gateReagents_consumable_nonConsumable_pin :
         with castItemClass := some 2 }
         with castItemProto := some [-1, 0, 0, 0, 0] }
         with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- GAT-16b pin: a wrong-class item target fails
+`EQUIPPED_ITEM_CLASS` (25). -/
+theorem gateReagents_target_item_wrong_class_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with equippedItemClass := 2 }
+      (.item 7001) fxVictim
+      { fxOpts with
+        itemTargetRow := some { itemClass := 0, slot := 5 } }
+      = some failedEquippedItemClass := by decide
+
+/-- GAT-16b pin: the triggered twin of the wrong-class
+shape fails silent `DONT_REPORT` (23). -/
+theorem gateReagents_target_item_triggered_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with equippedItemClass := 2 }
+      (.item 7001) fxVictim
+      { { fxOpts with triggered := true }
+        with itemTargetRow := some { itemClass := 0, slot := 5 } }
+      = some excGate7FailedDontReport := by decide
+
+/-- GAT-16b pin: the triggered twin with the trade-slot bit
+set reports the fit failure (25) instead of silence. -/
+theorem gateReagents_target_item_triggered_trade_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with equippedItemClass := 2 }
+      (.item 7001) fxVictim
+      { { { fxOpts with triggered := true }
+        with itemTargetInTrade := true }
+        with itemTargetRow := some { itemClass := 0, slot := 5 } }
+      = some failedEquippedItemClass := by decide
+
+/-- GAT-16b pin: an unresolvable item guid fails
+`ITEM_GONE` (38). -/
+theorem gateReagents_target_item_missing_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with equippedItemClass := 2 }
+      (.item 7999) fxVictim
+      fxOpts
+      = some failedItemGone := by decide
+
+/-- GAT-16b pin: a fitting non-mainhand item under
+`HELD_ITEM_ONLY` fails `MAINHAND_EMPTY` (45). -/
+theorem gateReagents_target_item_held_off_main_pin :
+    gateReagents []
+      fxCaster
+      { { fxSpell with equippedItemClass := 2 }
+        with attributes := attrHeldItemOnly }
+      (.item 7001) fxVictim
+      { fxOpts with
+        itemTargetRow := some { itemClass := 2, slot := 5 } }
+      = some failedMainhandEmpty := by decide
+
+/-- GAT-16b pin: nothing equipped fails
+`EQUIPPED_ITEM_CLASS` (25). -/
+theorem gateReagents_equipped_missing_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with equippedItemClass := 2 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedEquippedItemClass := by decide
+
+/-- GAT-16b pin: no fitting item under
+`EX3_REQUIRES_MAIN_HAND_WEAPON` fails 26 (1.12.1 live). -/
+theorem gateReagents_equipped_ex3_mainhand_pin :
+    gateReagents []
+      fxCaster
+      { { fxSpell with equippedItemClass := 2 }
+        with attributesEx3 := attrEx3RequiresMainHandWeapon }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedEquippedMainhand := by decide
+
+/-- GAT-16b pin: no fitting item under
+`EX3_REQUIRES_OFFHAND_WEAPON` fails 27 (1.12.1 live). -/
+theorem gateReagents_equipped_ex3_offhand_pin :
+    gateReagents []
+      fxCaster
+      { { fxSpell with equippedItemClass := 2 }
+        with attributesEx3 := attrEx3RequiresOffhandWeapon }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedEquippedOffhand := by decide
+
+/-- GAT-16b pin: a demand-less spell passes an item target
+(`itemcast:5` id264 shape guard). -/
+theorem gateReagents_target_item_no_demand_pin :
+    gateReagents []
+      fxCaster
+      fxSpell
+      (.item 7001) fxVictim
+      fxOpts
+      = none := by decide
+
+/-- GAT-16b pin: a fitting mainhand item target passes. -/
+theorem gateReagents_target_item_fitted_mainhand_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with equippedItemClass := 2 }
+      (.item 7001) fxVictim
+      { fxOpts with
+        itemTargetRow := some { itemClass := 2, slot := 15 } }
+      = none := by decide
+
+/-- GAT-16b pin: a fitting equipped weapon passes the scan. -/
+theorem gateReagents_equipped_fitted_weapon_pin :
+    gateReagents []
+      { fxCaster with
+        equippedRows :=
+          [{ slot := 15, guid := 7001, itemClass := 2 }] }
+      { fxSpell with equippedItemClass := 2 }
+      (.unit 2) fxVictim
+      fxOpts
       = none := by decide
 
 /-! ## P-GAT-11 combo points -/

@@ -1314,6 +1314,32 @@ impl Map {
                 // Triggered null-unit shapes skip both
                 // guards and run items next, as above.
                 let CastTarget::Unit(victim) = target else {
+                    // Item-target route (CheckItems target-item
+                    // arm, `Spell.cpp:7257-7271`): player casters
+                    // of item-demanding spells run the gate's
+                    // item arms next (`check_reagents` carries
+                    // them at the oracle position); anything
+                    // else keeps the mask failure below (the
+                    // oracle's non-player arm at `:7260` is
+                    // unreachable behind `:7176-7178` —
+                    // green-both probe — and demand-less
+                    // explicit-mode rows keep their `deny:10`
+                    // pins, e.g. `itemcast:6/8` ids 265/267).
+                    if let CastTarget::Item(_) = target
+                        && caster.is_player()
+                        && spell.equipped_item_class != -1
+                    {
+                        let reagent_opts = CastOptions {
+                            triggered,
+                            cast_item,
+                            triggered_by_spell,
+                            ..Default::default()
+                        };
+                        if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
+                            return CastOutcome::Failed(reason);
+                        }
+                        return CastOutcome::Started;
+                    }
                     // Triggered null-unit skip (GAT-18 mask
                     // half): triggered casts skip mask
                     // validation (`:5515` sits inside the
@@ -2454,6 +2480,7 @@ impl Map {
     /// reagent bumps the required count while its negative
     /// prototype slot is nearly spent, `:7327-7342`);
     /// missing totem item -> `ITEM_GONE`.
+    #[allow(clippy::too_many_lines)] // one reagents path
     fn check_reagents(
         &self,
         caster: ObjectGuid,
@@ -2462,6 +2489,9 @@ impl Map {
         options: &CastOptions,
     ) -> Option<u8> {
         const ATTR_PASSIVE: u32 = 0x0000_0040;
+        const SPELL_ATTR_HELD_ITEM_ONLY: u32 = 0x0000_0200;
+        const SPELL_ATTR_EX3_REQUIRES_MAIN_HAND_WEAPON: u32 = 0x0000_0400;
+        const EQUIPMENT_SLOT_MAINHAND: u8 = 15;
         if spell.attributes & ATTR_PASSIVE != 0 {
             return None;
         }
@@ -2521,6 +2551,82 @@ impl Map {
                 return Some(reason);
             }
         }
+        // Target-item arm (`Spell.cpp:7257-7271`) plus the
+        // equipped-item else arm (`:7272-7298`): after the
+        // consumable scan, before the triggered-master skip
+        // and the reagent loop, as in the oracle. The
+        // target-item arm runs only for item-demanding spells
+        // (`EquippedItemClass != -1`): demand-less rows pass
+        // here, preserving the pre-existing allow on shapes the
+        // targets phase already passed (notably `itemcast:5`
+        // id264, caster-mode + item target). The `:7260`
+        // non-player sub-arm is unreachable in practice — the
+        // oracle returns `OK` for non-players at `:7176-7178`
+        // and the explicit arm keeps `BAD_TARGETS` for them —
+        // so only the player half runs below. Trade-window
+        // items read `in_trade_items` (empty: trade plumbing is
+        // unmodeled, so the bit is false everywhere staged),
+        // the same source as the cast-item head.
+        if let CastTarget::Item(item_guid) = target {
+            if spell.equipped_item_class != -1 {
+                // Triggered casts fail silent unless the item
+                // target is a trade-slot item, on all four
+                // returns below.
+                let silent =
+                    options.triggered && !self.in_trade_items.contains(&item_guid.counter());
+                let row = player
+                    .deferred
+                    .inventory
+                    .iter()
+                    .find(|row| row.item.item_guid == item_guid.counter());
+                let Some(row) = row else {
+                    return Some(if silent {
+                        cast_result::FAILED_DONT_REPORT
+                    } else {
+                        cast_result::FAILED_ITEM_GONE
+                    });
+                };
+                let fits = self
+                    .stores
+                    .item_prototypes
+                    .get(row.item.item_id)
+                    .is_some_and(|proto| {
+                        Self::item_fits_spell_requirements(
+                            spell,
+                            proto.class,
+                            proto.subclass,
+                            proto.inventory_type,
+                        )
+                    });
+                if !fits {
+                    return Some(if silent {
+                        cast_result::FAILED_DONT_REPORT
+                    } else {
+                        cast_result::FAILED_EQUIPPED_ITEM_CLASS
+                    });
+                }
+                if spell.attributes & SPELL_ATTR_HELD_ITEM_ONLY != 0
+                    && row.slot != EQUIPMENT_SLOT_MAINHAND
+                {
+                    return Some(if silent {
+                        cast_result::FAILED_DONT_REPORT
+                    } else {
+                        cast_result::FAILED_MAINHAND_EMPTY
+                    });
+                }
+            }
+        } else if !self.has_equipped_item_fit(caster, spell) {
+            if options.triggered {
+                return Some(cast_result::FAILED_DONT_REPORT);
+            }
+            if spell.attributes_ex3 & SPELL_ATTR_EX3_REQUIRES_MAIN_HAND_WEAPON != 0 {
+                return Some(cast_result::FAILED_EQUIPPED_ITEM_CLASS_MAINHAND);
+            }
+            if spell.attributes_ex3 & ATTR_EX3_REQUIRES_OFFHAND_WEAPON != 0 {
+                return Some(cast_result::FAILED_EQUIPPED_ITEM_CLASS_OFFHAND);
+            }
+            return Some(cast_result::FAILED_EQUIPPED_ITEM_CLASS);
+        }
         if self.ignore_item_requirements(options.triggered, options.triggered_by_spell) {
             return None;
         }
@@ -2571,6 +2677,145 @@ impl Map {
             }
         }
         None
+    }
+
+    /// Item/spell fit (`Item::IsFitToSpellRequirements`,
+    /// `Item.cpp:939-966`): class with the 13419 cloak
+    /// exception, subclass mask, and the inventory-type mask
+    /// (item-target sources only, `TARGET_FLAG_ITEM`,
+    /// `SpellDefines.h:101`). Shared by the target-item arm
+    /// and the equipped scan below; the damage-phase twin
+    /// (`equipped_weapon_fits`, damage.rs:468-503) stays where
+    /// it is.
+    #[allow(clippy::cast_possible_wrap)] // `int32(itemClass)`, as in the oracle
+    fn item_fits_spell_requirements(
+        spell: &SpellEntry,
+        class: u32,
+        subclass: u32,
+        inventory_type: u32,
+    ) -> bool {
+        // `INVTYPE_CLOAK` (`ItemPrototype.h:118`); the 13419
+        // exception (`Item.cpp:943-946`).
+        const ENCHANT_CLOAK_MINOR_AGILITY: u32 = 13419;
+        const INVTYPE_CLOAK: u32 = 16;
+        const TARGET_FLAG_ITEM: u32 = 0x10;
+        if spell.equipped_item_class != -1 {
+            if spell.id == ENCHANT_CLOAK_MINOR_AGILITY && inventory_type == INVTYPE_CLOAK {
+                return true;
+            }
+            if spell.equipped_item_class != class as i32 && spell.id != ENCHANT_CLOAK_MINOR_AGILITY
+            {
+                return false;
+            }
+            if spell.equipped_item_subclass_mask != 0
+                && spell.equipped_item_subclass_mask & (1 << subclass) == 0
+            {
+                return false;
+            }
+        }
+        if spell.equipped_item_inventory_mask != 0
+            && spell.targets & TARGET_FLAG_ITEM != 0
+            && spell.equipped_item_inventory_mask & (1 << inventory_type) == 0
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Equipped-item scan
+    /// (`Player::HasItemFitToSpellReqirements`,
+    /// `Player.cpp:19535-19578`): weapon slots
+    /// `MAINHAND..TABARD` minus the attack-type ignore, armor
+    /// slots `HEAD..MAINHAND` plus offhand shield plus ranged.
+    /// `GetWeaponAttackType` (`SpellEntry.cpp:431`): ranged
+    /// damage class or auto-repeat wands read ranged (no
+    /// ignore); off-hand-attributed melee ignores the main
+    /// hand; everything else ignores the off hand
+    /// (`GetWeaponForAttack` with the useable/broken checks
+    /// off — a broken candidate still counts as the ignore
+    /// weapon, while `IsBroken` items never satisfy the scan).
+    #[allow(clippy::cast_possible_wrap)] // `int32(proto.Class)`, as in the oracle
+    fn has_equipped_item_fit(&self, caster: ObjectGuid, spell: &SpellEntry) -> bool {
+        // `EquipmentSlots` (`Player.h:483-503`); item classes
+        // (`ItemPrototype.h:139-141`).
+        const EQUIPMENT_SLOT_START: u8 = 0;
+        const EQUIPMENT_SLOT_MAINHAND: u8 = 15;
+        const EQUIPMENT_SLOT_OFFHAND: u8 = 16;
+        const EQUIPMENT_SLOT_RANGED: u8 = 17;
+        const EQUIPMENT_SLOT_TABARD: u8 = 18;
+        const ITEM_CLASS_WEAPON: u32 = 2;
+        const ITEM_CLASS_ARMOR: u32 = 4;
+        // `SPELL_ATTR_EX2_AUTO_REPEAT` (wands),
+        // `SpellDefines.h:858`.
+        const ATTR_EX2_AUTO_REPEAT: u32 = 0x20;
+        let Some(player) = self.player(caster) else {
+            return true;
+        };
+        let ranged = spell.dmg_class == dmg_class::RANGED
+            || spell.attributes_ex2 & ATTR_EX2_AUTO_REPEAT != 0;
+        let ignore_slot = if ranged {
+            None
+        } else if spell.attributes_ex3 & ATTR_EX3_REQUIRES_OFFHAND_WEAPON != 0 {
+            Some(EQUIPMENT_SLOT_MAINHAND)
+        } else {
+            Some(EQUIPMENT_SLOT_OFFHAND)
+        };
+        // `GetWeaponForAttack(attackType)` with both checks off
+        // (`Player.cpp:8464-8493`): the slot weapon, if any,
+        // regardless of breakage.
+        let ignore_guid = ignore_slot.and_then(|slot| {
+            player
+                .deferred
+                .inventory
+                .iter()
+                .find(|row| row.bag == 0 && row.slot == slot)
+                .filter(|row| {
+                    self.stores
+                        .item_prototypes
+                        .get(row.item.item_id)
+                        .is_some_and(|proto| proto.class == ITEM_CLASS_WEAPON)
+                })
+                .map(|row| row.item.item_guid)
+        });
+        let fits_slot = |slot: u8| -> bool {
+            let Some(row) = player
+                .deferred
+                .inventory
+                .iter()
+                .find(|row| row.bag == 0 && row.slot == slot)
+            else {
+                return false;
+            };
+            if Some(row.item.item_guid) == ignore_guid {
+                return false;
+            }
+            let Some(proto) = self.stores.item_prototypes.get(row.item.item_id) else {
+                return false;
+            };
+            // `Item::IsBroken` (`Item.h:74`): a max durability
+            // with a zero reading never satisfies.
+            if proto.max_durability > 0 && row.item.durability == 0 {
+                return false;
+            }
+            Self::item_fits_spell_requirements(
+                spell,
+                proto.class,
+                proto.subclass,
+                proto.inventory_type,
+            )
+        };
+        if spell.equipped_item_class == ITEM_CLASS_WEAPON as i32 {
+            (EQUIPMENT_SLOT_MAINHAND..EQUIPMENT_SLOT_TABARD).any(&fits_slot)
+        } else if spell.equipped_item_class == ITEM_CLASS_ARMOR as i32 {
+            (EQUIPMENT_SLOT_START..EQUIPMENT_SLOT_MAINHAND).any(&fits_slot)
+                || fits_slot(EQUIPMENT_SLOT_OFFHAND)
+                || fits_slot(EQUIPMENT_SLOT_RANGED)
+        } else {
+            // Other classes log and fail in the oracle
+            // (`Player.cpp:19572-19575`); class -1 returns true
+            // before the switch (`:19537-19538`).
+            spell.equipped_item_class < 0
+        }
     }
 
     /// Consumable full-health/full-power scan body
