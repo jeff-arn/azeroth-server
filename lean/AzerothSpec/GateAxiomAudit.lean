@@ -302,6 +302,13 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_nonpos_pin
 #print axioms AzerothSpec.Gate.gateReagents_totem_pin
 #print axioms AzerothSpec.Gate.gateReagents_empty_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_absent_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_trade_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_noProto_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_noCharges_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_charged_ok_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_reagentBump_pin
+#print axioms AzerothSpec.Gate.gateReagents_castItem_reagentBump_stocked_pin
 #print axioms AzerothSpec.Gate.gateReagents_code_set
 
 /-! ## P-GAT-11 combo points -/

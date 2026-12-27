@@ -847,6 +847,14 @@ pub struct Map {
     pub(crate) ai: HashMap<ObjectGuid, crate::ai::CreatureAi>,
     /// In-progress casts by caster (the current scope).
     pub(crate) casts: HashMap<ObjectGuid, crate::spells::ActiveCast>,
+    /// Item instance guids currently offered in a trade window
+    /// (`Item::IsInTrade`, `Item.h:77`): the cast-item gate
+    /// fails `ITEM_GONE` for these (`Spell.cpp:7183`).
+    /// Staged empty — the window itself is actor-side
+    /// (`mangosd` trade state; offered rows stay in
+    /// `deferred.inventory` with no in-trade mark), so the
+    /// bridge populates this when that lane lands.
+    pub(crate) in_trade_items: HashSet<u32>,
     /// One-shot `m_originalCasterGUID` for the next
     /// `cast_spell` begin (consumed into the cast).
     pub(crate) next_original_caster: Option<ObjectGuid>,
@@ -1048,6 +1056,7 @@ impl Map {
             navhost: crate::motion::NavHost::new(map_id, None),
             ai: HashMap::new(),
             casts: HashMap::new(),
+            in_trade_items: HashSet::new(),
             next_original_caster: None,
             pending_triggered: Vec::new(),
             pending_delayed: Vec::new(),

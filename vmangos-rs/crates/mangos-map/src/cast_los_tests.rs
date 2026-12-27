@@ -735,6 +735,7 @@ fn check(
         false,
         0,
         false,
+        None,
     )
 }
 
@@ -915,6 +916,7 @@ fn dest_los_wall_blocks_player() {
         false,
         0,
         false,
+        None,
     );
     assert_eq!(
         outcome,
@@ -947,6 +949,7 @@ fn dest_los_creature_caster_skips() {
         false,
         0,
         false,
+        None,
     );
     assert_eq!(outcome, CastOutcome::Started);
 }
@@ -1108,6 +1111,7 @@ fn facing_custom_bit_is_player_only() {
         false,
         0,
         false,
+        None,
     );
     assert_eq!(
         outcome,
@@ -1195,6 +1199,7 @@ fn pet_target_aura_triggered_silent() {
         true,
         0,
         false,
+        None,
     );
     assert_eq!(
         outcome,

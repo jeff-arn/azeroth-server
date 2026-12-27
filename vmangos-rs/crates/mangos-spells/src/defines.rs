@@ -670,6 +670,14 @@ pub mod cast_result {
     /// `SPELL_FAILED_ITEM_NOT_READY` (40): the reagent arm
     /// (`SPELL_FAILED_REAGENTS` is never emitted server-side).
     pub const FAILED_ITEM_NOT_READY: u8 = 40;
+    /// `SPELL_FAILED_NO_CHARGES_REMAIN` (68): a charged
+    /// cast-item slot reading zero on the instance
+    /// (`Spell.cpp:7194-7197`; first-hand enum count at
+    /// 1.12.1, `SpellDefines.h:428` — every
+    /// `SUPPORTED_CLIENT_BUILD > ...` gate true, so the
+    /// enum counts 0..145 with `CANT_BE_PROSPECTED` at
+    /// 13 shifting the tail).
+    pub const FAILED_NO_CHARGES_REMAIN: u8 = 68;
     /// `SPELL_FAILED_TARGET_IS_PLAYER` (109): the
     /// creature-type gate's player arm.
     pub const FAILED_TARGET_IS_PLAYER: u8 = 109;
@@ -768,6 +776,7 @@ mod cast_result_tests {
         // so only this pair moves.
         assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
         assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
+        assert_eq!(cast_result::FAILED_NO_CHARGES_REMAIN, 68);
         assert_eq!(cast_result::FAILED_FIZZLE, 29);
         assert_eq!(cast_result::FAILED_LINE_OF_SIGHT, 42);
         assert_eq!(cast_result::FAILED_OUT_OF_RANGE, 89);

@@ -179,6 +179,12 @@ def failedItemGone : Nat := 38
 arm (`SPELL_FAILED_REAGENTS` is never emitted server-side). -/
 def failedItemNotReady : Nat := 40
 
+/-- `SPELL_FAILED_NO_CHARGES_REMAIN` (`cast_result`
+in defines.rs): a charged cast-item slot reading zero on the
+instance (`Spell.cpp:7194-7197`; first-hand enum count 68 at
+1.12.1). -/
+def failedNoChargesRemain : Nat := 68
+
 /-- `SPELL_FAILED_LINE_OF_SIGHT` (defines.rs:568). -/
 def failedLineOfSight : Nat := 42
 
@@ -689,7 +695,12 @@ def unitTargetOf : CastTarget → Option Nat
 spells.rs:293-314, minus `custom_base_points`, OUT per the
 file header). `castItemRows` are the cast item prototype's
 rows for the CD-3 pick; the item-instance guid plays no
-part in gate verdicts. `triggeredByAuraSpell` is stored on
+part in gate verdicts. `castItemInTrade`, `castItemProto`
+(slot-aligned prototype charges, `none` = missing
+prototype), and `castItemCharges` (slot-aligned instance
+charges) carry the GAT-16a cast-item head; all three keep
+golden defaults (false/none/`[]`), so golden inputs are
+unchanged. `triggeredByAuraSpell` is stored on
 the cast but no gate branches on it. -/
 structure CastOptions where
   /-- `triggered`. -/
@@ -702,6 +713,15 @@ structure CastOptions where
   castItemEntry : Option Nat
   /-- Cast-item prototype rows (CD-3 pick input). -/
   castItemRows : List ItemSpellRow
+  /-- Cast-item in-trade mark (`Item::IsInTrade`). -/
+  castItemInTrade : Bool := false
+  /-- Cast-item prototype charges, slot-aligned
+  (`ItemPrototype.spells[].charges`; `none` = missing
+  prototype). -/
+  castItemProto : Option (List Int) := none
+  /-- Cast-item instance charges, slot-aligned
+  (`Item::GetSpellCharges`). -/
+  castItemCharges : List Int := []
   /-- `triggered_by_aura_spell` (0 = none; unread here). -/
   triggeredByAuraSpell : Nat
   /-- `triggered_by_spell` (0 = none). -/
@@ -1690,6 +1710,19 @@ def ignoreItemRequirements (spells : List SpellInfo)
           | none => false)
     !paysOwn
 
+/-- Bumped required count when the cast item is its own reagent
+(`Spell.cpp:7327-7342`): a nearly-spent negative-charge slot
+bumps the requirement by one, so the consumed cast item does
+not count toward the reagent. -/
+def bumpedRequired (opts : CastOptions) (p : Int × Nat) : Nat :=
+  if opts.castItemEntry.isSome && opts.castItemEntry.getD 0 == p.1.toNat
+      && p.2 > 1 && !opts.castItemProto.isNone
+      && (List.range 5).any (fun i =>
+        listGetD (opts.castItemProto.getD []) i 0 < 0
+          && (listGetD opts.castItemCharges i 0).natAbs < 2)
+  then p.2 + 1
+  else p.2
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -1700,22 +1733,36 @@ Runs between the target arms and the range tail
 (EXC-GAT-4 CLOSED by 405-GAT-4, matching :5828 after
 targets :5576-5800 and before range :5837).
 
-Divergences kept:
-* EXC-GAT-16: the rest of `CheckItems` is absent —
-  cast-item presence/charges (:7181-7198), consumable-full
-  (:7204-7254), target-item (:7258-7271), equipped-item
-  (:7272-7298), focus (:7300-7313), create-item
-  (:7372-7394), enchant (:7395+); the cast-item charge
-  nuance (:7327-7342) is admitted unmodeled in Rust
-  (cast.rs:1674-1678). -/
+EXC-GAT-16 NARROWED by 410-GAT-16a: the cast-item head
+(`CheckItems`, Spell.cpp:7181-7198) plus the
+charge-as-own-reagent bump (:7327-7342) MATCH — trade-window
+mark to `ITEM_GONE` (38), absent entry to `ITEM_NOT_READY`
+(40), missing prototype to 40, a charged slot reading zero
+on the instance to `NO_CHARGES_REMAIN` (68), bump applied
+before the reagent count — ahead of the triggered-master
+skip, as in the oracle. Still OPEN: consumable-full
+(:7204-7254), target-item (:7258-7271), equipped-item
+(:7272-7298), focus (:7300-7313), create-item
+(:7372-7394), enchant (:7395+). -/
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) : Option Nat :=
   if hasBit s.attributes attrPassiveBit then none
   else if !caster.hasPlayerRecord then none
+  else if opts.castItemEntry.isSome && opts.castItemInTrade then
+    some failedItemGone
+  else if opts.castItemEntry.isSome
+      && itemCount caster.itemCounts (opts.castItemEntry.getD 0) == 0 then
+    some failedItemNotReady
+  else if opts.castItemEntry.isSome && opts.castItemProto.isNone then
+    some failedItemNotReady
+  else if opts.castItemEntry.isSome && (List.range 5).any (fun i =>
+      listGetD (opts.castItemProto.getD []) i 0 ≠ 0
+        && listGetD opts.castItemCharges i 0 == 0) then
+    some failedNoChargesRemain
   else if ignoreItemRequirements spells opts then none
   else if s.reagents.any fun p =>
-      p.1 > 0 && itemCount caster.itemCounts p.1.toNat < p.2
+      p.1 > 0 && itemCount caster.itemCounts p.1.toNat < bumpedRequired opts p
     then some failedItemNotReady
   else if s.totems.any fun t =>
       t ≠ 0 && itemCount caster.itemCounts t = 0 then

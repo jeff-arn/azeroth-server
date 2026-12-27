@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mangos_db::character_load::{CharacterLoad, CharacterRow};
+use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_field_table::offsets;
@@ -384,6 +384,42 @@ fn cast_options_with_item() -> CastOptions {
     }
 }
 
+/// One stocked bag row for the GAT-16a gate: the cast-item arm
+/// (`Spell::CheckItems`, `Spell.cpp:7181-7198`) requires the entry
+/// present, so these tests stage the used stack like production
+/// item use does.
+fn stocked_row(item_guid: u32, item_id: u32) -> InventoryRow {
+    InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count: 1,
+            duration: 0,
+            charges: String::new(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 0,
+            text: 0,
+            item_guid,
+            item_id,
+            generated_loot: 0,
+        },
+        bag: 0,
+        slot: 23,
+    }
+}
+
+/// Stage the cast-item stack the test casts with (GAT-16a gate
+/// precondition: the entry must be present in inventory).
+fn stock_cast_item(map: &mut Map, caster: ObjectGuid, item_guid: u32, item_id: u32) {
+    map.player_mut(caster)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .push(stocked_row(item_guid, item_id));
+}
+
 fn victim_health(map: &Map, victim: ObjectGuid) -> u32 {
     map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH)
 }
@@ -395,6 +431,7 @@ fn flametongue_with_item_deals_speed_scaled_damage() {
         caster,
         victim,
     } = setup(11);
+    stock_cast_item(&mut map, caster, 555, WEAPON_ENTRY);
     let before = victim_health(&map, victim);
     let outcome = map.cast_spell(
         caster,
@@ -437,6 +474,10 @@ fn flametongue_unknown_item_skips_effect() {
         victim,
     } = setup(13);
     let before = victim_health(&map, victim);
+    // GAT-16a: the entry is staged so the presence arm passes and the
+    // missing prototype arm (`Spell.cpp:7190-7192`) fails the cast
+    // with `ITEM_NOT_READY` before the effect lane runs.
+    stock_cast_item(&mut map, caster, 555, 999_999);
     let options = CastOptions {
         cast_item: Some(CastItemCtx {
             item_guid: 555,
@@ -445,11 +486,14 @@ fn flametongue_unknown_item_skips_effect() {
         ..cast_options()
     };
     let outcome = map.cast_spell(caster, PROC_SPELL, CastTarget::Unit(victim), options);
-    assert_eq!(outcome, CastOutcome::Started);
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_NOT_READY)
+    );
     assert_eq!(
         victim_health(&map, victim),
         before,
-        "item without a prototype cannot supply a delay"
+        "item without a prototype fails at the gate; no damage lands"
     );
 }
 
@@ -461,6 +505,7 @@ fn jumper_backfire_forwards_cast_item_keeps_mana() {
         victim,
     } = setup(18);
     map.unit_set_power(caster, power::MANA, 1000);
+    stock_cast_item(&mut map, caster, 555, WEAPON_ENTRY);
     let outcome = map.cast_spell(
         caster,
         JUMPER_SPELL,
@@ -486,6 +531,7 @@ fn jumper_xl_backfire_forwards_cast_item_keeps_mana() {
         victim,
     } = setup(15);
     map.unit_set_power(caster, power::MANA, 1000);
+    stock_cast_item(&mut map, caster, 555, WEAPON_ENTRY);
     let outcome = map.cast_spell(
         caster,
         JUMPER_XL_SPELL,
@@ -510,6 +556,7 @@ fn first_aid_forwards_cast_item_keeps_mana() {
         victim,
     } = setup(16);
     map.unit_set_power(caster, power::MANA, 1000);
+    stock_cast_item(&mut map, caster, 555, WEAPON_ENTRY);
     let outcome = map.cast_spell(
         caster,
         FIRST_AID_SPELL,

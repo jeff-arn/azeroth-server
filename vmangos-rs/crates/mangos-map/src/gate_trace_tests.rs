@@ -3735,8 +3735,9 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-15", step);
     }
-    // EXC-GAT-16: the rest of CheckItems is absent (master
-    // slot-0 row allows with no further item gate).
+    // EXC-GAT-16 (narrowed by GAT-16a: the cast-item head runs
+    // only with a cast item; master slot-0 row allows with no
+    // further item gate).
     if step.trace == "reagent" && step.idx == 9 {
         if step.gate != "allow" {
             ctx.fail(format!("{here}: EXC-GAT-16: gate {}", step.gate));
@@ -3826,9 +3827,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("power-useall", step);
     }
-    // Power item/triggered skips.
+    // Power item/triggered skips (GAT-16a: the item leg runs the
+    // cast-item head and denies 40 on the absent entry; the
+    // triggered leg still skips).
     if step.trace == "power" && (step.idx == 18 || step.idx == 19) {
-        if step.gate != "allow" {
+        let want = if step.idx == 18 { "deny:40" } else { "allow" };
+        if step.gate != want {
             ctx.fail(format!("{here}: power-skips: gate {}", step.gate));
         }
         ctx.hit("power-skips", step);
@@ -3945,8 +3949,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
     // to the 407b handler drop — `unknown`, no longer reaching
     // downrank).
     if step.trace == "downrank" && [1, 3, 4, 5, 6, 7, 8, 11].contains(&step.idx) {
-        let want = if [3, 5, 6, 7].contains(&step.idx) {
+        let want = if [3, 5, 6].contains(&step.idx) {
             "allow"
+        } else if step.idx == 7 {
+            // GAT-16a: the item keep-proof now runs the cast-item
+            // head and denies 40 on the absent entry.
+            "deny:40"
         } else {
             "deny:77"
         };
@@ -4333,8 +4341,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
     // item-target shapes.
     if step.trace == "itemcast" {
         let want = match step.idx {
-            1 | 5 => "allow",
-            0 => "deny:40",
+            // GAT-16a: idx 1 runs the cast-item head and denies 40
+            // on the absent entry (idx 0 already denied 40).
+            0 | 1 => "deny:40",
+            5 => "allow",
             2 => "deny:60",
             3 => "deny:61",
             4 => "deny:97",
@@ -9492,6 +9502,1619 @@ fn probe_580b4_creature_with_mana_short_stays_77() {
         outcome,
         CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_POWER),
         "create-mana creature short must stay 77 (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+// ===== Batch-8d runtime RED legs: JEF-410 GAT-16 CheckItems remainder
+// (coordinator-triaged, `#[ignore]`d for fixer adoption). C++ `Spell::CheckItems`
+// (`Spell.cpp:7158-7533`) runs after targets (`:5576-5800`) and before range
+// (`:5837`); Rust `cast.rs` implements only the reagent+totem slice
+// (`check_reagents`, `:2417-2453`). Every arm below asserts FIXED behavior;
+// RED pre-fix is `Started` (or the wrong code) with the noted wire shape.
+// Numeric codes are first-hand from `SpellDefines.h:350-525` under this build:
+// `SUPPORTED_CLIENT_BUILD` is `CLIENT_BUILD_1_12_1` (5875,
+// `cmake/generators/Progression.h.in:31,36`, `cmake/options.cmake:11`), so
+// every `SUPPORTED_CLIENT_BUILD > ...` gate is true and the enum counts
+// 0..145 with `CANT_BE_PROSPECTED` at 13 shifting the tail (hence
+// `ITEM_GONE` 38, `ITEM_NOT_READY` 40, `NO_CHARGES_REMAIN` 68,
+// `REQUIRES_SPELL_FOCUS` 94, `NOT_TRADEABLE` 63, `NO_AMMO` 67,
+// `CANT_BE_DISENCHANTED` 12, `EQUIPPED_ITEM` 24, `EQUIPPED_ITEM_CLASS` 25,
+// `MAINHAND_CLASS` 26, `OFFHAND_CLASS` 27, `MAINHAND_EMPTY` 45,
+// `ALREADY_AT_FULL_HEALTH` 1, `ALREADY_AT_FULL_POWER` 2). =====
+
+/// GAT-16 helper: item-target guid for probe-owned item instances.
+fn gat16_item_guid(guid: u32) -> ObjectGuid {
+    ObjectGuid::new(mangos_guid::HighGuid::ITEM, guid)
+}
+
+/// GAT-16 helper: one deferred-inventory row (bag 0, caller slot).
+fn gat16_row(item_guid: u32, item_id: u32, count: u32, slot: u8, charges: &str) -> InventoryRow {
+    InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count,
+            duration: 0,
+            charges: charges.to_owned(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 0,
+            text: 0,
+            item_guid,
+            item_id,
+            generated_loot: 0,
+        },
+        bag: 0,
+        slot,
+    }
+}
+
+/// JEF-410 GAT-16a: item-cast with entry absent from player inventory must fail
+/// `ITEM_NOT_READY` (40) — C++ `!HasItemCount(itemid,1)` (`Spell.cpp:7187-7188`).
+/// Staging: custom 91810 + proto 91801, inventory cleared, cast-item points at
+/// 91801. RED pre-fix: `Started` (no cast-item arm in `cast.rs`).
+#[test]
+fn probe_410_gat16a_cast_item_absent_fails_40() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91810);
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91801,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41060);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91810);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91810,
+        CastTarget::Unit(hum),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6001,
+                item_entry: 91801,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16a absent cast-item => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_NOT_READY),
+        "absent cast-item entry must fail 40; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 40, "wire byte must be 40");
+}
+
+/// JEF-410 GAT-16a: cast-item with every charge slot zero must fail
+/// `NO_CHARGES_REMAIN` (68, first-hand enum count `SpellDefines.h:428` at
+/// 1.12.1) — C++ `proto->Spells[i].SpellCharges && GetSpellCharges(i)==0`
+/// (`Spell.cpp:7194-7197`). Staging: proto 91802 with charges 5, inventory row
+/// guid 6002 charges `"0 0 0 0 0 "`. RED pre-fix: `Started` (`CastItemCtx`
+/// carries no charges, `cast.rs:2422`).
+#[test]
+fn probe_410_gat16a_cast_item_no_charges_fails_68() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91811);
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut spells = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    spells[0] = ItemSpell {
+        spell_id: 91811,
+        charges: 5,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91802,
+        spells,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41061);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91811);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(6002, 91802, 1, 0, "0 0 0 0 0 "));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91811,
+        CastTarget::Unit(hum),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6002,
+                item_entry: 91802,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16a zero-charges cast-item => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(68),
+        "all-zero charges must fail 68 (NO_CHARGES_REMAIN); RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 68, "wire byte must be 68");
+}
+
+/// JEF-410 GAT-16a traded-charge bump: cast-item entry equals the reagent with
+/// negative proto charges must bump the required count (`Spell.cpp:7326-7341`
+/// gate, `:5275-5294` take). Staging: spell 91812 reagents 91803 x2, proto
+/// 91803 charges -1, inventory 2 (guid 6003, charges `"1 0 0 0 0 "` so
+/// `abs<2`), cast-item 6003/91803. C++ bumps to 3 and fails 40 with no take,
+/// so the count stays 2. Unit assertion on count, not gate. RED pre-fix:
+/// `Started` with take to 0.
+#[test]
+fn probe_410_gat16a_cast_item_reagent_bump_keeps_count() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91812);
+    row.reagents[0] = 91803;
+    row.reagent_counts[0] = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut spells = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    spells[0] = ItemSpell {
+        spell_id: 91812,
+        charges: -1,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91803,
+        spells,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41062);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91812);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(6003, 91803, 2, 0, "1 0 0 0 0 "));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91812,
+        CastTarget::Unit(hum),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6003,
+                item_entry: 91803,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16a reagent-bump => {outcome:?}");
+    let left = fix
+        .map
+        .player(p1)
+        .expect("caster player")
+        .quest_item_count(91803);
+    assert_eq!(
+        left, 2,
+        "bumped requirement (2->3) must fail before take, count stays 2; RED pre-fix: Started with take to 0"
+    );
+}
+
+/// JEF-410 GAT-16b: heal-effect consumable at full HP must fail
+/// `ALREADY_AT_FULL_HEALTH` (1, first-hand `SpellDefines.h:353` at 1.12.1) —
+/// C++ consumable loop (`Spell.cpp:7215-7227`). Staging: spell 91813
+/// (`HEAL` 10), proto 91804 class 0 (CONSUMABLE), inventory 1, cast-item
+/// 6004/91804, p2 100/100. Schema has no item-class golden field, so the
+/// fixture class is synthetic per harness convention (`ItemPrototype.class`).
+/// RED pre-fix: `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16b: heal consumable at full HP must fail 1 (RED Started)"]
+fn probe_410_gat16b_consumable_heal_full_fails_1() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91813);
+    row.effects[0] = fx1(effect::HEAL, 21, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91804,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41063);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim full");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91813);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(6004, 91804, 1, 0, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91813,
+        CastTarget::Unit(p2),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6004,
+                item_entry: 91804,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b heal-full consumable => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(1),
+        "heal consumable at full HP must fail 1; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 1, "wire byte must be 1");
+}
+
+/// JEF-410 GAT-16b: energize-effect consumable at full power must fail
+/// `ALREADY_AT_FULL_POWER` (2, first-hand `SpellDefines.h:354`) — C++
+/// (`Spell.cpp:7230-7248`). Staging: spell 91814 (`ENERGIZE` 30, misc 0=MANA),
+/// same consumable proto, p2 mana 100/100. RED pre-fix: `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16b: energize consumable at full power must fail 2 (RED Started)"]
+fn probe_410_gat16b_consumable_energize_full_fails_2() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91814);
+    row.effects[0] = fx1(effect::ENERGIZE, 21, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91804,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41064);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91814);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    set_pools(&mut fix.map, p2, 0, 100, 100, 100, 100).expect("victim full mana");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(6005, 91804, 1, 0, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91814,
+        CastTarget::Unit(p2),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6005,
+                item_entry: 91804,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b energize-full consumable => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(2),
+        "energize consumable at full power must fail 2; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 2, "wire byte must be 2");
+}
+
+/// JEF-410 GAT-16b guard: heal+energize consumable with one pool not full must
+/// allow (`Started`) — C++ breaks on the first non-full effect
+/// (`Spell.cpp:7222-7226,7242-7246`). Staging: spell 91815 (HEAL+ENERGIZE),
+/// p2 health full but mana 50/100. GREEN both by design; pins the allow.
+#[test]
+#[ignore = "JEF-410 GAT-16b: one-not-full consumable allows (GREEN both)"]
+fn probe_410_gat16b_consumable_one_not_full_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91815);
+    row.effects[0] = fx1(effect::HEAL, 21, 0);
+    row.effects[1] = fx1(effect::ENERGIZE, 21, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91804,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41065);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim full hp");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91815);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    set_pools(&mut fix.map, p2, 0, 50, 100, 100, 100).expect("victim half mana");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(6006, 91804, 1, 0, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91815,
+        CastTarget::Unit(p2),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6006,
+                item_entry: 91804,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b one-not-full consumable => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "one non-full pool must allow (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("GAT-16b guard wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-16b target-item: wrong-class item target must fail
+/// `EQUIPPED_ITEM_CLASS` (25) — C++ `!IsFitToSpellRequirements`
+/// (`Spell.cpp:7266-7267`). Staging: spell 91816 (`EquippedItemClass` 2=WEAPON),
+/// item proto 91806 class 0, row guid 7001 slot 5, `CastTarget::Item(7001)`.
+/// RED pre-fix: `Failed(10)` (explicit-unit null-item arm, no fit check).
+#[test]
+#[ignore = "JEF-410 GAT-16b: wrong-class item target must fail 25 (RED 10)"]
+fn probe_410_gat16b_target_item_wrong_class_fails_25() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91816);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91806,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41066);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91816);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7001, 91806, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91816,
+        CastTarget::Item(gat16_item_guid(7001)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b wrong-class item-target => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(25),
+        "wrong-class item target must fail 25; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 25, "wire byte must be 25");
+}
+
+/// JEF-410 GAT-16b target-item triggered twin: same wrong-class target with
+/// `triggered:true` must fail silent `DONT_REPORT` (23) — C++
+/// `m_IsTriggeredSpell && !(mask&TRADE) ? DONT_REPORT` (`Spell.cpp:7266-7267`).
+/// Staging mirrors the 25 leg. RED pre-fix: `Started` (triggered null-item skip).
+#[test]
+#[ignore = "JEF-410 GAT-16b: triggered wrong-class item must fail 23 (RED Started)"]
+fn probe_410_gat16b_target_item_wrong_class_triggered_fails_23() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91816);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91806,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41067);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91816);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7001, 91806, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91816,
+        CastTarget::Item(gat16_item_guid(7001)),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b triggered wrong-class item => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "triggered wrong-class item must fail 23; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(
+        packets.len(),
+        1,
+        "triggered failures send (414-suppression)"
+    );
+    assert_eq!(packets[0][5], 23, "wire byte must be 23");
+}
+
+/// JEF-410 GAT-16b target-item: unresolvable item guid must fail `ITEM_GONE`
+/// (38) — C++ `!getItemTarget()` (`Spell.cpp:7263-7264`). Staging: same spell
+/// 91816, no inventory row for guid 7999. RED pre-fix: `Failed(10)`.
+#[test]
+#[ignore = "JEF-410 GAT-16b: missing item guid must fail 38 (RED 10)"]
+fn probe_410_gat16b_target_item_missing_fails_38() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91816);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41068);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91816);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91816,
+        CastTarget::Item(gat16_item_guid(7999)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b missing item guid => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_GONE),
+        "unresolvable item guid must fail 38; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 38, "wire byte must be 38");
+}
+
+/// JEF-410 GAT-16b target-item guard: non-player caster with an item target
+/// must fail `BAD_TARGETS` (10) — C++ `!IsPlayer()` (`Spell.cpp:7260-7261`).
+/// Staging: hum (creature) + 91816 at `Item(7001)` with `skip_known`.
+/// GREEN both (Rust explicit-unit arm already returns 10); pins the non-player
+/// half.
+#[test]
+#[ignore = "JEF-410 GAT-16b: creature item-target stays 10 (GREEN both)"]
+fn probe_410_gat16b_target_item_nonplayer_fails_10() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91816);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91806,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41069);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91816,
+        CastTarget::Item(gat16_item_guid(7001)),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b creature item-target => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "non-player caster item target must stay 10 (guard)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-410 GAT-16b equipped: `EquippedItemClass` spell with nothing equipped
+/// must fail `EQUIPPED_ITEM_CLASS` (25) — C++ `!HasItemFitToSpellRequirements`
+/// (`Spell.cpp:7281-7296`). Staging: spell 91817 (`EquippedItemClass` 2),
+/// inventory cleared, `Unit(p2)`. RED pre-fix: `Started` (no equipped arm).
+#[test]
+#[ignore = "JEF-410 GAT-16b: nothing equipped must fail 25 (RED Started)"]
+fn probe_410_gat16b_equipped_missing_fails_25() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91817);
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41070);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91817);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91817,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b nothing-equipped => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(25),
+        "nothing equipped must fail 25; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 25, "wire byte must be 25");
+}
+
+/// JEF-410 GAT-16b equipped `HELD_ITEM_ONLY`: item target not in mainhand must
+/// fail `MAINHAND_EMPTY` (45) — C++ `HELD_ITEM_ONLY && slot!=MAINHAND`
+/// (`Spell.cpp:7269-7270`, `SPELL_ATTR_HELD_ITEM_ONLY` 0x200). Staging: spell
+/// 91818 (HELD bit + class 2), item 91806 slot 5, `Item(7001)`. RED pre-fix:
+/// `Failed(10)`.
+#[test]
+#[ignore = "JEF-410 GAT-16b: held-only off-mainhand must fail 45 (RED 10)"]
+fn probe_410_gat16b_held_only_off_main_fails_45() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91818);
+    row.attributes = 0x200;
+    row.equipped_item_class = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91806,
+        class: 2,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41071);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91818);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7001, 91806, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91818,
+        CastTarget::Item(gat16_item_guid(7001)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b held-only off-main => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(45),
+        "held-only non-mainhand must fail 45; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 45, "wire byte must be 45");
+}
+
+/// JEF-410 GAT-16b equipped EX3 mainhand (1.12.1 live): `EX3_REQUIRES_MAIN_HAND`
+/// (0x400, `SpellDefines.h:902`) with no fitting item must fail
+/// `EQUIPPED_ITEM_CLASS_MAINHAND` (26). Staging: spell 91819 (EX3 0x400),
+/// inventory cleared. RED pre-fix: `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16b: EX3 mainhand must fail 26 (RED Started)"]
+fn probe_410_gat16b_ex3_mainhand_fails_26() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91819);
+    row.attributes_ex3 = 0x400;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41072);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91819);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91819,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b EX3-mainhand => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(26),
+        "EX3 mainhand with no fit must fail 26; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 26, "wire byte must be 26");
+}
+
+/// JEF-410 GAT-16b equipped EX3 offhand (1.12.1 live): `EX3_REQUIRES_OFFHAND`
+/// (0x1000000, `SpellDefines.h:919`) with no fitting item must fail
+/// `EQUIPPED_ITEM_CLASS_OFFHAND` (27). Staging mirrors the 26 leg (spell
+/// 91820). RED pre-fix: `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16b: EX3 offhand must fail 27 (RED Started)"]
+fn probe_410_gat16b_ex3_offhand_fails_27() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91820);
+    row.attributes_ex3 = 0x0100_0000;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41073);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91820);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91820,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16b EX3-offhand => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(27),
+        "EX3 offhand with no fit must fail 27; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 27, "wire byte must be 27");
+}
+
+/// JEF-410 GAT-16c focus: `RequiresSpellFocus` spell with no GO in 10yd must
+/// fail `REQUIRES_SPELL_FOCUS` (94, first-hand `SpellDefines.h:460`) — C++
+/// `GameObjectFocusCheck` in 10yd (`Spell.cpp:7301-7311`). Staging: custom
+/// 91821 (fixer must wire the focus id; Rust `SpellEntry` has no focus field
+/// yet, so the row carries no focus and the arm is unmodeled). GO absent.
+/// RED pre-fix: `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: focus absent must fail 94 (RED Started)"]
+fn probe_410_gat16c_focus_absent_fails_94() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91821);
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41074);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91821);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91821,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c focus-absent => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(94),
+        "focus GO absent in 10yd must fail 94; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 94, "wire byte must be 94");
+}
+
+/// JEF-410 GAT-16c focus guard: focus GO present must allow (`Started`).
+/// Staging mirrors the 94 leg (same 91821; GO presence unmodeled pre-fix, so
+/// both sides `Started` today). GREEN both by design; pins the allow for the
+/// fixer, who must add the focus field + 10yd GO lookup.
+#[test]
+#[ignore = "JEF-410 GAT-16c: focus present allows (GREEN both)"]
+fn probe_410_gat16c_focus_present_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91821);
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41075);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91821);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91821,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c focus-present => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "focus GO present must allow (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("GAT-16c guard wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-16c create-item: idx0 non-triggered create spell with target
+/// bag full must fail silent `DONT_REPORT` (23, no `SMSG_CAST_RESULT`) — C++
+/// `CanStoreNewItem` gate + `SendEquipError` (`Spell.cpp:7381-7389`). Staging:
+/// spell 91822 (`CREATE_ITEM` 24, `EffectItemType` 91807), 16 main-bag rows
+/// (slots 23..38) to fill. RED pre-fix: `Started` (no create-item arm).
+#[test]
+#[ignore = "JEF-410 GAT-16c: create-item bag-full must fail silent 23 (RED Started)"]
+fn probe_410_gat16c_create_item_full_fails_silent_23() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91822);
+    let mut fx = fx1(24, 1, 0);
+    fx.item_type = 91807;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91807,
+        max_count: 1,
+        stackable: 1,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41076);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91822);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    for (i, slot) in (23u8..39).enumerate() {
+        inv.push(gat16_row(8000 + i as u32, 91807, 1, slot, ""));
+    }
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91822,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c create-full => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "bag-full create must fail silent 23; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "silent DONT_REPORT carries no cast-result packet"
+    );
+}
+
+/// JEF-410 GAT-16c create-item guard: same spell with space must `Started`.
+/// Staging: 91822 with empty bags, `SelfCast`. GREEN both; pins the allow.
+#[test]
+#[ignore = "JEF-410 GAT-16c: create-item with space starts (GREEN both)"]
+fn probe_410_gat16c_create_item_space_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91822);
+    let mut fx = fx1(24, 1, 0);
+    fx.item_type = 91807;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91807,
+        max_count: 1,
+        stackable: 1,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41077);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91822);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91822,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c create-space => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "create with space must start (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("GAT-16c guard wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-16c enchant: missing item target must fail `ITEM_GONE` (38) —
+/// C++ `!targetItem` (`Spell.cpp:7397-7399`, effect 53 `ENCHANT_ITEM`). The
+/// Rust `effect` enum lacks 53/92/99, so the raw ids are used with the
+/// `SpellDefines.h:264,303,310` cite. Staging: spell 91823 (effect 53),
+/// no row for guid 7999. RED pre-fix: `Failed(10)`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: enchant missing item must fail 38 (RED 10)"]
+fn probe_410_gat16c_enchant_missing_fails_38() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91823);
+    row.effects[0] = fx1(53, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41078);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91823);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory
+        .clear();
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91823,
+        CastTarget::Item(gat16_item_guid(7999)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c enchant-missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_ITEM_GONE),
+        "missing enchant item must fail 38; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 38, "wire byte must be 38");
+}
+
+/// JEF-410 GAT-16c enchant: under-level item must fail `LOWLEVEL` (43,
+/// first-hand `SpellDefines.h:403` at 1.12.1) — C++
+/// `ItemLevel < baseLevel` (`Spell.cpp:7401-7402`). Staging: spell 91823
+/// (`base_level` 10), proto 91808 (`item_level` 1), row guid 7002.
+/// RED pre-fix: `Failed(10)`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: enchant under-level must fail 43 (RED 10)"]
+fn probe_410_gat16c_enchant_underlevel_fails_43() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91823);
+    row.base_level = 10;
+    row.effects[0] = fx1(53, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91808,
+        item_level: 1,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41079);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91823);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7002, 91808, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91823,
+        CastTarget::Item(gat16_item_guid(7002)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c enchant-underlevel => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LOWLEVEL),
+        "under-level enchant item must fail 43; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 43, "wire byte must be 43");
+}
+
+/// JEF-410 GAT-16c enchant: trade-slot soulbound must fail `NOT_TRADEABLE`
+/// (63, first-hand `SpellDefines.h:423`) — C++ `GetOwner()!=m_caster` with
+/// `EX2_ENCHANT_OWN_ITEM_ONLY` (0x2000) or soulbound slot
+/// (`Spell.cpp:7404-7416`). Staging: spell 91824 (effect 53 + EX2 0x2000),
+/// item present guid 7003 (owner tracking unmodeled pre-fix, so any present
+/// item stands in for the trade slot). RED pre-fix: `Failed(10)` or `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: trade-slot soulbound must fail 63 (RED 10/Started)"]
+fn probe_410_gat16c_enchant_not_tradeable_fails_63() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91824);
+    row.attributes_ex2 = 0x2000;
+    row.effects[0] = fx1(53, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91808,
+        item_level: 20,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41080);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91824);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7003, 91808, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91824,
+        CastTarget::Item(gat16_item_guid(7003)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c enchant-trade => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(63),
+        "trade-slot soulbound must fail 63; RED pre-fix: Failed(10) or Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 63, "wire byte must be 63");
+}
+
+/// JEF-410 GAT-16c enchant held-item pin: `ENCHANT_HELD_ITEM` (92) explicitly
+/// skips the item-existence errors (`Spell.cpp:7440-7442`). Staging: spell
+/// 91825 (effect 92, caster-centered mode 1) at `SelfCast` — Rust mode-1 arm
+/// starts without touching items. GREEN both; pins the no-gate shape.
+#[test]
+#[ignore = "JEF-410 GAT-16c: held-item effect starts (GREEN both)"]
+fn probe_410_gat16c_enchant_held_starts() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91825);
+    row.effects[0] = fx1(92, 1, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41081);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91825);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91825,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c held-item => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "held-item effect must start (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("GAT-16c guard wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-16c disenchant gate: item with no `DisenchantID` must fail
+/// `CANT_BE_DISENCHANTED` (12, first-hand `SpellDefines.h:364`) — C++
+/// `!DisenchantID || NO_DISENCHANT` (`Spell.cpp:7456-7458`). Staging: spell
+/// 91826 (effect 99 `DISENCHANT`), proto 91809 (`disenchant_id` 0), row guid
+/// 7004. RED pre-fix: `Failed(10)`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: no-disenchant-id must fail 12 (RED 10)"]
+fn probe_410_gat16c_disenchant_no_id_fails_12() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91826);
+    row.effects[0] = fx1(99, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91809,
+        disenchant_id: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41082);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91826);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7004, 91809, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91826,
+        CastTarget::Item(gat16_item_guid(7004)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c disenchant-no-id => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(12),
+        "no-DisenchantID item must fail 12; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 12, "wire byte must be 12");
+}
+
+/// JEF-410 GAT-16c disenchant trade slot: trade-slot item must fail the same
+/// 12 — C++ `GetOwnerGuid()!=caster` (`Spell.cpp:7448-7450`). Staging mirrors
+/// the no-id leg (guid 7005 present; owner unmodeled pre-fix). RED pre-fix:
+/// `Failed(10)`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: trade-slot disenchant must fail 12 (RED 10)"]
+fn probe_410_gat16c_disenchant_trade_fails_12() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91826);
+    row.effects[0] = fx1(99, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91809,
+        disenchant_id: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41083);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91826);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7005, 91809, 1, 5, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91826,
+        CastTarget::Item(gat16_item_guid(7005)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c disenchant-trade => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(12),
+        "trade-slot item must fail 12; RED pre-fix: Failed(10)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 12, "wire byte must be 12");
+}
+
+/// JEF-410 GAT-16c ammo: ranged weapon-damage with no ammo must fail `NO_AMMO`
+/// (67, first-hand `SpellDefines.h:427`) — C++ bow/gun/crossbow `!ammo` and
+/// compatibility gates (`Spell.cpp:7482-7517`). Staging: spell 91827
+/// (`WEAPON_DAMAGE` 58, `dmg_class` 3=RANGED), weapon proto 91810
+/// (class 2/SUB 2 bow) equipped slot 17, `PLAYER_AMMO_ID` 0. RED pre-fix:
+/// `Started` (no ammo arm in `cast.rs`).
+#[test]
+#[ignore = "JEF-410 GAT-16c: ranged no-ammo must fail 67 (RED Started)"]
+fn probe_410_gat16c_ammo_missing_fails_67() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91827);
+    row.dmg_class = 3;
+    row.effects[0] = fx1(58, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91810,
+        class: 2,
+        subclass: 2,
+        inventory_type: 15,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41084);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91827);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7010, 91810, 1, 17, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91827,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c ammo-missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(67),
+        "ranged with no ammo must fail 67; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 67, "wire byte must be 67");
+}
+
+/// JEF-410 GAT-16c ammo wrong-projectile: ammo present but class != PROJECTILE
+/// must fail the same 67 (`Spell.cpp:7497-7498`). Staging mirrors the no-ammo
+/// leg with `PLAYER_AMMO_ID` 91811 (class 0). RED pre-fix: `Started`.
+#[test]
+#[ignore = "JEF-410 GAT-16c: wrong projectile must fail 67 (RED Started)"]
+fn probe_410_gat16c_ammo_wrong_class_fails_67() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91827);
+    row.dmg_class = 3;
+    row.effects[0] = fx1(58, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91810,
+        class: 2,
+        subclass: 2,
+        inventory_type: 15,
+        ..Default::default()
+    });
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91811,
+        class: 0,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41085);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91827);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7010, 91810, 1, 17, ""));
+    fix.map
+        .unit_base_mut(p1)
+        .expect("caster base")
+        .values()
+        .set_u32(offsets::PLAYER_AMMO_ID, 91811);
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91827,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c ammo-wrong-class => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(67),
+        "wrong projectile class must fail 67; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 67, "wire byte must be 67");
+}
+
+/// JEF-410 GAT-16c ammo wand control: wand `WEAPON_DAMAGE` skips the ammo
+/// gates entirely (`Spell.cpp:7520-7521`). Staging: spell 91827 at a wand
+/// proto (class 2/SUB 19) slot 17, no ammo. GREEN both; pins the exempt shape.
+#[test]
+#[ignore = "JEF-410 GAT-16c: wand weapon-damage starts (GREEN both)"]
+fn probe_410_gat16c_ammo_wand_allows() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91827);
+    row.dmg_class = 3;
+    row.effects[0] = fx1(58, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91812,
+        class: 2,
+        subclass: 19,
+        inventory_type: 15,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 41086);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91827);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7012, 91812, 1, 17, ""));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91827,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c wand => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "wand weapon-damage must start (guard, green both)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!("GAT-16c guard wire: {} packets", packets.len());
+}
+
+/// JEF-410 GAT-16c creature disarm: a disarmed creature casting weapon-damage
+/// must fail `EQUIPPED_ITEM` (24) — C++ `HasWeapon && !CanUseEquippedWeapon`
+/// (`Spell.cpp:7163-7173`). Staging: hum with `UNIT_FLAG_DISARMED`
+/// (0x200000) + 91828 (`WEAPON_DAMAGE` 58), `skip_known`. RED pre-fix:
+/// `Started` (no creature-weapon arm in `cast.rs`).
+#[test]
+#[ignore = "JEF-410 GAT-16c: disarmed creature weapon-damage must fail 24 (RED Started)"]
+fn probe_410_gat16c_creature_disarmed_fails_24() {
+    const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91828);
+    row.effects[0] = fx1(58, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41087);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(
+        &mut fix.map,
+        hum,
+        true,
+        10,
+        100,
+        100,
+        UNIT_FLAG_DISARMED,
+        false,
+    )
+    .expect("caster disarmed");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91828,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c disarmed-creature => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(24),
+        "disarmed creature weapon-damage must fail 24; RED pre-fix: Started"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-410 GAT-16c creature non-weapon control: same disarmed hum casting a
+/// non-weapon spell must `Started` — the arm only fires for `WEAPON_DAMAGE`
+/// (58) and `WEAPON_DAMAGE_NOSCHOOL` (17). Staging: hum disarmed + 91001.
+/// GREEN both; pins the effect gate.
+#[test]
+#[ignore = "JEF-410 GAT-16c: disarmed creature non-weapon starts (GREEN both)"]
+fn probe_410_gat16c_creature_nonweapon_allows() {
+    const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
+    let mut fix = setup(41088);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(
+        &mut fix.map,
+        hum,
+        true,
+        10,
+        100,
+        100,
+        UNIT_FLAG_DISARMED,
+        false,
+    )
+    .expect("caster disarmed");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("GAT-16c disarmed non-weapon => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "non-weapon spell must start even disarmed (guard, green both)"
     );
     let packets = cast_result_packets(&mut fix);
     assert!(

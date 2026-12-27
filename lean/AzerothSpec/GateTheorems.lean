@@ -2131,21 +2131,81 @@ theorem gateReagents_totem_pin :
       { fxSpell with totems := [9] } fxOpts
       = some failedItemGone := by decide
 
-/-- EXC-GAT-16 (named at `gateReagents`): only reagents and
-totems are consulted — an otherwise-armed cast with neither
-passes, item cast or not. The rest of `CheckItems` has no
-arm here. -/
+/-- EXC-GAT-16 NARROWED by 410-GAT-16a (named at
+`gateReagents`): an item-less cast with neither reagent nor
+totem passes. -/
 theorem gateReagents_empty_pin :
-    gateReagents [] fxCaster fxSpell
-      { fxOpts with castItemEntry := some 3 } = none := by decide
+    gateReagents [] fxCaster fxSpell fxOpts = none := by decide
 
-/-- P-GAT-10 code set: only 40, 38, or pass. -/
+/-- GAT-16a pin: a cast item whose entry is absent from
+inventory fails `ITEM_NOT_READY`. -/
+theorem gateReagents_castItem_absent_pin :
+    gateReagents [] fxCaster fxSpell
+      { fxOpts with castItemEntry := some 3 } = some failedItemNotReady := by decide
+
+/-- GAT-16a pin: a trade-window cast item fails `ITEM_GONE`,
+even when the entry is stocked. -/
+theorem gateReagents_castItem_trade_pin :
+    gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      { fxOpts with castItemEntry := some 3, castItemInTrade := true }
+      = some failedItemGone := by decide
+
+/-- GAT-16a pin: a stocked cast item with a missing prototype
+fails `ITEM_NOT_READY`. -/
+theorem gateReagents_castItem_noProto_pin :
+    gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      { fxOpts with castItemEntry := some 3 } = some failedItemNotReady := by decide
+
+/-- GAT-16a pin: a charged prototype slot reading zero on the
+instance fails `NO_CHARGES_REMAIN`. -/
+theorem gateReagents_castItem_noCharges_pin :
+    gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      { { { fxOpts with castItemEntry := some 3 }
+        with castItemProto := some [5, 0, 0, 0, 0] }
+        with castItemCharges := [0, 0, 0, 0, 0] }
+      = some failedNoChargesRemain := by decide
+
+/-- GAT-16a pin: a charged prototype slot reading nonzero on
+the instance passes the head (reagentless, so the gate
+passes). -/
+theorem gateReagents_castItem_charged_ok_pin :
+    gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      { { { fxOpts with castItemEntry := some 3 }
+        with castItemProto := some [5, 0, 0, 0, 0] }
+        with castItemCharges := [5, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- GAT-16a pin: a cast item that is also its own reagent
+bumps the required count while its negative-charge slot is
+nearly spent, failing `ITEM_NOT_READY` before any take. -/
+theorem gateReagents_castItem_reagentBump_pin :
+    gateReagents []
+      { fxCaster with itemCounts := [(91803, 2)] }
+      { fxSpell with reagents := [(91803, 2)] }
+      { { { fxOpts with castItemEntry := some 91803 }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = some failedItemNotReady := by decide
+
+/-- GAT-16a pin: the bumped requirement met in full passes
+the gate (take itself is OUT). -/
+theorem gateReagents_castItem_reagentBump_stocked_pin :
+    gateReagents []
+      { fxCaster with itemCounts := [(91803, 3)] }
+      { fxSpell with reagents := [(91803, 2)] }
+      { { { fxOpts with castItemEntry := some 91803 }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- P-GAT-10 code set: only 40, 38, 68, or pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (o : CastOptions) :
     gateReagents spells c s o = none
       ∨ gateReagents spells c s o = some failedItemNotReady
-      ∨ gateReagents spells c s o = some failedItemGone := by
-  unfold gateReagents
+      ∨ gateReagents spells c s o = some failedItemGone
+      ∨ gateReagents spells c s o = some failedNoChargesRemain := by
+  unfold gateReagents bumpedRequired
   split_ifs <;> simp_all
 
 /-! ## P-GAT-11 combo points -/

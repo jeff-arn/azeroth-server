@@ -314,6 +314,7 @@ impl Map {
             options.triggered_by_aura,
             options.triggered_by_spell,
             lowlevel_fail,
+            options.cast_item,
         ) {
             return fail(self, reason);
         }
@@ -656,6 +657,7 @@ impl Map {
     /// (range is checked at cast; loot send skips it
     /// for skinning). Returns `None` for non-skinning
     /// spells.
+    #[allow(clippy::too_many_arguments)] // gated target context + cast item (GAT-16a)
     fn check_skinning_target(
         &mut self,
         caster: ObjectGuid,
@@ -664,6 +666,7 @@ impl Map {
         applied_mods: &mut Vec<(u32, u8)>,
         triggered: bool,
         triggered_by_spell: u32,
+        cast_item: Option<CastItemCtx>,
     ) -> Option<CastOutcome> {
         if !spell.effects.iter().any(|e| e.effect == effect::SKINNING) {
             return None;
@@ -730,6 +733,7 @@ impl Map {
         // run here or they are skipped).
         let reagent_opts = CastOptions {
             triggered,
+            cast_item,
             triggered_by_spell,
             ..Default::default()
         };
@@ -777,6 +781,7 @@ impl Map {
         target: CastTarget,
         triggered: bool,
         triggered_by_spell: u32,
+        cast_item: Option<CastItemCtx>,
     ) -> Option<CastOutcome> {
         if !spell
             .effects
@@ -792,6 +797,7 @@ impl Map {
         // same unconditional-items rule as skinning).
         let reagent_opts = CastOptions {
             triggered,
+            cast_item,
             triggered_by_spell,
             ..Default::default()
         };
@@ -807,6 +813,7 @@ impl Map {
     /// and the pickpocket pockets check keys on the
     /// victim only. Returns `None` for other spells and
     /// passing victims.
+    #[allow(clippy::too_many_arguments)] // gated loot context + cast item (GAT-16a)
     fn check_spell_loot_target(
         &mut self,
         caster: ObjectGuid,
@@ -815,10 +822,16 @@ impl Map {
         applied_mods: &mut Vec<(u32, u8)>,
         triggered: bool,
         triggered_by_spell: u32,
+        cast_item: Option<CastItemCtx>,
     ) -> Option<CastOutcome> {
-        if let Some(outcome) =
-            self.check_insignia_target(caster, spell, target, triggered, triggered_by_spell)
-        {
+        if let Some(outcome) = self.check_insignia_target(
+            caster,
+            spell,
+            target,
+            triggered,
+            triggered_by_spell,
+            cast_item,
+        ) {
             return Some(outcome);
         }
         if let Some(outcome) = self.check_pickpocket_target(caster, spell, target) {
@@ -831,6 +844,7 @@ impl Map {
             applied_mods,
             triggered,
             triggered_by_spell,
+            cast_item,
         )
     }
 
@@ -915,6 +929,7 @@ impl Map {
         triggered_by_aura: bool,
         triggered_by_spell: u32,
         lowlevel_pending: bool,
+        cast_item: Option<CastItemCtx>,
     ) -> CastOutcome {
         if let Some(outcome) = self.check_spell_loot_target(
             caster,
@@ -923,6 +938,7 @@ impl Map {
             applied_mods,
             triggered,
             triggered_by_spell,
+            cast_item,
         ) {
             return outcome;
         }
@@ -955,6 +971,7 @@ impl Map {
             // the arm returns Started outright).
             let reagent_opts = CastOptions {
                 triggered,
+                cast_item,
                 triggered_by_spell,
                 ..Default::default()
             };
@@ -1085,6 +1102,7 @@ impl Map {
                 // check runs before the pass-through).
                 let reagent_opts = CastOptions {
                     triggered,
+                    cast_item,
                     triggered_by_spell,
                     ..Default::default()
                 };
@@ -1139,6 +1157,7 @@ impl Map {
                 // the LOS arm above runs first per JEF-578).
                 let reagent_opts = CastOptions {
                     triggered,
+                    cast_item,
                     triggered_by_spell,
                     ..Default::default()
                 };
@@ -1244,6 +1263,7 @@ impl Map {
                 // script shapes).
                 let reagent_opts = CastOptions {
                     triggered,
+                    cast_item,
                     triggered_by_spell,
                     ..Default::default()
                 };
@@ -1300,6 +1320,7 @@ impl Map {
                     if triggered {
                         let reagent_opts = CastOptions {
                             triggered,
+                            cast_item,
                             triggered_by_spell,
                             ..Default::default()
                         };
@@ -1322,6 +1343,7 @@ impl Map {
                     }
                     let reagent_opts = CastOptions {
                         triggered,
+                        cast_item,
                         triggered_by_spell,
                         ..Default::default()
                     };
@@ -1592,6 +1614,7 @@ impl Map {
                 // :5828 before `CheckRange` :5837).
                 let reagent_opts = CastOptions {
                     triggered,
+                    cast_item,
                     triggered_by_spell,
                     ..Default::default()
                 };
@@ -1716,6 +1739,7 @@ impl Map {
                 // Rust-only arm; no oracle order).
                 let reagent_opts = CastOptions {
                     triggered,
+                    cast_item,
                     triggered_by_spell,
                     ..Default::default()
                 };
@@ -2414,14 +2438,18 @@ impl Map {
                 .is_some_and(|master| master.reagents[0] == 0))
     }
 
-    /// The reagent + totem-item arm of the
-    /// check-items rule: player casters only, passive
-    /// spells skip. Missing reagent ->
-    /// `ITEM_NOT_READY`; missing totem item ->
-    /// `ITEM_GONE`. The cast-item charge nuance is
-    /// unmodeled (`CastItemCtx` carries no charges),
-    /// so a cast item counts toward its own reagent
-    /// like any stack.
+    /// The cast-item + reagent + totem-item arms of the
+    /// check-items rule (`Spell::CheckItems`,
+    /// `Spell.cpp:7181-7198,7315-7366`): player casters
+    /// only, passive spells skip. A trade-window cast item
+    /// fails `ITEM_GONE`; a cast item whose entry is absent
+    /// fails `ITEM_NOT_READY`, as does a missing prototype;
+    /// a charged prototype slot reading zero on the instance
+    /// fails `NO_CHARGES_REMAIN` (68). Missing reagent ->
+    /// `ITEM_NOT_READY` (a cast item that is also its own
+    /// reagent bumps the required count while its negative
+    /// prototype slot is nearly spent, `:7327-7342`);
+    /// missing totem item -> `ITEM_GONE`.
     fn check_reagents(
         &self,
         caster: ObjectGuid,
@@ -2433,6 +2461,46 @@ impl Map {
             return None;
         }
         let player = self.player(caster)?;
+        // Cast-item checks (`Spell.cpp:7181-7198`): ahead of the
+        // triggered-master skip below, as in the oracle (only the
+        // reagent half honors `IgnoreItemRequirements`).
+        if let Some(cast_item) = options.cast_item {
+            // Trade-window cast item (`:7183`).
+            if self.in_trade_items.contains(&cast_item.item_guid) {
+                return Some(cast_result::FAILED_ITEM_GONE);
+            }
+            // The row by instance guid is authoritative for the
+            // entry; the caller entry covers a missing row.
+            let row = player
+                .deferred
+                .inventory
+                .iter()
+                .find(|row| row.item.item_guid == cast_item.item_guid);
+            let entry = row.map_or(cast_item.item_entry, |row| row.item.item_id);
+            // Entry presence (`:7186-7188`).
+            if player.quest_item_count(entry) < 1 {
+                return Some(cast_result::FAILED_ITEM_NOT_READY);
+            }
+            // Missing prototype (`:7190-7192`).
+            let Some(proto) = self.stores.item_prototypes.get(entry) else {
+                return Some(cast_result::FAILED_ITEM_NOT_READY);
+            };
+            // Charge slots (`:7194-7197`): any prototype slot with
+            // charges must read nonzero on the instance (same
+            // whitespace-separated text `take_cast_item` writes).
+            let charges: Vec<i32> = row.map_or(Vec::new(), |row| {
+                row.item
+                    .charges
+                    .split_whitespace()
+                    .map(|token| token.parse().unwrap_or(0))
+                    .collect()
+            });
+            for (slot, spell_row) in proto.spells.iter().enumerate() {
+                if spell_row.charges != 0 && charges.get(slot).copied().unwrap_or(0) == 0 {
+                    return Some(cast_result::FAILED_NO_CHARGES_REMAIN);
+                }
+            }
+        }
         if self.ignore_item_requirements(options.triggered, options.triggered_by_spell) {
             return None;
         }
@@ -2440,7 +2508,40 @@ impl Map {
             if *reagent <= 0 {
                 continue;
             }
-            if player.quest_item_count(*reagent as u32) < spell.reagent_counts[i] {
+            let mut required = spell.reagent_counts[i];
+            // Cast item as its own reagent (`:7327-7342`): the item
+            // is consumed by the cast and does not count toward the
+            // reagent, so a nearly-spent negative-charge slot bumps
+            // the requirement by one.
+            if let Some(cast_item) = options.cast_item
+                && cast_item.item_entry == *reagent as u32
+            {
+                let Some(proto) = self.stores.item_prototypes.get(*reagent as u32) else {
+                    return Some(cast_result::FAILED_ITEM_NOT_READY);
+                };
+                let charges: Vec<i32> = player
+                    .deferred
+                    .inventory
+                    .iter()
+                    .find(|row| row.item.item_guid == cast_item.item_guid)
+                    .map_or(Vec::new(), |row| {
+                        row.item
+                            .charges
+                            .split_whitespace()
+                            .map(|token| token.parse().unwrap_or(0))
+                            .collect()
+                    });
+                for (slot, spell_row) in proto.spells.iter().enumerate() {
+                    if spell_row.charges < 0
+                        && charges.get(slot).copied().unwrap_or(0).unsigned_abs() < 2
+                        && required > 1
+                    {
+                        required += 1;
+                        break;
+                    }
+                }
+            }
+            if player.quest_item_count(*reagent as u32) < required {
                 return Some(cast_result::FAILED_ITEM_NOT_READY);
             }
         }

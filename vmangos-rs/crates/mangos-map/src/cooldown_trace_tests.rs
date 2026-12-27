@@ -857,7 +857,15 @@ fn setup(trace: &str, seed: u64) -> Fixture {
         }
     }
     let _ = map.drain_events();
-    Fixture { map, stores, guids }
+    // GAT-16a gate precondition: the item-single trace casts with
+    // items I1/I2/I3, so the entries must be present in inventory
+    // (production item use always has the used stack). The fixture
+    // protos carry no charged slots, so presence alone passes.
+    let mut fix = Fixture { map, stores, guids };
+    for entry in [I1, I2, I3] {
+        stage_equip_row(&mut fix, player, entry);
+    }
+    fix
 }
 
 // Step parsing.
