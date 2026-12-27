@@ -9752,7 +9752,6 @@ fn probe_410_gat16a_cast_item_reagent_bump_keeps_count() {
 /// fixture class is synthetic per harness convention (`ItemPrototype.class`).
 /// RED pre-fix: `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16b: heal consumable at full HP must fail 1 (RED Started)"]
 fn probe_410_gat16b_consumable_heal_full_fails_1() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91813);
@@ -9810,7 +9809,6 @@ fn probe_410_gat16b_consumable_heal_full_fails_1() {
 /// (`Spell.cpp:7230-7248`). Staging: spell 91814 (`ENERGIZE` 30, misc 0=MANA),
 /// same consumable proto, p2 mana 100/100. RED pre-fix: `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16b: energize consumable at full power must fail 2 (RED Started)"]
 fn probe_410_gat16b_consumable_energize_full_fails_2() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91814);
@@ -9869,7 +9867,6 @@ fn probe_410_gat16b_consumable_energize_full_fails_2() {
 /// (`Spell.cpp:7222-7226,7242-7246`). Staging: spell 91815 (HEAL+ENERGIZE),
 /// p2 health full but mana 50/100. GREEN both by design; pins the allow.
 #[test]
-#[ignore = "JEF-410 GAT-16b: one-not-full consumable allows (GREEN both)"]
 fn probe_410_gat16b_consumable_one_not_full_allows() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91815);

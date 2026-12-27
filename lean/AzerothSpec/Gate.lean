@@ -150,6 +150,17 @@ flags (GAT-29, `vmangos/src/game/Spells/SpellDefines.h:350-526`):
 match the C++ values. Rust names live in
 `mangos-spells/src/defines.rs:554-621`. -/
 
+/-- `SPELL_FAILED_ALREADY_AT_FULL_HEALTH`
+(Rust defines.rs `FAILED_ALREADY_AT_FULL_HEALTH`;
+`SpellDefines.h:353`, enum-counted 1 at 1.12.1): the
+consumable heal arm (`Spell.cpp:7215-7227`). -/
+def failedAlreadyAtFullHealth : Nat := 1
+
+/-- `SPELL_FAILED_ALREADY_AT_FULL_POWER`
+(`SpellDefines.h:354`, enum-counted 2 at 1.12.1): the
+consumable energize arm (`Spell.cpp:7230-7248`). -/
+def failedAlreadyAtFullPower : Nat := 2
+
 /-- `SPELL_FAILED_AURA_BOUNCED` (Rust defines.rs:554). -/
 def failedAuraBounced : Nat := 7
 
@@ -464,6 +475,26 @@ def effectSkinPlayerCorpse : Nat := 116
 positivity arm (EXC-GAT-19 CLOSED). -/
 def effectDispel : Nat := 38
 
+/-- `effect::HEAL` (defines.rs:35): the consumable
+full-health scan reads this effect id
+(`Spell.cpp:7215-7227`). -/
+def effectHeal : Nat := 10
+
+/-- `effect::ENERGIZE` (defines.rs:71): the consumable
+full-power scan reads this effect id
+(`Spell.cpp:7230-7248`). -/
+def effectEnergize : Nat := 30
+
+/-- `ITEM_CLASS_CONSUMABLE` (`ItemPrototype.h:137`): the
+consumable full-health/full-power scan runs only for cast
+items of this class (`Spell.cpp:7205`). -/
+def itemClassConsumable : Nat := 0
+
+/-- `MAX_POWERS` 5 (`SharedDefines.h:160`): an energize
+misc outside `0..5` fails full-power without reading a
+pool (`Spell.cpp:7232-7236`). -/
+def maxPowers : Nat := 5
+
 /-- `power::MANA` (defines.rs:505); health is
 `AzerothSpec.Cast.powerHealth` verbatim. -/
 def powerMana : Nat := 0
@@ -569,6 +600,10 @@ structure EffectInfo where
   implicitTargetB : Nat
   /-- `is_positive_effect` for this slot. -/
   positive : Bool
+  /-- `EffectMiscValue[]` (fields[110]): the consumable
+  energize scan reads the misc-selected power. Default 0:
+  no golden row stages a nonzero misc (probe-only). -/
+  miscValue : Int := 0
 deriving DecidableEq
 
 /-- The zero effect slot (Rust default row). -/
@@ -698,8 +733,10 @@ rows for the CD-3 pick; the item-instance guid plays no
 part in gate verdicts. `castItemInTrade`, `castItemProto`
 (slot-aligned prototype charges, `none` = missing
 prototype), and `castItemCharges` (slot-aligned instance
-charges) carry the GAT-16a cast-item head; all three keep
-golden defaults (false/none/`[]`), so golden inputs are
+charges) carry the GAT-16a cast-item head; `castItemClass`
+carries the GAT-16b consumable scan (`none` = class
+unknown); all four keep golden defaults
+(false/none/`[]`/none), so golden inputs are
 unchanged. `triggeredByAuraSpell` is stored on
 the cast but no gate branches on it. -/
 structure CastOptions where
@@ -722,6 +759,11 @@ structure CastOptions where
   /-- Cast-item instance charges, slot-aligned
   (`Item::GetSpellCharges`). -/
   castItemCharges : List Int := []
+  /-- Cast-item prototype class (`ItemPrototype.Class`):
+  the consumable scan fires only on `some 0`. Default
+  none: the golden schema carries no item-class field, so
+  golden inputs never fire the arm. -/
+  castItemClass : Option Nat := none
   /-- `triggered_by_aura_spell` (0 = none; unread here). -/
   triggeredByAuraSpell : Nat
   /-- `triggered_by_spell` (0 = none). -/
@@ -846,6 +888,14 @@ structure UnitTargetInfo where
   health : Nat
   /-- `UNIT_FIELD_MAXHEALTH`. -/
   maxHealth : Nat
+  /-- Victim power in the misc-selected pool
+  (`GetPower`, read only by the consumable energize
+  scan). Default 0: no golden row stages a victim pool
+  (probe-only). -/
+  victimPower : Nat := 0
+  /-- Victim max power in the misc-selected pool
+  (`GetMaxPower`, same scope as `victimPower`). -/
+  victimMaxPower : Nat := 0
   /-- `UNIT_FIELD_FLAGS`. -/
   flags : Nat
   /-- `CAN_NOT_REACT_OR_LOST_CONTROL` unit state. -/
@@ -1723,6 +1773,58 @@ def bumpedRequired (opts : CastOptions) (p : Int × Nat) : Nat :=
   then p.2 + 1
   else p.2
 
+/-- Consumable-scan openness (`Spell.cpp:7207-7249`): a
+non-skipped heal/energize effect with room left passes the
+whole gate outright (the C++ `failReason = CAST_OK;
+break` arms). -/
+def consumableHasOpen (fx : List EffectInfo)
+    (victim : UnitTargetInfo) : Bool :=
+  fx.any fun e =>
+    e.implicitTargetA != tgtUnitCasterPet &&
+      ((e.effect == effectHeal
+          && victim.health != victim.maxHealth) ||
+        (e.effect == effectEnergize && 0 <= e.miscValue
+          && e.miscValue < (maxPowers : Int)
+          && victim.victimPower != victim.victimMaxPower))
+
+/-- Consumable-scan last full code (`Spell.cpp:7219/7234/
+7241`): the code of the last full non-skipped effect, if
+any (the C++ `failReason` register). Structural recursion
+so the code-set pins induct on the effect list; only
+meaningful when no arm is open (the caller gates on
+`consumableHasOpen` first). -/
+def consumableLastFull : List EffectInfo → UnitTargetInfo → Option Nat
+  | [], _ => none
+  | e :: rest, victim =>
+    let tail := consumableLastFull rest victim
+    if e.implicitTargetA == tgtUnitCasterPet then tail
+    else if e.effect == effectHeal
+      && victim.health == victim.maxHealth then
+      match tail with
+      | some code => some code
+      | none => some failedAlreadyAtFullHealth
+    else if e.effect == effectEnergize
+      && (e.miscValue < 0 || (maxPowers : Int) <= e.miscValue
+        || victim.victimPower == victim.victimMaxPower) then
+      match tail with
+      | some code => some code
+      | none => some failedAlreadyAtFullPower
+    else tail
+
+/-- Consumable full-health/full-power gate
+(`Spell.cpp:7204-7253`): a consumable-class cast item on a
+unit target scans every effect; pet-aimed slots are
+skipped, a full arm records its code while a not-full arm
+passes outright. -/
+def consumableDeny (s : SpellInfo) (target : CastTarget)
+    (victim : UnitTargetInfo) (opts : CastOptions) :
+    Option Nat :=
+  if opts.castItemEntry.isNone
+      || opts.castItemClass != some itemClassConsumable
+      || (unitTargetOf target).isNone then none
+  else if consumableHasOpen s.effects victim then none
+  else consumableLastFull s.effects victim
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -1740,12 +1842,19 @@ mark to `ITEM_GONE` (38), absent entry to `ITEM_NOT_READY`
 (40), missing prototype to 40, a charged slot reading zero
 on the instance to `NO_CHARGES_REMAIN` (68), bump applied
 before the reagent count — ahead of the triggered-master
-skip, as in the oracle. Still OPEN: consumable-full
-(:7204-7254), target-item (:7258-7271), equipped-item
-(:7272-7298), focus (:7300-7313), create-item
-(:7372-7394), enchant (:7395+). -/
+skip, as in the oracle. NARROWED FURTHER by 410-GAT-16b:
+the consumable full-health/full-power scan (:7204-7253)
+MATCHES — class-0 cast item on a unit target, pet-aimed
+slots skipped, full heal to 1 / bad-misc-or-full-power
+energize to 2, a not-full arm passing outright, ahead of
+the triggered-master skip, as in the oracle. Still OPEN:
+target-item (:7258-7271), equipped-item (:7272-7298),
+focus (:7300-7313), create-item (:7372-7394),
+enchant (:7395+). -/
+
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
+    (target : CastTarget) (victim : UnitTargetInfo)
     (opts : CastOptions) : Option Nat :=
   if hasBit s.attributes attrPassiveBit then none
   else if !caster.hasPlayerRecord then none
@@ -1760,6 +1869,8 @@ def gateReagents (spells : List SpellInfo)
       listGetD (opts.castItemProto.getD []) i 0 ≠ 0
         && listGetD opts.castItemCharges i 0 == 0) then
     some failedNoChargesRemain
+  else if let some code := consumableDeny s target victim opts then
+    some code
   else if ignoreItemRequirements spells opts then none
   else if s.reagents.any fun p =>
       p.1 > 0 && itemCount caster.itemCounts p.1.toNat < bumpedRequired opts p
@@ -2445,7 +2556,7 @@ def checkExplicitUnit (ctx : GateContext)
           some failedBadTargets
         else if (gateBehind caster s target victim).isSome then
           some failedNotBehind
-        else match gateReagents ctx.spellTable caster s opts with
+        else match gateReagents ctx.spellTable caster s target victim opts with
           | some code => some code
           | none =>
               let nextSwing := hasBit s.attributes attrOnNextSwing
@@ -2481,19 +2592,19 @@ def checkExplicitUnit (ctx : GateContext)
         -- `:5498`); any other missing-unit shape is a mask
         -- failure (`BAD_TARGETS`, `:5515`, `:6798`).
         if opts.triggered then
-          match gateReagents ctx.spellTable caster s opts with
+          match gateReagents ctx.spellTable caster s target victim opts with
           | some code => some code
           | none => none
         else if mode = tgtUnitFriend || mode = tgtUnitPartyId
             || mode = tgtUnitFriendChainHeal || mode = tgtUnitRaid
             || mode = tgtUnitRaidAndClass then
-          match gateReagents ctx.spellTable caster s opts with
+          match gateReagents ctx.spellTable caster s target victim opts with
           | some code => some code
           | none => none
         else some failedBadTargets
     | _ =>
         if opts.triggered then
-          match gateReagents ctx.spellTable caster s opts with
+          match gateReagents ctx.spellTable caster s target victim opts with
           | some code => some code
           | none => none
         else some failedBadTargets
@@ -2513,7 +2624,7 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
   | .started =>
       -- Reagents before the loot pass (round-trip: the
       -- skinning/insignia arms return Started outright).
-      match gateReagents ctx.spellTable caster s opts with
+      match gateReagents ctx.spellTable caster s target victim opts with
       | some code => some code
       | none => none
   | .failed code => some code
@@ -2525,7 +2636,7 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
           | none =>
               -- Reagents before the resurrect pass
               -- (round-trip: same unconditional-items rule).
-              match gateReagents ctx.spellTable caster s opts with
+              match gateReagents ctx.spellTable caster s target victim opts with
               | some code => some code
               | none => none
       | none =>
@@ -2537,23 +2648,23 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
                   && (gateBehind caster s target victim).isSome then
                 some failedNotBehind
               else if inModes casterModes mode then
-                gateReagents ctx.spellTable caster s opts
+                gateReagents ctx.spellTable caster s target victim opts
               else if inModes destModes mode then
                 match gateDestLos ctx caster s target with
                 | some code => some code
                 | none =>
-                    match gateReagents ctx.spellTable caster s opts with
+                    match gateReagents ctx.spellTable caster s target victim opts with
                     | some code => some code
                     | none => gateDest ctx caster s target opts
               else if isScriptNearMode mode then
                 if ctx.scriptRowsEmpty then
                   some failedBadTargets
-                else gateReagents ctx.spellTable caster s opts
+                else gateReagents ctx.spellTable caster s target victim opts
               else if inModes explicitUnitModes mode then
                 checkExplicitUnit ctx caster s target victim
                   opts mode lowlevelPending
               else
-                match gateReagents ctx.spellTable caster s opts with
+                match gateReagents ctx.spellTable caster s target victim opts with
                 | some code => some code
                 | none => some failedUnknown
 

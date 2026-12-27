@@ -654,6 +654,19 @@ pub mod aura_state {
 /// Cast-fail reasons this crate can emit. `SPELL_CAST_OK = 0xFF`
 /// is internal only and never sent.
 pub mod cast_result {
+    /// `SPELL_FAILED_ALREADY_AT_FULL_HEALTH` (1): a
+    /// consumable heal effect on a full-health unit target
+    /// (`Spell.cpp:7215-7227`; enum-counted from the `= 0x00`
+    /// anchor at 1.12.1, `SpellDefines.h:351-353` — no
+    /// `SUPPORTED_CLIENT_BUILD` gate precedes it, so the
+    /// count holds on every build).
+    pub const FAILED_ALREADY_AT_FULL_HEALTH: u8 = 1;
+    /// `SPELL_FAILED_ALREADY_AT_FULL_POWER` (2): a
+    /// consumable energize effect on a full-power unit target
+    /// (or with an out-of-range misc value,
+    /// `Spell.cpp:7230-7248`; same anchor,
+    /// `SpellDefines.h:351-354`).
+    pub const FAILED_ALREADY_AT_FULL_POWER: u8 = 2;
     pub const FAILED_AURA_BOUNCED: u8 = 7;
     pub const FAILED_BAD_IMPLICIT_TARGETS: u8 = 9;
     pub const FAILED_BAD_TARGETS: u8 = 10;
@@ -774,6 +787,8 @@ mod cast_result_tests {
         // missed that shift; neighbors (e.g. `FIZZLE` 29,
         // `LINE_OF_SIGHT` 42, `TRY_AGAIN` 122) already matched,
         // so only this pair moves.
+        assert_eq!(cast_result::FAILED_ALREADY_AT_FULL_HEALTH, 1);
+        assert_eq!(cast_result::FAILED_ALREADY_AT_FULL_POWER, 2);
         assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
         assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
         assert_eq!(cast_result::FAILED_NO_CHARGES_REMAIN, 68);

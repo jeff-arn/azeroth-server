@@ -28,6 +28,10 @@ const SPELL_ATTR_PASSIVE: u32 = 0x0000_0040;
 /// `SPELL_ATTR_ALLOW_CAST_WHILE_DEAD`
 /// (`SpellDefines.h:800`, D23): dead-gate bypass.
 const SPELL_ATTR_ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
+/// `ITEM_CLASS_CONSUMABLE` (`ItemPrototype.h:137`): the
+/// consumable full-health/full-power scan runs only for
+/// cast items of this class.
+const ITEM_CLASS_CONSUMABLE: u32 = 0;
 
 impl Map {
     /// Power-cost spell rank (`Unit::GetSpellRank`,
@@ -737,7 +741,7 @@ impl Map {
             triggered_by_spell,
             ..Default::default()
         };
-        if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+        if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
             return Some(CastOutcome::Failed(reason));
         }
         Some(CastOutcome::Started)
@@ -801,7 +805,7 @@ impl Map {
             triggered_by_spell,
             ..Default::default()
         };
-        if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+        if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
             return Some(CastOutcome::Failed(reason));
         }
         Some(CastOutcome::Started)
@@ -975,7 +979,7 @@ impl Map {
                 triggered_by_spell,
                 ..Default::default()
             };
-            if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+            if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                 return CastOutcome::Failed(reason);
             }
             return CastOutcome::Started;
@@ -1106,7 +1110,7 @@ impl Map {
                     triggered_by_spell,
                     ..Default::default()
                 };
-                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                     return CastOutcome::Failed(reason);
                 }
                 CastOutcome::Started
@@ -1161,7 +1165,7 @@ impl Map {
                     triggered_by_spell,
                     ..Default::default()
                 };
-                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                     return CastOutcome::Failed(reason);
                 }
                 if let CastTarget::Dest(pos) = target {
@@ -1267,7 +1271,7 @@ impl Map {
                     triggered_by_spell,
                     ..Default::default()
                 };
-                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                     return CastOutcome::Failed(reason);
                 }
                 CastOutcome::Started
@@ -1324,7 +1328,7 @@ impl Map {
                             triggered_by_spell,
                             ..Default::default()
                         };
-                        if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                        if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                             return CastOutcome::Failed(reason);
                         }
                         return CastOutcome::Started;
@@ -1347,7 +1351,7 @@ impl Map {
                         triggered_by_spell,
                         ..Default::default()
                     };
-                    if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                    if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                         return CastOutcome::Failed(reason);
                     }
                     return CastOutcome::Started;
@@ -1618,7 +1622,7 @@ impl Map {
                     triggered_by_spell,
                     ..Default::default()
                 };
-                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                     return CastOutcome::Failed(reason);
                 }
                 // Next-swing spells skip the range/facing
@@ -1743,7 +1747,7 @@ impl Map {
                     triggered_by_spell,
                     ..Default::default()
                 };
-                if let Some(reason) = self.check_reagents(caster, spell, &reagent_opts) {
+                if let Some(reason) = self.check_reagents(caster, spell, target, &reagent_opts) {
                     return CastOutcome::Failed(reason);
                 }
                 CastOutcome::Failed(cast_result::FAILED_UNKNOWN)
@@ -2454,6 +2458,7 @@ impl Map {
         &self,
         caster: ObjectGuid,
         spell: &SpellEntry,
+        target: CastTarget,
         options: &CastOptions,
     ) -> Option<u8> {
         const ATTR_PASSIVE: u32 = 0x0000_0040;
@@ -2499,6 +2504,21 @@ impl Map {
                 if spell_row.charges != 0 && charges.get(slot).copied().unwrap_or(0) == 0 {
                     return Some(cast_result::FAILED_NO_CHARGES_REMAIN);
                 }
+            }
+        }
+        // Consumable full-health/full-power scan
+        // (`Spell.cpp:7204-7253`, inside the cast-item
+        // block, post head, pre target-item): a
+        // consumable-class cast item on a unit target scans
+        // every effect — pet-aimed slots are skipped, a
+        // full-health heal fails
+        // `ALREADY_AT_FULL_HEALTH`, an out-of-range misc or
+        // full-power energize fails
+        // `ALREADY_AT_FULL_POWER`, and a not-full arm passes
+        // the whole gate outright.
+        if let (Some(cast_item), CastTarget::Unit(victim)) = (options.cast_item, target) {
+            if let Some(reason) = self.check_consumable_full(caster, spell, victim, cast_item) {
+                return Some(reason);
             }
         }
         if self.ignore_item_requirements(options.triggered, options.triggered_by_spell) {
@@ -2551,6 +2571,68 @@ impl Map {
             }
         }
         None
+    }
+
+    /// Consumable full-health/full-power scan body
+    /// (`Spell.cpp:7204-7253`): resolves the cast-item
+    /// entry from the instance row, then scans every
+    /// effect as documented at the call site.
+    fn check_consumable_full(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        victim: ObjectGuid,
+        cast_item: CastItemCtx,
+    ) -> Option<u8> {
+        let player = self.player(caster)?;
+        let row = player
+            .deferred
+            .inventory
+            .iter()
+            .find(|row| row.item.item_guid == cast_item.item_guid);
+        let entry = row.map_or(cast_item.item_entry, |row| row.item.item_id);
+        if self
+            .stores
+            .item_prototypes
+            .get(entry)
+            .is_none_or(|proto| proto.class != ITEM_CLASS_CONSUMABLE)
+        {
+            return None;
+        }
+        let mut fail_reason: Option<u8> = None;
+        for effect in &spell.effects {
+            // Pet-aimed slots are skipped: the unit target
+            // is not the real target (`:7211-7213`).
+            if effect.implicit_target_a == tgt::UNIT_CASTER_PET {
+                continue;
+            }
+            if effect.effect == effect::HEAL {
+                if self.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH)
+                    == self.unit_value_u32(victim, offsets::UNIT_FIELD_MAXHEALTH)
+                {
+                    fail_reason = Some(cast_result::FAILED_ALREADY_AT_FULL_HEALTH);
+                } else {
+                    fail_reason = None;
+                    break;
+                }
+            }
+            if effect.effect == effect::ENERGIZE {
+                // Misc outside `0..MAX_POWERS` (`MAX_POWERS`
+                // 5, `SharedDefines.h:160`) fails.
+                if effect.misc_value < 0 || effect.misc_value >= 5 {
+                    fail_reason = Some(cast_result::FAILED_ALREADY_AT_FULL_POWER);
+                } else {
+                    let power = effect.misc_value as u32;
+                    if self.unit_power(victim, power) == self.unit_max_power(victim, power) {
+                        fail_reason = Some(cast_result::FAILED_ALREADY_AT_FULL_POWER);
+                    } else {
+                        fail_reason = None;
+                        break;
+                    }
+                }
+            }
+        }
+        fail_reason
     }
 
     /// Cast-time LOS helpers (`Map::isInLineOfSight`

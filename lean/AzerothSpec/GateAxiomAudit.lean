@@ -16,6 +16,8 @@ full audit on every build.
 -/
 
 /-! ## Failure-code values (GAT-29 census) -/
+#print axioms AzerothSpec.Gate.failedAlreadyAtFullHealth_eq
+#print axioms AzerothSpec.Gate.failedAlreadyAtFullPower_eq
 #print axioms AzerothSpec.Gate.failedAuraBounced_eq
 #print axioms AzerothSpec.Gate.failedBadImplicitTargets_eq
 #print axioms AzerothSpec.Gate.failedBadTargets_eq
@@ -309,7 +311,18 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_castItem_charged_ok_pin
 #print axioms AzerothSpec.Gate.gateReagents_castItem_reagentBump_pin
 #print axioms AzerothSpec.Gate.gateReagents_castItem_reagentBump_stocked_pin
+#print axioms AzerothSpec.Gate.consumableLastFull_cases
+#print axioms AzerothSpec.Gate.consumableDeny_cases
 #print axioms AzerothSpec.Gate.gateReagents_code_set
+#print axioms AzerothSpec.Gate.gateReagents_consumable_heal_full_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_heal_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_energize_full_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_energize_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_energize_badMisc_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_pet_skip_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_one_not_full_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_last_full_pin
+#print axioms AzerothSpec.Gate.gateReagents_consumable_nonConsumable_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin

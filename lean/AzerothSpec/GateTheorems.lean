@@ -246,6 +246,14 @@ Each pin records the enum-counted 1.12.1 value the model
 carries; the values themselves are the recorded verdicts the
 totality theorems quantify over. -/
 
+/-- `SPELL_FAILED_ALREADY_AT_FULL_HEALTH = 1`. -/
+theorem failedAlreadyAtFullHealth_eq :
+    failedAlreadyAtFullHealth = 1 := rfl
+
+/-- `SPELL_FAILED_ALREADY_AT_FULL_POWER = 2`. -/
+theorem failedAlreadyAtFullPower_eq :
+    failedAlreadyAtFullPower = 2 := rfl
+
 /-- `SPELL_FAILED_AURA_BOUNCED = 7`. -/
 theorem failedAuraBounced_eq : failedAuraBounced = 7 := rfl
 
@@ -2093,60 +2101,63 @@ theorem ignoreItemRequirements_missing_master_pin :
 
 /-- P-GAT-10: passive spells skip the reagent gate. -/
 theorem gateReagents_of_passive (spells : List SpellInfo)
-    (c : CasterInfo) (s : SpellInfo) (o : CastOptions)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions)
     (h : hasBit s.attributes attrPassiveBit = true) :
-    gateReagents spells c s o = none := by
+    gateReagents spells c s t v o = none := by
   simp [gateReagents, h]
 
 /-- P-GAT-10: non-player casters skip the reagent gate. -/
 theorem gateReagents_of_no_record (spells : List SpellInfo)
-    (c : CasterInfo) (s : SpellInfo) (o : CastOptions)
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions)
     (h : c.hasPlayerRecord = false) :
-    gateReagents spells c s o = none := by
-  unfold gateReagents
-  split_ifs <;> simp_all
+    gateReagents spells c s t v o = none := by
+  simp [gateReagents, h]
 
 /-- P-GAT-10 pin: a missing reagent fails `ITEM_NOT_READY`. -/
 theorem gateReagents_missing_pin :
     gateReagents [] fxCaster
-      { fxSpell with reagents := [(5, 2)] } fxOpts
+      { fxSpell with reagents := [(5, 2)] } (.unit 0) fxVictim fxOpts
       = some failedItemNotReady := by decide
 
 /-- P-GAT-10 pin: stocked reagents pass. -/
 theorem gateReagents_stocked_pin :
     gateReagents []
       { fxCaster with itemCounts := [(5, 2)] }
-      { fxSpell with reagents := [(5, 2)] } fxOpts
+      { fxSpell with reagents := [(5, 2)] } (.unit 0) fxVictim fxOpts
       = none := by decide
 
 /-- P-GAT-10 pin: non-positive reagent slots are skipped. -/
 theorem gateReagents_nonpos_pin :
     gateReagents [] fxCaster
-      { fxSpell with reagents := [(0, 5), (-3, 5)] } fxOpts
+      { fxSpell with reagents := [(0, 5), (-3, 5)] } (.unit 0) fxVictim fxOpts
       = none := by decide
 
 /-- P-GAT-10 pin: a missing totem fails `ITEM_GONE`. -/
 theorem gateReagents_totem_pin :
     gateReagents [] fxCaster
-      { fxSpell with totems := [9] } fxOpts
+      { fxSpell with totems := [9] } (.unit 0) fxVictim fxOpts
       = some failedItemGone := by decide
 
 /-- EXC-GAT-16 NARROWED by 410-GAT-16a (named at
 `gateReagents`): an item-less cast with neither reagent nor
 totem passes. -/
 theorem gateReagents_empty_pin :
-    gateReagents [] fxCaster fxSpell fxOpts = none := by decide
+    gateReagents [] fxCaster fxSpell (.unit 0) fxVictim fxOpts
+      = none := by decide
 
 /-- GAT-16a pin: a cast item whose entry is absent from
 inventory fails `ITEM_NOT_READY`. -/
 theorem gateReagents_castItem_absent_pin :
-    gateReagents [] fxCaster fxSpell
+    gateReagents [] fxCaster fxSpell (.unit 0) fxVictim
       { fxOpts with castItemEntry := some 3 } = some failedItemNotReady := by decide
 
 /-- GAT-16a pin: a trade-window cast item fails `ITEM_GONE`,
 even when the entry is stocked. -/
 theorem gateReagents_castItem_trade_pin :
     gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      (.unit 0) fxVictim
       { fxOpts with castItemEntry := some 3, castItemInTrade := true }
       = some failedItemGone := by decide
 
@@ -2154,12 +2165,14 @@ theorem gateReagents_castItem_trade_pin :
 fails `ITEM_NOT_READY`. -/
 theorem gateReagents_castItem_noProto_pin :
     gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      (.unit 0) fxVictim
       { fxOpts with castItemEntry := some 3 } = some failedItemNotReady := by decide
 
 /-- GAT-16a pin: a charged prototype slot reading zero on the
 instance fails `NO_CHARGES_REMAIN`. -/
 theorem gateReagents_castItem_noCharges_pin :
     gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      (.unit 0) fxVictim
       { { { fxOpts with castItemEntry := some 3 }
         with castItemProto := some [5, 0, 0, 0, 0] }
         with castItemCharges := [0, 0, 0, 0, 0] }
@@ -2170,6 +2183,7 @@ the instance passes the head (reagentless, so the gate
 passes). -/
 theorem gateReagents_castItem_charged_ok_pin :
     gateReagents [] { fxCaster with itemCounts := [(3, 1)] } fxSpell
+      (.unit 0) fxVictim
       { { { fxOpts with castItemEntry := some 3 }
         with castItemProto := some [5, 0, 0, 0, 0] }
         with castItemCharges := [5, 0, 0, 0, 0] }
@@ -2182,6 +2196,7 @@ theorem gateReagents_castItem_reagentBump_pin :
     gateReagents []
       { fxCaster with itemCounts := [(91803, 2)] }
       { fxSpell with reagents := [(91803, 2)] }
+      (.unit 0) fxVictim
       { { { fxOpts with castItemEntry := some 91803 }
         with castItemProto := some [-1, 0, 0, 0, 0] }
         with castItemCharges := [1, 0, 0, 0, 0] }
@@ -2193,20 +2208,173 @@ theorem gateReagents_castItem_reagentBump_stocked_pin :
     gateReagents []
       { fxCaster with itemCounts := [(91803, 3)] }
       { fxSpell with reagents := [(91803, 2)] }
+      (.unit 0) fxVictim
       { { { fxOpts with castItemEntry := some 91803 }
         with castItemProto := some [-1, 0, 0, 0, 0] }
         with castItemCharges := [1, 0, 0, 0, 0] }
       = none := by decide
 
-/-- P-GAT-10 code set: only 40, 38, 68, or pass. -/
+/-- Consumable-scan register values: the last-full scan
+only ever records nothing, 1, or 2. -/
+theorem consumableLastFull_cases (fx : List EffectInfo)
+    (victim : UnitTargetInfo) :
+    consumableLastFull fx victim = none
+      ∨ consumableLastFull fx victim = some failedAlreadyAtFullHealth
+      ∨ consumableLastFull fx victim = some failedAlreadyAtFullPower := by
+  induction fx with
+  | nil => simp [consumableLastFull]
+  | cons e rest ih =>
+    rcases ih with h|h|h <;>
+      simp only [consumableLastFull, h] <;>
+      split_ifs <;> simp_all
+
+/-- Consumable-gate values: skip, pass, 1, or 2. -/
+theorem consumableDeny_cases (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) :
+    consumableDeny s t v o = none
+      ∨ consumableDeny s t v o = some failedAlreadyAtFullHealth
+      ∨ consumableDeny s t v o = some failedAlreadyAtFullPower := by
+  unfold consumableDeny
+  split_ifs
+  · exact Or.inl rfl
+  · exact Or.inl rfl
+  · rcases consumableLastFull_cases s.effects v with h|h|h <;> simp [h]
+
+/-- P-GAT-10 code set: only 40, 38, 68, 1, 2, or pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
-    (c : CasterInfo) (s : SpellInfo) (o : CastOptions) :
-    gateReagents spells c s o = none
-      ∨ gateReagents spells c s o = some failedItemNotReady
-      ∨ gateReagents spells c s o = some failedItemGone
-      ∨ gateReagents spells c s o = some failedNoChargesRemain := by
-  unfold gateReagents bumpedRequired
-  split_ifs <;> simp_all
+    (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
+    (v : UnitTargetInfo) (o : CastOptions) :
+    gateReagents spells c s t v o = none
+      ∨ gateReagents spells c s t v o = some failedItemNotReady
+      ∨ gateReagents spells c s t v o = some failedItemGone
+      ∨ gateReagents spells c s t v o = some failedNoChargesRemain
+      ∨ gateReagents spells c s t v o = some failedAlreadyAtFullHealth
+      ∨ gateReagents spells c s t v o = some failedAlreadyAtFullPower := by
+  have hc := consumableDeny_cases s t v o
+  rcases hc with h|h|h <;>
+    simp only [gateReagents, bumpedRequired, h] <;>
+    split_ifs <;> simp_all
+
+/-- GAT-16b pin: a heal-effect consumable on a full-health
+unit target fails `ALREADY_AT_FULL_HEALTH`. -/
+theorem gateReagents_consumable_heal_full_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectHeal }] }
+      (.unit 2) fxVictim
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = some failedAlreadyAtFullHealth := by decide
+
+/-- GAT-16b pin: the same heal consumable passes a wounded
+unit target. -/
+theorem gateReagents_consumable_heal_open_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectHeal }] }
+      (.unit 2) { fxVictim with health := 50 }
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- GAT-16b pin: an energize-effect consumable on a
+full-power unit target fails `ALREADY_AT_FULL_POWER`. -/
+theorem gateReagents_consumable_energize_full_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnergize }] }
+      (.unit 2) { fxVictim with victimPower := 100, victimMaxPower := 100 }
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = some failedAlreadyAtFullPower := by decide
+
+/-- GAT-16b pin: the same energize consumable passes a
+half-power unit target. -/
+theorem gateReagents_consumable_energize_open_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnergize }] }
+      (.unit 2) { fxVictim with victimPower := 50, victimMaxPower := 100 }
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- GAT-16b pin: an out-of-range misc fails full-power
+without reading a pool. -/
+theorem gateReagents_consumable_energize_badMisc_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ { fxRankEffect with effect := effectEnergize }
+          with miscValue := 5 }] }
+      (.unit 2) { fxVictim with victimPower := 50, victimMaxPower := 100 }
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = some failedAlreadyAtFullPower := by decide
+
+/-- GAT-16b pin: a pet-aimed heal slot is skipped, so a
+full-health victim passes. -/
+theorem gateReagents_consumable_pet_skip_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ { fxRankEffect with effect := effectHeal }
+          with implicitTargetA := tgtUnitCasterPet }] }
+      (.unit 2) fxVictim
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- GAT-16b pin: a full heal plus a half-power energize
+allows (the open arm passes the whole gate). -/
+theorem gateReagents_consumable_one_not_full_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectHeal },
+          { fxRankEffect with effect := effectEnergize }] }
+      (.unit 2) { fxVictim with victimPower := 50, victimMaxPower := 100 }
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
+
+/-- GAT-16b pin: the last full code wins (heal full then
+energize full fails 2). -/
+theorem gateReagents_consumable_last_full_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectHeal },
+          { fxRankEffect with effect := effectEnergize }] }
+      (.unit 2) { fxVictim with victimPower := 100, victimMaxPower := 100 }
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some itemClassConsumable }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = some failedAlreadyAtFullPower := by decide
+
+/-- GAT-16b pin: a non-consumable class passes the scan
+even at full health. -/
+theorem gateReagents_consumable_nonConsumable_pin :
+    gateReagents [] { fxCaster with itemCounts := [(91804, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectHeal }] }
+      (.unit 2) fxVictim
+      { { { { fxOpts with castItemEntry := some 91804 }
+        with castItemClass := some 2 }
+        with castItemProto := some [-1, 0, 0, 0, 0] }
+        with castItemCharges := [1, 0, 0, 0, 0] }
+      = none := by decide
 
 /-! ## P-GAT-11 combo points -/
 
@@ -3625,7 +3793,7 @@ theorem checkTarget_of_loot_started (ctx : GateContext)
     (v : UnitTargetInfo) (o : CastOptions) (p : Bool)
     (h : checkSpellLootTarget ctx c s t v o.triggered
         = .started)
-    (hr : gateReagents ctx.spellTable c s o = none) :
+    (hr : gateReagents ctx.spellTable c s t v o = none) :
     checkTarget ctx c s t v o p = none := by
   simp [checkTarget, h, hr]
 
