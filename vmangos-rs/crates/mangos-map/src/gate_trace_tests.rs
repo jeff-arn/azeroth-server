@@ -10584,7 +10584,6 @@ fn probe_410_gat16c_create_item_space_allows() {
 /// `SpellDefines.h:264,303,310` cite. Staging: spell 91823 (effect 53),
 /// no row for guid 7999. RED pre-fix: `Failed(10)`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: enchant missing item must fail 38 (RED 10)"]
 fn probe_410_gat16c_enchant_missing_fails_38() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91823);
@@ -10632,7 +10631,6 @@ fn probe_410_gat16c_enchant_missing_fails_38() {
 /// (`base_level` 10), proto 91808 (`item_level` 1), row guid 7002.
 /// RED pre-fix: `Failed(10)`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: enchant under-level must fail 43 (RED 10)"]
 fn probe_410_gat16c_enchant_underlevel_fails_43() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91823);
@@ -10689,7 +10687,6 @@ fn probe_410_gat16c_enchant_underlevel_fails_43() {
 /// item present guid 7003 (owner tracking unmodeled pre-fix, so any present
 /// item stands in for the trade slot). RED pre-fix: `Failed(10)` or `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: trade-slot soulbound must fail 63 (RED 10/Started)"]
 fn probe_410_gat16c_enchant_not_tradeable_fails_63() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91824);
@@ -10744,7 +10741,6 @@ fn probe_410_gat16c_enchant_not_tradeable_fails_63() {
 /// 91825 (effect 92, caster-centered mode 1) at `SelfCast` — Rust mode-1 arm
 /// starts without touching items. GREEN both; pins the no-gate shape.
 #[test]
-#[ignore = "JEF-410 GAT-16c: held-item effect starts (GREEN both)"]
 fn probe_410_gat16c_enchant_held_starts() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91825);

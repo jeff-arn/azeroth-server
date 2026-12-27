@@ -356,6 +356,18 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_create_idx1_pin
 #print axioms AzerothSpec.Gate.gateReagents_create_dest_skip_pin
 #print axioms AzerothSpec.Gate.gateReagents_create_unit_player_full_pin
+#print axioms AzerothSpec.Gate.enchantTradeDeny_cases
+#print axioms AzerothSpec.Gate.enchantSlotDeny_cases
+#print axioms AzerothSpec.Gate.enchantDeny_cases
+#print axioms AzerothSpec.Gate.gateReagents_enchant_missing_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_underlevel_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_temp_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_owned_ex2_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_trade_ex2_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_trade_unknown_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_trade_soulbound_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_trade_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_enchant_held_off_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin

@@ -209,6 +209,17 @@ def failedEquippedOffhand : Nat := 27
 arm (`Spell.cpp:7269-7270`, `SpellDefines.h:405`). -/
 def failedMainhandEmpty : Nat := 45
 
+/-- `SPELL_FAILED_NOT_TRADEABLE` (63): the enchant
+trade-slot block (`Spell.cpp:7408,7415`; first-hand enum
+count at 1.12.1, `SpellDefines.h:423`). -/
+def failedNotTradeable : Nat := 63
+
+/-- `SPELL_FAILED_ERROR` (28): the enchant trade-slot
+block naming an unknown `SpellItemEnchantment` id
+(`Spell.cpp:7411-7413`; first-hand enum count at 1.12.1,
+`SpellDefines.h:388`). -/
+def failedError : Nat := 28
+
 /-- `SPELL_FAILED_ITEM_NOT_READY` (defines.rs:562-564): reagent
 arm (`SPELL_FAILED_REAGENTS` is never emitted server-side). -/
 def failedItemNotReady : Nat := 40
@@ -462,6 +473,10 @@ def attrEx3RequiresOffhandWeapon : Nat := 0x0100_0000
 bit 5). -/
 def attrEx2AutoRepeat : Nat := 0x0000_0020
 
+/-- `SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY` (cast.rs;
+SpellDefines.h:866 bit 13). -/
+def attrEx2EnchantOwnItemOnly : Nat := 0x0000_2000
+
 /-- `TARGET_FLAG_ITEM` (SpellDefines.h:101). -/
 def tgtFlagItem : Nat := 0x0000_0010
 
@@ -558,6 +573,20 @@ def effectEnergize : Nat := 30
 pre-check reads this effect id at slot 0
 (`Spell.cpp:7372-7374`). -/
 def effectCreateItem : Nat := 24
+
+/-- `effect::ENCHANT_ITEM` (defines.rs; `Spell.cpp:7395`,
+`SpellDefines.h:264`): the permanent enchant arm. -/
+def effectEnchantItem : Nat := 53
+
+/-- `effect::ENCHANT_ITEM_TEMPORARY` (defines.rs:40): the
+temporary enchant arm (`Spell.cpp:7419`), which skips the
+level check. -/
+def effectEnchantItemTemporary : Nat := 54
+
+/-- `effect::ENCHANT_HELD_ITEM` (defines.rs;
+`Spell.cpp:7440`, `SpellDefines.h:303`): explicitly no
+gate. -/
+def effectEnchantHeldItem : Nat := 92
 
 /-- `ITEM_CLASS_CONSUMABLE` (`ItemPrototype.h:137`): the
 consumable full-health/full-power scan runs only for cast
@@ -840,6 +869,12 @@ structure ItemTargetRow where
   itemSubClass : Nat := 0
   /-- Template inventory type (`ItemPrototype.InventoryType`). -/
   invType : Nat := 0
+  /-- Template item level (`ItemPrototype.ItemLevel`): the
+  permanent-enchant arm fails `LOWLEVEL` below the spell
+  `baseLevel` (`Spell.cpp:7401-7402`). Default 0: no golden
+  row stages an enchant effect (probe-only), so the default
+  is verdict-inert. -/
+  itemLevel : Nat := 0
   /-- Worn slot (`Item.GetSlot`); mainhand is 15. -/
   slot : Nat := 0
   /-- Broken (`Item.IsBroken`: max durability with a zero
@@ -938,6 +973,20 @@ structure CastOptions where
   `none` = unresolvable guid (fires `ITEM_GONE` on demanding
   spells). Default none. -/
   itemTargetRow : Option ItemTargetRow := none
+  /-- Misc-selected enchant id resolves in the DBC
+  `SpellItemEnchantment` table (`Spell.cpp:7411-7413`):
+  `false` fires `ERROR` on trade-marked enchants past the
+  own-item-only bit. Default true: no golden row stages an
+  enchant effect (probe-only), so the default is
+  verdict-inert. -/
+  enchantKnown : Bool := true
+  /-- Misc-selected enchant slot carries
+  `ENCHANTMENT_CAN_SOULBOUND` (`Spell.cpp:7414-7415`,
+  `ItemDefines.h:173`): fires `NOT_TRADEABLE` on
+  trade-marked enchants. Default false: probe-only, golden
+  verdict-inert (the Rust store carries no `slot` — named
+  residual, Rust passes known ids). -/
+  enchantSoulbound : Bool := false
   /-- `triggered_by_aura_spell` (0 = none; unread here). -/
   triggeredByAuraSpell : Nat
   /-- `triggered_by_spell` (0 = none). -/
@@ -2205,6 +2254,61 @@ def createItemDeny (s : SpellInfo) (t : CastTarget)
       if c.bagFitsCreate then none
       else some AzerothSpec.Cooldown.excGate7FailedDontReport
 
+/-- Enchant trade-slot block (`Spell.cpp:7404-7416`,
+permanent, and `:7425-7437`, temporary): the
+`ENCHANT_OWN_ITEM_ONLY` attribute bit fails
+`NOT_TRADEABLE` outright (trade plumbing is unmodeled, so
+any present item stands in for the trade slot — named
+residual, probe-pinned); past it, a trade-marked item
+whose misc-selected enchant id is unknown fails `ERROR`,
+a known soulbound-slotted one fails `NOT_TRADEABLE` (the
+Rust `ItemEnchantments` store carries no `slot` column,
+so Rust passes known ids — named residual), and anything
+else passes. -/
+def enchantTradeDeny (s : SpellInfo) (o : CastOptions) : Option Nat :=
+  if hasBit s.attributesEx2 attrEx2EnchantOwnItemOnly then some failedNotTradeable
+  else if o.itemTargetInTrade && !o.enchantKnown then some failedError
+  else if o.itemTargetInTrade && o.enchantSoulbound then some failedNotTradeable
+  else none
+
+/-- One enchant effect slot (`Spell.cpp:7395-7442`): the
+permanent effect gates the template level against the
+spell `baseLevel`, then runs the trade block; the
+temporary effect skips the level check. -/
+def enchantSlotDeny (s : SpellInfo) (row : ItemTargetRow)
+    (o : CastOptions) (i : Nat) : Option Nat :=
+  if (effectAt s i).effect == effectEnchantItem then
+    if row.itemLevel < s.baseLevel then some failedLowlevel
+    else enchantTradeDeny s o
+  else if (effectAt s i).effect == effectEnchantItemTemporary then
+    enchantTradeDeny s o
+  else none
+
+/-- Enchant arms (`Spell.cpp:7395-7442`): only permanent
+(53) and temporary (54) effects gate — the held-item
+effect (92) is an explicit no-gate (`:7440-7442`). A
+non-item target, or an unresolvable item guid (the oracle
+`getItemTarget` null, `:7397-7399`, `:7421-7423`), fails
+`ITEM_GONE`; otherwise slots 0..2 decide in order (the
+oracle per-effect loop). Runs after the create-item arm,
+as in the oracle. -/
+def enchantDeny (s : SpellInfo) (target : CastTarget)
+    (opts : CastOptions) : Option Nat :=
+  if !(hasEffect s effectEnchantItem
+      || hasEffect s effectEnchantItemTemporary) then none
+  else match target with
+    | .item _ =>
+      match opts.itemTargetRow with
+      | none => some failedItemGone
+      | some row =>
+        match enchantSlotDeny s row opts 0 with
+        | some code => some code
+        | none =>
+          match enchantSlotDeny s row opts 1 with
+          | some code => some code
+          | none => enchantSlotDeny s row opts 2
+    | _ => some failedItemGone
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -2256,7 +2360,22 @@ otherwise the staged `CanStoreNewItem` verdict decides
 equip error on the packet seam and no `SMSG_CAST_RESULT`
 — the Rust caller sends the equip error and suppresses
 the cast-result packet, EXC-GAT-29 keeps every other
-`DONT_REPORT` packeted). Still OPEN: enchant (:7395+). -/
+`DONT_REPORT` packeted). CLOSED by 410-GAT-16e: the
+enchant arms (`Spell.cpp:7395-7442`) MATCH — permanent
+(53) and temporary (54) effects only, held (92) an
+explicit no-gate; missing or non-item target to
+`ITEM_GONE` (38), permanent under-level (`item_level <
+base_level`) to `LOWLEVEL` (43, temporary skips),
+own-item-only trade to `NOT_TRADEABLE` (63, present stands
+in for the trade slot — trade plumbing unmodeled, named
+residual), unknown misc id on trade to `ERROR` (28),
+soulbound slot on trade to 63 (Lean-faithful; the Rust
+store carries no `slot` — named residual); slots 0..2
+decide in order. (+12: `enchantTradeDeny_cases`,
+`enchantSlotDeny_cases`, `enchantDeny_cases` + 9 pins
+(missing/underlevel/temp-open/owned-EX2/trade-EX2/
+trade-unknown/trade-soulbound/trade-open/held-off);
+Gate 545->557). Still OPEN: disenchant (`:7443+`). -/
 
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
@@ -2283,7 +2402,9 @@ def gateReagents (spells : List SpellInfo)
     some code
   else if let some code := gateReagentTail spells caster s opts then
     some code
-  else createItemDeny s target caster victim opts
+  else if let some code := createItemDeny s target caster victim opts then
+    some code
+  else enchantDeny s target opts
 
 /-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target

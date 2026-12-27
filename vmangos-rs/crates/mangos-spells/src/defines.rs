@@ -38,6 +38,15 @@ pub mod effect {
     pub const WEAPON_DAMAGE_NOSCHOOL: u32 = 17;
     pub const RESURRECT: u32 = 18;
     pub const ENCHANT_ITEM_TEMPORARY: u32 = 54;
+    /// Permanent item enchant (`Spell.cpp:7395-7418`,
+    /// `SpellDefines.h:264`).
+    pub const ENCHANT_ITEM: u32 = 53;
+    /// Held-item enchant (`Spell.cpp:7440-7442`,
+    /// `SpellDefines.h:303`): explicitly no gate.
+    pub const ENCHANT_HELD_ITEM: u32 = 92;
+    /// Disenchant (`Spell.cpp:7443+`,
+    /// `SpellDefines.h:310`).
+    pub const DISENCHANT: u32 = 99;
     pub const RESURRECT_NEW: u32 = 113;
     pub const ATTACK_ME: u32 = 114;
     /// Profession-rank spells carry this at index 1.
@@ -716,6 +725,14 @@ pub mod cast_result {
     /// `HELD_ITEM_ONLY` arm (`Spell.cpp:7269-7270`,
     /// `SpellDefines.h:405`).
     pub const FAILED_MAINHAND_EMPTY: u8 = 45;
+    /// `SPELL_FAILED_ERROR` (28): an enchant arm naming an
+    /// unknown `SpellItemEnchantment` id (`Spell.cpp:7411-7413`;
+    /// first-hand enum count at 1.12.1, `SpellDefines.h:388`).
+    pub const FAILED_ERROR: u8 = 28;
+    /// `SPELL_FAILED_NOT_TRADEABLE` (63): an enchant gated to
+    /// own items on a trade-slot item (`Spell.cpp:7408,7415`;
+    /// first-hand enum count at 1.12.1, `SpellDefines.h:423`).
+    pub const FAILED_NOT_TRADEABLE: u8 = 63;
     /// `SPELL_FAILED_TARGET_IS_PLAYER` (109): the
     /// creature-type gate's player arm.
     pub const FAILED_TARGET_IS_PLAYER: u8 = 109;
@@ -818,6 +835,8 @@ mod cast_result_tests {
         assert_eq!(cast_result::FAILED_EQUIPPED_ITEM_CLASS_MAINHAND, 26);
         assert_eq!(cast_result::FAILED_EQUIPPED_ITEM_CLASS_OFFHAND, 27);
         assert_eq!(cast_result::FAILED_MAINHAND_EMPTY, 45);
+        assert_eq!(cast_result::FAILED_ERROR, 28);
+        assert_eq!(cast_result::FAILED_NOT_TRADEABLE, 63);
         assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
         assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
         assert_eq!(cast_result::FAILED_NO_CHARGES_REMAIN, 68);

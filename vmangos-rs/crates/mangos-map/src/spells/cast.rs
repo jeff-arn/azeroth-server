@@ -32,6 +32,11 @@ const SPELL_ATTR_ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
 /// consumable full-health/full-power scan runs only for
 /// cast items of this class.
 const ITEM_CLASS_CONSUMABLE: u32 = 0;
+/// `SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY`
+/// (`SpellDefines.h:866`): enchants carrying this bit fail
+/// `NOT_TRADEABLE` on trade-slot items
+/// (`Spell.cpp:7407-7408,7428-7429`).
+const SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY: u32 = 0x0000_2000;
 
 /// `CREATE_ITEM` gate denial (`Spell::CheckItems`,
 /// `Spell.cpp:7378-7388`): a non-player target fails loud
@@ -1368,16 +1373,27 @@ impl Map {
                     // arm, `Spell.cpp:7257-7271`): player casters
                     // of item-demanding spells run the gate's
                     // item arms next (`check_reagents` carries
-                    // them at the oracle position); anything
-                    // else keeps the mask failure below (the
-                    // oracle's non-player arm at `:7260` is
-                    // unreachable behind `:7176-7178` —
-                    // green-both probe — and demand-less
-                    // explicit-mode rows keep their `deny:10`
-                    // pins, e.g. `itemcast:6/8` ids 265/267).
+                    // them at the oracle position); enchant
+                    // spells (`ENCHANT_ITEM` / temporary,
+                    // `:7395-7439`) route the same way even
+                    // when demand-less — the oracle mask passes
+                    // item-targeted enchants into `CheckItems`,
+                    // where the enchant arms (not the
+                    // demand-scoped target-item arm) decide.
+                    // Anything else keeps the mask failure
+                    // below (the oracle's non-player arm at
+                    // `:7260` is unreachable behind
+                    // `:7176-7178` — green-both probe — and
+                    // demand-less non-enchant explicit-mode
+                    // rows keep their `deny:10` pins, e.g.
+                    // `itemcast:6/8` ids 265/267).
                     if let CastTarget::Item(_) = target
                         && caster.is_player()
-                        && spell.equipped_item_class != -1
+                        && (spell.equipped_item_class != -1
+                            || spell.effects.iter().any(|e| {
+                                e.effect == effect::ENCHANT_ITEM
+                                    || e.effect == effect::ENCHANT_ITEM_TEMPORARY
+                            }))
                     {
                         let reagent_opts = CastOptions {
                             triggered,
@@ -2773,6 +2789,75 @@ impl Map {
                 }
                 CreateItemDeny::NoSpace { .. } => {
                     return Some(cast_result::FAILED_DONT_REPORT);
+                }
+            }
+        }
+        // Enchant arms (`Spell::CheckItems`,
+        // `Spell.cpp:7395-7442`): after the create-item arm,
+        // as in the oracle. Every permanent (`ENCHANT_ITEM`)
+        // or temporary (`ENCHANT_ITEM_TEMPORARY`) effect
+        // resolves the same item target the fix-3 target-item
+        // arm reads: a missing row — or a non-item target,
+        // the oracle `getItemTarget` null — fails `ITEM_GONE`
+        // (`:7397-7399`, `:7421-7423`). Only the permanent
+        // variant gates on level: a template `item_level`
+        // below the spell `base_level` fails `LOWLEVEL`
+        // (`:7401-7402`; the temporary arm, `:7419-7439`,
+        // carries no such check). The trade-slot block
+        // (`:7404-7416`, `:7425-7437`) fires on the
+        // `ENCHANT_OWN_ITEM_ONLY` attribute bit. Trade
+        // plumbing is unmodeled (`in_trade_items` is empty
+        // everywhere staged), so any present item stands in
+        // for the trade slot (probe-pinned simplification: an
+        // owned own-item-only enchant passes in the oracle
+        // and fails here — named residual). Past the
+        // attribute bit, a trade-marked item resolves its
+        // misc-selected enchant id in the DBC table: an
+        // unknown id fails `ERROR` (`:7411-7413`,
+        // `:7432-7434`); a known id passes (the soulbound
+        // `slot` gate, `:7414-7415`, is OUT: the
+        // `ItemEnchantments` store carries no `slot` column —
+        // named residual). `ENCHANT_HELD_ITEM` carries no
+        // gate (`:7440-7442`).
+        for eff in &spell.effects {
+            if eff.effect != effect::ENCHANT_ITEM && eff.effect != effect::ENCHANT_ITEM_TEMPORARY {
+                continue;
+            }
+            let row = match target {
+                CastTarget::Item(item_guid) => player
+                    .deferred
+                    .inventory
+                    .iter()
+                    .find(|row| row.item.item_guid == item_guid.counter()),
+                _ => None,
+            };
+            let Some(row) = row else {
+                return Some(cast_result::FAILED_ITEM_GONE);
+            };
+            if eff.effect == effect::ENCHANT_ITEM
+                && self
+                    .stores
+                    .item_prototypes
+                    .get(row.item.item_id)
+                    .is_some_and(|proto| proto.item_level < spell.base_level)
+            {
+                return Some(cast_result::FAILED_LOWLEVEL);
+            }
+            if spell.attributes_ex2 & SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY != 0 {
+                return Some(cast_result::FAILED_NOT_TRADEABLE);
+            }
+            if let CastTarget::Item(item_guid) = target
+                && self.in_trade_items.contains(&item_guid.counter())
+            {
+                let known = u32::try_from(eff.misc_value).is_ok_and(|id| {
+                    self.stores
+                        .item_prototypes
+                        .item_enchantments()
+                        .get(id)
+                        .is_some()
+                });
+                if !known {
+                    return Some(cast_result::FAILED_ERROR);
                 }
             }
         }

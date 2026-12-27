@@ -2372,13 +2372,206 @@ theorem createItemDeny_cases (s : SpellInfo) (t : CastTarget)
         | corpse g => simp [htr, heff, hB]
         | item g => simp [htr, heff, hB]
 
+/-- GAT-16e: the enchant trade-slot block is a
+none-or-63-or-28 gate. -/
+theorem enchantTradeDeny_cases (s : SpellInfo) (o : CastOptions) :
+    enchantTradeDeny s o = none
+      ∨ enchantTradeDeny s o = some failedNotTradeable
+      ∨ enchantTradeDeny s o = some failedError := by
+  unfold enchantTradeDeny
+  by_cases he : hasBit s.attributesEx2 attrEx2EnchantOwnItemOnly
+  · simp [he]
+  · by_cases ht : o.itemTargetInTrade
+    · by_cases hk : o.enchantKnown
+      · by_cases hs : o.enchantSoulbound <;> simp_all
+      · simp_all
+    · simp_all
+
+/-- GAT-16e: one enchant slot is a none-or-43-or-63-or-28
+gate. -/
+theorem enchantSlotDeny_cases (s : SpellInfo) (row : ItemTargetRow)
+    (o : CastOptions) (i : Nat) :
+    enchantSlotDeny s row o i = none
+      ∨ enchantSlotDeny s row o i = some failedLowlevel
+      ∨ enchantSlotDeny s row o i = some failedNotTradeable
+      ∨ enchantSlotDeny s row o i = some failedError := by
+  simp only [enchantSlotDeny]
+  by_cases h53 : (effectAt s i).effect == effectEnchantItem
+  · by_cases hl : row.itemLevel < s.baseLevel
+    · simp_all
+    · rcases enchantTradeDeny_cases s o with h|h|h <;> simp_all
+  · by_cases h54 : (effectAt s i).effect == effectEnchantItemTemporary
+    · rcases enchantTradeDeny_cases s o with h|h|h <;> simp_all
+    · simp_all
+
+/-- GAT-16e: the enchant arm is a
+none-or-38-or-43-or-63-or-28 gate. Split on the two
+effect kinds separately: a disjunctive hypothesis
+normalizes the gate's negated `||` into implication
+residues `simp_all` cannot close, while single-kind
+hypotheses rewrite the gate's `hasEffect` subterms
+verbatim. -/
+theorem enchantDeny_cases (s : SpellInfo) (t : CastTarget)
+    (o : CastOptions) :
+    enchantDeny s t o = none
+      ∨ enchantDeny s t o = some failedItemGone
+      ∨ enchantDeny s t o = some failedLowlevel
+      ∨ enchantDeny s t o = some failedNotTradeable
+      ∨ enchantDeny s t o = some failedError := by
+  simp only [enchantDeny]
+  by_cases h53 : hasEffect s effectEnchantItem
+  · cases t with
+    | selfCast => simp_all
+    | unit g => simp_all
+    | dest x y z => simp_all
+    | corpse g => simp_all
+    | item guid =>
+      cases ho : o.itemTargetRow with
+      | none => simp_all
+      | some row =>
+        rcases enchantSlotDeny_cases s row o 0 with h0|h0|h0|h0 <;>
+        rcases enchantSlotDeny_cases s row o 1 with h1|h1|h1|h1 <;>
+        rcases enchantSlotDeny_cases s row o 2 with h2|h2|h2|h2 <;>
+        simp_all
+  · by_cases h54 : hasEffect s effectEnchantItemTemporary
+    · cases t with
+      | selfCast => simp_all
+      | unit g => simp_all
+      | dest x y z => simp_all
+      | corpse g => simp_all
+      | item guid =>
+        cases ho : o.itemTargetRow with
+        | none => simp_all
+        | some row =>
+          rcases enchantSlotDeny_cases s row o 0 with h0|h0|h0|h0 <;>
+          rcases enchantSlotDeny_cases s row o 1 with h1|h1|h1|h1 <;>
+          rcases enchantSlotDeny_cases s row o 2 with h2|h2|h2|h2 <;>
+          simp_all
+    · simp_all
+
+/-- GAT-16e pin: a missing enchant item target fails
+`ITEM_GONE` (38). -/
+theorem gateReagents_enchant_missing_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantItem }] }
+      (.item 7999) fxVictim fxOpts
+      = some failedItemGone := by decide
+
+/-- GAT-16e pin: an under-level permanent enchant fails
+`LOWLEVEL` (43, `item_level` 1 below `base_level` 10). -/
+theorem gateReagents_enchant_underlevel_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantItem }],
+        baseLevel := 10 }
+      (.item 7002) fxVictim
+      { fxOpts with itemTargetRow := some { itemLevel := 1 } }
+      = some failedLowlevel := by decide
+
+/-- GAT-16e pin: the temporary variant skips the level
+check, so an under-level temporary enchant passes. -/
+theorem gateReagents_enchant_temp_open_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantItemTemporary }],
+        baseLevel := 10 }
+      (.item 7002) fxVictim
+      { fxOpts with itemTargetRow := some { itemLevel := 1 } }
+      = none := by decide
+
+/-- GAT-16e pin: an owned present item under the
+own-item-only bit fails `NOT_TRADEABLE` (63, present
+stands in for the trade slot — trade plumbing
+unmodeled). -/
+theorem gateReagents_enchant_owned_ex2_pin :
+    gateReagents [] fxCaster
+      { { fxSpell with
+          effects := [{ fxRankEffect with effect := effectEnchantItem }] }
+        with attributesEx2 := attrEx2EnchantOwnItemOnly }
+      (.item 7003) fxVictim
+      { fxOpts with itemTargetRow := some { itemLevel := 20 } }
+      = some failedNotTradeable := by decide
+
+/-- GAT-16e pin: the trade-marked twin of the own-item-only
+shape fails 63 as well. -/
+theorem gateReagents_enchant_trade_ex2_pin :
+    gateReagents [] fxCaster
+      { { fxSpell with
+          effects := [{ fxRankEffect with effect := effectEnchantItem }] }
+        with attributesEx2 := attrEx2EnchantOwnItemOnly }
+      (.item 7003) fxVictim
+      { { fxOpts with itemTargetInTrade := true }
+        with itemTargetRow := some { itemLevel := 20 } }
+      = some failedNotTradeable := by decide
+
+/-- GAT-16e pin: a trade-marked enchant past the
+own-item-only bit with an unknown misc id fails `ERROR`
+(28). -/
+theorem gateReagents_enchant_trade_unknown_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantItem }],
+        baseLevel := 10 }
+      (.item 7003) fxVictim
+      { { { fxOpts with itemTargetInTrade := true }
+          with itemTargetRow := some { itemLevel := 20 } }
+        with enchantKnown := false }
+      = some failedError := by decide
+
+/-- GAT-16e pin: a trade-marked enchant past the
+own-item-only bit with a known soulbound slot fails 63. -/
+theorem gateReagents_enchant_trade_soulbound_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantItem }],
+        baseLevel := 10 }
+      (.item 7003) fxVictim
+      { { { fxOpts with itemTargetInTrade := true }
+          with itemTargetRow := some { itemLevel := 20 } }
+        with enchantSoulbound := true }
+      = some failedNotTradeable := by decide
+
+/-- GAT-16e pin: a trade-marked enchant past the
+own-item-only bit with a known non-soulbound slot passes. -/
+theorem gateReagents_enchant_trade_open_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantItem }],
+        baseLevel := 10 }
+      (.item 7003) fxVictim
+      { { fxOpts with itemTargetInTrade := true }
+        with itemTargetRow := some { itemLevel := 20 } }
+      = none := by decide
+
+/-- GAT-16e pin: a held-item effect (92) carries no gate,
+so the request passes. -/
+theorem gateReagents_enchant_held_off_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectEnchantHeldItem }] }
+      CastTarget.selfCast fxVictim fxOpts
+      = none := by decide
+
 set_option maxHeartbeats 2000000 in
--- Heartbeat budget: the focus case-split doubles the
--- phase-1 leaves (21 to 42) and the create-item split
--- triples them (42 to 126) over an unchanged split phase;
--- the bound covers those constant factors only.
+-- Heartbeat budget: the six-arm cross product (630
+-- leaves) timed out at this bound, so the tail triple
+-- (reagents, create-item, enchant) is factored into
+-- `gateReagents_suffix_cases` (45 leaves) and the code set
+-- covers head triple x suffix (42 + 8 leaves). The bound
+-- covers those two smaller enumerations only; see the 16e
+-- report.
+set_option maxHeartbeats 2000000 in
+-- Heartbeat budget: the six-arm cross product (630
+-- leaves) timed out at this bound, so the tail triple
+-- (reagents, create-item, enchant) moved to phase 2 (42
+-- head leaves, then the 45-way tail split only on paths
+-- that reach it — no theorem split, no raise). A factored
+-- suffix lemma was tried first and abandoned: the
+-- whole-match rewrite misses after `split_ifs`
+-- destructures the match. See the 16e report.
 /-- P-GAT-10 code set: only 40, 38, 68, 1, 2, 25,
-26, 27, 45, 94, 10, 23, or pass. -/
+26, 27, 45, 94, 10, 23, 43, 63, 28, or pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) :
@@ -2394,22 +2587,25 @@ theorem gateReagents_code_set (spells : List SpellInfo)
       ∨ gateReagents spells c s t v o = some failedMainhandEmpty
       ∨ gateReagents spells c s t v o = some failedRequiresSpellFocus
       ∨ gateReagents spells c s t v o = some failedBadTargets
+      ∨ gateReagents spells c s t v o = some failedLowlevel
+      ∨ gateReagents spells c s t v o = some failedNotTradeable
+      ∨ gateReagents spells c s t v o = some failedError
       ∨ gateReagents spells c s t v o
         = some excGate7FailedDontReport := by
   have hc := consumableDeny_cases s t v o
   have hi := gateItemArms_cases s t c o
   have hf := focusDeny_cases s c
-  have hci := createItemDeny_cases s t c v o
   have htl := gateReagentTail_cases spells c s o
+  have hci := createItemDeny_cases s t c v o
+  have he := enchantDeny_cases s t o
   simp only [gateReagents]
-  -- Phase 1: consumable, item, focus, and create arms.
+  -- Phase 1: the head triple (consumable, item, focus).
   -- `split_ifs` is the last step here so the `simp_all`
   -- below stays chain-final (flexible-tactic lint).
   rcases hc with hc1|hc1|hc1 <;>
     rcases hi with hi1|hi1|hi1|hi1|hi1|hi1|hi1 <;>
     rcases hf with hf1|hf1 <;>
-    rcases hci with hci1|hci1|hci1 <;>
-    simp only [hc1, hi1, hf1, hci1] <;>
+    simp only [hc1, hi1, hf1] <;>
     split_ifs
   -- Phase 2: close every leaf, all goals (`all_goals`:
   -- a bare tactic would close only the first leaf).
@@ -2424,7 +2620,9 @@ theorem gateReagents_code_set (spells : List SpellInfo)
   all_goals (first
     | simp only [true_or, false_or, or_true]
     | (rcases htl with htl1|htl1|htl1 <;>
-        simp only [htl1] <;>
+        rcases hci with hci1|hci1|hci1 <;>
+        rcases he with he1|he1|he1|he1|he1 <;>
+        simp only [htl1, hci1, he1] <;>
         simp only [true_or, or_true]))
 
 /-- GAT-16b pin: a heal-effect consumable on a full-health
