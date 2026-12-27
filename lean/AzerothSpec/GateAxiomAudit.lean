@@ -188,7 +188,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateUnknownSpell_none
 #print axioms AzerothSpec.Gate.gateUnknownSpell_some
 #print axioms AzerothSpec.Gate.gateUnknownSpell_iff
-#print axioms AzerothSpec.Gate.emitsFailurePacket_iff
+#print axioms AzerothSpec.Gate.emitsFailurePacket_always
 #print axioms AzerothSpec.Gate.emitsFailurePacket_triggered_pin
 
 /-! ## P-GAT-2 dead caster -/

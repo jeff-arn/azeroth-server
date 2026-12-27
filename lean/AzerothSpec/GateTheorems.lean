@@ -64,7 +64,7 @@ explicit-unit arms (EXC-GAT-17..EXC-GAT-23), the dest arm
 (EXC-GAT-24), added range gates (EXC-GAT-25), insignia
 (EXC-GAT-26), the charm fallback (EXC-GAT-27), the AV code
 (EXC-GAT-28), packet suppression and code values
-(EXC-GAT-29), the unmodeled C++ arms and landing re-check
+(EXC-GAT-29 CLOSED), the unmodeled C++ arms and landing re-check
 (EXC-GAT-30/31/32/33, named at the totality theorems: the
 pipeline starts exactly when the modeled gates pass, so no
 hidden arm can fire), and single-mode collapse
@@ -1262,17 +1262,16 @@ theorem gateUnknownSpell_iff (r : Option SpellInfo) :
     gateUnknownSpell r = true ↔ r = none := by
   cases r <;> simp [gateUnknownSpell]
 
-/-- EXC-GAT-29 (named at `emitsFailurePacket`): failure
-packets are emitted exactly for non-triggered casts. The
-triggered-suppression divergence stays named, never closed. -/
-theorem emitsFailurePacket_iff (o : CastOptions) :
-    emitsFailurePacket o = true ↔ o.triggered = false := by
-  simp [emitsFailurePacket]
+/-- EXC-GAT-29 CLOSED (named at `emitsFailurePacket`):
+failure packets are emitted for every cast, triggered or
+not — C++ silences ONLY `OK + triggered`. -/
+theorem emitsFailurePacket_always (o : CastOptions) :
+    emitsFailurePacket o = true := rfl
 
-/-- EXC-GAT-29 pin: triggered failures send no packet. -/
+/-- EXC-GAT-29 CLOSED pin: triggered failures send. -/
 theorem emitsFailurePacket_triggered_pin :
     emitsFailurePacket { fxOpts with triggered := true }
-      = false := rfl
+      = true := rfl
 
 /-! ## P-GAT-2 dead caster -/
 

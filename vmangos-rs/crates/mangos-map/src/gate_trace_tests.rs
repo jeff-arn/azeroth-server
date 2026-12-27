@@ -52,13 +52,14 @@
 //!   `cast_los_tests`). Orientations face +x or -x only, with wide
 //!   margins from the arc boundary.
 //! * The verdict diffs exactly (`Started` vs `Failed(code)` vs
-//!   `UnknownSpell`). Failure packets are decoded too: a
-//!   non-triggered deny must emit exactly one `SMSG_CAST_RESULT`
-//!   carrying the requested id, status 2, and the problem byte
-//!   (the golden code, except passive rows send 23, on-event
-//!   `NOT_READY` appends the `u32` perm flag, and `ex2 0x80` rows
-//!   collapse to the OK shape; the downrank id pin), while a
-//!   triggered deny must emit none (EXC-GAT-29).
+//!   `UnknownSpell`). Failure packets are decoded too: a deny
+//!   must emit exactly one `SMSG_CAST_RESULT` carrying the
+//!   requested id, status 2, and the problem byte (the golden
+//!   code, except passive rows send 23, on-event `NOT_READY`
+//!   appends the `u32` perm flag, and `ex2 0x80` rows collapse to
+//!   the OK shape; the downrank id pin) — triggered denies
+//!   included (EXC-GAT-29 CLOSED). Triggered allows and unknown
+//!   spells emit none.
 //!
 //! Named divergence pins (one exact predicate each, hit lists
 //! asserted non-empty at the end; the Lean model matches the Rust
@@ -78,8 +79,8 @@
 //! range arms), -26 (insignia dead
 //! start), -27 (no-pet 76; the charm fallback has no Rust runtime
 //! to arrange), -28 CLOSED (AV code 99, triggered/by-aura
-//! skips), -29 (triggered packet
-//! silence), -30/31/32 (no hidden arms on all-clean start), -33
+//! skips), -29 CLOSED (triggered
+//! failures send), -30/31/32 (no hidden arms on all-clean start), -33
 //! (single check), -34 (single-mode collapse), EXC-GATE-7 (on-event
 //! and by-aura denies carry 60, never 23 — decision (a), consistent
 //! with the CD seam's pin), EXC-GATE-11 (creature gated).
@@ -3412,20 +3413,24 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
     if !ok {
         ctx.fail(format!("{tag}: golden {want} != real {outcome:?}"));
     }
-    // Cast-result pins (`cast.rs:47-52` fail closure,
-    // `cast.rs:2544-2545` success send,
-    // `cooldown.rs:send_cast_result`): the packet fires exactly
-    // when the cast is non-triggered with a player caster —
-    // except allows from a DEAD caster, which emit none:
+    // Cast-result pins (`cast.rs` fail closure,
+    // `cast.rs` success send,
+    // `cooldown.rs:send_cast_result`): denies emit exactly one
+    // packet with a player caster — triggered denies included
+    // (EXC-GAT-29 CLOSED: C++ `Spell.cpp:4530` silences ONLY
+    // `OK + triggered`). Allows emit the success close only
+    // when non-triggered with a live caster: triggered allows
+    // stay silent (the execute-path `!cast.triggered` guard),
+    // and allows from a DEAD caster emit none —
     // `execute_cast` returns early for dead non-triggered
-    // casters (`cast.rs:2273-2278`) before the success send.
+    // casters before the success send.
     // (Residual: whether C++ would send GO + the success close
     // for a dead bypass-cast is unstageable there — passives
     // are never player-cast — so the DRT records current Rust
     // execution, and pins only the verdict here.) Denies
     // carry the REQUESTED id; allows carry the EFFECTIVE
-    // (post-downrank) id plus code 0 (success close); triggered
-    // casts and unknown spells emit none (EXC-GAT-29). Wire shape
+    // (post-downrank) id plus code 0 (success close); unknown
+    // spells emit none. Wire shape
     // (`Spell.cpp:4536-4576`, the EXC-GAT-29 shape half): allows
     // are the 5-byte OK shape (`u32 id + u8 0`); denies are 6-byte
     // (`u32 id + 02 + problem`) with passive rows sending 23 for
@@ -3441,10 +3446,9 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
             }
         }
     }
-    let expect_packet = !step.opts.triggered
-        && caster.is_player()
+    let expect_packet = caster.is_player()
         && want != "unknown"
-        && (want != "allow" || step.caster.alive);
+        && (want != "allow" || (step.caster.alive && !step.opts.triggered));
     if expect_packet {
         if results.len() != 1 {
             ctx.fail(format!("{tag}: {} cast-result packets", results.len()));
@@ -3756,7 +3760,8 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-20", step);
     }
-    // EXC-GAT-29: packet shape reps (code-0 allow, coded deny).
+    // EXC-GAT-29 CLOSED (414-suppression): packet shape reps
+    // (code-0 allow, coded deny).
     if (step.trace == "downrank" && step.idx == 0) || (step.trace == "combo" && step.idx == 4) {
         let want = if step.trace == "downrank" {
             "allow"
@@ -4589,9 +4594,9 @@ fn lean_gate_traces_match_rust() {
 
 // ===== Batch-8a runtime RED legs: JEF-405 gating precedence (EXC-GAT-1/2/3/4/11)
 // (coordinator-triaged, #[ignore]d for fixer adoption). Unit level
-// (`cast_spell`-direct): GAT-1's triggered failure emits no
-// SMSG_CAST_RESULT by construction (`cast.rs:40-45`, EXC-GAT-29), and
-// combo-points have no loopback staging; the DRT already pins the
+// (`cast_spell`-direct): GAT-1's triggered failure sends (EXC-GAT-29
+// CLOSED by 414-suppression), and combo-points have no loopback
+// staging; the DRT already pins the
 // result byte equal to the outcome, so non-triggered legs assert both.
 // Staging mirrors `install_step` exactly (golden trace:step cited per
 // leg). Each asserts FIXED behavior; RED pre-fix matches the golden
@@ -4710,8 +4715,9 @@ fn setup_with_stores(stores: WorldStores, seed: u64) -> Fixture {
 /// JEF-405 GAT-1 (golden smoke:6): a triggered cast from a stunned
 /// caster must be ALLOWED (oracle guards `LoC` with `!m_IsTriggeredSpell`;
 /// Rust `cast.rs:56-73` has no exemption). Staging: flags 0x40000,
-/// triggered=true, 91001. Unit level: triggered failures emit no wire
-/// byte by construction. RED pre-fix: Failed(100).
+/// triggered=true, 91001. The silence below is the triggered SUCCESS
+/// rule (`OK + triggered`, `Spell.cpp:4530`) — triggered failures
+/// send (EXC-GAT-29 CLOSED). RED pre-fix: Failed(100).
 #[test]
 fn probe_405_gat1_triggered_stun_allows() {
     let mut fix = setup(4051);
@@ -4742,7 +4748,7 @@ fn probe_405_gat1_triggered_stun_allows() {
     );
     assert!(
         cast_result_packets(&mut fix).is_empty(),
-        "triggered casts emit no cast-result packet (EXC-GAT-29)"
+        "triggered success emits no cast-result packet (OK + triggered)"
     );
 }
 
@@ -5513,15 +5519,15 @@ fn probe_414_arm2_l1_los_failure_shifted_shape() {
 }
 
 /// JEF-414 ARM2-L2 (was golden gcdcd:8, now decoupled): a triggered passive
-/// `NO_PET` failure stays wire-silent pre-suppression — C++ sends triggered
-/// failures (`Spell.cpp:4522-4533`), but Rust suppresses them until the
-/// 414-suppression commit lands. Restaged by JEF-407 arm (b): the handler
-/// passive drop silences client-path passives, and triggered casts skip the
-/// GCD gate (both sides, `Spell.cpp:5498`), so the pin moved from
-/// passive+GCD-60 to passive+pet-76 to keep a triggered passive failure.
-/// Staging: alive + triggered + no pet + custom passive 91070 (pet-target).
-/// HANDOFF: the 414-suppression commit flips this to emit (1 packet, 6-byte,
-/// problem byte `DONT_REPORT` 23 per the passive shift `Spell.cpp:4543`).
+/// `NO_PET` failure EMITS one packet post-suppression — C++ sends triggered
+/// failures (`Spell.cpp:4522-4533`), and the 414-suppression commit closed
+/// EXC-GAT-29. Restaged by JEF-407 arm (b): the handler passive drop
+/// silences client-path passives, and triggered casts skip the GCD gate
+/// (both sides, `Spell.cpp:5498`), so the pin moved from passive+GCD-60
+/// to passive+pet-76 to keep a triggered passive failure. Staging is
+/// alive, triggered, no pet, custom passive 91070 (pet-target). The
+/// verdict stays 76; the wire problem byte is `DONT_REPORT` 23 per the
+/// passive shift (`Spell.cpp:4543`).
 #[test]
 fn probe_414_arm2_l2_passive_notready_shifted_code() {
     const ATTR_PASSIVE: u32 = 0x40;
@@ -5557,9 +5563,17 @@ fn probe_414_arm2_l2_passive_notready_shifted_code() {
         "triggered passive with no pet must fail 76"
     );
     let packets = cast_result_packets(&mut fix);
-    assert!(
-        packets.is_empty(),
-        "triggered failure stays silent pre-suppression (0 packets); 414-suppression flips to emit"
+    assert_eq!(
+        packets.len(),
+        1,
+        "triggered failures send (414-suppression closed EXC-GAT-29)"
+    );
+    eprintln!("414 ARM2-L2 wire bytes: {:02x?}", packets[0]);
+    assert_eq!(packets[0].len(), 6, "failure shape must be 6 bytes");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(
+        packets[0][5], 23,
+        "passive failure shifts to DONT_REPORT (Spell.cpp:4543)"
     );
 }
 
@@ -5730,10 +5744,9 @@ fn probe_414_arm2_l3b_onevent_live_nonperm_perm_zero() {
 /// JEF-406 GAT-9a: a dead aura-triggered cast must fail `DONT_REPORT` (23) —
 /// the C++ dead check (`Spell.cpp:5489-5495`) only bypasses triggered
 /// non-`byaura` casts, returning 23 for `byaura`. Staging: dead + triggered +
-/// `byaura` + cost-0 instant 91001. Wire: zero `SMSG_CAST_RESULT` (triggered
-/// silence, EXC-GAT-29); the discriminating signal is `SMSG_SPELL_GO`
-/// presence (RED `Started`) versus absence (fixed `Failed`). RED pre-fix:
-/// `Started` + GO present.
+/// `byaura` + cost-0 instant 91001. Wire: one `SMSG_CAST_RESULT` carrying
+/// 23 (triggered failures send, EXC-GAT-29 CLOSED); `SMSG_SPELL_GO` stays
+/// absent (fixed `Failed`). RED pre-fix: `Started` + GO present.
 #[test]
 fn probe_406_gat9a_dead_triggered_byaura_dont_report() {
     let mut fix = setup(40610);
@@ -5776,10 +5789,14 @@ fn probe_406_gat9a_dead_triggered_byaura_dont_report() {
         CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
         "dead aura-triggered cast must fail 23; RED pre-fix: Started"
     );
-    assert!(
-        cast_packets.is_empty(),
-        "triggered denies emit no cast-result packet (EXC-GAT-29)"
+    assert_eq!(
+        cast_packets.len(),
+        1,
+        "triggered failures send (EXC-GAT-29 CLOSED)"
     );
+    assert_eq!(cast_packets[0].len(), 6, "failure shape must be 6 bytes");
+    assert_eq!(cast_packets[0][4], 2, "status byte must be 2");
+    assert_eq!(cast_packets[0][5], 23, "wire byte must be 23");
     assert_eq!(
         go_count, 0,
         "failed cast emits no GO; RED pre-fix: GO present"
@@ -6012,7 +6029,6 @@ fn probe_406_gat15b_zero_cost_unknown_power_dont_report() {
 /// 145; 407a silenced unknown, so the control moved to a taught
 /// failure that still sends.)
 #[test]
-#[ignore = "JEF-414 ARM1-L0: non-triggered pet-missing sends (control, green both)"]
 fn probe_414_arm1_l0_nontriggered_unknown_sends() {
     let mut fix = setup(41410);
     let p1 = fix.p1;
@@ -6044,6 +6060,151 @@ fn probe_414_arm1_l0_nontriggered_unknown_sends() {
     eprintln!("414 ARM1-L0 wire bytes: {:02x?}", packets[0]);
 }
 
+/// JEF-414 ARM1-L1 (golden pet:8): a triggered pet-missing cast must fail
+/// `NO_PET` (76) WITH one packet — C++ sends triggered failures
+/// (`Spell.cpp:4522-4533` only silences `OK + triggered`). Staging: alive +
+/// triggered + no pet + 91070. RED pre-fix: outcome `Failed(76)` GREEN, wire
+/// 0 packets (suppressed).
+#[test]
+fn probe_414_arm1_l1_triggered_pet_sends() {
+    let mut fix = setup(41411);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91070);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91070,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM1-L1 triggered pet-missing => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NO_PET),
+        "triggered pet-missing must fail 76"
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!(
+        "414 ARM1-L1 wire: {} packets (want 1); RED pre-fix: 0",
+        packets.len()
+    );
+    assert_eq!(packets.len(), 1, "triggered failures send; RED pre-fix: 0");
+}
+
+/// JEF-414 ARM1-L2 overcorrection guard: a triggered successful instant stays
+/// silent (zero packets) — C++ silences `OK + triggered`
+/// (`Spell.cpp:4530-4531`). Staging: alive + triggered 91001 (mirrors
+/// `cl_instant_triggered_and_unknown_casts_stay_silent`). GREEN both.
+#[test]
+fn probe_414_arm1_l2_triggered_ok_silent() {
+    let mut fix = setup(41412);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91001,
+        CastTarget::Unit(p2),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM1-L2 triggered OK => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "triggered instant must start"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "triggered success stays silent (0 packets)"
+    );
+}
+
+/// JEF-414 ARM1-L3 guard: an unknown spell id (999999) returns `UnknownSpell`
+/// with zero packets — the early return sends nothing. GREEN both.
+#[test]
+fn probe_414_arm1_l3_unknown_spell_silent() {
+    let mut fix = setup(41413);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        999_999,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("414 ARM1-L3 unknown 999999 => {outcome:?}");
+    assert_eq!(outcome, CastOutcome::UnknownSpell, "999999 must be unknown");
+    let packets = cast_result_packets(&mut fix);
+    assert!(packets.is_empty(), "unknown spell sends nothing");
+}
+
+/// JEF-414 ARM1-L4 documentation: a triggered finisher off the combo target
+/// (golden combo:10) — records the current outcome. Post-410-GAT-5
+/// (EXC-GAT-5 CLOSED: triggered casts skip the combo gate) the outcome
+/// is `Started`, and post-suppression the success stays wire-silent
+/// (`OK + triggered`, `Spell.cpp:4530`). No fixed-behavior assert;
+/// this leg only records. Staging: combo `p2` + target `hum` +
+/// triggered 91034.
+#[test]
+fn probe_414_arm1_l4_triggered_combo_records() {
+    let mut fix = setup(41414);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91034);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.player_mut(p1).expect("caster player").combo_target = fix.p2;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91034,
+        CastTarget::Unit(hum),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    let packets = cast_result_packets(&mut fix);
+    eprintln!(
+        "414 ARM1-L4 triggered finisher off-target => {outcome:?} wire={}",
+        packets.len()
+    );
+}
 /// JEF-408 GAT-7a: an alive 19%-hp victim passes the 20% aura-state gate —
 /// C++ checks `HasAuraState` (`Spell.cpp:5874`), maintained from live hp for
 /// alive units (`Unit.cpp:313`: `hp < max*0.2`). Staging: alive 19/100 +
@@ -7002,8 +7163,10 @@ fn probe_408_gat21_hot_r1_under_r2_bounces() {
 /// JEF-408 GAT-21b (golden bounce:2 flips allow->7): a TRIGGERED `HoT` R1
 /// cast under a held R2 must still fail `AURA_BOUNCED` (7) — C++ has no
 /// triggered exemption (`Spell.cpp:5581-5582`). Staging: H-group fixture
-/// (same H1/H2/group as GAT-21a) + H2 held + triggered H1. RED pre-fix:
-/// `Started` (`!triggered` guard skips the gate; group unconsulted).
+/// (same H1/H2/group as GAT-21a) + H2 held + triggered H1. Wire: one
+/// `SMSG_CAST_RESULT` carrying 7 (triggered failures send, EXC-GAT-29
+/// CLOSED). RED pre-fix: `Started` (`!triggered` guard skips the gate;
+/// group unconsulted).
 #[test]
 fn probe_408_gat21_triggered_under_held_bounces() {
     use mangos_spells::defines::{aura as aura_type, effect, group_stack_rule};
@@ -7068,10 +7231,14 @@ fn probe_408_gat21_triggered_under_held_bounces() {
         "triggered under held must bounce 7 (no skip); RED pre-fix: Started"
     );
     let packets = cast_result_packets(&mut fix);
-    assert!(
-        packets.is_empty(),
-        "triggered denies emit no cast-result packet (EXC-GAT-29)"
+    assert_eq!(
+        packets.len(),
+        1,
+        "triggered failures send (EXC-GAT-29 CLOSED)"
     );
+    assert_eq!(packets[0].len(), 6, "failure shape must be 6 bytes");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 7, "wire byte must be 7");
 }
 
 /// JEF-408 GAT-21c: a positive aura with `MOUNT_CANCELS` cast on a MOUNTED

@@ -1389,17 +1389,16 @@ a failure code. -/
 def gateUnknownSpell (requested : Option SpellInfo) : Bool :=
   requested.isNone
 
-/-- EXC-GAT-29 (triggered suppression OPEN; shape half CLOSED
-by the 414-shape fix): the Rust `fail` closure suppresses ALL
-triggered failure packets (cast.rs:40-45: send only when
-`!triggered`), while C++ sends failures even for triggered
-casts (only the OK path skips, Spell.cpp:4530). The wire
-shape now matches C++ (`u32 id + u8 status + u8 problem` +
-on-event `u32`, Spell.cpp:4536-4576, in `send_cast_result`).
-Verdicts below are unaffected; this pins only whether a
-failure packet is emitted. -/
-def emitsFailurePacket (opts : CastOptions) : Bool :=
-  !opts.triggered
+/-- EXC-GAT-29 CLOSED (414-suppression fix; shape half CLOSED
+by the 414-shape fix): the Rust `fail` closure sends every
+failure packet (`cast.rs`: unconditional `send_cast_result`),
+matching C++ (`Spell.cpp:4522-4533` silences ONLY `OK +
+triggered`). The wire shape matches C++ (`u32 id + u8 status
++ u8 problem` + on-event `u32`, Spell.cpp:4536-4576, in
+`send_cast_result`). Verdicts below are unaffected; this pins
+only whether a failure packet is emitted (always true). -/
+def emitsFailurePacket (_ : CastOptions) : Bool :=
+  true
 
 /-- P-GAT-2 dead caster (cast.rs:131-142; C++
 Spell.cpp:5489-5495). EXACT. Order at this seam matches

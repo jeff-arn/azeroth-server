@@ -97,10 +97,13 @@ impl Map {
         // the binding is fixed here, before the
         // downrank resolution below can shadow it.
         let requested_id = spell_id;
+        // C++ sends triggered failures (`Spell::SendCastResult`,
+        // `Spell.cpp:4522-4533`, silences ONLY `OK + triggered`).
+        // Unknown spells stay silent via the early return above;
+        // triggered successes stay silent at the execute-path
+        // success send (`!cast.triggered`).
         let fail = |map: &mut Map, reason: u8| {
-            if !options.triggered {
-                map.send_cast_result(caster, requested_id, reason);
-            }
+            map.send_cast_result(caster, requested_id, reason);
             CastOutcome::Failed(reason)
         };
 
