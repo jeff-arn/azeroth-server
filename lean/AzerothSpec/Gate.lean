@@ -239,6 +239,28 @@ instance (`Spell.cpp:7194-7197`; first-hand enum count 68 at
 1.12.1). -/
 def failedNoChargesRemain : Nat := 68
 
+/-- `SPELL_FAILED_NO_AMMO` (67): the ammo arm
+(`Spell.cpp:7478-7517`) — no ammo id, null ammo
+prototype, non-projectile class, wrong
+projectile-vs-weapon pairing, or zero count. First-hand
+enum count at 1.12.1 (`SpellDefines.h:427`; every
+`SUPPORTED_CLIENT_BUILD` gate true, so
+`CANT_BE_PROSPECTED` sits at 13 and shifts the tail). -/
+def failedNoAmmo : Nat := 67
+
+/-- `SPELL_FAILED_NEED_EXOTIC_AMMO` (49): the ammo arm's
+exotic gate (`Spell.cpp:7494-7495`) — the spell carries
+`SPELL_ATTR_NEED_EXOTIC_AMMO` but the ammo template lacks
+`ITEM_FLAG_EXOTIC`. First-hand enum count at 1.12.1
+(`SpellDefines.h:409`; same all-gates-true count). -/
+def failedNeedExoticAmmo : Nat := 49
+
+/-- `SPELL_FAILED_EQUIPPED_ITEM` (24): the ammo arm's
+missing ranged weapon (`Spell.cpp:7470-7471`).
+First-hand enum count at 1.12.1 (`SpellDefines.h:380`;
+same all-gates-true count). -/
+def failedEquippedItem : Nat := 24
+
 /-- `SPELL_FAILED_REQUIRES_SPELL_FOCUS` (94): the
 spell-focus arm (`Spell.cpp:7300-7313`; first-hand enum count
 94 at 1.12.1, `SpellDefines.h:460`; every
@@ -486,6 +508,10 @@ def attrEx2AutoRepeat : Nat := 0x0000_0020
 SpellDefines.h:866 bit 13). -/
 def attrEx2EnchantOwnItemOnly : Nat := 0x0000_2000
 
+/-- `SPELL_ATTR_NEED_EXOTIC_AMMO` (cast.rs;
+`SpellDefines.h:780` bit 3): the ammo exotic gate. -/
+def attrNeedExoticAmmo : Nat := 0x0000_0008
+
 /-- `TARGET_FLAG_ITEM` (SpellDefines.h:101). -/
 def tgtFlagItem : Nat := 0x0000_0010
 
@@ -502,6 +528,28 @@ def slotTabard : Nat := 18
 /-- Item classes (`ItemPrototype.h:139-141`). -/
 def itemClassWeapon : Nat := 2
 def itemClassArmor : Nat := 4
+
+/-- `ITEM_CLASS_PROJECTILE` (`ItemPrototype.h:143`): the
+ammo arm fails `NO_AMMO` on any other ammo class
+(`Spell.cpp:7497-7498`). -/
+def itemClassProjectile : Nat := 6
+
+/-- Ranged weapon subclasses (`ItemPrototype.h:194-211`)
+read by the ammo arm (`Spell.cpp:7473-7523`). -/
+def subclassBow : Nat := 2
+def subclassGun : Nat := 3
+def subclassThrown : Nat := 16
+def subclassCrossbow : Nat := 18
+
+/-- Projectile subclasses (`ItemPrototype.h:260-261`):
+bows and crossbows take arrows, guns take bullets
+(`Spell.cpp:7501-7514`). -/
+def subclassArrow : Nat := 2
+def subclassBullet : Nat := 3
+
+/-- `ITEM_FLAG_EXOTIC` (`ItemPrototype.h:67`): the ammo
+exotic gate (`Spell.cpp:7494-7495`). -/
+def itemFlagExotic : Nat := 0x0000_0008
 
 /-- `INVTYPE_CLOAK` (ItemPrototype.h:118). -/
 def invTypeCloak : Nat := 16
@@ -602,6 +650,16 @@ def effectEnchantHeldItem : Nat := 92
 gate. Default 0: no golden row stages a disenchant
 effect (probe-only), so the default is verdict-inert. -/
 def effectDisenchant : Nat := 99
+
+/-- `effect::WEAPON_DAMAGE` (defines.rs:83;
+`Spell.cpp:7462`, `SpellDefines.h:269`): the ammo gate
+reads this effect id. -/
+def effectWeaponDamage : Nat := 58
+
+/-- `effect::WEAPON_DAMAGE_NOSCHOOL` (defines.rs:38;
+`Spell.cpp:7463`, `SpellDefines.h:228`): the ammo gate
+reads this effect id alongside 58. -/
+def effectWeaponDamageNoschool : Nat := 17
 
 /-- `ITEM_CLASS_CONSUMABLE` (`ItemPrototype.h:137`): the
 consumable full-health/full-power scan runs only for cast
@@ -914,6 +972,21 @@ structure ItemTargetRow where
   hasGeneratedLoot : Bool := false
 deriving Repr, DecidableEq
 
+/-- Staged ammo-template facts (Rust `ItemPrototype`
+read at the ammo id, gate projection): the null-prototype
+arm reads `none` here. Default `none` (via the field):
+goldens stage no ammo rows, so golden inputs never read
+it. -/
+structure AmmoProto where
+  /-- Template class (`ItemPrototype.Class`). -/
+  protoClass : Nat := 0
+  /-- Template subclass (`ItemPrototype.SubClass`). -/
+  protoSubClass : Nat := 0
+  /-- Template `ITEM_FLAG_EXOTIC`
+  (`ItemPrototype.Flags & 0x8`, `ItemPrototype.h:67`). -/
+  exotic : Bool := false
+deriving Repr, DecidableEq
+
 /-- One equipped inventory row, gate projection (Rust
 `InventoryRow` + `ItemPrototype` class facts). -/
 structure EquippedRow where
@@ -921,6 +994,11 @@ structure EquippedRow where
   slot : Nat := 0
   /-- Instance guid (ignore-weapon compare). -/
   guid : Nat := 0
+  /-- Template entry (`ItemPrototype` id): the thrown arm
+  counts this entry (`HasItemCount`, `Spell.cpp:7478`).
+  Default 0: goldens stage no worn rows, so golden inputs
+  never read it. -/
+  itemId : Nat := 0
   /-- Template class (`ItemPrototype.Class`). -/
   itemClass : Nat := 0
   /-- Template subclass (`ItemPrototype.SubClass`). -/
@@ -1128,6 +1206,17 @@ structure CasterInfo where
   no golden row stages a create effect (probe-only, GAT-4b
   precedent), so golden inputs never read it. -/
   bagFitsCreate : Bool := true
+  /-- `PLAYER_AMMO_ID` value (Rust
+  `unit_value_u32(caster, PLAYER_AMMO_ID)`): 0 = no ammo
+  selected, fails `NO_AMMO` on firing weapons
+  (`Spell.cpp:7486-7488`). Default 0: goldens stage no
+  weapon-damage rows, so golden inputs never read it. -/
+  ammoId : Nat := 0
+  /-- Staged ammo-template facts at `ammoId` (`none` = null
+  prototype, fails `NO_AMMO`, `Spell.cpp:7490-7492`).
+  Default `none`: goldens stage no weapon-damage rows, so
+  golden inputs never read it. -/
+  ammoProto : Option AmmoProto := none
 deriving DecidableEq
 
 /-- Caster liveness as Rust reads it
@@ -2370,6 +2459,84 @@ def disenchantDeny (s : SpellInfo) (target : CastTarget)
         else none
     | _ => some failedCantBeDisenchanted
 
+/-- Ammo-vs-weapon compatibility (`Spell.cpp:7501-7514`):
+bows and crossbows take arrows, guns take bullets; the
+oracle inner-switch default (reached only on shapes the
+outer switch already excluded) fails. -/
+def ammoCompat (weaponSub ammoSub : Nat) : Bool :=
+  if weaponSub == subclassBow || weaponSub == subclassCrossbow then
+    ammoSub == subclassArrow
+  else if weaponSub == subclassGun then ammoSub == subclassBullet
+  else false
+
+/-- Ammo firing-weapons arm (`Spell.cpp:7482-7518`):
+bows, guns, and crossbows fail `NO_AMMO` on a zero ammo
+id or a null ammo prototype (`:7486-7492`),
+`NEED_EXOTIC_AMMO` when the spell carries the exotic bit
+and the ammo template lacks the flag (`:7494-7495`),
+`NO_AMMO` on a non-projectile class (`:7497-7498`), a
+weapon-vs-projectile mismatch (`:7501-7514`), or a zero
+ammo count (`:7516-7517`). Factored out so the cases
+lemma splits on single-kind hypotheses (the 16e
+`enchantDeny_cases` precedent: a disjunctive hypothesis
+normalizes a negated `||` into implication residues
+`simp_all` cannot close). -/
+def ammoFireDeny (s : SpellInfo) (c : CasterInfo)
+    (weaponSub : Nat) : Option Nat :=
+  if c.ammoId == 0 then some failedNoAmmo
+  else match c.ammoProto with
+    | none => some failedNoAmmo
+    | some ammo =>
+      if hasBit s.attributes attrNeedExoticAmmo && !ammo.exotic then
+        some failedNeedExoticAmmo
+      else if ammo.protoClass != itemClassProjectile then
+        some failedNoAmmo
+      else if !ammoCompat weaponSub ammo.protoSubClass then
+        some failedNoAmmo
+      else if itemCount c.itemCounts c.ammoId == 0 then
+        some failedNoAmmo
+      else none
+
+/-- Ammo per-weapon arm (`Spell.cpp:7473-7523`): a thrown
+weapon fails `NO_AMMO` when its own entry count reads
+zero (`:7475-7479`); bows, guns, and crossbows run the
+firing arm above; wands and every other subclass pass
+(`:7520-7523`). -/
+def ammoRowDeny (s : SpellInfo) (c : CasterInfo)
+    (row : EquippedRow) : Option Nat :=
+  if row.itemSubClass == subclassThrown then
+    if itemCount c.itemCounts row.itemId == 0 then some failedNoAmmo
+    else none
+  else if row.itemSubClass == subclassGun
+      || row.itemSubClass == subclassBow
+      || row.itemSubClass == subclassCrossbow then
+    ammoFireDeny s c row.itemSubClass
+  else none
+
+/-- Ammo arm (`Spell.cpp:7462-7526`): after the disenchant
+arm, as in the oracle. Every `WEAPON_DAMAGE` (58) or
+`WEAPON_DAMAGE_NOSCHOOL` (17) effect runs the ranged check
+— non-ranged damage classes pass (the oracle
+`m_attackType != RANGED_ATTACK` break, via
+`GetWeaponAttackType`, `SpellEntry.cpp:431`; wands read
+ranged through the auto-repeat bit, like the
+equipped-item scan). The oracle non-player
+`TARGET_NOT_PLAYER` (`:7465`) is unreachable — the oracle
+returns `OK` for non-players at `:7176-7178` and the
+player gate above keeps them out — so only the player
+half runs. A missing slot-17 row (the oracle
+`GetWeaponForAttack` null, `:7469-7471`) fails
+`EQUIPPED_ITEM`; otherwise the per-weapon arm above
+decides. -/
+def ammoDeny (s : SpellInfo) (c : CasterInfo) : Option Nat :=
+  if !(hasEffect s effectWeaponDamage
+      || hasEffect s effectWeaponDamageNoschool) then none
+  else if !(s.dmgClass == dmgClassRanged
+      || hasBit s.attributesEx2 attrEx2AutoRepeat) then none
+  else match c.equippedRows.find? fun r => r.slot == slotRanged with
+    | none => some failedEquippedItem
+    | some row => ammoRowDeny s c row
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -2447,7 +2614,24 @@ missing `DisenchantID` or `NO_DISENCHANT` flag to 12
 (`:7456-7458`); gate only, handler stays JEF-484.
 (+8: `disenchantDeny_cases` + 7 pins
 (missing/nonitem/loot/trade/no-id/no-flag/open);
-Gate 557->565). Still OPEN: ammo + creature-dism. -/
+Gate 557->565). CLOSED by 410-GAT-16g: the ammo arm
+(`Spell.cpp:7462-7526`) MATCHES — ranged-gated
+weapon-damage (58/17) only, non-ranged passing via
+`GetWeaponAttackType`; the oracle non-player
+`TARGET_NOT_PLAYER` unreachable (non-players return `OK`
+at `:7176-7178`); missing slot-17 weapon to
+`EQUIPPED_ITEM` (24); thrown self-count to `NO_AMMO`
+(67); bow/gun/crossbow zero-ammo-id or null-prototype to
+67, exotic-bit-without-flag to `NEED_EXOTIC_AMMO` (49),
+non-projectile class to 67, weapon-vs-projectile
+mismatch (bow/crossbow-arrow, gun-bullet) to 67, zero
+ammo count to 67; wands and other subclasses open; after
+the disenchant arm, as in the oracle.
+(+11: `ammoFireDeny_cases` + `ammoRowDeny_cases` +
+`ammoDeny_cases` + 8 pins
+(missing/wrong-class/wand-open/thrown-open/thrown-deny/
+exotic/compat-open/missing-weapon); Gate 565->576).
+Still OPEN: creature-dism (fix 9). -/
 
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
@@ -2478,7 +2662,9 @@ def gateReagents (spells : List SpellInfo)
     some code
   else if let some code := enchantDeny s target opts then
     some code
-  else disenchantDeny s target opts
+  else if let some code := disenchantDeny s target opts then
+    some code
+  else ammoDeny s caster
 
 /-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target

@@ -2539,6 +2539,117 @@ impl Map {
                 .is_some_and(|master| master.reagents[0] == 0))
     }
 
+    /// Ammo arm (`Spell::CheckItems`,
+    /// `Spell.cpp:7462-7526`): every `WEAPON_DAMAGE` (58)
+    /// or `WEAPON_DAMAGE_NOSCHOOL` (17) effect runs the
+    /// ranged check; non-ranged damage classes pass (the
+    /// oracle `m_attackType != RANGED_ATTACK` break, via
+    /// `GetWeaponAttackType`, `SpellEntry.cpp:431` — the
+    /// same predicate as the equipped-item scan and
+    /// `take_ammo`). The oracle non-player
+    /// `TARGET_NOT_PLAYER` (`:7465`) is unreachable — the
+    /// oracle returns `OK` for non-players at `:7176-7178`
+    /// and this gate requires a player record above — so
+    /// only the player half runs. A missing ranged weapon
+    /// (`GetWeaponForAttack` null, `:7469-7471`) fails
+    /// `EQUIPPED_ITEM`; a thrown weapon (16) fails
+    /// `NO_AMMO` when its own entry count reads zero
+    /// (`:7475-7479`); bows (2), guns (3), and crossbows
+    /// (18) fail `NO_AMMO` on a zero ammo id or a null
+    /// ammo prototype (`:7486-7492`), `NEED_EXOTIC_AMMO`
+    /// when the spell carries the exotic bit and the ammo
+    /// template lacks the flag (`:7494-7495`), `NO_AMMO`
+    /// on a non-projectile class (`:7497-7498`), a
+    /// weapon-vs-projectile mismatch — bows and crossbows
+    /// take arrows (2), guns take bullets (3)
+    /// (`:7501-7514`) — or a zero ammo count
+    /// (`:7516-7517`). Wands (19) and every other
+    /// subclass pass (`:7520-7523`).
+    fn ammo_deny(&self, caster: ObjectGuid, spell: &SpellEntry) -> Option<u8> {
+        // `SPELL_ATTR_NEED_EXOTIC_AMMO` (`SpellDefines.h:780`).
+        const ATTR_NEED_EXOTIC_AMMO: u32 = 0x0000_0008;
+        const EQUIPMENT_SLOT_RANGED: u8 = 17;
+        const ITEM_CLASS_PROJECTILE: u32 = 6;
+        // Item subclasses (`ItemPrototype.h:194-211,260-261`).
+        const SUBCLASS_BOW: u32 = 2;
+        const SUBCLASS_GUN: u32 = 3;
+        const SUBCLASS_THROWN: u32 = 16;
+        const SUBCLASS_CROSSBOW: u32 = 18;
+        const SUBCLASS_ARROW: u32 = 2;
+        const SUBCLASS_BULLET: u32 = 3;
+        // `ITEM_FLAG_EXOTIC` (`ItemPrototype.h:67`).
+        const ITEM_FLAG_EXOTIC: u32 = 0x0000_0008;
+        // `SPELL_ATTR_EX2_AUTO_REPEAT` (wands),
+        // `SpellDefines.h:858`.
+        const ATTR_EX2_AUTO_REPEAT: u32 = 0x20;
+        if !spell.effects.iter().any(|e| {
+            e.effect == effect::WEAPON_DAMAGE || e.effect == effect::WEAPON_DAMAGE_NOSCHOOL
+        }) {
+            return None;
+        }
+        // Ranged-attack gate: `GetWeaponAttackType`
+        // (`SpellEntry.cpp:431`) reads ranged for the ranged
+        // damage class and for auto-repeat (wands).
+        let ranged = spell.dmg_class == dmg_class::RANGED
+            || spell.attributes_ex2 & ATTR_EX2_AUTO_REPEAT != 0;
+        if !ranged {
+            return None;
+        }
+        let player = self.player(caster)?;
+        // Ranged-weapon lookup (`GetWeaponForAttack(
+        // RANGED_ATTACK)`, `Player.cpp:8464-8493`): the slot
+        // 17 row, if any.
+        let row = player
+            .deferred
+            .inventory
+            .iter()
+            .find(|row| row.bag == 0 && row.slot == EQUIPMENT_SLOT_RANGED);
+        let Some(row) = row else {
+            return Some(cast_result::FAILED_EQUIPPED_ITEM);
+        };
+        let Some(proto) = self.stores.item_prototypes.get(row.item.item_id) else {
+            return Some(cast_result::FAILED_EQUIPPED_ITEM);
+        };
+        match proto.subclass {
+            SUBCLASS_THROWN => {
+                if player.quest_item_count(row.item.item_id) < 1 {
+                    return Some(cast_result::FAILED_NO_AMMO);
+                }
+            }
+            SUBCLASS_GUN | SUBCLASS_BOW | SUBCLASS_CROSSBOW => {
+                let ammo_id = self.unit_value_u32(caster, offsets::PLAYER_AMMO_ID);
+                if ammo_id == 0 {
+                    return Some(cast_result::FAILED_NO_AMMO);
+                }
+                let Some(ammo_proto) = self.stores.item_prototypes.get(ammo_id) else {
+                    return Some(cast_result::FAILED_NO_AMMO);
+                };
+                if spell.attributes & ATTR_NEED_EXOTIC_AMMO != 0
+                    && ammo_proto.flags & ITEM_FLAG_EXOTIC == 0
+                {
+                    return Some(cast_result::FAILED_NEED_EXOTIC_AMMO);
+                }
+                if ammo_proto.class != ITEM_CLASS_PROJECTILE {
+                    return Some(cast_result::FAILED_NO_AMMO);
+                }
+                // Ammo-vs-weapon compatibility (`:7500-7514`).
+                let compat = match proto.subclass {
+                    SUBCLASS_BOW | SUBCLASS_CROSSBOW => ammo_proto.subclass == SUBCLASS_ARROW,
+                    SUBCLASS_GUN => ammo_proto.subclass == SUBCLASS_BULLET,
+                    _ => false,
+                };
+                if !compat {
+                    return Some(cast_result::FAILED_NO_AMMO);
+                }
+                if player.quest_item_count(ammo_id) < 1 {
+                    return Some(cast_result::FAILED_NO_AMMO);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
     /// The cast-item + reagent + totem-item arms of the
     /// check-items rule (`Spell::CheckItems`,
     /// `Spell.cpp:7181-7198,7315-7366`): player casters
@@ -2909,6 +3020,12 @@ impl Map {
             if proto.disenchant_id == 0 || proto.flags & ITEM_FLAG_NO_DISENCHANT != 0 {
                 return Some(cast_result::FAILED_CANT_BE_DISENCHANTED);
             }
+        }
+        // Ammo arm (`Spell::CheckItems`,
+        // `Spell.cpp:7462-7526`): after the disenchant arm,
+        // as in the oracle.
+        if let Some(reason) = self.ammo_deny(caster, spell) {
+            return Some(reason);
         }
         None
     }

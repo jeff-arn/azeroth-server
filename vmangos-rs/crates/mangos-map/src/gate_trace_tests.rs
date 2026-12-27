@@ -10888,7 +10888,6 @@ fn probe_410_gat16c_disenchant_trade_fails_12() {
 /// (class 2/SUB 2 bow) equipped slot 17, `PLAYER_AMMO_ID` 0. RED pre-fix:
 /// `Started` (no ammo arm in `cast.rs`).
 #[test]
-#[ignore = "JEF-410 GAT-16c: ranged no-ammo must fail 67 (RED Started)"]
 fn probe_410_gat16c_ammo_missing_fails_67() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91827);
@@ -10944,7 +10943,6 @@ fn probe_410_gat16c_ammo_missing_fails_67() {
 /// must fail the same 67 (`Spell.cpp:7497-7498`). Staging mirrors the no-ammo
 /// leg with `PLAYER_AMMO_ID` 91811 (class 0). RED pre-fix: `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: wrong projectile must fail 67 (RED Started)"]
 fn probe_410_gat16c_ammo_wrong_class_fails_67() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91827);
@@ -11010,7 +11008,6 @@ fn probe_410_gat16c_ammo_wrong_class_fails_67() {
 /// gates entirely (`Spell.cpp:7520-7521`). Staging: spell 91827 at a wand
 /// proto (class 2/SUB 19) slot 17, no ammo. GREEN both; pins the exempt shape.
 #[test]
-#[ignore = "JEF-410 GAT-16c: wand weapon-damage starts (GREEN both)"]
 fn probe_410_gat16c_ammo_wand_allows() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91827);

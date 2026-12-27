@@ -2648,6 +2648,234 @@ theorem gateReagents_disenchant_open_pin :
       { fxOpts with itemTargetRow := some { disenchantId := 1 } }
       = none := by decide
 
+/-- GAT-16g: the firing arm admits only pass,
+no-ammo, and exotic-ammo. Split on single-kind
+hypotheses (the `enchantDeny_cases` precedent: a
+disjunctive hypothesis normalizes a negated `||` into
+implication residues `simp_all` cannot close, while
+single-kind hypotheses rewrite the gate's subterms
+verbatim). -/
+theorem ammoFireDeny_cases (s : SpellInfo) (c : CasterInfo)
+    (weaponSub : Nat) :
+    ammoFireDeny s c weaponSub = none
+      ∨ ammoFireDeny s c weaponSub = some failedNoAmmo
+      ∨ ammoFireDeny s c weaponSub
+        = some failedNeedExoticAmmo := by
+  simp only [ammoFireDeny]
+  by_cases ha : c.ammoId == 0
+  · simp_all
+  · cases hp : c.ammoProto with
+    | none => simp_all
+    | some ammo =>
+      by_cases hx : hasBit s.attributes attrNeedExoticAmmo
+      · by_cases hxe : ammo.exotic
+        · by_cases hcl : ammo.protoClass != itemClassProjectile
+          · simp_all
+          · by_cases hco :
+                !ammoCompat weaponSub ammo.protoSubClass
+            · simp_all
+            · by_cases hcn : itemCount c.itemCounts c.ammoId == 0
+              · simp_all
+              · simp_all
+        · simp_all
+      · by_cases hcl : ammo.protoClass != itemClassProjectile
+        · simp_all
+        · by_cases hco :
+              !ammoCompat weaponSub ammo.protoSubClass
+          · simp_all
+          · by_cases hcn : itemCount c.itemCounts c.ammoId == 0
+            · simp_all
+            · simp_all
+
+/-- GAT-16g: the per-weapon arm admits only pass and
+no-ammo. The firing subclasses share one lemma call
+each; single-kind subclass hypotheses rewrite verbatim. -/
+theorem ammoRowDeny_cases (s : SpellInfo) (c : CasterInfo)
+    (row : EquippedRow) :
+    ammoRowDeny s c row = none
+      ∨ ammoRowDeny s c row = some failedNoAmmo
+      ∨ ammoRowDeny s c row = some failedNeedExoticAmmo := by
+  simp only [ammoRowDeny]
+  by_cases ht : row.itemSubClass == subclassThrown
+  · by_cases hc : itemCount c.itemCounts row.itemId == 0
+    · simp_all
+    · simp_all
+  · by_cases hg : row.itemSubClass == subclassGun
+    · rcases ammoFireDeny_cases s c row.itemSubClass with h|h|h <;>
+        simp_all
+    · by_cases hb : row.itemSubClass == subclassBow
+      · rcases ammoFireDeny_cases s c row.itemSubClass with h|h|h <;>
+          simp_all
+      · by_cases hx : row.itemSubClass == subclassCrossbow
+        · rcases ammoFireDeny_cases s c row.itemSubClass with h|h|h <;>
+            simp_all
+        · simp_all
+
+/-- GAT-16g: the ammo arm admits only pass, missing
+weapon, no-ammo, and exotic-ammo. The effect kinds split
+separately (the `enchantDeny_cases` precedent), and the
+ranged gate splits on the damage class and the
+auto-repeat bit separately. -/
+theorem ammoDeny_cases (s : SpellInfo) (c : CasterInfo) :
+    ammoDeny s c = none
+      ∨ ammoDeny s c = some failedEquippedItem
+      ∨ ammoDeny s c = some failedNoAmmo
+      ∨ ammoDeny s c = some failedNeedExoticAmmo := by
+  simp only [ammoDeny]
+  by_cases he58 : hasEffect s effectWeaponDamage
+  · by_cases hr : s.dmgClass == dmgClassRanged
+    · cases hf : c.equippedRows.find? fun r => r.slot == slotRanged with
+      | none => simp_all
+      | some row =>
+        rcases ammoRowDeny_cases s c row with h|h|h <;> simp_all
+    · by_cases hr2 : hasBit s.attributesEx2 attrEx2AutoRepeat
+      · cases hf : c.equippedRows.find? fun r => r.slot == slotRanged with
+        | none => simp_all
+        | some row =>
+          rcases ammoRowDeny_cases s c row with h|h|h <;> simp_all
+      · simp_all
+  · by_cases he17 : hasEffect s effectWeaponDamageNoschool
+    · by_cases hr : s.dmgClass == dmgClassRanged
+      · cases hf : c.equippedRows.find? fun r => r.slot == slotRanged with
+        | none => simp_all
+        | some row =>
+          rcases ammoRowDeny_cases s c row with h|h|h <;> simp_all
+      · by_cases hr2 : hasBit s.attributesEx2 attrEx2AutoRepeat
+        · cases hf : c.equippedRows.find? fun r => r.slot == slotRanged with
+          | none => simp_all
+          | some row =>
+            rcases ammoRowDeny_cases s c row with h|h|h <;> simp_all
+        · simp_all
+    · simp_all
+
+/-- Ranged weapon row fixtures (GAT-16g pins): slot-17
+rows with template entries. Single-line records: a
+newline after a comma inside a list element does not
+parse as a continued record. -/
+def fxBowRow : EquippedRow :=
+  { slot := slotRanged, itemClass := itemClassWeapon,
+    itemSubClass := subclassBow, itemId := 91810 }
+
+def fxWandRow : EquippedRow :=
+  { slot := slotRanged, itemClass := itemClassWeapon,
+    itemSubClass := 19, itemId := 91812 }
+
+def fxThrownRow : EquippedRow :=
+  { slot := slotRanged, itemClass := itemClassWeapon,
+    itemSubClass := subclassThrown, itemId := 91810 }
+
+def fxGunRow : EquippedRow :=
+  { slot := slotRanged, itemClass := itemClassWeapon,
+    itemSubClass := subclassGun, itemId := 91810 }
+
+/-- Ranged weapon-damage fixture (GAT-16g pins): bow
+equipped at slot 17. -/
+def fxBowCaster : CasterInfo :=
+  { fxCaster with equippedRows := [fxBowRow] }
+
+/-- Wand/gun row fixtures (GAT-16g pins). -/
+def fxWandCaster : CasterInfo :=
+  { fxCaster with equippedRows := [fxWandRow] }
+
+def fxThrownCaster : CasterInfo :=
+  { fxCaster with equippedRows := [fxThrownRow] }
+
+def fxGunCaster : CasterInfo :=
+  { fxCaster with equippedRows := [fxGunRow] }
+
+/-- GAT-16g pin: a bow with no ammo selected fails
+`NO_AMMO` (67, Rust probe 91827 twin). -/
+theorem gateReagents_ammo_missing_pin :
+    gateReagents [] fxBowCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = some failedNoAmmo := by decide
+
+/-- GAT-16g pin: a non-projectile ammo template fails 67
+(class arm fires ahead of the count — staged with count
+1 to pin the class arm specifically). -/
+theorem gateReagents_ammo_wrong_class_pin :
+    gateReagents []
+      { { { fxBowCaster with ammoId := 91811 }
+        with ammoProto := some { protoClass := 0, protoSubClass := 0 } }
+        with itemCounts := [(91811, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = some failedNoAmmo := by decide
+
+/-- GAT-16g pin: a wand weapon-damage cast passes (the
+exempt shape, Rust wand probe twin). -/
+theorem gateReagents_ammo_wand_open_pin :
+    gateReagents [] fxWandCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = none := by decide
+
+/-- GAT-16g pin: a thrown weapon with its own entry in
+stock passes. -/
+theorem gateReagents_ammo_thrown_open_pin :
+    gateReagents []
+      { fxThrownCaster with itemCounts := [(91810, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = none := by decide
+
+/-- GAT-16g pin: a thrown weapon with zero own-entry
+count fails 67. -/
+theorem gateReagents_ammo_thrown_deny_pin :
+    gateReagents [] fxThrownCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = some failedNoAmmo := by decide
+
+/-- GAT-16g pin: an exotic-gated spell on non-exotic
+ammo fails `NEED_EXOTIC_AMMO` (49). -/
+theorem gateReagents_ammo_exotic_pin :
+    gateReagents []
+      { { { fxBowCaster with ammoId := 91811 }
+        with ammoProto :=
+          some { protoClass := itemClassProjectile, protoSubClass := subclassArrow } }
+        with itemCounts := [(91811, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged, attributes := attrNeedExoticAmmo }
+      (.unit 2) fxVictim fxOpts
+      = some failedNeedExoticAmmo := by decide
+
+/-- GAT-16g pin: a gun with a stocked bullet passes (the
+compatibility arm). -/
+theorem gateReagents_ammo_compat_open_pin :
+    gateReagents []
+      { { { fxGunCaster with ammoId := 91811 }
+        with ammoProto :=
+          some { protoClass := itemClassProjectile, protoSubClass := subclassBullet } }
+        with itemCounts := [(91811, 1)] }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = none := by decide
+
+/-- GAT-16g pin: a ranged weapon-damage cast with no
+weapon equipped fails `EQUIPPED_ITEM` (24). -/
+theorem gateReagents_ammo_missing_weapon_pin :
+    gateReagents [] fxCaster
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }],
+        dmgClass := dmgClassRanged }
+      (.unit 2) fxVictim fxOpts
+      = some failedEquippedItem := by decide
+
 set_option maxHeartbeats 2000000 in
 -- Heartbeat budget: the six-arm cross product (630
 -- leaves) timed out at this bound, so the tail quad
@@ -2667,7 +2895,8 @@ set_option maxHeartbeats 2000000 in
 -- whole-match rewrite misses after `split_ifs`
 -- destructures the match. See the 16e report.
 /-- P-GAT-10 code set: only 40, 38, 68, 1, 2, 25,
-26, 27, 45, 94, 10, 23, 43, 63, 28, 12, or pass. -/
+26, 27, 45, 94, 10, 23, 43, 63, 28, 12, 24, 67, 49, or
+pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) :
@@ -2688,7 +2917,10 @@ theorem gateReagents_code_set (spells : List SpellInfo)
       ∨ gateReagents spells c s t v o = some failedError
       ∨ gateReagents spells c s t v o = some failedCantBeDisenchanted
       ∨ gateReagents spells c s t v o
-        = some excGate7FailedDontReport := by
+        = some excGate7FailedDontReport
+      ∨ gateReagents spells c s t v o = some failedEquippedItem
+      ∨ gateReagents spells c s t v o = some failedNoAmmo
+      ∨ gateReagents spells c s t v o = some failedNeedExoticAmmo := by
   have hc := consumableDeny_cases s t v o
   have hi := gateItemArms_cases s t c o
   have hf := focusDeny_cases s c
@@ -2696,6 +2928,7 @@ theorem gateReagents_code_set (spells : List SpellInfo)
   have hci := createItemDeny_cases s t c v o
   have he := enchantDeny_cases s t o
   have hd := disenchantDeny_cases s t o
+  have ham := ammoDeny_cases s c
   simp only [gateReagents]
   -- Phase 1: the head triple (consumable, item, focus).
   -- `split_ifs` is the last step here so the `simp_all`
@@ -2711,18 +2944,26 @@ theorem gateReagents_code_set (spells : List SpellInfo)
   -- to a reflexive equality that `simp only` closes by
   -- `rfl` (`true_or` covers a surfaced `True`); the
   -- pass-through shape sees no progress and falls through
-  -- to the tail cases. `simp only` throughout: the
-  -- flexible-tactic lint forbids `simp_all` mid-chain, and
-  -- `simp only` mirrors the existing `simp only [.., h]`
+  -- to the tail cases. The tail splits in two phases —
+  -- mid triple first (most leaves close at the mid simp),
+  -- then the end pair only on paths that reach it — so the
+  -- added ammo arm costs no extra heartbeat budget
+  -- (restructure, not a raise). `simp only` throughout:
+  -- the flexible-tactic lint forbids `simp_all` mid-chain,
+  -- and `simp only` mirrors the existing `simp only [.., h]`
   -- case-lemma uses above.
   all_goals (first
     | simp only [true_or, false_or, or_true]
     | (rcases htl with htl1|htl1|htl1 <;>
         rcases hci with hci1|hci1|hci1 <;>
         rcases he with he1|he1|he1|he1|he1 <;>
-        rcases hd with hd1|hd1 <;>
-        simp only [htl1, hci1, he1, hd1] <;>
-        simp only [true_or, or_true]))
+        simp only [htl1, hci1, he1] <;>
+        first
+          | simp only [true_or, or_true]
+          | (rcases hd with hd1|hd1 <;>
+              rcases ham with ham1|ham1|ham1|ham1 <;>
+              simp only [hd1, ham1] <;>
+              simp only [true_or, or_true])))
 
 /-- GAT-16b pin: a heal-effect consumable on a full-health
 unit target fails `ALREADY_AT_FULL_HEALTH`. -/

@@ -376,6 +376,17 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_disenchant_no_id_pin
 #print axioms AzerothSpec.Gate.gateReagents_disenchant_no_flag_pin
 #print axioms AzerothSpec.Gate.gateReagents_disenchant_open_pin
+#print axioms AzerothSpec.Gate.ammoFireDeny_cases
+#print axioms AzerothSpec.Gate.ammoRowDeny_cases
+#print axioms AzerothSpec.Gate.ammoDeny_cases
+#print axioms AzerothSpec.Gate.gateReagents_ammo_missing_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_wrong_class_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_wand_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_thrown_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_thrown_deny_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_exotic_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_compat_open_pin
+#print axioms AzerothSpec.Gate.gateReagents_ammo_missing_weapon_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin
