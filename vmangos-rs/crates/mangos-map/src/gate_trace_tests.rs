@@ -10474,7 +10474,6 @@ fn probe_410_gat16c_focus_present_allows() {
 /// spell 91822 (`CREATE_ITEM` 24, `EffectItemType` 91807), 16 main-bag rows
 /// (slots 23..38) to fill. RED pre-fix: `Started` (no create-item arm).
 #[test]
-#[ignore = "JEF-410 GAT-16c: create-item bag-full must fail silent 23 (RED Started)"]
 fn probe_410_gat16c_create_item_full_fails_silent_23() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91822);
@@ -10532,7 +10531,6 @@ fn probe_410_gat16c_create_item_full_fails_silent_23() {
 /// JEF-410 GAT-16c create-item guard: same spell with space must `Started`.
 /// Staging: 91822 with empty bags, `SelfCast`. GREEN both; pins the allow.
 #[test]
-#[ignore = "JEF-410 GAT-16c: create-item with space starts (GREEN both)"]
 fn probe_410_gat16c_create_item_space_allows() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91822);

@@ -554,6 +554,11 @@ full-power scan reads this effect id
 (`Spell.cpp:7230-7248`). -/
 def effectEnergize : Nat := 30
 
+/-- `effect::CREATE_ITEM` (defines.rs:21): the bag-space
+pre-check reads this effect id at slot 0
+(`Spell.cpp:7372-7374`). -/
+def effectCreateItem : Nat := 24
+
 /-- `ITEM_CLASS_CONSUMABLE` (`ItemPrototype.h:137`): the
 consumable full-health/full-power scan runs only for cast
 items of this class (`Spell.cpp:7205`). -/
@@ -677,6 +682,12 @@ structure EffectInfo where
   energize scan reads the misc-selected power. Default 0:
   no golden row stages a nonzero misc (probe-only). -/
   miscValue : Int := 0
+  /-- `EffectItemType[]` (fields[107]): the created item
+  entry the create-item arm stores. Default 0: no golden
+  row stages a create effect (probe-only, GAT-4b
+  precedent), and the JSONL emission prints no item type,
+  so the default is verdict- and byte-inert. -/
+  itemType : Nat := 0
 deriving DecidableEq
 
 /-- The zero effect slot (Rust default row). -/
@@ -1029,6 +1040,13 @@ structure CasterInfo where
   Default `[]`: goldens stage no focus rows, so golden
   inputs never fire the arm. -/
   focusGos : List FocusGo := []
+  /-- Staged create-item bag verdict (the `CanStoreNewItem`
+  gate input; Rust runs `can_store_auto` over the resolved
+  target's bags, `Player.cpp` via `inventory.rs`). `true` =
+  the staged bags fit the created count. Default `true`:
+  no golden row stages a create effect (probe-only, GAT-4b
+  precedent), so golden inputs never read it. -/
+  bagFitsCreate : Bool := true
 deriving DecidableEq
 
 /-- Caster liveness as Rust reads it
@@ -2153,6 +2171,40 @@ def focusDeny (s : SpellInfo) (caster : CasterInfo) : Option Nat :=
         && g.dist < g.maxDist then none
   else some failedRequiresSpellFocus
 
+/-- CREATE_ITEM arm (`Spell::CheckItems`,
+`Spell.cpp:7372-7389`): only the idx0 non-triggered
+create effect arms — later effect slots and triggered
+casts skip (`:7374`). Target resolution (`:7376`):
+caster-aimed `B` reads the player caster (upstream
+`hasPlayerRecord` already passed, so always a player); a
+self cast reads the caster; an explicit unit target reads
+the staged victim; dest, corpse, and item targets carry
+no unit and skip (the oracle null guard). A non-player
+target fails `BAD_TARGETS` (`:7378-7379`); otherwise the
+staged `CanStoreNewItem` verdict decides — fit passes,
+full fails silent `DONT_REPORT` (`:7385-7388`, the equip
+error rides the packet seam). Runs after the
+reagent/totem tail, as in the oracle. -/
+def createItemDeny (s : SpellInfo) (t : CastTarget)
+    (c : CasterInfo) (v : UnitTargetInfo)
+    (o : CastOptions) : Option Nat :=
+  if o.triggered then none
+  else if (effectAt s 0).effect != effectCreateItem then none
+  else
+    let b := (effectAt s 0).implicitTargetB
+    let targetIsPlayer : Option Bool :=
+      if b == tgtUnitCaster then some true
+      else match t with
+        | .selfCast => some true
+        | .unit _ => some v.isPlayer
+        | _ => none
+    match targetIsPlayer with
+    | none => none
+    | some false => some failedBadTargets
+    | some true =>
+      if c.bagFitsCreate then none
+      else some AzerothSpec.Cooldown.excGate7FailedDontReport
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -2193,8 +2245,18 @@ MATCHES — nonzero `RequiresSpellFocus` fails
 `REQUIRES_SPELL_FOCUS` (94) unless a spawned spell-focus
 GO with the same focus id sits within its own `dist`
 (strict `<`), zero focus skips silently, ahead of the
-triggered-master skip, as in the oracle. Still
-OPEN: create-item (:7372-7394), enchant (:7395+). -/
+triggered-master skip, as in the oracle. NARROWED
+FURTHER by 410-GAT-16d: the create-item arm (:7372-7389)
+MATCHES — only the idx0 non-triggered create effect arms
+(later slots and triggered casts skip); a null unit
+target skips (the oracle `if (Unit* target = ...)`
+guard); a non-player target fails `BAD_TARGETS`;
+otherwise the staged `CanStoreNewItem` verdict decides
+(fit passes, full fails silent `DONT_REPORT` with the
+equip error on the packet seam and no `SMSG_CAST_RESULT`
+— the Rust caller sends the equip error and suppresses
+the cast-result packet, EXC-GAT-29 keeps every other
+`DONT_REPORT` packeted). Still OPEN: enchant (:7395+). -/
 
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
@@ -2219,7 +2281,9 @@ def gateReagents (spells : List SpellInfo)
     some code
   else if let some code := focusDeny s caster then
     some code
-  else gateReagentTail spells caster s opts
+  else if let some code := gateReagentTail spells caster s opts then
+    some code
+  else createItemDeny s target caster victim opts
 
 /-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target

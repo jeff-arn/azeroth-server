@@ -33,6 +33,33 @@ const SPELL_ATTR_ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
 /// cast items of this class.
 const ITEM_CLASS_CONSUMABLE: u32 = 0;
 
+/// `CREATE_ITEM` gate denial (`Spell::CheckItems`,
+/// `Spell.cpp:7378-7388`): a non-player target fails loud
+/// (`BAD_TARGETS`), a full bag fails silent (`DONT_REPORT`,
+/// carrying the victim plus the equip-error code so the
+/// caller can send the oracle `SendEquipError` while
+/// suppressing `SMSG_CAST_RESULT`).
+enum CreateItemDeny {
+    BadTargets,
+    NoSpace { victim: ObjectGuid, err: u8 },
+}
+
+/// Minimum-roll gate dice (`SpellRng`): gate-time effect
+/// values roll the minimum (`irand` takes the low end,
+/// `frand01` reads zero, so `ditheru` floors). The gate has
+/// no `&mut` RNG; execution re-rolls live dice.
+struct MinGateRoll;
+
+impl mangos_spells::SpellRng for MinGateRoll {
+    fn irand(&mut self, min: i32, _max: i32) -> i32 {
+        min
+    }
+
+    fn frand01(&mut self) -> f32 {
+        0.0
+    }
+}
+
 impl Map {
     /// Power-cost spell rank (`Unit::GetSpellRank`,
     /// `Unit.cpp:5332`): creatures and pets read the caster
@@ -320,6 +347,29 @@ impl Map {
             lowlevel_fail,
             options.cast_item,
         ) {
+            // CREATE_ITEM silent arm (`CheckItems`
+            // `Spell.cpp:7385-7389`): a non-triggered bag-full
+            // fails `DONT_REPORT` with only the equip error on
+            // the wire — no `SMSG_CAST_RESULT`. The pure arm is
+            // recomputed here with the same literal the reagent
+            // call sites build (triggered/cast-item/by-spell
+            // plus defaults), so the verdict above and this
+            // suppression cannot disagree; other `DONT_REPORT`
+            // failures keep their packet (EXC-GAT-29).
+            if reason == cast_result::FAILED_DONT_REPORT && !options.triggered {
+                let reagent_opts = CastOptions {
+                    triggered: options.triggered,
+                    cast_item: options.cast_item,
+                    triggered_by_spell: options.triggered_by_spell,
+                    ..Default::default()
+                };
+                if let Some(CreateItemDeny::NoSpace { victim, err }) =
+                    self.create_item_deny(caster, &spell, target, &reagent_opts)
+                {
+                    self.send_equip_error(victim, err);
+                    return CastOutcome::Failed(reason);
+                }
+            }
             return fail(self, reason);
         }
         // Battleground check-spell-cast override
@@ -2713,7 +2763,100 @@ impl Map {
                 return Some(cast_result::FAILED_ITEM_GONE);
             }
         }
+        // CREATE_ITEM arm (`Spell::CheckItems`,
+        // `Spell.cpp:7368-7394`): after reagents + totems, as
+        // in the oracle.
+        if let Some(deny) = self.create_item_deny(caster, spell, target, options) {
+            match deny {
+                CreateItemDeny::BadTargets => {
+                    return Some(cast_result::FAILED_BAD_TARGETS);
+                }
+                CreateItemDeny::NoSpace { .. } => {
+                    return Some(cast_result::FAILED_DONT_REPORT);
+                }
+            }
+        }
         None
+    }
+
+    /// `CREATE_ITEM` bag pre-check (`Spell::CheckItems`,
+    /// `Spell.cpp:7372-7389`). Only the idx0 non-triggered
+    /// create effect arms: later effect slots and triggered
+    /// casts skip (`:7374`). A null unit target skips (the
+    /// oracle `if (Unit* target = ...)` guard at `:7376`); a
+    /// non-player target fails `BAD_TARGETS` (`:7378-7379`).
+    /// Otherwise the created count (`max(1,
+    /// dither(CalculateDamage))`, `:7381`) runs through the
+    /// `CanStoreNewItem` equivalent (`can_store_auto` over the
+    /// target's bags, `:7384`); a failure carries the victim
+    /// plus the equip-error code so the caller can send the
+    /// oracle `SendEquipError` (`:7387`) with the silent
+    /// `DONT_REPORT` verdict (`:7388`).
+    #[allow(clippy::cast_possible_truncation)] // `EffectItemType` to entry id, as in `do_create_item`
+    fn create_item_deny(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        target: CastTarget,
+        options: &CastOptions,
+    ) -> Option<CreateItemDeny> {
+        if options.triggered {
+            return None;
+        }
+        let eff = &spell.effects[0];
+        if eff.effect != effect::CREATE_ITEM {
+            return None;
+        }
+        // Target resolution (`:7376`): caster-aimed `B` reads
+        // the caster, else the explicit unit target; dest,
+        // corpse, and item targets carry no unit and skip.
+        let victim = if eff.implicit_target_b == tgt::UNIT_CASTER {
+            caster
+        } else {
+            match target {
+                CastTarget::SelfCast => caster,
+                CastTarget::Unit(victim) if self.unit_base(victim).is_some() => victim,
+                _ => return None,
+            }
+        };
+        if !victim.is_player() {
+            return Some(CreateItemDeny::BadTargets);
+        }
+        let item_id = eff.item_type as u32;
+        // Gate-time count: the minimum dice roll (no `&mut`
+        // RNG at the gate; execution re-rolls live dice in
+        // `do_create_item`). Exact for flat counts (all staged
+        // shapes); a dice-spread residual on unstaged multi-die
+        // creates may pass here and create more at execution.
+        let level = self.unit_level(caster);
+        let mut roll = MinGateRoll;
+        let value =
+            spell.calculate_effect_value_bp(0, level, 0, &mut roll, options.custom_base_points[0]);
+        let count = if value < 0.0 {
+            1
+        } else {
+            mangos_spells::ditheru(value, &mut roll).max(1)
+        };
+        let player = self.player(victim)?;
+        let err = match self.stores.item_prototypes.get(item_id) {
+            // Unknown created entry: the oracle's
+            // `CanStoreNewItem` fails closed on a null
+            // prototype (same shape as the execution twin
+            // `do_create_item`).
+            None => crate::inventory::ERR_ITEM_NOT_FOUND,
+            Some(proto) => self
+                .can_store_auto(
+                    player,
+                    crate::inventory::NULL_BAG,
+                    crate::inventory::NULL_SLOT,
+                    proto,
+                    count,
+                    false,
+                    None,
+                )
+                .err()?,
+        };
+        Some(CreateItemDeny::NoSpace { victim, err })
     }
 
     /// Item/spell fit (`Item::IsFitToSpellRequirements`,

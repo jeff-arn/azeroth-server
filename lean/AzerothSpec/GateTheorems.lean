@@ -2346,12 +2346,39 @@ theorem gateReagentTail_cases (spells : List SpellInfo)
   unfold gateReagentTail
   split_ifs <;> simp_all
 
-set_option maxHeartbeats 800000 in
+/-- GAT-16d: the create-item arm is a none-or-10-or-23
+gate. -/
+theorem createItemDeny_cases (s : SpellInfo) (t : CastTarget)
+    (c : CasterInfo) (v : UnitTargetInfo) (o : CastOptions) :
+    createItemDeny s t c v o = none
+      ∨ createItemDeny s t c v o = some failedBadTargets
+      ∨ createItemDeny s t c v o
+        = some excGate7FailedDontReport := by
+  unfold createItemDeny
+  by_cases htr : o.triggered
+  · simp [htr]
+  · by_cases heff : (effectAt s 0).effect != effectCreateItem
+    · simp [htr, heff]
+    · by_cases hB : ((effectAt s 0).implicitTargetB == tgtUnitCaster) = true
+      · by_cases hb : c.bagFitsCreate <;> simp [htr, heff, hB, hb]
+      · cases t with
+        | selfCast =>
+          by_cases hb : c.bagFitsCreate <;> simp [htr, heff, hB, hb]
+        | unit g =>
+          by_cases hv : v.isPlayer
+          · by_cases hb : c.bagFitsCreate <;> simp [htr, heff, hB, hv, hb]
+          · simp [htr, heff, hB, hv]
+        | dest x y z => simp [htr, heff, hB]
+        | corpse g => simp [htr, heff, hB]
+        | item g => simp [htr, heff, hB]
+
+set_option maxHeartbeats 2000000 in
 -- Heartbeat budget: the focus case-split doubles the
--- phase-1 leaves (21 to 42) over an unchanged split phase;
--- the bound covers that constant factor only.
+-- phase-1 leaves (21 to 42) and the create-item split
+-- triples them (42 to 126) over an unchanged split phase;
+-- the bound covers those constant factors only.
 /-- P-GAT-10 code set: only 40, 38, 68, 1, 2, 25,
-26, 27, 45, 94, 23, or pass. -/
+26, 27, 45, 94, 10, 23, or pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) :
@@ -2366,20 +2393,23 @@ theorem gateReagents_code_set (spells : List SpellInfo)
       ∨ gateReagents spells c s t v o = some failedEquippedOffhand
       ∨ gateReagents spells c s t v o = some failedMainhandEmpty
       ∨ gateReagents spells c s t v o = some failedRequiresSpellFocus
+      ∨ gateReagents spells c s t v o = some failedBadTargets
       ∨ gateReagents spells c s t v o
         = some excGate7FailedDontReport := by
   have hc := consumableDeny_cases s t v o
   have hi := gateItemArms_cases s t c o
   have hf := focusDeny_cases s c
+  have hci := createItemDeny_cases s t c v o
   have htl := gateReagentTail_cases spells c s o
   simp only [gateReagents]
-  -- Phase 1: consumable, item, and focus arms. `split_ifs`
-  -- is the last step here so the `simp_all` below stays
-  -- chain-final (flexible-tactic lint).
+  -- Phase 1: consumable, item, focus, and create arms.
+  -- `split_ifs` is the last step here so the `simp_all`
+  -- below stays chain-final (flexible-tactic lint).
   rcases hc with hc1|hc1|hc1 <;>
     rcases hi with hi1|hi1|hi1|hi1|hi1|hi1|hi1 <;>
     rcases hf with hf1|hf1 <;>
-    simp only [hc1, hi1, hf1] <;>
+    rcases hci with hci1|hci1|hci1 <;>
+    simp only [hc1, hi1, hf1, hci1] <;>
     split_ifs
   -- Phase 2: close every leaf, all goals (`all_goals`:
   -- a bare tactic would close only the first leaf).
@@ -2725,6 +2755,98 @@ theorem gateReagents_focus_wrong_type_pin :
       (.unit 2) fxVictim
       fxOpts
       = some failedRequiresSpellFocus := by decide
+
+/-- Create-item spell fixture: slot-0 create effect,
+unit-caster A, non-caster B, staged created entry. -/
+def fxCreateEffect : EffectInfo where
+  effect := effectCreateItem
+  implicitTargetA := 1
+  implicitTargetB := 0
+  positive := true
+  itemType := 91807
+
+/-- GAT-16d pin: a slot-0 non-triggered create with a full
+staged bag fails silent `DONT_REPORT`. -/
+theorem gateReagents_create_full_pin :
+    gateReagents []
+      { fxCaster with bagFitsCreate := false }
+      { fxSpell with effects := [fxCreateEffect] }
+      .selfCast fxVictim
+      fxOpts
+      = some excGate7FailedDontReport := by decide
+
+/-- GAT-16d pin: the same create with space passes the
+arm. -/
+theorem gateReagents_create_space_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with effects := [fxCreateEffect] }
+      .selfCast fxVictim
+      fxOpts
+      = none := by decide
+
+/-- GAT-16d pin: a triggered create skips the arm
+silently, even with a full staged bag. -/
+theorem gateReagents_create_triggered_pin :
+    gateReagents []
+      { fxCaster with bagFitsCreate := false }
+      { fxSpell with effects := [fxCreateEffect] }
+      .selfCast fxVictim
+      { fxOpts with triggered := true }
+      = none := by decide
+
+/-- GAT-16d pin: a create aimed at an explicit non-player
+unit fails `BAD_TARGETS`. -/
+theorem gateReagents_create_nonplayer_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with effects := [fxCreateEffect] }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedBadTargets := by decide
+
+/-- GAT-16d pin: a caster-aimed (`B` = unit-caster) create
+on a self cast reads the player caster — full bag fails
+silent. -/
+theorem gateReagents_create_casteraimed_pin :
+    gateReagents []
+      { fxCaster with bagFitsCreate := false }
+      { fxSpell with
+        effects := [{ fxCreateEffect with
+          implicitTargetB := tgtUnitCaster }] }
+      .selfCast fxVictim
+      fxOpts
+      = some excGate7FailedDontReport := by decide
+
+/-- GAT-16d pin: a create effect past slot 0 never arms —
+slot 0 reads a different effect. -/
+theorem gateReagents_create_idx1_pin :
+    gateReagents []
+      { fxCaster with bagFitsCreate := false }
+      { fxSpell with effects := [fxRankEffect, fxCreateEffect] }
+      .selfCast fxVictim
+      fxOpts
+      = none := by decide
+
+/-- GAT-16d pin: a dest target carries no unit and skips
+the arm, even with a full staged bag. -/
+theorem gateReagents_create_dest_skip_pin :
+    gateReagents []
+      { fxCaster with bagFitsCreate := false }
+      { fxSpell with effects := [fxCreateEffect] }
+      (.dest 0 0 0) fxVictim
+      fxOpts
+      = none := by decide
+
+/-- GAT-16d pin: a create for another player reads the
+staged victim — full staged bag fails silent. -/
+theorem gateReagents_create_unit_player_full_pin :
+    gateReagents []
+      { fxCaster with bagFitsCreate := false }
+      { fxSpell with effects := [fxCreateEffect] }
+      (.unit 2) { fxVictim with isPlayer := true }
+      fxOpts
+      = some excGate7FailedDontReport := by decide
 
 /-! ## P-GAT-11 combo points -/
 

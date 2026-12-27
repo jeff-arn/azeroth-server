@@ -347,6 +347,15 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_focus_far_pin
 #print axioms AzerothSpec.Gate.gateReagents_focus_despawned_pin
 #print axioms AzerothSpec.Gate.gateReagents_focus_wrong_type_pin
+#print axioms AzerothSpec.Gate.createItemDeny_cases
+#print axioms AzerothSpec.Gate.gateReagents_create_full_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_space_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_triggered_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_nonplayer_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_casteraimed_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_idx1_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_dest_skip_pin
+#print axioms AzerothSpec.Gate.gateReagents_create_unit_player_full_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin
