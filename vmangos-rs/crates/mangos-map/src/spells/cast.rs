@@ -2650,6 +2650,45 @@ impl Map {
         None
     }
 
+    /// Creature-disarm arm (`Spell::CheckItems`,
+    /// `Spell.cpp:7163-7174`): a creature caster that
+    /// `HasWeapon` (`Creature.cpp:4081`: BASE virtual-item
+    /// class is `ITEM_CLASS_WEAPON`) and cannot use it
+    /// (`CanUseEquippedWeapon(BASE_ATTACK)`, `Unit.h:976-990`:
+    /// disarmed via `UNIT_FLAG_DISARMED`,
+    /// `UnitDefines.h:562`) fails `EQUIPPED_ITEM` when any
+    /// spell effect is `WEAPON_DAMAGE` (58) or
+    /// `WEAPON_DAMAGE_NOSCHOOL` (17). Non-creatures pass;
+    /// unarmed, undis armed, and non-weapon casts pass and
+    /// fall through to the non-player `OK` (`:7176-7178`)
+    /// below. Gate-phase read: the damage-phase twin
+    /// (`equipped_weapon_fits`, damage.rs) stays where it
+    /// is; this arm reads the virtual-item class byte plus
+    /// the maintained disarm flag directly.
+    fn creature_disarm_deny(&self, caster: ObjectGuid, spell: &SpellEntry) -> Option<u8> {
+        const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
+        const ITEM_CLASS_WEAPON: u32 = 2;
+        if !self.creatures.contains_key(&caster) {
+            return None;
+        }
+        let has_weapon = self.unit_value_u32(caster, offsets::UNIT_VIRTUAL_ITEM_INFO) & 0xFF
+            == ITEM_CLASS_WEAPON;
+        if !has_weapon {
+            return None;
+        }
+        let disarmed =
+            self.unit_value_u32(caster, offsets::UNIT_FIELD_FLAGS) & UNIT_FLAG_DISARMED != 0;
+        if !disarmed {
+            return None;
+        }
+        if spell.effects.iter().any(|e| {
+            e.effect == effect::WEAPON_DAMAGE || e.effect == effect::WEAPON_DAMAGE_NOSCHOOL
+        }) {
+            return Some(cast_result::FAILED_EQUIPPED_ITEM);
+        }
+        None
+    }
+
     /// The cast-item + reagent + totem-item arms of the
     /// check-items rule (`Spell::CheckItems`,
     /// `Spell.cpp:7181-7198,7315-7366`): player casters
@@ -2681,6 +2720,13 @@ impl Map {
         const EQUIPMENT_SLOT_MAINHAND: u8 = 15;
         if spell.attributes & ATTR_PASSIVE != 0 {
             return None;
+        }
+        // Creature-disarm arm (`Spell.cpp:7163-7174`): ahead
+        // of the player lookup, as in the oracle (creatures
+        // that pass it fall through to the non-player `OK`
+        // at `:7176-7178` via the `?` below).
+        if let Some(reason) = self.creature_disarm_deny(caster, spell) {
+            return Some(reason);
         }
         let player = self.player(caster)?;
         // Cast-item checks (`Spell.cpp:7181-7198`): ahead of the

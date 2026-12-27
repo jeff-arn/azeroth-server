@@ -11064,7 +11064,6 @@ fn probe_410_gat16c_ammo_wand_allows() {
 /// (0x200000) + 91828 (`WEAPON_DAMAGE` 58), `skip_known`. RED pre-fix:
 /// `Started` (no creature-weapon arm in `cast.rs`).
 #[test]
-#[ignore = "JEF-410 GAT-16c: disarmed creature weapon-damage must fail 24 (RED Started)"]
 fn probe_410_gat16c_creature_disarmed_fails_24() {
     const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
     let mut stores = trace_stores();
@@ -11089,6 +11088,18 @@ fn probe_410_gat16c_creature_disarmed_fails_24() {
     .expect("caster disarmed");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_pools(&mut fix.map, hum, 0, 100, 100, 100, 100).expect("pools");
+    // BASE virtual weapon, as in the disarmed twin: the
+    // effect gate (not the weapon) decides here, so the
+    // armed control must still start.
+    fix.map
+        .creatures
+        .get_mut(&hum)
+        .expect("caster creature")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_u32(offsets::UNIT_VIRTUAL_ITEM_INFO, 2);
     let _ = fix.map.drain_events();
     let outcome = fix.map.cast_spell(
         hum,
@@ -11117,7 +11128,6 @@ fn probe_410_gat16c_creature_disarmed_fails_24() {
 /// (58) and `WEAPON_DAMAGE_NOSCHOOL` (17). Staging: hum disarmed + 91001.
 /// GREEN both; pins the effect gate.
 #[test]
-#[ignore = "JEF-410 GAT-16c: disarmed creature non-weapon starts (GREEN both)"]
 fn probe_410_gat16c_creature_nonweapon_allows() {
     const UNIT_FLAG_DISARMED: u32 = 0x0020_0000;
     let mut fix = setup(41088);
@@ -11138,6 +11148,19 @@ fn probe_410_gat16c_creature_nonweapon_allows() {
     .expect("caster disarmed");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_pools(&mut fix.map, hum, 0, 100, 100, 100, 100).expect("pools");
+    // BASE virtual weapon (`Creature::HasWeapon`,
+    // `Creature.cpp:4081`): the INFO word's class byte reads
+    // weapon (DRV-20 plant precedent; per ruling (a) the gate
+    // checks all three conjuncts).
+    fix.map
+        .creatures
+        .get_mut(&hum)
+        .expect("caster creature")
+        .unit
+        .world
+        .object
+        .values_mut()
+        .set_u32(offsets::UNIT_VIRTUAL_ITEM_INFO, 2);
     let _ = fix.map.drain_events();
     let outcome = fix.map.cast_spell(
         hum,

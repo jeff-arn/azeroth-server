@@ -2112,13 +2112,17 @@ theorem gateReagents_of_passive (spells : List SpellInfo)
     gateReagents spells c s t v o = none := by
   simp [gateReagents, h]
 
-/-- P-GAT-10: non-player casters skip the reagent gate. -/
+/-- P-GAT-10: non-player casters with a passing
+creature-disarm arm skip the reagent gate
+(`Spell.cpp:7163-7178`): the player arms below never run
+for them, and the disarm arm already returned `none`. -/
 theorem gateReagents_of_no_record (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions)
-    (h : c.hasPlayerRecord = false) :
+    (h : c.hasPlayerRecord = false)
+    (hd : creatureDisarmDeny c s = none) :
     gateReagents spells c s t v o = none := by
-  simp [gateReagents, h]
+  simp [gateReagents, h, hd]
 
 /-- P-GAT-10 pin: a missing reagent fails `ITEM_NOT_READY`. -/
 theorem gateReagents_missing_pin :
@@ -2876,24 +2880,93 @@ theorem gateReagents_ammo_missing_weapon_pin :
       (.unit 2) fxVictim fxOpts
       = some failedEquippedItem := by decide
 
+/-- GAT-16h: the creature-disarm arm admits only pass and
+`EQUIPPED_ITEM`. Split on single-kind hypotheses (the
+`enchantDeny_cases` precedent: a disjunctive hypothesis
+normalizes a negated `||` into implication residues
+`simp_all` cannot close, while single-kind hypotheses
+rewrite the gate's subterms verbatim). -/
+theorem creatureDisarmDeny_cases (c : CasterInfo) (s : SpellInfo) :
+    creatureDisarmDeny c s = none
+      ∨ creatureDisarmDeny c s = some failedEquippedItem := by
+  simp only [creatureDisarmDeny]
+  by_cases hnp : !c.isPlayerGuid
+  · by_cases hup : c.unitPresent
+    · by_cases hw : c.creatureHasWeapon
+      · by_cases hd : hasBit c.unitFlags unitFlagDisarmed
+        · by_cases he58 : hasEffect s effectWeaponDamage
+          · simp_all
+          · by_cases he17 : hasEffect s effectWeaponDamageNoschool
+            · simp_all
+            · simp_all
+        · simp_all
+      · simp_all
+    · simp_all
+  · simp_all
+
+/-- Disarmed-creature fixture (GAT-16h pins): a weaponed
+non-player present caster reading disarmed. -/
+def fxDisarmedCreature : CasterInfo :=
+  { fxCaster with
+    isPlayerGuid := false,
+    hasPlayerRecord := false,
+    creatureHasWeapon := true,
+    unitFlags := unitFlagDisarmed }
+
+/-- GAT-16h pin: a disarmed weaponed creature casting
+weapon-damage fails `EQUIPPED_ITEM` (24, Rust probe twin). -/
+theorem gateReagents_creature_disarm_deny_pin :
+    gateReagents [] fxDisarmedCreature
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }] }
+      (.unit 2) fxVictim fxOpts
+      = some failedEquippedItem := by decide
+
+/-- GAT-16h pin: the same disarmed weaponed creature casting
+a non-weapon spell starts (the effect gate, Rust control
+twin). -/
+theorem gateReagents_creature_disarm_nonweapon_open_pin :
+    gateReagents [] fxDisarmedCreature fxSpell
+      (.unit 2) fxVictim fxOpts
+      = none := by decide
+
+/-- GAT-16h pin: a disarmed creature with no weapon passes
+(the `HasWeapon` conjunct, `Creature.cpp:4081`). -/
+theorem gateReagents_creature_disarm_unarmed_open_pin :
+    gateReagents []
+      { fxDisarmedCreature with creatureHasWeapon := false }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }] }
+      (.unit 2) fxVictim fxOpts
+      = none := by decide
+
+/-- GAT-16h pin: a weaponed creature that reads undis armed
+passes (the `CanUseEquippedWeapon` conjunct,
+`Unit.h:976-990`). -/
+theorem gateReagents_creature_disarm_undisarmed_open_pin :
+    gateReagents []
+      { fxDisarmedCreature with unitFlags := 0 }
+      { fxSpell with
+        effects := [{ fxRankEffect with effect := effectWeaponDamage }] }
+      (.unit 2) fxVictim fxOpts
+      = none := by decide
+
 set_option maxHeartbeats 2000000 in
--- Heartbeat budget: the six-arm cross product (630
--- leaves) timed out at this bound, so the tail quad
--- (reagents, create-item, enchant, disenchant) is factored
--- into `gateReagents_suffix_cases` (90 leaves) and the code
--- set covers head triple x suffix (42 + 9 leaves). The
--- bound covers those two smaller enumerations only; see
--- the 16e report (16f doubles the tail via the 2-way
--- disenchant arm — no raise, restructure only).
+-- Heartbeat budget: the seven-arm head (hc, hi, hf, hdis
+-- + mid triple htl, hci, he; 84 combos) with the 45-leaf
+-- tail (3 x 3 x 5) fits this bound; the end pair
+-- (disenchant x ammo) splits only on paths that reach
+-- it — no raise, restructure only (16h adds the 2-way
+-- disarm split to the head; the 16e-era suffix factoring
+-- stays abandoned, see below).
 set_option maxHeartbeats 2000000 in
--- Heartbeat budget: the six-arm cross product (630
--- leaves) timed out at this bound, so the tail quad
--- (reagents, create-item, enchant, disenchant) moved to
--- phase 2 (42 head leaves, then the 90-way tail split only
--- on paths that reach it — no theorem split, no raise). A
--- factored suffix lemma was tried first and abandoned: the
--- whole-match rewrite misses after `split_ifs`
--- destructures the match. See the 16e report.
+-- Heartbeat budget: the seven-arm head (84 combos) with
+-- the 45-leaf tail split only on paths that reach it
+-- fits this bound — no theorem split, no raise (16h adds
+-- the 2-way disarm split to the head). A factored suffix
+-- lemma was tried first and abandoned: the whole-match
+-- rewrite misses after `split_ifs` destructures the match.
+-- See the 16e report.
 /-- P-GAT-10 code set: only 40, 38, 68, 1, 2, 25,
 26, 27, 45, 94, 10, 23, 43, 63, 28, 12, 24, 67, 49, or
 pass. -/
@@ -2924,6 +2997,7 @@ theorem gateReagents_code_set (spells : List SpellInfo)
   have hc := consumableDeny_cases s t v o
   have hi := gateItemArms_cases s t c o
   have hf := focusDeny_cases s c
+  have hdis := creatureDisarmDeny_cases c s
   have htl := gateReagentTail_cases spells c s o
   have hci := createItemDeny_cases s t c v o
   have he := enchantDeny_cases s t o
@@ -2936,7 +3010,8 @@ theorem gateReagents_code_set (spells : List SpellInfo)
   rcases hc with hc1|hc1|hc1 <;>
     rcases hi with hi1|hi1|hi1|hi1|hi1|hi1|hi1 <;>
     rcases hf with hf1|hf1 <;>
-    simp only [hc1, hi1, hf1] <;>
+    rcases hdis with hdis1|hdis1 <;>
+    simp only [hc1, hi1, hf1, hdis1] <;>
     split_ifs
   -- Phase 2: close every leaf, all goals (`all_goals`:
   -- a bare tactic would close only the first leaf).

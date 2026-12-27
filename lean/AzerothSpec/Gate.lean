@@ -405,6 +405,14 @@ def unitFlagPossessed : Nat := 0x0100_0000
 /-- `UNIT_FLAG_SKINNABLE` (loot.rs:91-92). -/
 def unitFlagSkinnable : Nat := 0x0400_0000
 
+/-- `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`; Rust
+`spells.rs` `UNIT_FLAG_DISARMED`, maintained from the
+`MOD_DISARM` aura by `refresh_disarm_flag`, aura.rs):
+prevents using abilities that require a weapon. The
+creature-disarm gate reads this bit on the caster
+(`CanUseEquippedWeapon(BASE_ATTACK)`, `Unit.h:976-990`). -/
+def unitFlagDisarmed : Nat := 0x0020_0000
+
 /-- `AURA_INTERRUPT_SHAPESHIFTING_CANCELS`
 (`SpellDefines.h:554`; Rust defines.rs
 `aura_interrupt_flag`). -/
@@ -1217,6 +1225,12 @@ structure CasterInfo where
   Default `none`: goldens stage no weapon-damage rows, so
   golden inputs never read it. -/
   ammoProto : Option AmmoProto := none
+  /-- BASE virtual-item weapon flag (`Creature::HasWeapon`,
+  `Creature.cpp:4081`: BASE `UNIT_VIRTUAL_ITEM_INFO` class
+  byte is `ITEM_CLASS_WEAPON`). Default `false`: goldens
+  stage no weapon-damage rows and no disarmed caster flags,
+  so golden inputs never fire the arm. -/
+  creatureHasWeapon : Bool := false
 deriving DecidableEq
 
 /-- Caster liveness as Rust reads it
@@ -2631,14 +2645,37 @@ the disenchant arm, as in the oracle.
 `ammoDeny_cases` + 8 pins
 (missing/wrong-class/wand-open/thrown-open/thrown-deny/
 exotic/compat-open/missing-weapon); Gate 565->576).
-Still OPEN: creature-dism (fix 9). -/
+CLOSED by 410-GAT-16h: the creature-disarm arm
+(`Spell.cpp:7163-7174`) MATCHES — a creature caster
+(`!isPlayerGuid`, present) holding a BASE weapon
+(`creatureHasWeapon`, `Creature::HasWeapon`,
+`Creature.cpp:4081`) and reading disarmed
+(`unitFlagDisarmed` in `unitFlags`,
+`CanUseEquippedWeapon(BASE_ATTACK)`, `Unit.h:976-990`)
+fails `EQUIPPED_ITEM` (24) when any effect is
+`WEAPON_DAMAGE` (58) or `WEAPON_DAMAGE_NOSCHOOL` (17);
+non-creatures, unarmed, undis armed, and non-weapon casts
+pass, falling through to the non-player `OK`
+(`:7176-7178`); ahead of the player arms, as in the
+oracle. (+5: `creatureDisarmDeny_cases` + 4 pins
+(deny/nonweapon-open/unarmed-open/undisarmed-open);
+Gate 576->581). EXC-GAT-16 narrowed, remainder: none —
+pending coordinator closeout. -/
+
+def creatureDisarmDeny (c : CasterInfo) (s : SpellInfo) : Option Nat :=
+  if !c.isPlayerGuid && c.unitPresent && c.creatureHasWeapon
+      && hasBit c.unitFlags unitFlagDisarmed
+      && (hasEffect s effectWeaponDamage
+        || hasEffect s effectWeaponDamageNoschool) then
+    some failedEquippedItem
+  else none
 
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
     (target : CastTarget) (victim : UnitTargetInfo)
     (opts : CastOptions) : Option Nat :=
   if hasBit s.attributes attrPassiveBit then none
-  else if !caster.hasPlayerRecord then none
+  else if !caster.hasPlayerRecord then creatureDisarmDeny caster s
   else if opts.castItemEntry.isSome && opts.castItemInTrade then
     some failedItemGone
   else if opts.castItemEntry.isSome
