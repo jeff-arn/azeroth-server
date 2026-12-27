@@ -2659,8 +2659,8 @@ pass, falling through to the non-player `OK`
 (`:7176-7178`); ahead of the player arms, as in the
 oracle. (+5: `creatureDisarmDeny_cases` + 4 pins
 (deny/nonweapon-open/unarmed-open/undisarmed-open);
-Gate 576->581). EXC-GAT-16 narrowed, remainder: none —
-pending coordinator closeout. -/
+Gate 576->581). EXC-GAT-16 CLOSED in full by
+410-GAT-16a..h. -/
 
 def creatureDisarmDeny (c : CasterInfo) (s : SpellInfo) : Option Nat :=
   if !c.isPlayerGuid && c.unitPresent && c.creatureHasWeapon
