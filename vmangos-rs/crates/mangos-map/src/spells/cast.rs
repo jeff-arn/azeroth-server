@@ -37,6 +37,10 @@ const ITEM_CLASS_CONSUMABLE: u32 = 0;
 /// `NOT_TRADEABLE` on trade-slot items
 /// (`Spell.cpp:7407-7408,7428-7429`).
 const SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY: u32 = 0x0000_2000;
+/// `ITEM_FLAG_NO_DISENCHANT` (`ItemPrototype.h:79`): a
+/// flagged template fails `CANT_BE_DISENCHANTED` even with
+/// a nonzero `DisenchantID` (`Spell.cpp:7457`).
+const ITEM_FLAG_NO_DISENCHANT: u32 = 0x0000_8000;
 
 /// `CREATE_ITEM` gate denial (`Spell::CheckItems`,
 /// `Spell.cpp:7378-7388`): a non-player target fails loud
@@ -1393,6 +1397,7 @@ impl Map {
                             || spell.effects.iter().any(|e| {
                                 e.effect == effect::ENCHANT_ITEM
                                     || e.effect == effect::ENCHANT_ITEM_TEMPORARY
+                                    || e.effect == effect::DISENCHANT
                             }))
                     {
                         let reagent_opts = CastOptions {
@@ -2859,6 +2864,50 @@ impl Map {
                 if !known {
                     return Some(cast_result::FAILED_ERROR);
                 }
+            }
+        }
+        // Disenchant arms (`Spell::CheckItems`,
+        // `Spell.cpp:7443-7461`): after the enchant arms,
+        // as in the oracle. Every `DISENCHANT` (99) effect
+        // resolves the same item target the fix-3 target-item
+        // arm reads: a missing row — or a non-item target,
+        // the oracle `getItemTarget` null (`:7445`) — fails
+        // `CANT_BE_DISENCHANTED`; a loot-disabled instance
+        // (`HasGeneratedLoot`, `:7445`) fails the same; a
+        // trade-slot item (`GetOwnerGuid != caster`, `:7448-7450`,
+        // `in_trade_items` here) fails the same; a null
+        // prototype (`:7452-7454`) fails the same; a missing
+        // `DisenchantID` or `NO_DISENCHANT` flag (`:7456-7458`)
+        // fails the same. No handler, loot, or craft-skill
+        // code here — gate only (handler stays JEF-484).
+        for eff in &spell.effects {
+            if eff.effect != effect::DISENCHANT {
+                continue;
+            }
+            let row = match target {
+                CastTarget::Item(item_guid) => player
+                    .deferred
+                    .inventory
+                    .iter()
+                    .find(|row| row.item.item_guid == item_guid.counter()),
+                _ => None,
+            };
+            let Some(row) = row else {
+                return Some(cast_result::FAILED_CANT_BE_DISENCHANTED);
+            };
+            if row.item.generated_loot != 0 {
+                return Some(cast_result::FAILED_CANT_BE_DISENCHANTED);
+            }
+            if let CastTarget::Item(item_guid) = target
+                && self.in_trade_items.contains(&item_guid.counter())
+            {
+                return Some(cast_result::FAILED_CANT_BE_DISENCHANTED);
+            }
+            let Some(proto) = self.stores.item_prototypes.get(row.item.item_id) else {
+                return Some(cast_result::FAILED_CANT_BE_DISENCHANTED);
+            };
+            if proto.disenchant_id == 0 || proto.flags & ITEM_FLAG_NO_DISENCHANT != 0 {
+                return Some(cast_result::FAILED_CANT_BE_DISENCHANTED);
             }
         }
         None

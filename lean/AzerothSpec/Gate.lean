@@ -170,6 +170,15 @@ def failedBadImplicitTargets : Nat := 9
 /-- `SPELL_FAILED_BAD_TARGETS` (defines.rs:556). -/
 def failedBadTargets : Nat := 10
 
+/-- `SPELL_FAILED_CANT_BE_DISENCHANTED` (12): the
+disenchant gate (`Spell.cpp:7443-7461`) — missing or
+loot-disabled item target, trade-slot owner mismatch,
+null prototype, or missing `DisenchantID` /
+`NO_DISENCHANT` flag. First-hand enum count at 1.12.1
+(`SpellDefines.h:364`; no `SUPPORTED_CLIENT_BUILD`
+gate precedes it, so the count holds on every build). -/
+def failedCantBeDisenchanted : Nat := 12
+
 /-- `SPELL_FAILED_CASTER_DEAD` (defines.rs:558). -/
 def failedCasterDead : Nat := 19
 
@@ -588,6 +597,12 @@ def effectEnchantItemTemporary : Nat := 54
 gate. -/
 def effectEnchantHeldItem : Nat := 92
 
+/-- `effect::DISENCHANT` (defines.rs:49;
+`Spell.cpp:7443`, `SpellDefines.h:310`): the disenchant
+gate. Default 0: no golden row stages a disenchant
+effect (probe-only), so the default is verdict-inert. -/
+def effectDisenchant : Nat := 99
+
 /-- `ITEM_CLASS_CONSUMABLE` (`ItemPrototype.h:137`): the
 consumable full-health/full-power scan runs only for cast
 items of this class (`Spell.cpp:7205`). -/
@@ -880,6 +895,23 @@ structure ItemTargetRow where
   /-- Broken (`Item.IsBroken`: max durability with a zero
   reading). -/
   broken : Bool := false
+  /-- Template disenchant id (`ItemPrototype.DisenchantID`):
+  the disenchant arm fails `CANT_BE_DISENCHANTED` on zero
+  (`Spell.cpp:7457`; null prototype reads as zero here —
+  same fail code, probe-only). Default 0: no golden row
+  stages a disenchant effect, so the default is
+  verdict-inert. -/
+  disenchantId : Nat := 0
+  /-- Template `NO_DISENCHANT` flag
+  (`ItemPrototype.Flags & 0x8000`, `ItemPrototype.h:79`):
+  a flagged template fails `CANT_BE_DISENCHANTED` even
+  with a nonzero id (`Spell.cpp:7457`). Default false:
+  probe-only, golden verdict-inert. -/
+  noDisenchant : Bool := false
+  /-- Loot-disabled instance (`Item.HasGeneratedLoot`,
+  `Spell.cpp:7445`): fails `CANT_BE_DISENCHANTED`.
+  Default false: goldens never carry it (probe-only). -/
+  hasGeneratedLoot : Bool := false
 deriving Repr, DecidableEq
 
 /-- One equipped inventory row, gate projection (Rust
@@ -2309,6 +2341,35 @@ def enchantDeny (s : SpellInfo) (target : CastTarget)
           | none => enchantSlotDeny s row opts 2
     | _ => some failedItemGone
 
+/-- Disenchant arm (`Spell.cpp:7443-7461`): after the
+enchant arms, as in the oracle. Every `DISENCHANT` (99)
+effect resolves the same item target: a missing row —
+or a non-item target, the oracle `getItemTarget` null
+(`:7445`) — fails `CANT_BE_DISENCHANTED`; a
+loot-disabled instance (`HasGeneratedLoot`, `:7445`)
+fails the same; a trade-slot item (`GetOwnerGuid !=
+caster`, `:7448-7450`, `itemTargetInTrade` here) fails
+the same; a null prototype (`:7452-7454`, reads as
+`disenchantId` 0 here — same code) fails the same; a
+missing `DisenchantID` or `NO_DISENCHANT` flag
+(`:7456-7458`) fails the same. No handler, loot, or
+craft-skill code here — gate only (handler stays
+JEF-484). -/
+def disenchantDeny (s : SpellInfo) (target : CastTarget)
+    (opts : CastOptions) : Option Nat :=
+  if !hasEffect s effectDisenchant then none
+  else match target with
+    | .item _ =>
+      match opts.itemTargetRow with
+      | none => some failedCantBeDisenchanted
+      | some row =>
+        if row.hasGeneratedLoot then some failedCantBeDisenchanted
+        else if opts.itemTargetInTrade then some failedCantBeDisenchanted
+        else if row.disenchantId == 0 || row.noDisenchant then
+          some failedCantBeDisenchanted
+        else none
+    | _ => some failedCantBeDisenchanted
+
 /-- P-GAT-10 reagents and totems (inside `checkTarget`; C++
 `CheckItems` reagent half, Spell.cpp:7315-7366).
 PARTIAL: missing reagent to `ITEM_NOT_READY` (40), missing
@@ -2375,7 +2436,18 @@ decide in order. (+12: `enchantTradeDeny_cases`,
 `enchantSlotDeny_cases`, `enchantDeny_cases` + 9 pins
 (missing/underlevel/temp-open/owned-EX2/trade-EX2/
 trade-unknown/trade-soulbound/trade-open/held-off);
-Gate 545->557). Still OPEN: disenchant (`:7443+`). -/
+Gate 545->557). CLOSED by 410-GAT-16f: the disenchant arm
+(`Spell.cpp:7443-7461`) MATCHES — `DISENCHANT` (99) only;
+missing or non-item target to `CANT_BE_DISENCHANTED`
+(12, `:7445`), loot-disabled instance to 12 (`:7445`),
+trade-slot owner mismatch to 12 (`:7448-7450`,
+`itemTargetInTrade` here), null prototype to 12
+(`:7452-7454`, reads as `disenchantId` 0 — same code),
+missing `DisenchantID` or `NO_DISENCHANT` flag to 12
+(`:7456-7458`); gate only, handler stays JEF-484.
+(+8: `disenchantDeny_cases` + 7 pins
+(missing/nonitem/loot/trade/no-id/no-flag/open);
+Gate 557->565). Still OPEN: ammo + creature-dism. -/
 
 def gateReagents (spells : List SpellInfo)
     (caster : CasterInfo) (s : SpellInfo)
@@ -2404,7 +2476,9 @@ def gateReagents (spells : List SpellInfo)
     some code
   else if let some code := createItemDeny s target caster victim opts then
     some code
-  else enchantDeny s target opts
+  else if let some code := enchantDeny s target opts then
+    some code
+  else disenchantDeny s target opts
 
 /-- P-GAT-11 combo points (cast.rs post-target; C++
 `CheckPower` :7108-7110). PARTIAL: the explicit-target

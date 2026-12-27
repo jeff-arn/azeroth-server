@@ -679,6 +679,14 @@ pub mod cast_result {
     pub const FAILED_AURA_BOUNCED: u8 = 7;
     pub const FAILED_BAD_IMPLICIT_TARGETS: u8 = 9;
     pub const FAILED_BAD_TARGETS: u8 = 10;
+    /// `SPELL_FAILED_CANT_BE_DISENCHANTED` (12): the
+    /// disenchant gate (`Spell.cpp:7443-7461`) — missing or
+    /// loot-disabled item target, trade-slot owner mismatch,
+    /// null prototype, or missing `DisenchantID` /
+    /// `NO_DISENCHANT` flag. First-hand enum count at 1.12.1
+    /// (`SpellDefines.h:364`; no `SUPPORTED_CLIENT_BUILD`
+    /// gate precedes it, so the count holds on every build).
+    pub const FAILED_CANT_BE_DISENCHANTED: u8 = 12;
     pub const FAILED_FIZZLE: u8 = 29;
     pub const FAILED_CASTER_DEAD: u8 = 19;
     /// `SPELL_FAILED_CASTER_AURASTATE` (18): the health

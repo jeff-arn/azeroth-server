@@ -368,6 +368,14 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_enchant_trade_soulbound_pin
 #print axioms AzerothSpec.Gate.gateReagents_enchant_trade_open_pin
 #print axioms AzerothSpec.Gate.gateReagents_enchant_held_off_pin
+#print axioms AzerothSpec.Gate.disenchantDeny_cases
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_missing_pin
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_nonitem_pin
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_loot_pin
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_trade_pin
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_no_id_pin
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_no_flag_pin
+#print axioms AzerothSpec.Gate.gateReagents_disenchant_open_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin

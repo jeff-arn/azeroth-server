@@ -10780,7 +10780,6 @@ fn probe_410_gat16c_enchant_held_starts() {
 /// 91826 (effect 99 `DISENCHANT`), proto 91809 (`disenchant_id` 0), row guid
 /// 7004. RED pre-fix: `Failed(10)`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: no-disenchant-id must fail 12 (RED 10)"]
 fn probe_410_gat16c_disenchant_no_id_fails_12() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91826);
@@ -10834,7 +10833,6 @@ fn probe_410_gat16c_disenchant_no_id_fails_12() {
 /// the no-id leg (guid 7005 present; owner unmodeled pre-fix). RED pre-fix:
 /// `Failed(10)`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: trade-slot disenchant must fail 12 (RED 10)"]
 fn probe_410_gat16c_disenchant_trade_fails_12() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91826);
