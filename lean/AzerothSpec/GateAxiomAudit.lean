@@ -41,6 +41,7 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.failedOnlyShapeshift_eq
 #print axioms AzerothSpec.Gate.failedOutOfRange_eq
 #print axioms AzerothSpec.Gate.failedPacified_eq
+#print axioms AzerothSpec.Gate.failedRequiresSpellFocus_eq
 #print axioms AzerothSpec.Gate.failedSilenced_eq
 #print axioms AzerothSpec.Gate.failedSpellInProgress_eq
 #print axioms AzerothSpec.Gate.failedSpellUnavailable_eq
@@ -338,6 +339,14 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_target_item_no_demand_pin
 #print axioms AzerothSpec.Gate.gateReagents_target_item_fitted_mainhand_pin
 #print axioms AzerothSpec.Gate.gateReagents_equipped_fitted_weapon_pin
+#print axioms AzerothSpec.Gate.focusDeny_cases
+#print axioms AzerothSpec.Gate.gateReagents_focus_zero_skip_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_absent_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_present_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_wrong_id_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_far_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_despawned_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_wrong_type_pin
 
 /-! ## P-GAT-11 combo points -/
 #print axioms AzerothSpec.Gate.gateCombo_of_not_player_pin

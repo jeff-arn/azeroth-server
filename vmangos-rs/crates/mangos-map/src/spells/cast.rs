@@ -2489,6 +2489,11 @@ impl Map {
         options: &CastOptions,
     ) -> Option<u8> {
         const ATTR_PASSIVE: u32 = 0x0000_0040;
+        /// `DEFAULT_WORLD_OBJECT_SIZE`
+        /// (`0.388999998569489f`, `ObjectDefines.h:42`): the
+        /// non-unit bounding radius the focus check adds to
+        /// the caster's (`GameObject.cpp:2201`).
+        const WORLD_OBJECT_SIZE: f32 = 0.389;
         const SPELL_ATTR_HELD_ITEM_ONLY: u32 = 0x0000_0200;
         const SPELL_ATTR_EX3_REQUIRES_MAIN_HAND_WEAPON: u32 = 0x0000_0400;
         const EQUIPMENT_SLOT_MAINHAND: u8 = 15;
@@ -2626,6 +2631,38 @@ impl Map {
                 return Some(cast_result::FAILED_EQUIPPED_ITEM_CLASS_OFFHAND);
             }
             return Some(cast_result::FAILED_EQUIPPED_ITEM_CLASS);
+        }
+        // Spell-focus arm (`Spell.cpp:7300-7313`): a nonzero
+        // `RequiresSpellFocus` fails `REQUIRES_SPELL_FOCUS`
+        // unless a spawned spell-focus GO with the same focus
+        // id is in range. The oracle's
+        // `GameObjectFocusCheck` (`GridNotifiers.h:675-700`)
+        // takes GO type `SPELL_FOCUS` (data0 = focus id) that
+        // `isSpawned`, matches the focus id, and sits within
+        // the GO's own `dist` (data1) — 3D center distance plus
+        // both bounding radii (the caster's plus
+        // `DEFAULT_WORLD_OBJECT_SIZE`, `ObjectDefines.h:42`;
+        // `GameObject` does not override
+        // `GetObjectBoundingRadius`, `GameObject.cpp:2201`) —
+        // strict `<` (`IsWithinDistInMap` defaults, is3D).
+        // Zero focus skips silently (the `if` is false). Ahead
+        // of the triggered-master skip, as in the oracle (only
+        // the reagent half honors `IgnoreItemRequirements`).
+        if spell.requires_spell_focus != 0 {
+            let caster_pos = self.unit_position(caster)?;
+            let focus = spell.requires_spell_focus;
+            let radius = self.bounding_radius_of(caster);
+            #[allow(clippy::cast_precision_loss)]
+            let found = self.gameobjects.values().any(|go| {
+                go.info.go_type == TYPE_SPELL_FOCUS
+                    && go.is_spawned()
+                    && go.info.data_u32(0) == focus
+                    && crate::visibility::dist3d(caster_pos, go.world.position())
+                        < go.info.data_u32(1) as f32 + radius + WORLD_OBJECT_SIZE
+            });
+            if !found {
+                return Some(cast_result::FAILED_REQUIRES_SPELL_FOCUS);
+            }
         }
         if self.ignore_item_requirements(options.triggered, options.triggered_by_spell) {
             return None;

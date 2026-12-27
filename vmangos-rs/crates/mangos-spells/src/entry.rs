@@ -92,6 +92,9 @@ pub struct SpellEntry {
     /// fields[15] (`targetCreatureType` mask;
     /// 0 = any creature type).
     pub target_creature_type: u32,
+    /// fields[16] (`RequiresSpellFocus`; 0 = no focus, the
+    /// focus gate arm is skipped).
+    pub requires_spell_focus: u32,
     /// fields[17] (`casterAuraState` column).
     pub caster_aura_state: u32,
     /// fields[18] (`targetAuraState` column).
@@ -197,6 +200,7 @@ impl Default for SpellEntry {
             stances_not: 0,
             targets: 0,
             target_creature_type: 0,
+            requires_spell_focus: 0,
             caster_aura_state: 0,
             target_aura_state: 0,
             casting_time_index: 0,

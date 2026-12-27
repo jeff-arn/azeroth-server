@@ -204,6 +204,7 @@ use crate::procs::{ProcArgs, ProcRaiseCtx, att_type as proc_att_type};
 use mangos_spells::{SpellEntry, entry::SpellThreatEntry, spell_mod_apply};
 use mangos_threat::ThreatSpell;
 
+use mangos_world_data::gameobject_template::TYPE_SPELL_FOCUS;
 use mangos_world_data::spawn_support::RespawnTimes;
 
 use crate::map::{CooldownEntry, LoadedCooldown, Map, MapEvent};

@@ -691,6 +691,11 @@ pub mod cast_result {
     /// enum counts 0..145 with `CANT_BE_PROSPECTED` at
     /// 13 shifting the tail).
     pub const FAILED_NO_CHARGES_REMAIN: u8 = 68;
+    /// `SPELL_FAILED_REQUIRES_SPELL_FOCUS` (94): the
+    /// spell-focus arm (`Spell.cpp:7300-7313`) — first-hand
+    /// enum count at 1.12.1 (`SpellDefines.h:460`; every
+    /// `SUPPORTED_CLIENT_BUILD` gate true).
+    pub const FAILED_REQUIRES_SPELL_FOCUS: u8 = 94;
     /// `SPELL_FAILED_EQUIPPED_ITEM_CLASS` (25): the
     /// target-item fit arm (`Spell.cpp:7266-7267`) and the
     /// equipped-item else arm (`Spell.cpp:7296`) — first-hand
@@ -816,6 +821,7 @@ mod cast_result_tests {
         assert_eq!(cast_result::FAILED_ITEM_GONE, 38);
         assert_eq!(cast_result::FAILED_ITEM_NOT_READY, 40);
         assert_eq!(cast_result::FAILED_NO_CHARGES_REMAIN, 68);
+        assert_eq!(cast_result::FAILED_REQUIRES_SPELL_FOCUS, 94);
         assert_eq!(cast_result::FAILED_FIZZLE, 29);
         assert_eq!(cast_result::FAILED_LINE_OF_SIGHT, 42);
         assert_eq!(cast_result::FAILED_OUT_OF_RANGE, 89);

@@ -123,6 +123,7 @@ use mangos_db::character_load::{
 };
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::corpse::{Corpse, CorpseAppearance, CorpseType};
+use mangos_entities::gameobject::GameObject;
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
 use mangos_entities::unit::{DeathState, UNIT_STATE_CAN_NOT_REACT_OR_LOST_CONTROL};
 use mangos_guid::ObjectGuid;
@@ -135,8 +136,12 @@ use mangos_world_data::creature_template::{
     CREATURE_TYPE_BEAST, CREATURE_TYPE_CRITTER, CREATURE_TYPE_HUMANOID, CREATURE_TYPE_UNDEAD,
     CreatureInfo, CreatureTemplates,
 };
+use mangos_world_data::gameobject_template::{
+    GameObjectInfo, GameObjectTemplates, TYPE_SPELL_FOCUS,
+};
 use mangos_world_data::item_prototype::{ItemPrototype, ItemSpell, MAX_ITEM_PROTO_SPELLS};
 use mangos_world_data::spawn_support::{CreatureDisplayInfoAddon, DisplayInfoAddons};
+use mangos_world_data::spawns::{GameObjectSpawn, WorldLocation};
 
 use crate::WorldRng;
 use crate::loot::{LootState, LootTap};
@@ -10338,18 +10343,59 @@ fn probe_410_gat16b_ex3_offhand_fails_27() {
     assert_eq!(packets[0][5], 27, "wire byte must be 27");
 }
 
-/// JEF-410 GAT-16c focus: `RequiresSpellFocus` spell with no GO in 10yd must
+/// JEF-410 GAT-16c focus helper: spawns a spell-focus GO
+/// (`TYPE_SPELL_FOCUS`, data0 = focus id, data1 = range) at the
+/// caster's park spot (0,0,10) and files it on the map, via the
+/// fixture-store convention (`spawn_from_db` + direct insert;
+/// no rig fixtures).
+fn stage_focus_go(fix: &mut Fixture, entry: u32, focus_id: u32, dist: f32) {
+    let mut data = [0i32; 24];
+    data[0] = focus_id as i32;
+    data[1] = dist as i32;
+    let info = GameObjectInfo {
+        id: entry,
+        go_type: TYPE_SPELL_FOCUS,
+        data,
+        ..Default::default()
+    };
+    let templates = GameObjectTemplates::from_entries_for_tests(vec![info]);
+    let spawn = GameObjectSpawn {
+        id: entry,
+        position: WorldLocation {
+            map_id: 0,
+            x: 0.0,
+            y: 0.0,
+            z: 10.0,
+            o: 0.0,
+        },
+        ..Default::default()
+    };
+    let go = GameObject::spawn_from_db(
+        entry,
+        &spawn,
+        &templates,
+        0,
+        fix.map.now_unix,
+        false,
+        false,
+        &mut fix.map.rng,
+    )
+    .expect("spawn focus GO");
+    let guid = go.world.object.object_guid();
+    fix.map.gameobjects.insert(guid, go);
+}
+
+/// JEF-410 GAT-16c focus: `RequiresSpellFocus` spell with no GO in range must
 /// fail `REQUIRES_SPELL_FOCUS` (94, first-hand `SpellDefines.h:460`) — C++
-/// `GameObjectFocusCheck` in 10yd (`Spell.cpp:7301-7311`). Staging: custom
-/// 91821 (fixer must wire the focus id; Rust `SpellEntry` has no focus field
-/// yet, so the row carries no focus and the arm is unmodeled). GO absent.
+/// `GameObjectFocusCheck` (`Spell.cpp:7301-7311`). Staging: custom 91821
+/// with `requires_spell_focus = 1`. GO absent.
 /// RED pre-fix: `Started`.
 #[test]
-#[ignore = "JEF-410 GAT-16c: focus absent must fail 94 (RED Started)"]
 fn probe_410_gat16c_focus_absent_fails_94() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91821);
     row.effects[0] = fx1(2, 6, 0);
+    row.requires_spell_focus = 1;
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41074);
     let p1 = fix.p1;
@@ -10382,21 +10428,22 @@ fn probe_410_gat16c_focus_absent_fails_94() {
 }
 
 /// JEF-410 GAT-16c focus guard: focus GO present must allow (`Started`).
-/// Staging mirrors the 94 leg (same 91821; GO presence unmodeled pre-fix, so
-/// both sides `Started` today). GREEN both by design; pins the allow for the
-/// fixer, who must add the focus field + 10yd GO lookup.
+/// Staging mirrors the 94 leg (same 91821 with `requires_spell_focus = 1`)
+/// plus a spawned spell-focus GO (focus 1, dist 10) at the caster's feet.
+/// GREEN by design; pins the allow.
 #[test]
-#[ignore = "JEF-410 GAT-16c: focus present allows (GREEN both)"]
 fn probe_410_gat16c_focus_present_allows() {
     let mut stores = trace_stores();
     let mut row = gate_spell(91821);
     row.effects[0] = fx1(2, 6, 0);
+    row.requires_spell_focus = 1;
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41075);
     let p1 = fix.p1;
     let hum = fix.hum;
     fix.map.now_ms = 0;
     park_duel(&mut fix, p1, hum);
+    stage_focus_go(&mut fix, 918_210, 1, 10.0);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);

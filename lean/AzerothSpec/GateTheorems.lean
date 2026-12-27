@@ -327,6 +327,11 @@ theorem failedOutOfRange_eq : failedOutOfRange = 89 := rfl
 /-- `SPELL_FAILED_PACIFIED = 90`. -/
 theorem failedPacified_eq : failedPacified = 90 := rfl
 
+/-- `SPELL_FAILED_REQUIRES_SPELL_FOCUS = 94` (410-GAT-16c:
+the spell-focus arm, `Spell.cpp:7300-7313`). -/
+theorem failedRequiresSpellFocus_eq :
+    failedRequiresSpellFocus = 94 := rfl
+
 /-- `SPELL_FAILED_SILENCED = 96`. -/
 theorem failedSilenced_eq : failedSilenced = 96 := rfl
 
@@ -2325,6 +2330,13 @@ theorem gateItemArms_cases (s : SpellInfo) (t : CastTarget)
     rcases targetItemDeny_cases s (.item guid) o with h|h|h|h|h <;>
       simp only [gateItemArms, h] <;> simp_all
 
+/-- GAT-16c: the focus arm is a none-or-94 gate. -/
+theorem focusDeny_cases (s : SpellInfo) (c : CasterInfo) :
+    focusDeny s c = none
+      ∨ focusDeny s c = some failedRequiresSpellFocus := by
+  unfold focusDeny
+  split_ifs <;> simp_all
+
 /-- Reagent/totem tail cases: none, 40, or 38. -/
 theorem gateReagentTail_cases (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (o : CastOptions) :
@@ -2334,8 +2346,12 @@ theorem gateReagentTail_cases (spells : List SpellInfo)
   unfold gateReagentTail
   split_ifs <;> simp_all
 
+set_option maxHeartbeats 800000 in
+-- Heartbeat budget: the focus case-split doubles the
+-- phase-1 leaves (21 to 42) over an unchanged split phase;
+-- the bound covers that constant factor only.
 /-- P-GAT-10 code set: only 40, 38, 68, 1, 2, 25,
-26, 27, 45, 23, or pass. -/
+26, 27, 45, 94, 23, or pass. -/
 theorem gateReagents_code_set (spells : List SpellInfo)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) :
@@ -2349,18 +2365,21 @@ theorem gateReagents_code_set (spells : List SpellInfo)
       ∨ gateReagents spells c s t v o = some failedEquippedMainhand
       ∨ gateReagents spells c s t v o = some failedEquippedOffhand
       ∨ gateReagents spells c s t v o = some failedMainhandEmpty
+      ∨ gateReagents spells c s t v o = some failedRequiresSpellFocus
       ∨ gateReagents spells c s t v o
         = some excGate7FailedDontReport := by
   have hc := consumableDeny_cases s t v o
   have hi := gateItemArms_cases s t c o
+  have hf := focusDeny_cases s c
   have htl := gateReagentTail_cases spells c s o
   simp only [gateReagents]
-  -- Phase 1: consumable and item arms. `split_ifs` is the
-  -- last step here so the `simp_all` below stays chain-final
-  -- (flexible-tactic lint).
+  -- Phase 1: consumable, item, and focus arms. `split_ifs`
+  -- is the last step here so the `simp_all` below stays
+  -- chain-final (flexible-tactic lint).
   rcases hc with hc1|hc1|hc1 <;>
     rcases hi with hi1|hi1|hi1|hi1|hi1|hi1|hi1 <;>
-    simp only [hc1, hi1] <;>
+    rcases hf with hf1|hf1 <;>
+    simp only [hc1, hi1, hf1] <;>
     split_ifs
   -- Phase 2: close every leaf, all goals (`all_goals`:
   -- a bare tactic would close only the first leaf).
@@ -2617,6 +2636,95 @@ theorem gateReagents_equipped_fitted_weapon_pin :
       (.unit 2) fxVictim
       fxOpts
       = none := by decide
+
+/-- GAT-16c pin: a focus-0 spell skips the arm silently,
+even with a matching GO staged (the oracle `if` is
+false). -/
+theorem gateReagents_focus_zero_skip_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 10, dist := 0,
+             spawned := true, isFocusType := true }] }
+      fxSpell
+      (.unit 2) fxVictim
+      fxOpts
+      = none := by decide
+
+/-- GAT-16c pin: a focus spell with no staged GO fails
+`REQUIRES_SPELL_FOCUS`. -/
+theorem gateReagents_focus_absent_pin :
+    gateReagents []
+      fxCaster
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedRequiresSpellFocus := by decide
+
+/-- GAT-16c pin: a matching spawned focus GO in range
+passes the arm. -/
+theorem gateReagents_focus_present_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 10, dist := 0,
+             spawned := true, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = none := by decide
+
+/-- GAT-16c pin: a different focus id does not satisfy
+the arm. -/
+theorem gateReagents_focus_wrong_id_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 2, maxDist := 10, dist := 0,
+             spawned := true, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedRequiresSpellFocus := by decide
+
+/-- GAT-16c pin: the range bound is strict — a GO at
+exactly its own `dist` fails. -/
+theorem gateReagents_focus_far_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 10, dist := 10,
+             spawned := true, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedRequiresSpellFocus := by decide
+
+/-- GAT-16c pin: a despawned matching GO does not satisfy
+the arm. -/
+theorem gateReagents_focus_despawned_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 10, dist := 0,
+             spawned := false, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedRequiresSpellFocus := by decide
+
+/-- GAT-16c pin: a non-focus-type GO does not satisfy the
+arm, even with a matching id in range. -/
+theorem gateReagents_focus_wrong_type_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 10, dist := 0,
+             spawned := true, isFocusType := false }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedRequiresSpellFocus := by decide
 
 /-! ## P-GAT-11 combo points -/
 
