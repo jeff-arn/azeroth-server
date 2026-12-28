@@ -448,6 +448,15 @@ pub struct UnitBase {
     pub attack_timers: [u32; 2],
     /// Current melee victim.
     pub melee_victim: Option<ObjectGuid>,
+    /// Queued extra attacks (`m_extraAttacks`, `Unit.h:902`):
+    /// count of extra main-hand swings the next main-hand
+    /// swing tick must fire before resetting the main timer
+    /// (`Unit.cpp:284-301`, JEF-494). Queued by
+    /// `Map::queue_extra_attack`; drained only by a normal
+    /// main-hand swing — off-hand and extra swings never
+    /// touch it (the `:2164` `!extra` arm; kept distinct
+    /// from JEF-474's next-swing spell slot).
+    pub extra_attacks: u32,
     /// Map ms clock of the last damage dealt or taken (player
     /// combat-drop approximation).
     pub last_combat_ms: u32,
@@ -604,6 +613,7 @@ impl UnitBase {
             gcd_map: std::collections::HashMap::new(),
             attack_timers: [0, 0],
             melee_victim: None,
+            extra_attacks: 0,
             last_combat_ms: 0,
             damage_taken_history: std::collections::HashMap::new(),
             last_damage_taken_ms: 0,

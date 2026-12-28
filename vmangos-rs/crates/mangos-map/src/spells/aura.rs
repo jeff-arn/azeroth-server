@@ -2770,10 +2770,10 @@ impl Map {
     /// default-config disable/enable plus the
     /// config-true temporary-unsummon/resummon pair
     /// (`pet_mount_transition`). The
-    /// extra-attack reset is a
-    /// permanent deviation: no `m_extraAttacks`
-    /// runtime exists (same missing state as the
-    /// `ADD_EXTRA_ATTACKS` permanent).
+    /// extra-attack reset needs nothing: C++
+    /// `ResetExtraAttacks` has no in-tree callers, so the
+    /// queued count correctly survives recompute (queue
+    /// exists as `extra_attacks` since JEF-494).
     #[allow(clippy::too_many_lines)] // mount/dismount/transform/form recompute arms
     pub(crate) fn refresh_display(&mut self, guid: ObjectGuid) {
         use mangos_entities::creature::{

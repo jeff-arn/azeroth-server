@@ -324,9 +324,11 @@ when a defender parries, C++ hastes the defender's nearer timer
 by 40% of its swing interval, floored at 20% remaining,
 `Unit.cpp:1604-1638`; the Rust parry outcome now hastens the
 victim's nearer timer the same way (`ai.rs` Parry arm, JEF-493),
-unmodeled on the Lean step), EXC-TMR-4 (no extra-attack queue:
+unmodeled on the Lean step), EXC-TMR-4 (extra-attack queue:
 C++ drains queued extra attacks before the decrement,
-`Unit.cpp:284-301`; Rust procs have no swing-timer hook).
+`Unit.cpp:284-301`; Rust drains the queue on the normal
+main-hand swing (`ai.rs`, JEF-494 — off-hand and extra
+swings never drain), unmodeled on the Lean step).
 
 Divergence history: W3-s2 found the off-hand gated on the main
 hand — the whole step returned early when the main timer was

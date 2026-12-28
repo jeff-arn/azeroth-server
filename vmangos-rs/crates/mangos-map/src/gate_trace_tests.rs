@@ -14142,18 +14142,31 @@ fn probe_tmr_492_ranged_tick() {
     eprintln!("492 timers (no tick API) => {timers:?}");
 }
 
-/// JEF-494 COMPILE-FAIL (commented out post-evidence-capture; the
-/// E0599 below is the RED evidence): extra-attack queue API.
-/// `Map::queue_extra_attack` does not exist.
+/// JEF-494: extra-attack queue + drain (`Unit.cpp:284-301`,
+/// `Unit.h:902` + `:1023-1026`). Staging: p1 on p2 (parked
+/// duel). WANT: (a) one queued extra attack drains as exactly
+/// one extra BASE swing, then the queue resets to 0 and the
+/// main timer resets (the normal swing for this tick is
+/// preempted, as the oracle's `ResetAttackTimer` sizing
+/// preempts it); (b) an off-hand-only tick never drains the
+/// queue (one LEFTSWING, queue still 1); (c) a queued pair
+/// drains as exactly two extra BASE swings with no recursive
+/// drain, then resets. NOW (RED pre-fix): no `queue_extra_attack`
+/// API — error[E0599], evidence preserved in the comments below.
 #[test]
 fn probe_tmr_494_extra_attack() {
-    // RED evidence (captured pre-comment):
+    // RED evidence (captured pre-fix):
     // error[E0599]: no method named `queue_extra_attack` found for
     // struct `map::Map` in the current scope
     //  --> crates/mangos-map/src/gate_trace_tests.rs:13881:13
     //  fix.map.queue_extra_attack(p1, 1);
-    // WANT post-fix: the queue API exists and one extra swing fires.
-    let mut fix = setup(49401);
+    // WANT post-fix: the queue API exists and the queued extras drain.
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_OFF_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91781, 7, 22, 1500));
+    let mut fix = setup_with_stores(stores, 49401);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
@@ -14161,15 +14174,85 @@ fn probe_tmr_494_extra_attack() {
     set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
     set_unit_life(&mut fix.map, p2, true, 60, 5000, 5000, 0, false).expect("victim life");
     fix.map.attack_start(p1, p2);
-    // fix.map.queue_extra_attack(p1, 1); // E0599: no such method
+    let _ = fix.map.drain_events();
+    let count_swings = |fix: &mut Fixture, to: ObjectGuid| {
+        fix.map
+            .drain_events()
+            .iter()
+            .filter(|e| {
+                matches!(&e, crate::map::MapEvent::Packet { to: dest, packet }
+                    if *dest == to && packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+            })
+            .count()
+    };
+    // (a) queue one: exactly one extra BASE swing, then reset.
+    fix.map.queue_extra_attack(p1, 1);
     fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 9999];
     fix.map.update_melee_attacking(p1);
-    let events = fix.map.drain_events();
-    let swings = events
-        .iter()
-        .filter(|e| {
-            matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
-        })
-        .count();
-    eprintln!("494 swings (no queue API) => {swings}");
+    let swings = count_swings(&mut fix, p1);
+    eprintln!("494 leg-a swings => {swings}");
+    assert_eq!(
+        swings, 1,
+        "WANT post-fix: drain fires exactly one extra BASE swing"
+    );
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").extra_attacks,
+        0,
+        "WANT post-fix: queue resets after the drain"
+    );
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").attack_timers[0],
+        2000,
+        "WANT post-fix: BASE timer resets (normal swing preempted)"
+    );
+    // (b) off-hand-only tick never drains: equip the offhand, queue
+    // one, leave the main timer unready.
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 43);
+    fix.map.player_mut(p1).expect("caster").can_dual_wield = true;
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7152, 91781, INVENTORY_SLOT_ITEM_START));
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_OFF_HAND),
+        Some(7152),
+        "weapon landed in offhand (staging pin)"
+    );
+    assert!(fix.map.have_offhand_weapon(p1), "staging: p1 dual-wields");
+    let _ = fix.map.drain_events();
+    fix.map.queue_extra_attack(p1, 1);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [9999, 0];
+    fix.map.update_melee_attacking(p1);
+    let swings = count_swings(&mut fix, p1);
+    eprintln!("494 leg-b swings => {swings}");
+    assert_eq!(
+        swings, 1,
+        "WANT post-fix: off-hand tick swings once without draining"
+    );
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").extra_attacks,
+        1,
+        "WANT post-fix: off-hand swing leaves the queue queued"
+    );
+    // (c) queued pair drains as exactly two extras, no recursion.
+    fix.map.queue_extra_attack(p1, 1);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 1500];
+    fix.map.update_melee_attacking(p1);
+    let swings = count_swings(&mut fix, p1);
+    eprintln!("494 leg-c swings => {swings}");
+    assert_eq!(
+        swings, 2,
+        "WANT post-fix: queued pair drains as exactly two extra BASE swings"
+    );
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").extra_attacks,
+        0,
+        "WANT post-fix: queue resets after the pair drain"
+    );
 }

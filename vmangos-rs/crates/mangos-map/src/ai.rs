@@ -2151,6 +2151,21 @@ impl Map {
         self.broadcast_movement(attacker, &packet);
     }
 
+    /// Queue extra attacks (`Unit.h:1024` `AddExtraAttack`): the
+    /// spell-effect half also arms the update flag
+    /// (`SpellEffects.cpp:5167` + `Unit.h:1029`), but the Rust
+    /// swing path drains inline on the next normal main-hand
+    /// swing, so the queued count alone schedules the drain
+    /// (JEF-494). Off-hand and extra-attack swings never queue
+    /// or drain here (the `:2164` `!extra` arm); the
+    /// next-swing melee-spell slot (`:2168-2174`) stays
+    /// JEF-474's, untouched.
+    pub fn queue_extra_attack(&mut self, attacker: ObjectGuid, count: u32) {
+        if let Some(u) = self.unit_base_mut(attacker) {
+            u.extra_attacks = u.extra_attacks.saturating_add(count);
+        }
+    }
+
     /// Melee attack stop + `SMSG_ATTACKSTOP` (packed
     /// guids + trailing 0).
     pub fn attack_stop(&mut self, attacker: ObjectGuid) {
@@ -3048,7 +3063,43 @@ impl Map {
             }
             return;
         }
-        if main_ready {
+        // Extra-attack drain (`Unit.cpp:284-301`, JEF-494): a
+        // queued count fires here, on the main-hand slot only,
+        // preempting the normal swing for this tick (C++ drains
+        // in `Update` and resets the BASE timer, so no normal
+        // swing follows). Off-hand and extra-attack swings
+        // never drain the queue (the `:2164` `!extra` arm —
+        // the 474 (b)(c) mirror); the next-swing melee-spell
+        // slot (`:2168-2174`) stays JEF-474's, untouched.
+        // Deviation noted in READY: C++ drains with no
+        // timer-readiness gate, so a queue set while the main
+        // timer runs still fires that tick; Rust waits for the
+        // next main-ready tick (bounded by one swing interval,
+        // no golden stages it).
+        let mut extra_drained = false;
+        if main_ready
+            && self
+                .unit_base(attacker)
+                .is_some_and(|u| u.extra_attacks > 0)
+        {
+            while self
+                .unit_base(attacker)
+                .is_some_and(|u| u.extra_attacks > 0)
+            {
+                self.melee_swing(attacker, victim, false);
+                if let Some(u) = self.unit_base_mut(attacker) {
+                    if u.extra_attacks > 0 {
+                        u.extra_attacks -= 1;
+                    }
+                }
+            }
+            let swing_ms = self.swing_time_ms(attacker);
+            if let Some(u) = self.unit_base_mut(attacker) {
+                u.attack_timers[0] = swing_ms;
+            }
+            extra_drained = true;
+        }
+        if main_ready && !extra_drained {
             // Same-tick separation (`Unit.cpp:408-416`,
             // JEF-542): a main-hand swing pushes a nearly-ready
             // off-hand timer out to the 200 ms display floor

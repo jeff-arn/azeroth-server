@@ -24,8 +24,9 @@
 //! aura-script dispatch at the oracle's position
 //! (empty table — no oracle script overrides it);
 //! the Flurry
-//! extra-attack (windfury) gate needs the
-//! `m_extraAttacks` runtime; Viscidus text emotes are
+//! extra-attack (windfury) proc-to-queue wiring is pending
+//! (`Map::queue_extra_attack` runtime exists since JEF-494);
+//! Viscidus text emotes are
 //! cosmetic-only; weapon-enchant combat spells
 //! (`CastItemCombatSpell`) have no runtime.
 
@@ -780,10 +781,11 @@ impl Map {
         proc_ex: u32,
         is_victim: bool,
     ) -> Option<(bool, bool)> {
-        // Flurry's extra-attack (windfury) gate needs the
-        // `m_extraAttacks` runtime: recorded deviation,
-        // the last-charge crit gate in `haste_aura_proc`
-        // stays.
+        // Flurry's extra-attack (windfury) gate needs
+        // proc-to-queue wiring (runtime exists as
+        // `Map::queue_extra_attack` since JEF-494):
+        // recorded deviation, the last-charge crit gate
+        // in `haste_aura_proc` stays.
         // Sap weapon procs never fire.
         if matches!(aura_spell.id, 14076 | 14094 | 14095) {
             return Some((false, false));
@@ -1878,8 +1880,9 @@ impl Map {
         // delay has no Rust counterpart — procs run
         // synchronously, so the point lands after the
         // finishing move exactly). The extra-attack
-        // gate is a permanent deviation: no
-        // `m_extraAttacks` runtime exists.
+        // gate wiring is pending: the runtime exists
+        // (`Map::queue_extra_attack` since JEF-494) but
+        // this trigger does not queue yet.
         if trigger_id == 15250 {
             let main = self.unit_base(owner).and_then(|u| u.melee_victim);
             if target.is_none_or(|t| Some(t) != main) {
