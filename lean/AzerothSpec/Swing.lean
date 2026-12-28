@@ -54,6 +54,13 @@ by pushing the other timer up on every swing (`Unit.cpp:410-415`,
 same tick (see `updateMelee`). The value is recorded here only. -/
 def excTmr2AttackDisplayDelayMs : Nat := 200
 
+/-- `DelayAutoAttacks` push-out delay (Rust literal `100` at
+`ai.rs:3039` and `:3044`; C++ `Unit.cpp:378-386`,
+`max(batch, 100)`). The spell-batching interval is unmodeled
+(instant casts apply synchronously, `spells.rs`), so only the
+100 ms floor is recorded here. -/
+def delayAutoAttacksMs : Nat := 100
+
 /-- `SPELL_AURA_MOD_ATTACKSPEED` aura type id (Rust
 `mangos-spells/src/defines.rs:127`): hastes all three slots. -/
 def auraModAttackSpeed : Nat := 9
@@ -294,10 +301,13 @@ exactly as Rust:
   Timers keep ticking underneath (SW-1 is unconditional), so a
   swing held by a cast fires on the first tick after it ends.
 * Script toggle / fleeing: idle.
-* Both hands unready, or victim out of reach: idle. EXC-TMR-6:
-  C++ pushes a ready timer out by a batching delay when out of
-  range (`DelayAutoAttacks`, `Unit.cpp:378-386`, called at :433);
-  Rust leaves it at `0` and retries next tick.
+* Both hands unready: idle.
+* Victim out of reach with at least one ready hand: no swing,
+  each ready timer pushed out to `delayAutoAttacksMs` (JEF-496:
+  Rust `ai.rs:3024-3047`, C++ `DelayAutoAttacks`,
+  `Unit.cpp:378-386`, called at :433). EXC-TMR-6 narrowed: the
+  facing (`:440`) and cant-attack (`:447`) push-out arms stay
+  unmodeled — Rust has no facing gate (EXC-TMR-7).
 * Otherwise each ready hand resets to its own field interval
   and swings, independently: a ready main hand swings even
   when the off-hand is on cooldown or no off-hand weapon is
@@ -329,8 +339,12 @@ def updateMelee (s : SwingTimers) (inp : MeleeInputs) : MeleeOutcome :=
     { meleeIdle s with stopped := true }
   else if inp.castOccupied then meleeIdle s
   else if inp.meleeBlocked then meleeIdle s
-  else if (!mainReady s && !(inp.haveOffhand && offReady s)) ||
-      !inp.canReach then meleeIdle s
+  else if !mainReady s && !(inp.haveOffhand && offReady s) then meleeIdle s
+  else if !inp.canReach then
+    { meleeIdle s with timers :=
+        { main := if mainReady s then delayAutoAttacksMs else s.main
+          off := if inp.haveOffhand && offReady s then delayAutoAttacksMs
+            else s.off } }
   else
     { timers :=
         { main := if mainReady s then swingTimeMs inp.mainField else s.main

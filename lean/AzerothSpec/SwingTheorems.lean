@@ -53,6 +53,10 @@ record (C++ only; never applied by the model). -/
 theorem excTmr2AttackDisplayDelayMs_eq :
     excTmr2AttackDisplayDelayMs = 200 := rfl
 
+/-- The JEF-496 push-out delay stays exactly the 100 ms floor
+(C++ `max(batch, 100)` with the batching interval unmodeled). -/
+theorem delayAutoAttacksMs_eq : delayAutoAttacksMs = 100 := rfl
+
 /-- The four haste aura-type ids and the HASTE spell-mod op id. -/
 theorem haste_ids :
     auraModAttackSpeed = 9 ∧ auraModMeleeHaste = 138 ∧
@@ -334,16 +338,40 @@ theorem updateMelee_of_meleeBlocked {s : SwingTimers}
     updateMelee s inp = meleeIdle s := by
   simp [updateMelee, hv, ha, hva, hc, hb]
 
-/-- Out of reach with a ready main timer: idle, and the ready
-timer is left at zero for the next tick (EXC-TMR-6 pin: no
-`DelayAutoAttacks` push-out in the modeled Rust side). -/
+/-- Out of reach with a ready main timer: no swing, and the
+ready main timer is pushed out to `delayAutoAttacksMs` (JEF-496:
+`DelayAutoAttacks`, `Unit.cpp:378-386`, called at :433; the
+batching interval is unmodeled, 100 ms floor). EXC-TMR-6 narrowed:
+facing (`:440`) and cant-attack (`:447`) arms stay unmodeled. -/
 theorem updateMelee_of_not_canReach {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hr : inp.canReach = false) :
-    updateMelee s inp = meleeIdle s := by
-  simp [updateMelee, hv, ha, hva, hc, hb, hr]
+    (hr : inp.canReach = false) (hm : s.main = 0) :
+    (updateMelee s inp).timers.main = delayAutoAttacksMs ∧
+      (updateMelee s inp).mainSwung = false ∧
+      (updateMelee s inp).offSwung = false ∧
+      (updateMelee s inp).stopped = false := by
+  have hmr : mainReady s = true := by
+    simp [mainReady, Timer.readyNat, hm]
+  simp [updateMelee, hv, ha, hva, hc, hb, hr, hmr, meleeIdle]
+
+/-- Out of reach with a ready off-hand (dual-wielding): no swing,
+and the ready off timer is pushed out to `delayAutoAttacksMs`
+(JEF-496, same oracle arms as the main-hand pin). -/
+theorem updateMelee_of_not_canReach_off {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hr : inp.canReach = false) (hof : inp.haveOffhand = true)
+    (ho : s.off = 0) :
+    (updateMelee s inp).timers.off = delayAutoAttacksMs ∧
+      (updateMelee s inp).mainSwung = false ∧
+      (updateMelee s inp).offSwung = false ∧
+      (updateMelee s inp).stopped = false := by
+  have hor : offReady s = true := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hr, hof, hor, meleeIdle]
 
 /-- JEF-321 (closed): the off-hand swings on its own while the
 main hand is on cooldown — with the main timer unready, an
@@ -368,36 +396,38 @@ theorem updateMelee_offhand_independent {s : SwingTimers}
     simp [offReady, Timer.readyNat, ho]
   simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
 
-/-- Both hands unready with the victim in reach: idle, timers
-untouched (the C++ `Unit.cpp:395-396` early-out shape). -/
+/-- Both hands unready: idle, timers untouched (the C++
+`Unit.cpp:395-396` early-out shape). Reach is irrelevant here:
+the unready arm fires before the reach check (JEF-496 split the
+old combined arm). -/
 theorem updateMelee_of_both_unready {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true)
     (hm : s.main ≠ 0) (ho : s.off ≠ 0) :
     updateMelee s inp = meleeIdle s := by
   have hmr : mainReady s = false := by
     simp [mainReady, Timer.readyNat, hm]
   have hor : offReady s = false := by
     simp [offReady, Timer.readyNat, ho]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hmr, hor]
+  simp [updateMelee, hv, ha, hva, hc, hb, hmr, hor]
 
 /-- A ready off-hand with no weapon equipped never swings alone:
-main on cooldown, off timer at zero, unarmed, victim in reach —
-idle. -/
+main on cooldown, off timer at zero, unarmed — idle. Reach is
+irrelevant: without an off-hand weapon the off arm stays unready,
+so the unready arm fires first (JEF-496 split). -/
 theorem updateMelee_of_unarmed_off_ready {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (hof : inp.haveOffhand = false)
+    (hof : inp.haveOffhand = false)
     (hm : s.main ≠ 0) (ho : s.off = 0) :
     updateMelee s inp = meleeIdle s := by
   have hmr : mainReady s = false := by
     simp [mainReady, Timer.readyNat, hm]
   have hor : offReady s = true := by
     simp [offReady, Timer.readyNat, ho]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+  simp [updateMelee, hv, ha, hva, hc, hb, hof, hmr, hor]
 
 /-- Main swing: with every gate open and the main timer ready, the
 main timer resets to the field interval and the swing reports. -/

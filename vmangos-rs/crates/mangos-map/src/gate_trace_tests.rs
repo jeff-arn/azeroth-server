@@ -13086,7 +13086,6 @@ fn probe_tmr_495_attack_start() {
 /// timers pushes timers to >=100. Staging: victim 30yd out, timers
 /// [0, 0]. WANT: no swing event, timers >= 100. NOW (RED): stays 0.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-496 staged RED; adopted by its fixer."]
 fn probe_tmr_496_swing_range() {
     let mut fix = setup(49601);
     let p1 = fix.p1;

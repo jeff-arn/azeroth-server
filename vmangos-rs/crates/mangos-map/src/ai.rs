@@ -3021,7 +3021,29 @@ impl Map {
             && self
                 .unit_base(attacker)
                 .is_some_and(|u| u.attack_timers[1] == 0);
-        if (!main_ready && !off_ready) || !self.can_reach_melee(attacker, victim) {
+        if !main_ready && !off_ready {
+            return;
+        }
+        if !self.can_reach_melee(attacker, victim) {
+            // `Unit.cpp:378-386` (`DelayAutoAttacks`) on the
+            // `ATTACK_RESULT_NOT_IN_RANGE` arm (`:433`, JEF-496):
+            // a swing attempt vs an out-of-reach victim pushes
+            // each ready timer out instead of retrying at 0. The
+            // spell-batching interval is unmodeled (instant casts
+            // apply synchronously, `spells.rs`), so this is the
+            // 100 ms floor. Facing / cant-attack arms (`:440` /
+            // `:447`) stay unmodeled (EXC-TMR-6 narrowed,
+            // EXC-TMR-7 open).
+            if main_ready {
+                if let Some(u) = self.unit_base_mut(attacker) {
+                    u.attack_timers[0] = 100;
+                }
+            }
+            if off_ready {
+                if let Some(u) = self.unit_base_mut(attacker) {
+                    u.attack_timers[1] = 100;
+                }
+            }
             return;
         }
         if main_ready {
