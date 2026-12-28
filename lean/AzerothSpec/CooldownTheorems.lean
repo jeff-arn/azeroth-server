@@ -31,7 +31,8 @@ EXC-CD-8 is CLOSED by JEF-558 (single-mod choosing + fade fold-in:
 CLOSED by JEF-558 GCD-4 (map-update subtraction, `gcdDuration_*`
 pins below); EXC-CD-5 is CLOSED by JEF-558 CD-5
 (`armGcdCategory_*` + `rearmAfterPlain_*` pins below); EXC-CD-10
-describes behavior with no Rust counterpart to pin.
+is CLOSED by JEF-558 CD-10 (`rangedBonus_*` + `rearmAfterItem_*`
++ plain/fade augmented-arm pins below).
 EXC-GCD-3 is CLOSED by 557-GCD3 (haste-scale
 plus [1000, 1500] clamp, pinned by the `gcdDuration_haste_*` and
 `gcdHasteApplies_*` theorems below). EXC-GCD-1 is closed (W2b):
@@ -127,6 +128,18 @@ def flaggedSpell : SpellCooldownInfo where
   id := 101
   category := 351
   attributes := 0
+  attributesEx3 := 0
+  recoveryTime := 2000
+  categoryRecoveryTime := 3000
+  startRecoveryCategory := 0
+  startRecoveryTime := 1500
+
+/-- Fixture: plainSpell recast as a ranged-slot spell (EXC-CD-10),
+for the ranged-bonus pins. -/
+def rangedSpell : SpellCooldownInfo where
+  id := 101
+  category := 7
+  attributes := 0x2
   attributesEx3 := 0
   recoveryTime := 2000
   categoryRecoveryTime := 3000
@@ -1256,6 +1269,17 @@ theorem cooldownDurations_other_row_pin :
 
 /-! ## Add-path expiries: `expiry = now + duration` -/
 
+/-- With the default read the augmented base is the raw base: the
+CD-10 arm is identity on `rangedMs = 0`, whatever the gate says.
+Lets the pre-CD-10 generic pins below unfold the new arm without
+restating (their calls elaborate the default). -/
+theorem augmented_base_of_zero_ms (n : Nat) (c : Prop) [Decidable c]
+    (ip : Bool) (sp : SpellCooldownInfo) :
+    n + (if c then rangedBonus ip sp 0 else 0) = n := by
+  have h0 : rangedBonus ip sp 0 = 0 := by simp [rangedBonus]
+  rw [h0]
+  simp
+
 /-- Plain add, spell entry: with the add not blocked and both the
 raw and modded recoveries positive, the spell key holds exactly
 `now + moddedDuration recovery` afterwards, permanent exactly for
@@ -1276,6 +1300,7 @@ theorem addCooldowns_spell_lookup (s : Store) (now c : Nat) (ip : Bool)
   have hrecne : sp.recoveryTime ≠ 0 := Nat.ne_of_gt hrec
   unfold addCooldowns
   simp only [Option.isNone_none, hpass, hguard, hrec, hmod, hrecne,
+    augmented_base_of_zero_ms,
     ne_eq, gt_iff_lt, decide_not, decide_true, decide_false,
     decide_eq_true_eq, decide_eq_false_iff_not,
     Bool.and_false, Bool.false_eq_true, Bool.and_self,
@@ -1305,6 +1330,7 @@ theorem addCooldowns_category_lookup (s : Store) (now c : Nat) (ip : Bool)
         cooldownOnEvent sp, 0, sp.id⟩ := by
   unfold addCooldowns
   simp only [Option.isNone_none, hpass, hguard, hrec, hcat, hcatrec,
+    augmented_base_of_zero_ms,
     ne_eq, gt_iff_lt, not_false_eq_true, decide_true,
     decide_eq_true_eq, Bool.and_false, Bool.false_eq_true,
     Bool.and_self, Bool.true_and, Bool.and_true, Bool.and_eq_true,
@@ -1327,7 +1353,8 @@ theorem addCooldowns_category_modded_lookup (s : Store) (now c : Nat) (ip : Bool
         cooldownOnEvent sp, 0, sp.id⟩ := by
   unfold addCooldowns
   simp only [Option.isNone_none, hpass, hguard, hrec, hcat, hcatrec,
-    hmod, ne_eq, gt_iff_lt, lt_self_iff_false, not_false_eq_true,
+    hmod, augmented_base_of_zero_ms,
+    ne_eq, gt_iff_lt, lt_self_iff_false, not_false_eq_true,
     decide_true, decide_false, Bool.and_false, Bool.false_eq_true,
     Bool.and_self, Bool.true_and, Bool.and_true, ↓reduceIte]
   exact lookup_insert_self _ _ _ _
@@ -1910,5 +1937,186 @@ theorem applyEquipCooldown_single_pin :
     ignoresCasterMods, insert, remove, categoryKey, categoryKeyTag,
     attrPassive, attrCooldownOnEvent, attrEx3IgnoreCasterModifiers,
     flagNoEquipCooldown, triggerOnUse, equipLockoutMs]
+
+/-! ## EXC-CD-10 CLOSED (JEF-558 CD-10): ranged-slot recovery bonus
++ item-tail re-arm -/
+
+/-- The no-reset Ex2 bit (`SpellDefines.h:870`). -/
+theorem attrEx2DoNotResetCombatTimers_eq :
+    attrEx2DoNotResetCombatTimers = 0x0002_0000 := rfl
+
+/-- EXC-CD-10 CLOSED (bonus gate applies): a player ranged-slot
+spell without the no-reset bit takes the full read. -/
+theorem rangedBonus_applies_pin :
+    rangedBonus true { plainSpell with attributes := 0x2 } 2000
+      = 2000 := by
+  decide
+
+/-- EXC-CD-10 CLOSED (player-only): a creature reads 0, matching
+`Creature::AddCooldown` (no such term there). -/
+theorem rangedBonus_creature_skips_pin :
+    rangedBonus false { plainSpell with attributes := 0x2 } 2000
+      = 0 := by
+  decide
+
+/-- EXC-CD-10 CLOSED (non-ranged): no slot bit, no bonus. -/
+theorem rangedBonus_nonranged_skips_pin :
+    rangedBonus true plainSpell 2000 = 0 := by
+  decide
+
+/-- EXC-CD-10 CLOSED (no-reset): autoshoot shapes skip the bonus. -/
+theorem rangedBonus_ex2_skips_pin :
+    rangedBonus true
+      { rangedSpell with attributesEx2 := 0x0002_0000 } 2000
+      = 0 := by
+  decide
+
+/-- EXC-CD-10 CLOSED (plain arm): a player ranged-slot spell
+records recovery + ranged (here `2000 + 2000`). -/
+theorem addCooldowns_ranged_adds_pin :
+    lookup (addCooldowns emptyStore 0 42 true
+      { plainSpell with attributes := 0x2 } ⟨0, 0⟩ none 2000)
+      42 101 = some ⟨4000, 0, false, 7, 101⟩ := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods, insert,
+    remove, categoryKey, categoryKeyTag, rangedBonus,
+    attrUsesRangedSlot, attrEx2DoNotResetCombatTimers, attrPassive,
+    attrCooldownOnEvent, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-10 CLOSED (forced verbatim): a forced add takes the
+forced duration with no ranged term. -/
+theorem addCooldowns_ranged_forced_skips_pin :
+    lookup (addCooldowns emptyStore 0 42 true
+      { plainSpell with attributes := 0x2 } ⟨0, 0⟩ (some 1000)
+      2000) 42 101 = some ⟨1000, 0, false, 7, 101⟩ := by
+  norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods, insert,
+    remove, categoryKey, categoryKeyTag, rangedBonus,
+    attrUsesRangedSlot, attrEx2DoNotResetCombatTimers, attrPassive,
+    attrCooldownOnEvent, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-10 CLOSED (zero-base arm): a zero-recovery ranged-slot
+spell records the ranged time alone (C++ adds before the nonzero
+test, `Player.cpp:21929-21931`). -/
+theorem addCooldowns_ranged_zero_rec_arms_pin :
+    lookup (addCooldowns emptyStore 0 42 true
+      { noCatSpell with attributes := 0x2, recoveryTime := 0 } ⟨0, 0⟩
+      none 2000) 42 102 = some ⟨2000, 0, false, 0, 102⟩ := by
+  norm_num [addCooldowns, noCatSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods, insert,
+    remove, categoryKey, categoryKeyTag, rangedBonus,
+    attrUsesRangedSlot, attrEx2DoNotResetCombatTimers, attrPassive,
+    attrCooldownOnEvent, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-10 CLOSED (item arm): the picked spell recovery takes
+the ranged bonus (here `1000 + 2000`); the category half stays
+raw. -/
+theorem addCooldownsItem_ranged_adds_pin :
+    lookup (addCooldownsItem emptyStore 0 42 true
+      { plainSpell with attributes := 0x2 } 999
+      [⟨101, 1000, 7, 3000⟩] ⟨0, 0⟩ 2000) 42 101 =
+      some ⟨3000, 999, false, 7, 101⟩ := by
+  norm_num [addCooldownsItem, plainSpell, isPassive, cooldownOnEvent,
+    unexpiredGuardBlocks, lookup, emptyStore, cooldownDurations,
+    pickItemSpellRow, moddedDuration, spellModApply, truncToNat,
+    ratFloor, ignoresCasterMods, insert, remove, categoryKey,
+    categoryKeyTag, rangedBonus, attrUsesRangedSlot,
+    attrEx2DoNotResetCombatTimers, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-10 CLOSED (fade arm): the aura-fade conversion re-adds
+the re-picked spell recovery with the ranged bonus (here
+`8000 + 2000 + 2000`). -/
+theorem startEventCooldown_ranged_adds_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 101 ⟨5000, 0, true, 7, 101⟩) 8000 42 true
+        { plainSpell with attributes := 0x2 } ⟨0, 0⟩ [] 2000) 42 101 =
+      some ⟨12000, 0, false, 7, 101⟩ := by
+  norm_num [startEventCooldown, plainSpell, lookup, insert, remove,
+    emptyStore, cooldownDurations, pickItemSpellRow, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    categoryKey, categoryKeyTag, timedEntry, rangedBonus,
+    attrUsesRangedSlot, attrEx2DoNotResetCombatTimers,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-5 item tail LANDS (flagged arm): a flagged category
+with a recorded spell recovery re-arms 133 through the item
+fold. -/
+theorem rearmAfterItem_flagged_arms_pin :
+    getGcdCat (rearmAfterItem [] emptyStore 0 0 true flaggedSpell 999
+      [⟨101, 2000, 351, 3000⟩] ⟨0, 0⟩) 0 133 = 2000 := by
+  norm_num [rearmAfterItem, armGcdCategory, spellCategoryFlags,
+    scfCooldownIsGlobal, spellcategoryGlobal, getGcdCat,
+    unexpiredGuardBlocks, isPassive, cooldownOnEvent, lookup,
+    emptyStore, cooldownDurations, pickItemSpellRow, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    flaggedSpell, rangedBonus, attrUsesRangedSlot,
+    attrEx2DoNotResetCombatTimers, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-5 item tail LANDS (unflagged skip): an unflagged
+category leaves the GCD store untouched. -/
+theorem rearmAfterItem_unflagged_no_arm_pin :
+    rearmAfterItem [] emptyStore 0 0 true plainSpell 999
+      [⟨101, 2000, 7, 3000⟩] ⟨0, 0⟩ = [] := by
+  norm_num [rearmAfterItem, armGcdCategory, spellCategoryFlags,
+    scfCooldownIsGlobal, spellcategoryGlobal, getGcdCat,
+    unexpiredGuardBlocks, isPassive, cooldownOnEvent, lookup,
+    emptyStore, cooldownDurations, pickItemSpellRow, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    plainSpell, rangedBonus, attrUsesRangedSlot,
+    attrEx2DoNotResetCombatTimers, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-5 item tail LANDS (augmented arm): a ranged flagged
+spell re-arms 133 with recovery + ranged (here `2000 + 1000`),
+proving the tail reads the augmented value. -/
+theorem rearmAfterItem_ranged_augmented_pin :
+    getGcdCat (rearmAfterItem [] emptyStore 0 0 true
+      { flaggedSpell with attributes := 0x2 } 999
+      [⟨101, 2000, 351, 3000⟩] ⟨0, 0⟩ 1000) 0 133 = 3000 := by
+  norm_num [rearmAfterItem, armGcdCategory, spellCategoryFlags,
+    scfCooldownIsGlobal, spellcategoryGlobal, getGcdCat,
+    unexpiredGuardBlocks, isPassive, cooldownOnEvent, lookup,
+    emptyStore, cooldownDurations, pickItemSpellRow, moddedDuration,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    flaggedSpell, rangedBonus, attrUsesRangedSlot,
+    attrEx2DoNotResetCombatTimers, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-5 item tail LANDS (guard): a blocked add re-arms
+nothing. -/
+theorem rearmAfterItem_guard_blocks_pin :
+    rearmAfterItem [] (insert emptyStore 0 101 ⟨5000, 0, false, 7, 101⟩)
+      0 0 true flaggedSpell 999 [⟨101, 2000, 351, 3000⟩] ⟨0, 0⟩
+      = [] := by
+  norm_num [rearmAfterItem, unexpiredGuardBlocks, isPassive, lookup,
+    insert, emptyStore, flaggedSpell, attrPassive]
+
+/-- EXC-CD-5 item tail LANDS (on-event): a cooldown-on-event
+item add takes the permanent hold path, so no re-arm fires. -/
+theorem rearmAfterItem_permanent_skips_pin :
+    rearmAfterItem [] emptyStore 0 0 true holdSpell 999
+      [⟨100, 0, 7, 1000⟩] ⟨0, 0⟩ = [] := by
+  norm_num [rearmAfterItem, isPassive, unexpiredGuardBlocks,
+    cooldownOnEvent, lookup, emptyStore, holdSpell, attrPassive,
+    attrCooldownOnEvent]
+
+/-- EXC-CD-10 CLOSED (plain re-arm augmented): the plain tail
+re-arms with recovery + ranged (here `2000 + 1000`). -/
+theorem rearmAfterPlain_ranged_augmented_pin :
+    getGcdCat (rearmAfterPlain [] emptyStore 0 0 true
+      { flaggedSpell with attributes := 0x2 } ⟨0, 0⟩ none 1000)
+      0 133 = 3000 := by
+  norm_num [rearmAfterPlain, armGcdCategory, spellCategoryFlags,
+    scfCooldownIsGlobal, spellcategoryGlobal, getGcdCat,
+    unexpiredGuardBlocks, isPassive, cooldownOnEvent, lookup,
+    emptyStore, moddedDuration, spellModApply, truncToNat, ratFloor,
+    ignoresCasterMods, flaggedSpell, rangedBonus, attrUsesRangedSlot,
+    attrEx2DoNotResetCombatTimers, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
 
 end AzerothSpec.Cooldown

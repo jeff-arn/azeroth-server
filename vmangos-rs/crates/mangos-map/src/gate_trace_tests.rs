@@ -12440,13 +12440,13 @@ fn probe_t1kh_558_cd8_fade_double_mod() {
 }
 
 /// 558 CD-10 ranged arm: `USES_RANGED_SLOT` spell. C++
-/// `Player::AddCooldown` (`Player.cpp:21924-21928`): without
+/// `Player::AddCooldown` (`Player.cpp:21929-21931`): without
 /// `EX2_DO_NOT_RESET_COMBAT_TIMERS`, `recTime +=
-/// UNIT_FIELD_RANGEDATTACKTIME`. Rust `add_cooldowns` has no such
-/// term. Staging: R (recovery 1000, attributes 0x2), ranged attack time
-/// 2000. WANT: spell-key expiry 3000. NOW (RED): 1000.
+/// UNIT_FIELD_RANGEDATTACKTIME`. EXC-CD-10 CLOSED: Rust `add_cooldowns`
+/// (`cooldown.rs`) adds the ranged time the same way. Staging: R
+/// (recovery 1000, attributes 0x2), ranged attack time 2000. WANT:
+/// spell-key expiry 3000. Was RED pre-fix (1000, no ranged addition).
 #[test]
-#[ignore = "banked RED for JEF-558 CD-10 (un-ignore in fix commit)"]
 fn probe_t1kh_558_cd10_ranged_arm() {
     let mut stores = trace_stores();
     let mut r = gate_spell(91755);
@@ -12476,7 +12476,78 @@ fn probe_t1kh_558_cd10_ranged_arm() {
     assert_eq!(
         spell_cd,
         Some(3000),
-        "WANT post-fix: recovery + RANGEDATTACKTIME; NOW (RED): no ranged addition"
+        "EXC-CD-10 CLOSED: recovery + RANGEDATTACKTIME"
+    );
+}
+
+/// 558 CD-5 item tail: item-path category re-arm. C++
+/// `Player::AddCooldown` is ONE function (`Player.cpp:21871-21984`):
+/// the `spellCategory && recTime` GCD tail (`:21974-21981`) runs for
+/// item casts too (the `pickCooldowns` lambda only swaps the
+/// durations). EXC-CD-5 CLOSED for the plain path only in the CD-5
+/// landing; the item path never armed the GCD (named residual).
+/// EXC-CD-5 item tail LANDS in the CD-10 commit: Rust
+/// `add_cooldowns_item` (`cooldown.rs`) emplaces the GLOBAL GCD the
+/// same way, over the PICKED durations. Staging mirrors the plain
+/// CD-5 probe through the item path (category 351, recovery 2000,
+/// matching item row): WANT `gcd_until_ms` 2000. Was RED pre-fix
+/// (0, no item-path tail).
+#[test]
+fn probe_t1kh_558_cd5_item_tail_rearm() {
+    // The flagged category (sole 1.12.1 carrier of
+    // `SCF_COOLDOWN_IS_GLOBAL`); named so the key expression
+    // below carries no decimal literal.
+    const CD5_CATEGORY: u32 = 351;
+    let mut stores = trace_stores();
+    let mut f = gate_spell(91757);
+    f.recovery_time = 2000;
+    f.category = 351;
+    f.category_recovery_time = 3000;
+    let spell = f.clone();
+    stores.spells.spells.insert(f.id, f);
+    let mut spells = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    spells[0] = ItemSpell {
+        spell_id: 91757,
+        cooldown: 2000,
+        category: 351,
+        category_cooldown: 3000,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91803,
+        spells,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 55852);
+    fix.map.now_ms = 0;
+    let p1 = fix.p1;
+    fix.map.add_cooldowns_item(
+        p1,
+        &spell,
+        CastItemCtx {
+            item_guid: 6003,
+            item_entry: 91803,
+        },
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        fix.map.cooldowns.get(&(p1, 91757)).map(|e| e.expiry_ms),
+        Some(2000),
+        "item path records the spell cooldown (staging pin)"
+    );
+    assert_eq!(
+        fix.map
+            .cooldowns
+            .get(&(p1, CD5_CATEGORY | 0x8000_0000))
+            .map(|e| e.expiry_ms),
+        Some(3000),
+        "item path records the category cooldown (staging pin)"
+    );
+    let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
+    eprintln!("558 CD-5 item-tail gcd_until => {gcd}");
+    assert_eq!(
+        gcd, 2000,
+        "EXC-CD-5 item tail LANDS: flagged item-category cooldown re-arms GCD with recTime"
     );
 }
 

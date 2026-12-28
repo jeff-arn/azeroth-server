@@ -214,6 +214,13 @@ structure TraceDef where
 
 def noMods : SpellModSums := ⟨0, 0⟩
 
+/-- Fixture-default ranged attack time in ms (players materialize
+2000.0, `player.rs:2357`; creatures default 2000.0): the
+`rangedBonus` read for every golden step. No golden stages a
+ranged spell, so the value is verdict-inert here; the ranged arm
+is pinned synthetically (`rangedBonus_*` pins). -/
+def rangedDefault : Nat := 2000
+
 /-- Shorthand: a plain cast step for the player caster. -/
 def pc (now spellId : Nat) : StepDef :=
   ⟨now, 0, true, .cast, spellId, false, none, 0, none⟩
@@ -422,14 +429,16 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
           -- exact (players materialize 1.0; the gate needs 133).
           let (g', store') := onCastExecuted st.gcd s.caster s.now st.store
             s.triggered s.isPlayer info t.gcdMods 1 t.cdMods s.item rows
+            rangedDefault
           -- EXC-CD-5: the plain path re-arms the GCD from the
-          -- recorded spell recovery (the item path has no re-arm
-          -- on either side; named residual in `rearmAfterPlain`).
+          -- recorded spell recovery; the item path re-arms through
+          -- `rearmAfterItem` (landed JEF-558 CD-10).
           let g'' :=
             match s.item with
             | none => rearmAfterPlain g' st.store s.now s.caster s.isPlayer
-                info t.cdMods none
-            | some _ => g'
+                info t.cdMods none rangedDefault
+            | some itemEntry => rearmAfterItem g' st.store s.now s.caster
+                s.isPlayer info itemEntry rows t.cdMods rangedDefault
           ("allow", ⟨g'', store'⟩)
   | .start =>
       let rows := match s.item with | some e => itemRows e | none => []
@@ -442,12 +451,13 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
   | .finish =>
       let rows := match s.item with | some e => itemRows e | none => []
       let (g', store') := onCastFinished st.gcd s.now st.store s.caster
-        s.isPlayer info t.cdMods s.item rows
+        s.isPlayer info t.cdMods s.item rows rangedDefault
       let g'' :=
         match s.item with
         | none => rearmAfterPlain g' st.store s.now s.caster s.isPlayer
-            info t.cdMods none
-        | some _ => g'
+            info t.cdMods none rangedDefault
+        | some itemEntry => rearmAfterItem g' st.store s.now s.caster
+            s.isPlayer info itemEntry rows t.cdMods rangedDefault
       ("na", ⟨g'', store'⟩)
   | .interrupt =>
       let g' := resetGcd st.gcd s.caster s.triggered info
@@ -464,7 +474,7 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
         | some held => itemRows held.itemId
         | none => []
       let store' := startEventCooldown st.store s.now s.caster s.isPlayer
-        info t.cdMods heldRows
+        info t.cdMods heldRows rangedDefault
       ("na", { st with store := store' })
   | .equip =>
       -- Named residual: the Rust forced adds inside the equip fold

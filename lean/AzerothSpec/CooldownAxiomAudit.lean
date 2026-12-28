@@ -117,6 +117,25 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.rearmAfterPlain_permanent_skips_pin
 #print axioms AzerothSpec.Cooldown.rearmAfterPlain_guard_blocks_pin
 
+/-! ## EXC-CD-10 + item tail (JEF-558 CD-10 CLOSED) -/
+#print axioms AzerothSpec.Cooldown.augmented_base_of_zero_ms
+#print axioms AzerothSpec.Cooldown.attrEx2DoNotResetCombatTimers_eq
+#print axioms AzerothSpec.Cooldown.rangedBonus_applies_pin
+#print axioms AzerothSpec.Cooldown.rangedBonus_creature_skips_pin
+#print axioms AzerothSpec.Cooldown.rangedBonus_nonranged_skips_pin
+#print axioms AzerothSpec.Cooldown.rangedBonus_ex2_skips_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_ranged_adds_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_ranged_forced_skips_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_ranged_zero_rec_arms_pin
+#print axioms AzerothSpec.Cooldown.addCooldownsItem_ranged_adds_pin
+#print axioms AzerothSpec.Cooldown.startEventCooldown_ranged_adds_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterItem_flagged_arms_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterItem_unflagged_no_arm_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterItem_ranged_augmented_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterItem_guard_blocks_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterItem_permanent_skips_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterPlain_ranged_augmented_pin
+
 /-! ## CD-2 `hasCooldown` -/
 #print axioms AzerothSpec.Cooldown.hasCooldown_emptyStore
 #print axioms AzerothSpec.Cooldown.hasCooldown_of_spell_active

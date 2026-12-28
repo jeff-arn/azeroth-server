@@ -97,8 +97,15 @@ def attrPassive : Nat := 0x40
 /-- `SPELL_ATTR_USES_RANGED_SLOT` bit (Rust `spells.rs:249`;
 C++ `SpellDefines.h:778`): every ranged ability carries it —
 the first half of `IsAutoRepeatRangedSpell`
-(`SpellEntry.h:952`). -/
-def attrUsesRangedSlot : Nat := 0x2
+(`SpellEntry.h:952`). Unfolds globally: the add-path pins below
+evaluate the ranged gate through it. -/
+@[simp] def attrUsesRangedSlot : Nat := 0x2
+
+/-- `SPELL_ATTR_EX2_DO_NOT_RESET_COMBAT_TIMERS` bit (Rust
+`cooldown.rs`; C++ `SpellDefines.h:870`): exempts the ranged-slot
+recovery bonus (autoshoot never takes it). Unfolds globally with
+the slot bit above. -/
+@[simp] def attrEx2DoNotResetCombatTimers : Nat := 0x0002_0000
 
 /-- `SPELL_ATTR_COOLDOWN_ON_EVENT`, Attributes bit 25 (Rust
 `spells.rs:236-237`); drives the permanent hold (CD-6) and its
@@ -406,6 +413,23 @@ missed-lookup path (no entry, no arm). -/
 def spellCategoryFlags (category : Nat) : Nat :=
   if category == 351 then scfCooldownIsGlobal else 0
 
+/-- EXC-CD-10 CLOSED (JEF-558): the ranged-slot recovery bonus
+(`Player.cpp:21929-21931`) — a player caster's ranged-slot spell
+without the no-reset bit adds the unit's
+`UNIT_FIELD_RANGEDATTACKTIME` (`rangedMs`, carried as an input
+like the GCD `haste`: the golden fold passes the fixture default
+2000, and no golden stages a ranged spell). Forced and permanent
+adds skip it (C++ takes the forced duration verbatim and returns
+before the tail, `:21917-21924`); callers gate those two, this
+helper gates the spell/player half. Registered globally: every
+add-path pin below evaluates the bonus through it. -/
+@[simp] def rangedBonus (isPlayer : Bool) (spell : SpellCooldownInfo)
+    (rangedMs : Nat) : Nat :=
+  if isPlayer && spell.attributes &&& attrUsesRangedSlot != 0
+      && spell.attributesEx2 &&& attrEx2DoNotResetCombatTimers == 0 then
+    rangedMs
+  else 0
+
 /-- EXC-CD-5 CLOSED (JEF-558): the category-cooldown GCD re-arm
 (`Player::AddCooldown` tail, `Player.cpp:21974-21981`):
 `spellCategory && recTime` emplaces the GLOBAL GCD at
@@ -653,16 +677,18 @@ EXC-CD-8 CLOSED by JEF-558: blizzlike choosing
 spell recovery when nonzero, else the category recovery when a
 category and its recovery are present. The divergence bit only
 when both raw recoveries are nonzero (U3: unchecked against real
-spell data; synthetic-only fixtures). EXC-CD-10: C++ also starts
-a ranged-attack-time cooldown for ranged-slot spells at this site;
-Rust has no such write in the cooldown path, and the model has
-none. The modded values are pure, so computing them before the
+spell data; synthetic-only fixtures). EXC-CD-10 CLOSED by
+JEF-558 CD-10: ranged-slot spells add the unit's ranged attack
+time to the spell recovery here (`rangedBonus`,
+`Player.cpp:21929-21931`); the mod then applies to the augmented
+value on exactly the same choosing arms. The modded values are
+pure, so computing them before the
 branch tests changes no result; Rust calls the mod inside each
 positive branch (charge drops from those calls are holder state,
 outside the model). -/
 def addCooldowns (s : Store) (now caster : Nat) (isPlayer : Bool)
     (spell : SpellCooldownInfo) (cooldownMods : SpellModSums)
-    (forced : Option Nat) : Store :=
+    (forced : Option Nat) (rangedMs : Nat := 0) : Store :=
   if forced.isNone && isPassive spell then s
   else if unexpiredGuardBlocks s now caster spell.id then s
   else
@@ -670,6 +696,12 @@ def addCooldowns (s : Store) (now caster : Nat) (isPlayer : Bool)
     let baseRecovery := match forced with
       | some f => f
       | none => spell.recoveryTime
+    -- EXC-CD-10 CLOSED (JEF-558 CD-10): the ranged bonus lands on
+    -- the spell recovery before the choosing below; forced takes
+    -- the duration verbatim and permanent returns before.
+    let baseRecovery := baseRecovery +
+      (if forced.isNone && !permanent then
+        rangedBonus isPlayer spell rangedMs else 0)
     let spellRecovery :=
       if baseRecovery > 0 then
         moddedDuration isPlayer spell cooldownMods baseRecovery
@@ -706,20 +738,51 @@ skipped (passive, unexpired guard, on-event permanent path), else
 `armGcdCategory` with the add's post-mod spell recovery. Takes the
 PRE-add store (the guard reads pre-add state), matching the Gen
 fold and the Rust in-add placement. Forced adds are never
-permanent, matching `addCooldowns`. The item path has no re-arm on
-either side (named residual: C++ shares the tail; the item half
-rides the CD-8/CD-10 follow-ups). -/
+permanent, matching `addCooldowns`. The item path re-arms through
+`rearmAfterItem` (landed by JEF-558 CD-10); this fold covers the
+plain path only. The spell recovery here carries the EXC-CD-10
+ranged bonus exactly like `addCooldowns`, so the tail re-arms
+with the augmented time. -/
 def rearmAfterPlain (g : GcdStore) (s : Store) (now caster : Nat)
     (isPlayer : Bool) (spell : SpellCooldownInfo)
-    (cooldownMods : SpellModSums) (forced : Option Nat) : GcdStore :=
+    (cooldownMods : SpellModSums) (forced : Option Nat)
+    (rangedMs : Nat := 0) : GcdStore :=
   if forced.isNone && isPassive spell then g
   else if unexpiredGuardBlocks s now caster spell.id then g
   else if forced.isNone && cooldownOnEvent spell then g
   else
     let base := match forced with | some f => f | none => spell.recoveryTime
+    -- Same EXC-CD-10 bonus as `addCooldowns` (in this branch an
+    -- unforced add is never permanent, so only `forced` gates).
+    let base := base + (if forced.isNone then
+      rangedBonus isPlayer spell rangedMs else 0)
     let spellRec :=
       if base > 0 then moddedDuration isPlayer spell cooldownMods base else 0
     armGcdCategory g caster now isPlayer spell.category spellRec
+
+/-- The re-arm folded after an item add (mirrors the Rust tail
+inside `add_cooldowns_item`, `cooldown.rs`, landed by JEF-558
+CD-10): skipped exactly when the item add is skipped (passive,
+unexpired guard, on-event permanent path), else `armGcdCategory`
+with the item add's post-selection spell recovery (post-ranged,
+post-mod over the PICKED durations). Takes the PRE-add store,
+like `rearmAfterPlain`. -/
+def rearmAfterItem (g : GcdStore) (s : Store) (now caster : Nat)
+    (isPlayer : Bool) (spell : SpellCooldownInfo) (itemEntry : Nat)
+    (itemRows : List ItemSpellRow) (cooldownMods : SpellModSums)
+    (rangedMs : Nat := 0) : GcdStore :=
+  if isPassive spell then g
+  else if unexpiredGuardBlocks s now caster spell.id then g
+  else if cooldownOnEvent spell then g
+  else
+    let picked := cooldownDurations spell (some itemEntry) itemRows
+    let pickedRecovery := picked.recovery +
+      rangedBonus isPlayer spell rangedMs
+    let spellRec :=
+      if pickedRecovery > 0 then
+        moddedDuration isPlayer spell cooldownMods pickedRecovery
+      else 0
+    armGcdCategory g caster now isPlayer picked.category spellRec
 
 /-- The item add (Rust `add_cooldowns_item`, `cooldown.rs:309-390`).
 Same passive gate (always on: this path has no forced variant) and
@@ -733,22 +796,30 @@ and the effective category; the category-key entry records no
 item. One kept asymmetry against the plain path: the
 category-only permanent hold here uses the post-selection
 (category-modded) recovery as its would-be expiry, while the
-plain path uses the raw category recovery. The `CastItemCtx`
-item-instance guid plays no part in cooldown arithmetic; only the
-item template entry does. -/
+plain path uses the raw category recovery. EXC-CD-10 CLOSED by
+JEF-558 CD-10: the picked spell recovery takes the ranged bonus
+(`rangedBonus`; on-event holds skip it, this path has no forced
+variant), and the choosing branches on the augmented value. The
+`CastItemCtx` item-instance guid plays no part in cooldown
+arithmetic; only the item template entry does. The GCD tail for
+this path folds separately (`rearmAfterItem`, landed CD-10). -/
 def addCooldownsItem (s : Store) (now caster : Nat) (isPlayer : Bool)
     (spell : SpellCooldownInfo) (itemEntry : Nat)
-    (itemRows : List ItemSpellRow) (cooldownMods : SpellModSums) : Store :=
+    (itemRows : List ItemSpellRow) (cooldownMods : SpellModSums)
+    (rangedMs : Nat := 0) : Store :=
   if isPassive spell then s
   else if unexpiredGuardBlocks s now caster spell.id then s
   else
     let picked := cooldownDurations spell (some itemEntry) itemRows
+    let pickedRecovery := picked.recovery +
+      (if cooldownOnEvent spell then 0 else
+        rangedBonus isPlayer spell rangedMs)
     let moddedRecovery :=
-      moddedDuration isPlayer spell cooldownMods picked.recovery
+      moddedDuration isPlayer spell cooldownMods pickedRecovery
     let moddedCategoryRecovery :=
       moddedDuration isPlayer spell cooldownMods picked.categoryRecovery
     let (rec, catRec) :=
-      if picked.recovery > 0 then (moddedRecovery, picked.categoryRecovery)
+      if pickedRecovery > 0 then (moddedRecovery, picked.categoryRecovery)
       else if picked.category ≠ 0 && picked.categoryRecovery > 0 then
         (picked.recovery, moddedCategoryRecovery)
       else (picked.recovery, picked.categoryRecovery)
@@ -785,7 +856,10 @@ durations are re-picked from the held entry's item when it has one
 exactly one of the pair (EXC-CD-8 CLOSED fade fold-in, same
 blizzlike choosing `Player.cpp:21933-21937` via the
 `haveToSendEvent` re-add): the spell recovery when nonzero, else
-the category recovery. A `+flat` mod can therefore no longer
+the category recovery. EXC-CD-10 CLOSED by JEF-558 CD-10: the
+re-picked spell recovery takes the ranged bonus (`rangedBonus`;
+the conversion is never permanent nor forced) before the same
+choosing. A `+flat` mod can therefore no longer
 create a timed spell entry from a zero raw recovery — the spell
 half stays raw `0` when the category half takes the mod,
 subject to the zero-base collection rule in `SpellModSums`. The
@@ -797,7 +871,7 @@ no Rust send site and is not modeled (U1). The aura-holder
 plumbing that decides when this runs stays outside the seam. -/
 def startEventCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
     (spell : SpellCooldownInfo) (cooldownMods : SpellModSums)
-    (heldItemRows : List ItemSpellRow) : Store :=
+    (heldItemRows : List ItemSpellRow) (rangedMs : Nat := 0) : Store :=
   match lookup s caster spell.id with
   | some held =>
       if !held.permanent then s
@@ -810,9 +884,11 @@ def startEventCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
         let s2 :=
           if heldCategory ≠ 0 then remove s1 caster (categoryKey heldCategory)
           else s1
+        let pickedRecovery := picked.recovery +
+          rangedBonus isPlayer spell rangedMs
         let recovery :=
-          if picked.recovery > 0 then
-            moddedDuration isPlayer spell cooldownMods picked.recovery
+          if pickedRecovery > 0 then
+            moddedDuration isPlayer spell cooldownMods pickedRecovery
           else picked.recovery
         let s3 :=
           if recovery > 0 then
@@ -822,7 +898,7 @@ def startEventCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
                 spellId := spell.id }
           else s2
         let catRecovery :=
-          if picked.recovery > 0 then picked.categoryRecovery
+          if pickedRecovery > 0 then picked.categoryRecovery
           else if picked.category ≠ 0 && picked.categoryRecovery > 0 then
             moddedDuration isPlayer spell cooldownMods picked.categoryRecovery
           else picked.categoryRecovery
@@ -882,12 +958,14 @@ so the start/finish split is explicit in traces. -/
 def onCastFinished (g : GcdStore) (now : Nat) (s : Store) (caster : Nat)
     (isPlayer : Bool) (spell : SpellCooldownInfo)
     (cooldownMods : SpellModSums)
-    (castItem : Option Nat) (itemRows : List ItemSpellRow) : GcdStore × Store :=
+    (castItem : Option Nat) (itemRows : List ItemSpellRow)
+    (rangedMs : Nat := 0) : GcdStore × Store :=
   let s' := match castItem with
     | some itemEntry =>
         addCooldownsItem s now caster isPlayer spell itemEntry itemRows
-          cooldownMods
+          cooldownMods rangedMs
     | none => addCooldowns s now caster isPlayer spell cooldownMods none
+        rangedMs
   (g, s')
 
 /-- The instant-cast combined step: start and finish share one `now`,
@@ -903,13 +981,15 @@ so their collected sums are separate inputs; `haste` is the
 def onCastExecuted (g : GcdStore) (caster now : Nat) (s : Store)
     (triggered isPlayer : Bool) (spell : SpellCooldownInfo)
     (gcdMods : SpellModSums) (haste : Rat) (cooldownMods : SpellModSums)
-    (castItem : Option Nat) (itemRows : List ItemSpellRow) : GcdStore × Store :=
+    (castItem : Option Nat) (itemRows : List ItemSpellRow)
+    (rangedMs : Nat := 0) : GcdStore × Store :=
   let g' := armGcd g caster now triggered isPlayer spell gcdMods haste
   let s' := match castItem with
     | some itemEntry =>
         addCooldownsItem s now caster isPlayer spell itemEntry itemRows
-          cooldownMods
+          cooldownMods rangedMs
     | none => addCooldowns s now caster isPlayer spell cooldownMods none
+        rangedMs
   (g', s')
 
 /-! ## Equip on-use lockout (JEF-475) -/

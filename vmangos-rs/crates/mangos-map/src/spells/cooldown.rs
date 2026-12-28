@@ -12,6 +12,15 @@ const SPELLCATEGORY_GLOBAL: u32 = 133;
 /// (`Player.cpp:21979`).
 const SCF_COOLDOWN_IS_GLOBAL: u32 = 0x2;
 
+/// `SPELL_ATTR_USES_RANGED_SLOT` (`SpellDefines.h:778`): ranged-slot
+/// spells add the unit's `UNIT_FIELD_RANGEDATTACKTIME` to the spell
+/// recovery (EXC-CD-10, `Player.cpp:21929-21930`).
+const ATTR_USES_RANGED_SLOT: u32 = 0x0000_0002;
+
+/// `SPELL_ATTR_EX2_DO_NOT_RESET_COMBAT_TIMERS` (`SpellDefines.h:870`):
+/// exempts the ranged-slot recovery bonus (autoshoot never takes it).
+const ATTR_EX2_DO_NOT_RESET_COMBAT_TIMERS: u32 = 0x0002_0000;
+
 /// Category flags (`SpellCategory.dbc` col 2; Rust loads no
 /// category store): first-hand 1.12.1 read — 166 rows, exactly
 /// one flagged (category 351: Shoot 1485/5019/19881, all
@@ -31,9 +40,59 @@ fn spell_category_is_global(category: u32) -> bool {
     spell_category_flags(category) & SCF_COOLDOWN_IS_GLOBAL != 0
 }
 
+/// Whether this add takes the ranged-slot recovery bonus (EXC-CD-10,
+/// `Player.cpp:21923-21931`): unforced, non-permanent, player caster,
+/// ranged-slot spell without the no-reset bit. Forced takes the
+/// duration verbatim and permanent returns before
+/// (`Player.cpp:21917-21924`), so both skip the bonus; creatures ride
+/// `Creature::AddCooldown` (`Creature.cpp:3131-3151`) with no such term.
+fn ranged_bonus_applies(
+    caster: ObjectGuid,
+    spell: &SpellEntry,
+    forced: bool,
+    permanent: bool,
+) -> bool {
+    !forced
+        && !permanent
+        && caster.is_player()
+        && spell.attributes & ATTR_USES_RANGED_SLOT != 0
+        && spell.attributes_ex2 & ATTR_EX2_DO_NOT_RESET_COMBAT_TIMERS == 0
+}
+
 impl Map {
     pub(crate) fn spell_rng(&mut self) -> &mut dyn mangos_spells::SpellRng {
         &mut self.rng
+    }
+
+    /// The unit's ranged attack time in ms (EXC-CD-10,
+    /// `GetFloatValue(UNIT_FIELD_RANGEDATTACKTIME)` at
+    /// `Player.cpp:21930`). Truncation toward zero is the C++ `(uint32)`
+    /// cast semantic. A missing record reads 0.0 (players materialize
+    /// 2000.0, `player.rs:2357`; creatures default 2000.0).
+    fn ranged_attack_ms(&self, caster: ObjectGuid) -> u32 {
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            self.unit_value_f32(caster, offsets::UNIT_FIELD_RANGEDATTACKTIME) as u32
+        }
+    }
+
+    /// Base spell recovery for an add (EXC-CD-10,
+    /// `Player.cpp:21923-21931`): the forced duration verbatim, else
+    /// the spell recovery plus the ranged-slot bonus when it applies
+    /// (unforced, non-permanent, player caster, ranged-slot spell
+    /// without the no-reset bit).
+    fn base_recovery_ms(
+        &self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        forced: Option<u32>,
+        permanent: bool,
+    ) -> u32 {
+        let mut base = forced.unwrap_or(spell.recovery_time);
+        if ranged_bonus_applies(caster, spell, forced.is_some(), permanent) {
+            base = base.saturating_add(self.ranged_attack_ms(caster));
+        }
+        base
     }
 
     /// Level dispatch: units read `UNIT_FIELD_LEVEL`;
@@ -341,7 +400,7 @@ impl Map {
         // still recorded. Forced adds pass
         // `permanent=false` explicitly.
         let permanent = forced.is_none() && spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0;
-        let base_recovery = forced.unwrap_or(spell.recovery_time);
+        let base_recovery = self.base_recovery_ms(caster, spell, forced, permanent);
         if permanent && base_recovery == 0 && spell.category_recovery_time > 0 {
             // Category-only recovery (Stealth): still
             // records a spell-key permanent entry, and
@@ -476,8 +535,19 @@ impl Map {
                 return;
             }
         }
+        let permanent = spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0;
         let (rec, category, cat_rec, item_id) =
             self.cooldown_durations(spell, Some(item.item_entry));
+        // EXC-CD-10 CLOSED (JEF-558) item half: the shared
+        // `Player::AddCooldown` adds the ranged time on the picked
+        // spell recovery too (`Player.cpp:21929-21930`); on-event
+        // holds return before it (`:21917-21921`). This path has no
+        // forced variant.
+        let rec = if ranged_bonus_applies(caster, spell, false, permanent) {
+            rec.saturating_add(self.ranged_attack_ms(caster))
+        } else {
+            rec
+        };
         let (rec, cat_rec) = if rec > 0 {
             (
                 self.modded_cooldown(caster, spell, rec, Some(applied_mods)),
@@ -491,7 +561,6 @@ impl Map {
         } else {
             (rec, cat_rec)
         };
-        let permanent = spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0;
         if permanent && rec == 0 && cat_rec > 0 {
             // Same category-only permanent hold as the plain
             // path: record the spell-key entry the fade
@@ -531,6 +600,33 @@ impl Map {
                 },
             );
         }
+        // EXC-CD-5 item tail LANDS here (JEF-558 CD-10 landing): the
+        // shared `Player::AddCooldown` tail (`Player.cpp:21974-21981`)
+        // runs for item casts too — same gate as the plain path over
+        // the PICKED durations: non-permanent, player caster, nonzero
+        // picked category, flagged category, and a recorded spell
+        // recovery (post-ranged, post-mod, so a ranged flagged spell
+        // re-arms with its augmented time). The emplace preserves an
+        // ACTIVE 133 expiry and tracks the legacy scalar max,
+        // mirroring the start-GCD arm.
+        if !permanent
+            && caster.is_player()
+            && category != 0
+            && spell_category_is_global(category)
+            && rec > 0
+        {
+            let until = now + rec;
+            if let Some(u) = self.unit_base_mut(caster) {
+                let exp = match u.gcd_map.get(&SPELLCATEGORY_GLOBAL) {
+                    Some(active) if *active > now => *active,
+                    _ => {
+                        u.gcd_map.insert(SPELLCATEGORY_GLOBAL, until);
+                        until
+                    }
+                };
+                u.gcd_until_ms = u.gcd_until_ms.max(exp);
+            }
+        }
     }
 
     /// Convert a permanent cooldown-on-event hold
@@ -567,6 +663,15 @@ impl Map {
         // choosing on the re-add (`Player.cpp:21933-21937`
         // via the `haveToSendEvent` re-add): mod exactly one
         // of (rec, catRec).
+        // EXC-CD-10 CLOSED (JEF-558) fade half: the conversion
+        // re-adds through `Player::AddCooldown`
+        // (`SpellAuras.cpp:6752-6758`), so the re-picked spell
+        // recovery takes the ranged bonus too (the conversion is
+        // never permanent nor forced).
+        let mut rec = rec;
+        if ranged_bonus_applies(caster, spell, false, false) {
+            rec = rec.saturating_add(self.ranged_attack_ms(caster));
+        }
         if rec > 0 {
             let recovery = self.modded_cooldown(caster, spell, rec, None);
             if recovery > 0 {
