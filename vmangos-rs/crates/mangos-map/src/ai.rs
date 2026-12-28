@@ -2105,8 +2105,8 @@ impl Map {
     }
 
     /// Melee attack start: set the melee victim,
-    /// target field and swing timer;
-    /// `SMSG_ATTACKSTART`.
+    /// target field and off-hand swing delay
+    /// (`Unit.cpp:4742-4744`); `SMSG_ATTACKSTART`.
     pub fn attack_start(&mut self, attacker: ObjectGuid, victim: ObjectGuid) {
         if !self.unit_is_alive(attacker) || !self.unit_is_alive(victim) {
             return;
@@ -2128,9 +2128,15 @@ impl Map {
         if already {
             return;
         }
+        // Combat entry delays the off-hand swing to the next
+        // attack time (`Unit.cpp:4742-4744`,
+        // `ResetAttackTimer(OFF_ATTACK)`); the main timer stays
+        // untouched.
+        let delay_offhand = self.have_offhand_weapon(attacker);
+        let off_ms = self.offhand_swing_time_ms(attacker);
         if let Some(u) = self.unit_base_mut(attacker) {
-            if u.melee_victim.is_none() {
-                u.attack_timers[0] = 0;
+            if u.melee_victim.is_none() && delay_offhand {
+                u.attack_timers[1] = off_ms;
             }
             u.melee_victim = Some(victim);
             u.values().set_guid(offsets::UNIT_FIELD_TARGET, victim);

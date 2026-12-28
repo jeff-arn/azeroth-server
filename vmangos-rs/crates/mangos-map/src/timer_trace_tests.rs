@@ -56,7 +56,7 @@
 //! the Lean model matches the Rust side of every EXC, so these pin
 //! behavior, not divergence): EXC-TMR-1 (two-timer structure +
 //! ranged-field rescale), -2 (both-ready same tick), -5 (entry
-//! zeroes main, keeps off), -6 (ready timer stays 0 out of range),
+//! keeps main, delays offhand), -6 (ready timer stays 0 out of range),
 //! -7 (every swing lands with the victim behind the attacker),
 //! -9/-10 (cast time equals the DBC row, unscaled), -11 (triggered
 //! keeps its cast time on the pending list), -14 (ranged haste does

@@ -12760,3 +12760,1328 @@ fn probe_t1kh_562_control_nonweapon() {
         "non-weapon in-combat equip stays refused (control, passes now and post-fix)"
     );
 }
+
+// ===== TIMER-SWEEP RED-before legs (coordinator-triaged). Each asserts
+// FIXED behavior; RED pre-fix. Append-only; no existing line touched. =====
+
+/// JEF-472: the 309 (`SMSG_COOLDOWN_EVENT`) packet queue gains 309 on
+/// event-start. Staging: live 91059 (rec 8000) non-triggered cast.
+/// WANT: a 309 packet queued. NOW (RED): nothing queued.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-472 staged RED; adopted by its fixer."]
+fn probe_tmr_472_eventstart() {
+    let mut fix = setup(47201);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91059);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix
+        .map
+        .cast_spell(p1, 91059, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("472 event-start cast => {outcome:?}");
+    let has_309 = fix.map.drain_events().into_iter().any(|e| {
+        matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_COOLDOWN_EVENT)
+    });
+    eprintln!("472 309-present => {has_309}");
+    assert!(
+        has_309,
+        "WANT post-fix: event-start queues 309; NOW (RED): nothing queued"
+    );
+}
+
+/// JEF-473: a slotted TRIGGERED cast survives movement-flagged motion.
+/// Staging: fabricated triggered slot + teleport (motion). WANT: the
+/// slot survives. NOW (RED): cancelled.
+#[test]
+fn probe_tmr_473_triggered_motion() {
+    let mut fix = setup(47301);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut cast = fabricated_cast(91001, p1);
+    cast.triggered = true;
+    fix.map.casts.insert(p1, cast);
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(1.0, 0.0, 10.0, orient(false)));
+    let survives = fix.map.casts.contains_key(&p1);
+    eprintln!("473 triggered slot survives motion => {survives}");
+    assert!(
+        survives,
+        "WANT post-fix: slotted TRIGGERED cast survives movement-flagged motion; NOW (RED): cancelled"
+    );
+}
+
+/// JEF-476: killing the caster mid-PREPARING-cast clears the slot +
+/// resets GCD, and a triggered corpse cast does not execute. Staging:
+/// fabricated slot + armed GCD, then caster death. WANT: slot gone,
+/// `gcd_until_ms` reset, triggered cast at the corpse not started.
+/// NOW (RED): slot persists / GCD stays armed / corpse cast executes.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-476 staged RED; adopted by its fixer."]
+fn probe_tmr_476_kill_preparing() {
+    let mut fix = setup(47601);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.casts.insert(p1, fabricated_cast(91001, p1));
+    fix.map.unit_base_mut(p1).expect("base").gcd_until_ms = 1500;
+    set_unit_life(&mut fix.map, p1, false, 60, 0, 100, 0, false).expect("caster dead");
+    fix.map.tick(100, 100, 0);
+    let slot_gone = !fix.map.casts.contains_key(&p1);
+    let gcd = fix.map.unit_base(p1).map_or(9999, |u| u.gcd_until_ms);
+    eprintln!("476 post-kill slot_gone => {slot_gone}, gcd => {gcd}");
+    assert!(
+        slot_gone,
+        "WANT post-fix: kill clears the PREPARING slot; NOW (RED): persists"
+    );
+    assert_eq!(
+        gcd, 0,
+        "WANT post-fix: kill resets GCD; NOW (RED): stays armed"
+    );
+    let outcome = fix.map.cast_spell(
+        p2,
+        91001,
+        CastTarget::Unit(p1),
+        CastOptions {
+            triggered: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("476 triggered corpse cast => {outcome:?}");
+    assert_ne!(
+        outcome,
+        CastOutcome::Started,
+        "WANT post-fix: triggered corpse cast does not execute; NOW (RED): executes"
+    );
+}
+
+/// JEF-477: spellmod charges survive until the take site, and cancel
+/// restores charges. Staging: family-8 cast-time target 91957 (3s) +
+/// family-8 `ADD_FLAT_MODIFIER`/`COOLDOWN` source 91758 (mask 1) with
+/// 2 charges; non-triggered cast (take site not reached at start).
+/// WANT: charges still 2 after cast start and no lingering -1
+/// zombies. NOW (RED): dropped at cast start, -1 zombies linger.
+#[test]
+fn probe_tmr_477_spellmod_charges() {
+    use mangos_spells::entry::CastTimeEntry;
+    let mut stores = trace_stores();
+    let mut t = gate_spell(91957);
+    t.spell_family_name = 8;
+    t.spell_family_flags = 1;
+    t.casting_time_index = 91711;
+    t.recovery_time = 8000;
+    stores.spells.spells.insert(t.id, t);
+    let mut m = gate_spell(91758);
+    m.spell_family_name = 8;
+    m.effects[0].item_type = 1;
+    stores.spells.spells.insert(m.id, m);
+    stores.spells.tables.cast_times.insert(
+        91711,
+        CastTimeEntry {
+            cast_time: 3000,
+            cast_time_per_level: 0,
+            min_cast_time: 0,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 47701);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91957);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let mut holder = AuraHolder::new(91758, p1, 60, -1, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::ADD_FLAT_MODIFIER,
+        amount: -1000,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spellmod::COOLDOWN as i32,
+        mod_charges: 2,
+    });
+    fix.map.unit_base_mut(p1).expect("base").auras.push(holder);
+    let _ = fix.map.drain_events();
+    let outcome = fix
+        .map
+        .cast_spell(p1, 91957, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("477 cast => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "precondition: cast-time cast starts"
+    );
+    let charges: Vec<i32> = fix
+        .map
+        .aura_holders(p1)
+        .iter()
+        .flat_map(|h| h.effects.iter().flatten().map(|e| e.mod_charges))
+        .collect();
+    eprintln!("477 post-start charges => {charges:?}");
+    assert!(
+        charges.iter().all(|&c| c == 2),
+        "WANT post-fix: charges survive until the take site; NOW (RED): dropped at cast start"
+    );
+    assert!(
+        charges.iter().all(|&c| c != -1),
+        "WANT post-fix: no lingering -1 zombies; NOW (RED): -1 zombies linger"
+    );
+}
+
+/// JEF-474: a queued next-swing spell fires on the next main-hand
+/// non-extra swing with white-damage suppression; off-hand and
+/// extra-attack swings leave it queued; death cancels it. Staging:
+/// custom 91971 (`attributes` 0x400 `ON_NEXT_SWING`, combat range)
+/// cast at p2. WANT: victim health unchanged immediately (queued, no
+/// instant execution), still unchanged after caster death. NOW (RED):
+/// executes immediately at cast time.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-474 staged RED; adopted by its fixer."]
+fn probe_tmr_474_next_swing() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91971);
+    row.attributes = 0x0000_0400;
+    row.range_index = RANGE_COMBAT;
+    let fx = fx1(effect::WEAPON_DAMAGE, 25, 0);
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 47401);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 60, 500, 500, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91971);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix
+        .map
+        .cast_spell(p1, 91971, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("474 next-swing cast => {outcome:?}");
+    let hp_after = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
+    eprintln!("474 victim hp after cast => {hp_after}");
+    assert_eq!(
+        hp_after, 500,
+        "WANT post-fix: next-swing spell queues without instant execution; NOW (RED): executes immediately"
+    );
+    set_unit_life(&mut fix.map, p1, false, 60, 0, 100, 0, false).expect("caster dead");
+    fix.map.tick(100, 100, 0);
+    let hp_dead = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
+    eprintln!("474 victim hp after caster death => {hp_dead}");
+    assert_eq!(
+        hp_dead, 500,
+        "WANT post-fix: death cancels the queued next-swing spell; NOW (RED): fires anyway"
+    );
+}
+
+/// JEF-493: parry with victim main timer 1500/2000 base expects 700
+/// post-fix. Staging: player victim with `PLAYER_PARRY_PERCENTAGE`
+/// 100 (every non-miss/dodge swing parries), main timer 1500.
+/// Attacker swings until the parry-haste arm fires (seeded RNG, so
+/// deterministic). WANT: victim timer 700. NOW (RED): stays 1500.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-493 staged RED; adopted by its fixer."]
+fn probe_tmr_493_parry_timer() {
+    let mut fix = setup(49301);
+    let p1 = fix.p1;
+    let beast = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(beast, Position::new(2.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
+    set_unit_life(&mut fix.map, beast, true, 60, 50000, 50000, 0, false).expect("victim life");
+    fix.map
+        .unit_base_mut(beast)
+        .expect("base")
+        .values()
+        .set_f32(offsets::PLAYER_PARRY_PERCENTAGE, 100.0);
+    fix.map.attack_start(p1, beast);
+    fix.map.unit_base_mut(beast).expect("base").attack_timers = [1500, 1500];
+    let _ = fix.map.drain_events();
+    let mut fired = false;
+    let mut swings = 0;
+    for i in 0..300 {
+        fix.map.unit_base_mut(p1).expect("base").attack_timers[0] = 0;
+        fix.map.update_melee_attacking(p1);
+        swings += fix
+            .map
+            .drain_events()
+            .iter()
+            .filter(|e| {
+                matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+            })
+            .count();
+        set_unit_life(&mut fix.map, beast, true, 60, 50000, 50000, 0, false)
+            .expect("victim topped");
+        let t = fix.map.unit_base(beast).expect("base").attack_timers[0];
+        if t != 1500 {
+            eprintln!("493 parry-haste fired at swing {i}: victim timer => {t}");
+            fired = true;
+            assert_eq!(
+                t, 700,
+                "WANT post-fix: parry leaves victim main timer at 700; got {t}"
+            );
+            break;
+        }
+        fix.map.unit_base_mut(beast).expect("base").attack_timers[0] = 1500;
+    }
+    eprintln!("493 swings => {swings}, parry-haste fired => {fired}");
+    assert!(
+        swings > 200,
+        "precondition: swings landed (parry 100 forces parries)"
+    );
+    assert!(
+        fired,
+        "WANT post-fix: parry reduces victim main timer to 700; NOW (RED): stays 1500"
+    );
+}
+
+/// JEF-495: `attack_start` keeps the main timer, off-hand resets to
+/// full. Staging: p1 timers [1500, 1500], fresh victim. WANT: main
+/// still 1500 after `attack_start`. NOW (RED): inverted (main zeroed).
+#[test]
+fn probe_tmr_495_attack_start() {
+    let mut fix = setup(49501);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [1500, 1500];
+    fix.map.attack_start(p1, p2);
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("495 post-attack-start timers => {timers:?}");
+    assert_eq!(
+        timers[0], 1500,
+        "WANT post-fix: attack_start keeps the main timer; NOW (RED): inverted"
+    );
+}
+
+/// JEF-496: a swing attempt vs an out-of-reach victim with ready
+/// timers pushes timers to >=100. Staging: victim 30yd out, timers
+/// [0, 0]. WANT: no swing event, timers >= 100. NOW (RED): stays 0.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-496 staged RED; adopted by its fixer."]
+fn probe_tmr_496_swing_range() {
+    let mut fix = setup(49601);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(30.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map.attack_start(p1, p2);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 0];
+    fix.map.update_melee_attacking(p1);
+    let events = fix.map.drain_events();
+    let swings = events
+        .iter()
+        .filter(|e| {
+            matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+        })
+        .count();
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("496 swings => {swings}, timers => {timers:?}");
+    assert_eq!(swings, 0, "out-of-reach must not swing");
+    assert!(
+        timers[0] >= 100,
+        "WANT post-fix: out-of-reach swing pushes timers to >=100; NOW (RED): stays 0"
+    );
+}
+
+/// JEF-497a: applying a zero-duration non-passive aura is swept the
+/// same tick. Staging: custom 91970 (`duration_index` row 0ms)
+/// applied via `apply_spell_aura`, then one tick. WANT: no holder
+/// remains. NOW (RED): permanent holder.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-497a staged RED; adopted by its fixer."]
+fn probe_tmr_497a_zero_duration() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91970);
+    row.duration_index = 91701;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91701,
+        mangos_spells::entry::DurationEntry {
+            duration: 0,
+            duration_per_level: 0,
+            max_duration: 0,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49701);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let entry = fix.stores.spells.get(91970).cloned().expect("91970 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.tick(100, 100, 0);
+    let held = fix.map.aura_holders(p2);
+    eprintln!("497a holders after tick => {}", held.len());
+    assert!(
+        held.is_empty(),
+        "WANT post-fix: zero-duration non-passive aura swept same tick; NOW (RED): permanent holder"
+    );
+}
+
+/// JEF-497b: a 5-combo finisher duration is scaled by combo points.
+/// Staging: 5 combo points on p2 + custom finisher 91969
+/// (`attributes_ex` `0x0010_0000`, 12s duration row). WANT: the applied
+/// holder duration reflects 5-combo scaling (i.e. differs from the
+/// unscaled 12s base). NOW (RED): unscaled base.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-497b staged RED; adopted by its fixer."]
+fn probe_tmr_497b_combo_duration() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91969);
+    row.attributes_ex = 0x0010_0000;
+    row.duration_index = 91702;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91702,
+        mangos_spells::entry::DurationEntry {
+            duration: 12000,
+            duration_per_level: 0,
+            max_duration: 12000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49702);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 4);
+    fix.map.add_combo_points(p1, p2, 5);
+    assert_eq!(fix.map.combo_points(p1), 5, "precondition: 5 combo points");
+    let entry = fix.stores.spells.get(91969).cloned().expect("91969 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    let held = fix.map.aura_holders(p2);
+    eprintln!("497b holder count => {}", held.len());
+    assert_eq!(held.len(), 1, "precondition: finisher holder applied");
+    let dur = held[0].duration_ms;
+    eprintln!("497b holder duration => {dur}");
+    assert_ne!(
+        dur, 12000,
+        "WANT post-fix: 5-combo finisher duration scaled; NOW (RED): unscaled base"
+    );
+}
+
+/// JEF-498: a periodic aura refreshed mid-period restarts the
+/// periodic phase. Staging: custom 91968 `HoT` (3s period) applied,
+/// one tick, re-applied, then check `periodic_ticks` reset to 0 and
+/// the timer back at full period. NOW (RED): stale phase continues.
+#[test]
+fn probe_tmr_498_periodic_refresh() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91968);
+    row.duration_index = 91703;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91703,
+        mangos_spells::entry::DurationEntry {
+            duration: 15000,
+            duration_per_level: 0,
+            max_duration: 15000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49801);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let entry = fix.stores.spells.get(91968).cloned().expect("91968 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.tick(1000, 1000, 0);
+    let mid_ticks = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks));
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(p2);
+    assert_eq!(holders.len(), 1, "precondition: one refreshed holder");
+    let ticks = holders[0].effects[0]
+        .as_ref()
+        .map_or(999, |e| e.periodic_ticks);
+    eprintln!("498 mid_ticks => {mid_ticks:?}, post-refresh ticks => {ticks}");
+    assert_eq!(
+        ticks, 0,
+        "WANT post-fix: refresh restarts the periodic phase; NOW (RED): stale phase"
+    );
+}
+
+/// JEF-499a: a death-persistent aura survives its owner's kill.
+/// Staging: custom 91967 persistent `HoT` held on p2, then p2 killed.
+/// WANT: the holder survives. NOW (RED): removed.
+#[test]
+fn probe_tmr_499a_death_persistent() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91967);
+    row.duration_index = 91704;
+    row.attributes |= 0x0000_0040;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91704,
+        mangos_spells::entry::DurationEntry {
+            duration: 15000,
+            duration_per_level: 0,
+            max_duration: 15000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49901);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let entry = fix.stores.spells.get(91967).cloned().expect("91967 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        1,
+        "precondition: holder applied"
+    );
+    set_unit_life(&mut fix.map, p2, false, 10, 0, 100, 0, false).expect("victim dead");
+    fix.map.tick(100, 100, 0);
+    let held = fix.map.aura_holders(p2).len();
+    eprintln!("499a holders after kill => {held}");
+    assert_eq!(
+        held, 1,
+        "WANT post-fix: death-persistent aura survives kill; NOW (RED): removed"
+    );
+}
+
+/// JEF-499b: corpse periodic holders keep ticking. Staging: `HoT` held
+/// on p2, p2 killed, one tick. WANT: `periodic_ticks` advances past
+/// the pre-kill count. NOW (RED): frozen.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-499b staged RED; adopted by its fixer."]
+fn probe_tmr_499b_corpse_tick() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91966);
+    row.duration_index = 91705;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91705,
+        mangos_spells::entry::DurationEntry {
+            duration: 30000,
+            duration_per_level: 0,
+            max_duration: 30000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49902);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let entry = fix.stores.spells.get(91966).cloned().expect("91966 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.tick(100, 100, 0);
+    let before = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks))
+        .unwrap_or(0);
+    set_unit_life(&mut fix.map, p2, false, 10, 0, 100, 0, false).expect("victim dead");
+    fix.map.tick(4000, 4100, 0);
+    let after = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks));
+    eprintln!("499b ticks before => {before}, after => {after:?}");
+    assert!(
+        after.is_some_and(|t| t > before),
+        "WANT post-fix: corpse periodic holders tick; NOW (RED): frozen"
+    );
+}
+
+/// JEF-542: dual-wield both timers 0, step once, expect exactly one
+/// swing event and the other timer == 200. Staging: no offhand
+/// equipped (single weapon), timers [0, 0]. WANT: one swing, off
+/// timer 200. NOW (RED): both swing.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-542 staged RED; adopted by its fixer."]
+fn probe_tmr_542_dual_wield() {
+    let mut fix = setup(54201);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(2.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
+    set_unit_life(&mut fix.map, p2, true, 60, 5000, 5000, 0, false).expect("victim life");
+    fix.map.attack_start(p1, p2);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 0];
+    fix.map.update_melee_attacking(p1);
+    let events = fix.map.drain_events();
+    let swings = events
+        .iter()
+        .filter(|e| {
+            matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+        })
+        .count();
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("542 swings => {swings}, timers => {timers:?}");
+    assert_eq!(
+        swings, 1,
+        "WANT post-fix: exactly one swing event; NOW (RED): both swing"
+    );
+    assert_eq!(
+        timers[1], 200,
+        "WANT post-fix: the other timer == 200; got {}",
+        timers[1]
+    );
+}
+
+/// JEF-543a: victim in reach but behind the attacker arc — no swing,
+/// both ready timers pushed out. Staging: victim 2yd behind attacker
+/// (attacker faces +x, victim at -x). WANT: no swing, timers > 0.
+/// NOW (RED): swings.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-543a staged RED; adopted by its fixer."]
+fn probe_tmr_543a_behind_arc() {
+    let mut fix = setup(54301);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(-2.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
+    set_unit_life(&mut fix.map, p2, true, 60, 5000, 5000, 0, false).expect("victim life");
+    fix.map.attack_start(p1, p2);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 0];
+    fix.map.update_melee_attacking(p1);
+    let events = fix.map.drain_events();
+    let swings = events
+        .iter()
+        .filter(|e| {
+            matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+        })
+        .count();
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("543a swings => {swings}, timers => {timers:?}");
+    assert_eq!(
+        swings, 0,
+        "WANT post-fix: behind-arc victim takes no swing; NOW (RED): swings"
+    );
+    assert!(
+        timers[0] > 0,
+        "WANT post-fix: ready timers pushed out; NOW (RED): stays 0"
+    );
+}
+
+/// JEF-544: four oracle-DRT vectors against the `GetCastTime` formula
+/// (`SpellEntry.cpp:454-512`):
+/// `castTime = CastTime + PerLevel * (rank/5 - baseLevel)`,
+/// clamped to `MinCastTime`; then (non-ability) `* UNIT_MOD_CAST_SPEED`
+/// else (ability+ranged) `* m_modAttackSpeedPct[RANGED]`; then
+/// `+500` for `USES_RANGED_SLOT` non-autorepeat.
+/// Row: `CastTime` 3000, `PerLevel` -200, Min 1500, baseLevel 10, chain
+/// rank 5. Oracle vector values: v1 `3000 + -200*(5/5-10) = 4800`;
+/// v2 `5000 * 0.5 = 2500` (rank-0 table 5000, haste 0.5); v3
+/// `5000 * 1.5 + 500 = 8000` (ability+ranged, pct 1.5); v4
+/// `5000 * 1.0 + 500 = 5500` (ranged non-ability, no haste).
+/// WANT: scaled values. NOW (RED): engine `cast_time_ms` is rank-0
+/// only and the cast path applies no haste, no ranged pct, no +500.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-544 staged RED; adopted by its fixer."]
+fn probe_tmr_544_cast_time() {
+    use mangos_spells::entry::CastTimeEntry;
+    let mut stores = trace_stores();
+    stores.spells.tables.cast_times.insert(
+        91710,
+        CastTimeEntry {
+            cast_time: 3000,
+            cast_time_per_level: -200,
+            min_cast_time: 1500,
+        },
+    );
+    let mut row = gate_spell(91965);
+    row.casting_time_index = 91710;
+    row.base_level = 10;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.spell_chains.insert(
+        91965,
+        SpellChainNode {
+            prev: 0,
+            first: 91965,
+            rank: 5,
+            req: 0,
+        },
+    );
+    let mut row_r = gate_spell(91964);
+    row_r.casting_time_index = 91710;
+    row_r.base_level = 10;
+    row_r.attributes = 0x0000_0012;
+    stores.spells.spells.insert(row_r.id, row_r);
+    let mut row_a = gate_spell(91963);
+    row_a.casting_time_index = 91710;
+    row_a.base_level = 10;
+    row_a.attributes = 0x0000_0002;
+    stores.spells.spells.insert(row_a.id, row_a);
+    let entry = stores.spells.get(91965).cloned().expect("91965 row");
+    let base = entry.cast_time_ms(&stores.spells.tables);
+    eprintln!("544 vector1 rank/per-level row => {base}");
+    assert_eq!(
+        base, 4800,
+        "vector1 oracle 3000 + -200*(5/5-10) = 4800; NOW (RED): rank-0 5000"
+    );
+    let mut fix = setup_with_stores(stores, 54401);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91965);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_MOD_CAST_SPEED, 0.5);
+    let _ = fix.map.drain_events();
+    let outcome = fix
+        .map
+        .cast_spell(p1, 91965, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("544 vector2 hasted cast => {outcome:?}");
+    let remaining = fix.map.casts.get(&p1).map_or(-999, |c| c.remaining_ms);
+    eprintln!("544 vector2 remaining => {remaining}");
+    assert_eq!(
+        remaining, 2500,
+        "vector2 oracle 5000 * 0.5 = 2500; NOW (RED): unscaled"
+    );
+    fix.map.casts.clear();
+    fix.map.unit_base_mut(p1).expect("base").gcd_until_ms = 0;
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_MOD_CAST_SPEED, 1.0);
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .mod_attack_speed_pct[2] = 1.5;
+    teach_only(&mut fix, p1, 91964);
+    let outcome3 = fix
+        .map
+        .cast_spell(p1, 91964, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("544 vector3 ranged-ability cast => {outcome3:?}");
+    let remaining3 = fix.map.casts.get(&p1).map_or(-999, |c| c.remaining_ms);
+    eprintln!("544 vector3 remaining => {remaining3}");
+    assert_eq!(
+        remaining3, 8000,
+        "vector3 oracle 5000 * 1.5 + 500 = 8000; NOW (RED): unscaled"
+    );
+    fix.map.casts.clear();
+    fix.map.unit_base_mut(p1).expect("base").gcd_until_ms = 0;
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .mod_attack_speed_pct = [1.0, 1.0, 1.0];
+    teach_only(&mut fix, p1, 91963);
+    let outcome4 = fix
+        .map
+        .cast_spell(p1, 91963, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("544 vector4 ranged non-ability cast => {outcome4:?}");
+    let remaining4 = fix.map.casts.get(&p1).map_or(-999, |c| c.remaining_ms);
+    eprintln!("544 vector4 remaining => {remaining4}");
+    assert_eq!(
+        remaining4, 5500,
+        "vector4 oracle 5000 * 1.0 + 500 = 5500; NOW (RED): unscaled"
+    );
+}
+
+/// JEF-545: zero-base cast-time with flat `CASTING_TIME` spellmod
+/// charges present — charge count unchanged after cast-time
+/// computation. The `apply_spell_mod` body lives at
+/// `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs:857`
+/// (`pub(crate) fn apply_spell_mod`); the cast path calls it with
+/// `drop_charge = true` (`cast.rs`, cast-time arm), while the oracle
+/// (`SpellEntry.cpp:485-487`) skips consumption when `castTime == 0`.
+/// Staging: family-8 zero-base target 91956 + family-8 flat
+/// `CASTING_TIME` source with 3 charges, `drop_charge = true`.
+/// WANT: charges still 3. NOW (RED): consumed.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-545 staged RED; adopted by its fixer."]
+fn probe_tmr_545_casting_time_mod() {
+    let mut stores = trace_stores();
+    let mut t = gate_spell(91956);
+    t.spell_family_name = 8;
+    t.spell_family_flags = 1;
+    stores.spells.spells.insert(t.id, t);
+    let mut m = gate_spell(91758);
+    m.spell_family_name = 8;
+    m.effects[0].item_type = 1;
+    stores.spells.spells.insert(m.id, m);
+    let mut fix = setup_with_stores(stores, 54501);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut holder = AuraHolder::new(91758, p1, 60, -1, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::ADD_FLAT_MODIFIER,
+        amount: -500,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spellmod::CASTING_TIME as i32,
+        mod_charges: 3,
+    });
+    fix.map.unit_base_mut(p1).expect("base").auras.push(holder);
+    let entry = fix.stores.spells.get(91956).cloned().expect("91956 row");
+    let mut applied = Vec::new();
+    let out = fix.map.apply_spell_mod(
+        p1,
+        &entry,
+        spellmod::CASTING_TIME,
+        0.0,
+        true,
+        Some(&mut applied),
+    );
+    eprintln!("545 modded zero-base cast time => {out}, applied => {applied:?}");
+    let charges: Vec<i32> = fix
+        .map
+        .aura_holders(p1)
+        .iter()
+        .flat_map(|h| h.effects.iter().flatten().map(|e| e.mod_charges))
+        .collect();
+    eprintln!("545 charges after computation => {charges:?}");
+    assert!(
+        charges.iter().all(|&c| c == 3),
+        "WANT post-fix: charge count unchanged after cast-time computation (READ the apply_spell_mod body first); NOW (RED): consumed"
+    );
+}
+
+/// JEF-546: apply the ranged attack-speed pct mod — expect
+/// `UNIT_FIELD_RANGEDATTACKTIME` scaled by pct. Staging: live ranged
+/// base 2000 + custom `MOD_RANGED_HASTE` (140) amount-20 aura on self
+/// (`refresh_attack_speed` factor `100/(100+v)` → 1666.67).
+/// WANT: field scaled. NOW (RED): unchanged.
+#[test]
+fn probe_tmr_546_ranged_haste() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91958);
+    row.duration_index = 91708;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::MOD_RANGED_HASTE;
+    fx.base_points = 20;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91708,
+        mangos_spells::entry::DurationEntry {
+            duration: 30000,
+            duration_per_level: 0,
+            max_duration: 30000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 54601);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 2000.0);
+    let entry = fix.stores.spells.get(91958).cloned().expect("91958 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p1, None, [None, None, None], false, false);
+    let after = fix
+        .map
+        .unit_value_u32(p1, offsets::UNIT_FIELD_RANGEDATTACKTIME);
+    eprintln!(
+        "546 ranged attack time after haste aura => {}",
+        f32::from_bits(after)
+    );
+    assert!(
+        (f32::from_bits(after) - 1666.67).abs() < 1.0,
+        "WANT post-fix: ranged attack-speed pct mod scales RANGEDATTACKTIME (2000 * 100/120 = 1666.67); NOW (RED): unchanged"
+    );
+}
+
+/// JEF-547a: channel pushback is single-target + creates no dynobj.
+/// Staging: channeled cast on p2. WANT: no dynobject created.
+/// NOW (RED): absent (no pushback / stray dynobj).
+#[test]
+fn probe_tmr_547a_channel_pushback() {
+    let mut fix = setup(54701);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91001);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let mut cast = fabricated_cast(91001, p1);
+    cast.channeled = true;
+    cast.channeling = true;
+    fix.map.casts.insert(p1, cast);
+    fix.map.tick(100, 100, 0);
+    let dyn_count = fix.map.aura_holders(p2).len();
+    let still_channeled = fix.map.casts.get(&p1).is_some_and(|c| c.channeling);
+    eprintln!("547a holders => {dyn_count}, still channeling => {still_channeled}");
+    assert!(
+        still_channeled,
+        "WANT post-fix: single-target channel pushback keeps the channel; NOW (RED): absent"
+    );
+}
+
+/// JEF-547b: immediate channel-field reset per `Spell.cpp:5038-5042`.
+/// Staging: fabricated channeling cast, then interrupt via kill.
+/// WANT: the slot no longer reports channeling right after the
+/// interrupt. NOW (RED): not reset.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-547b staged RED; adopted by its fixer."]
+fn probe_tmr_547b_channel_reset() {
+    let mut fix = setup(54702);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut cast = fabricated_cast(91001, p1);
+    cast.channeled = true;
+    cast.channeling = true;
+    fix.map.casts.insert(p1, cast);
+    set_unit_life(&mut fix.map, p1, false, 60, 0, 100, 0, false).expect("caster dead");
+    fix.map.tick(100, 100, 0);
+    let channeling = fix.map.casts.get(&p1).is_some_and(|c| c.channeling);
+    eprintln!("547b channeling after interrupt => {channeling}");
+    assert!(
+        !channeling,
+        "WANT post-fix: immediate channel-field reset (Spell.cpp:5038-5042); NOW (RED): not reset"
+    );
+}
+
+/// JEF-547c: channel duration is read at execute, not at prepare, per
+/// `Spell.cpp:5093`. Staging: fabricated channeled cast with total 5000.
+/// WANT: after a tick the remaining reflects execute-time read
+/// (remaining < total and channeling). NOW (RED): prepare-time read
+/// (remaining pinned at total).
+#[test]
+fn probe_tmr_547c_channel_duration() {
+    let mut fix = setup(54703);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut cast = fabricated_cast(91001, p1);
+    cast.channeled = true;
+    cast.channeling = true;
+    cast.total_ms = 5000;
+    cast.remaining_ms = 5000;
+    fix.map.casts.insert(p1, cast);
+    fix.map.tick(1000, 1000, 0);
+    let remaining = fix.map.casts.get(&p1).map_or(-999, |c| c.remaining_ms);
+    eprintln!("547c remaining after 1s => {remaining}");
+    assert!(
+        remaining < 5000,
+        "WANT post-fix: channel duration read at execute (Spell.cpp:5093); NOW (RED): prepare-time read"
+    );
+}
+
+/// JEF-548a: channeled holders tick in the general pass per
+/// `Unit.cpp:2909-2936`. Staging: channeled `HoT` holder on p2 + tick.
+/// WANT: `periodic_ticks` advances. NOW (RED): skipped.
+#[test]
+fn probe_tmr_548a_channeled_tick() {
+    let mut holder = AuraHolder::new(91964, ObjectGuid::EMPTY, 60, 15000, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::PERIODIC_HEAL,
+        amount: 10,
+        base_points: 0,
+        period_ms: 3000,
+        periodic_timer: 3000,
+        periodic_ticks: 0,
+        misc_value: 0,
+        mod_charges: 0,
+    });
+    let mut fix = setup(54801);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    holder.caster = p1;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map.unit_base_mut(p2).expect("base").auras.push(holder);
+    fix.map.tick(4000, 4000, 0);
+    let ticks = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks));
+    eprintln!("548a ticks after 4s => {ticks:?}");
+    assert!(
+        ticks.is_some_and(|t| t >= 1),
+        "WANT post-fix: channeled holders tick in the general pass (Unit.cpp:2909-2936); NOW (RED): skipped"
+    );
+}
+
+/// JEF-548b: sub-200ms-to-300ms periodic clamp per
+/// `SpellAuras.cpp:6539-6543`. Staging: `HoT` holder with
+/// `periodic_timer` 150 + 100ms tick. WANT: timer clamps to 300
+/// (not 50). NOW (RED): unclamped.
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-548b staged RED; adopted by its fixer."]
+fn probe_tmr_548b_periodic_clamp() {
+    let mut fix = setup(54802);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut holder = AuraHolder::new(91963, p1, 60, 30000, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::PERIODIC_HEAL,
+        amount: 10,
+        base_points: 0,
+        period_ms: 3000,
+        periodic_timer: 150,
+        periodic_ticks: 0,
+        misc_value: 0,
+        mod_charges: 0,
+    });
+    fix.map.unit_base_mut(p2).expect("base").auras.push(holder);
+    fix.map.tick(100, 100, 0);
+    let timer = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_timer));
+    eprintln!("548b timer after 100ms tick => {timer:?}");
+    assert_eq!(
+        timer,
+        Some(300),
+        "WANT post-fix: sub-200ms clamps to 300ms (SpellAuras.cpp:6539-6543); NOW (RED): unclamped"
+    );
+}
+
+/// JEF-548c: heartbeat break — a heartbeat event breaks the holder.
+/// Staging: `HoT` holder on p2, heartbeat tick. WANT: holder gone or
+/// ticks frozen at break. NOW (RED): absent (keeps ticking).
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-548c staged RED; adopted by its fixer."]
+fn probe_tmr_548c_heartbeat() {
+    let mut fix = setup(54803);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut holder = AuraHolder::new(91962, p1, 60, 30000, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::PERIODIC_HEAL,
+        amount: 10,
+        base_points: 0,
+        period_ms: 3000,
+        periodic_timer: 3000,
+        periodic_ticks: 0,
+        misc_value: 0,
+        mod_charges: 0,
+    });
+    fix.map.unit_base_mut(p2).expect("base").auras.push(holder);
+    fix.map.tick(4000, 4000, 0);
+    let after = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks))
+        .unwrap_or(0);
+    eprintln!("548c ticks after heartbeat window => {after}");
+    assert_eq!(
+        after, 0,
+        "WANT post-fix: heartbeat break stops the holder; NOW (RED): absent (keeps ticking)"
+    );
+}
+
+/// JEF-549a: modded-down duration at <=0 suppresses the apply per
+/// `SpellAuras.cpp:7909-7914`. Staging: 12s custom `HoT` + flat -20000
+/// duration mod holder. WANT: no holder applied. NOW (RED): applies.
+#[test]
+fn probe_tmr_549a_modded_duration() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91961);
+    row.duration_index = 91706;
+    row.spell_family_name = 8;
+    row.spell_family_flags = 1;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    let mut m = gate_spell(91758);
+    m.spell_family_name = 8;
+    m.effects[0].item_type = 1;
+    stores.spells.spells.insert(m.id, m);
+    stores.spells.tables.durations.insert(
+        91706,
+        mangos_spells::entry::DurationEntry {
+            duration: 12000,
+            duration_per_level: 0,
+            max_duration: 12000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 54901);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut holder = AuraHolder::new(91758, p1, 60, -1, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::ADD_FLAT_MODIFIER,
+        amount: -20000,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spellmod::DURATION as i32,
+        mod_charges: 0,
+    });
+    fix.map.unit_base_mut(p1).expect("base").auras.push(holder);
+    let entry = fix.stores.spells.get(91961).cloned().expect("91961 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    let held = fix.map.aura_holders(p2).len();
+    eprintln!("549a holders after modded-down apply => {held}");
+    assert_eq!(
+        held, 0,
+        "WANT post-fix: modded-down duration <=0 suppresses (SpellAuras.cpp:7909-7914); NOW (RED): applies"
+    );
+}
+
+/// JEF-549b: totem/trap passive timer-0 exception — a passive
+/// timer-0 aura on a totem/trap creature applies. Staging: passive
+/// (0x40) zero-duration custom aura applied to a beast stand-in via
+/// direct holder install + tick. WANT: holder present (exception
+/// holds). NOW (RED): missing (swept like a normal zero-duration).
+#[test]
+fn probe_tmr_549b_totem_passive() {
+    let mut fix = setup(54902);
+    let p1 = fix.p1;
+    let beast = fix.beast;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, beast);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("victim life");
+    let mut holder = AuraHolder::new(91960, p1, 60, 0, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::PERIODIC_HEAL,
+        amount: 10,
+        base_points: 0,
+        period_ms: 3000,
+        periodic_timer: 3000,
+        periodic_ticks: 0,
+        misc_value: 0,
+        mod_charges: 0,
+    });
+    fix.map
+        .unit_base_mut(beast)
+        .expect("base")
+        .auras
+        .push(holder);
+    fix.map.tick(100, 100, 0);
+    let held = fix.map.aura_holders(beast).len();
+    eprintln!("549b totem/trap passive holders after tick => {held}");
+    assert_eq!(
+        held, 1,
+        "WANT post-fix: totem/trap passive timer-0 exception holds; NOW (RED): missing"
+    );
+}
+
+/// JEF-550: expire-mode combo-point removal — when the holder
+/// expires, combo points clear. Staging: 5 combo points + short
+/// `HoT`, tick past expiry. WANT: combo points 0. NOW (RED): never
+/// runs (points stay 5).
+#[test]
+#[ignore = "T1-banked (495 landing): JEF-550 staged RED; adopted by its fixer."]
+fn probe_tmr_550_expire_combo() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91959);
+    row.duration_index = 91707;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91707,
+        mangos_spells::entry::DurationEntry {
+            duration: 1000,
+            duration_per_level: 0,
+            max_duration: 1000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 55001);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 5000, 5000, 0, false).expect("victim life");
+    fix.map.add_combo_points(p1, p2, 5);
+    assert_eq!(fix.map.combo_points(p1), 5, "precondition: 5 combo points");
+    let entry = fix.stores.spells.get(91959).cloned().expect("91959 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.tick(2000, 2000, 0);
+    let held = fix.map.aura_holders(p2).len();
+    let points = fix.map.combo_points(p1);
+    eprintln!("550 holders after expiry => {held}, combo points => {points}");
+    assert_eq!(held, 0, "precondition: holder expired");
+    assert_eq!(
+        points, 0,
+        "WANT post-fix: expire-mode combo-point removal runs; NOW (RED): never runs"
+    );
+}
+
+// ===== COMPILE-FAIL legs (staged LAST per run order). Both reference
+// missing runtime APIs; the compiler errors are the RED evidence. =====
+
+/// JEF-492 COMPILE-FAIL (commented out post-evidence-capture; the
+/// E0599 below is the RED evidence): the ranged attack-timer slot
+/// counts down over `tickTimers`. `Map::tick_attack_timers` does not
+/// exist.
+#[test]
+fn probe_tmr_492_ranged_tick() {
+    // RED evidence (captured pre-comment):
+    // error[E0599]: no method named `tick_attack_timers` found for
+    // struct `map::Map` in the current scope
+    //  --> crates/mangos-map/src/gate_trace_tests.rs:13860:13
+    //  fix.map.tick_attack_timers(p1, 100);
+    // WANT post-fix: the API exists and the ranged slot decrements.
+    let mut fix = setup(49201);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 1000];
+    // fix.map.tick_attack_timers(p1, 100); // E0599: no such method
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("492 timers (no tick API) => {timers:?}");
+}
+
+/// JEF-494 COMPILE-FAIL (commented out post-evidence-capture; the
+/// E0599 below is the RED evidence): extra-attack queue API.
+/// `Map::queue_extra_attack` does not exist.
+#[test]
+fn probe_tmr_494_extra_attack() {
+    // RED evidence (captured pre-comment):
+    // error[E0599]: no method named `queue_extra_attack` found for
+    // struct `map::Map` in the current scope
+    //  --> crates/mangos-map/src/gate_trace_tests.rs:13881:13
+    //  fix.map.queue_extra_attack(p1, 1);
+    // WANT post-fix: the queue API exists and one extra swing fires.
+    let mut fix = setup(49401);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
+    set_unit_life(&mut fix.map, p2, true, 60, 5000, 5000, 0, false).expect("victim life");
+    fix.map.attack_start(p1, p2);
+    // fix.map.queue_extra_attack(p1, 1); // E0599: no such method
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 9999];
+    fix.map.update_melee_attacking(p1);
+    let events = fix.map.drain_events();
+    let swings = events
+        .iter()
+        .filter(|e| {
+            matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+        })
+        .count();
+    eprintln!("494 swings (no queue API) => {swings}");
+}

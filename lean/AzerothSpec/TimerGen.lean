@@ -174,11 +174,13 @@ def swingRunStep (t : SwingTrace) (st : SwingState) (s : SwingStep) :
     SwingOut :=
   match s.action with
   | .enterNew =>
-    { state := ⟨attackStart st.timers false, true, st.victimAlive,
+    { state := ⟨attackStart st.timers false t.haveOffhand
+        (f32ToRat t.offField.bits), true, st.victimAlive,
         st.attackerAlive⟩,
       mainSwung := false, offSwung := false, stopped := false }
   | .enterSwitch =>
-    { state := ⟨attackStart st.timers true, true, st.victimAlive,
+    { state := ⟨attackStart st.timers true t.haveOffhand
+        (f32ToRat t.offField.bits), true, st.victimAlive,
         st.attackerAlive⟩,
       mainSwung := false, offSwung := false, stopped := false }
   | .tick =>

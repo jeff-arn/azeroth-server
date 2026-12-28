@@ -108,18 +108,6 @@ def mainReady (s : SwingTimers) : Bool :=
 def offReady (s : SwingTimers) : Bool :=
   Timer.readyNat s.off
 
-/-- Combat entry (Rust `attack` entry, `ai.rs:1985-1989`): the
-MAIN timer is zeroed only when the attacker had no melee victim;
-switching victims keeps both timers. EXC-TMR-5 (kept, not
-matched): C++ does the opposite — `Unit::Attack` delays the
-OFF-hand to a full interval on entry and leaves the main timer
-alone ("delay offhand weapon attack to next attack time",
-`Unit.cpp:4742-4744`). Since Rust unit init is `[0, 0]`, a fresh
-dual-wielder's off-hand is ready on the first tick here where C++
-holds it for a full swing. -/
-def attackStart (s : SwingTimers) (hadVictim : Bool) : SwingTimers :=
-  if hadVictim then s else { s with main := 0 }
-
 /-- SW-2: one swing interval from an attack-time field (Rust
 `swing_time_ms`, `ai.rs:2847-2857`, and `offhand_swing_time_ms`,
 :2781-2792, same shape on the `+1` field): a positive field
@@ -134,6 +122,22 @@ net of haste already: haste rewrites the fields (SW-3), and the
 reset reads them raw, exactly as here. -/
 def swingTimeMs (field : Rat) : Nat :=
   if field > 0 then Timer.truncToNat field else defaultAttackTimeMs
+
+/-- Combat entry (Rust `attack_start`, `ai.rs:2110-2144`): the
+MAIN timer is never touched. A fresh entry (no melee victim)
+with an off-hand weapon equipped delays the OFF-hand to a full
+interval (`offhand_swing_time_ms`, `ai.rs:2973-2986`), matching
+C++ `Unit::Attack` ("delay offhand weapon attack to next attack
+time", `Unit.cpp:4742-4744`, `ResetAttackTimer(OFF_ATTACK)`,
+`Unit.cpp:501`). JEF-495 closes EXC-TMR-5 for fresh entry: the
+old Rust behavior zeroed MAIN and kept OFF, the exact inverse.
+Residual (named, not modeled): switching victims keeps both
+timers in Rust while C++ delays the off-hand there too. -/
+def attackStart (s : SwingTimers) (hadVictim haveOffhand : Bool)
+    (offField : Rat) : SwingTimers :=
+  if hadVictim then s
+  else if haveOffhand then { s with off := swingTimeMs offField }
+  else s
 
 /-- The three attack-time fields the haste recompute rewrites:
 `UNIT_FIELD_BASEATTACKTIME`, `+1` (off-hand), and

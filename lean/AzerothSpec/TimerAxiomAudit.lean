@@ -134,7 +134,8 @@ audit on every build.
 #print axioms AzerothSpec.Swing.tickTimers_pred_main
 #print axioms AzerothSpec.Swing.tickTimers_mono
 #print axioms AzerothSpec.Swing.attackStart_of_hadVictim
-#print axioms AzerothSpec.Swing.attackStart_of_noVictim
+#print axioms AzerothSpec.Swing.attackStart_of_noVictim_unarmed
+#print axioms AzerothSpec.Swing.attackStart_of_noVictim_armed
 #print axioms AzerothSpec.Swing.swingTimeMs_of_nonpos
 #print axioms AzerothSpec.Swing.swingTimeMs_of_pos
 #print axioms AzerothSpec.Swing.swingTimeMs_pins

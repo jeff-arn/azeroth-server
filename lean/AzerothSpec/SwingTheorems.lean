@@ -16,7 +16,10 @@ in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
 Named exceptions stay named, never closed. One theorem here pins
 a modeled divergence deliberately: both timers at zero swing on
 one tick with no 200 ms separation (EXC-TMR-2, at
-`updateMelee_both_swing`). EXC-TMR-5 is pinned at `attackStart`.
+`updateMelee_both_swing`). EXC-TMR-5 was pinned at `attackStart`
+and is closed for fresh entry by JEF-495 (off-hand delay, main
+untouched); the switch-victim off-hand delay stays a named
+residual.
 The W3-s2 off-hand gating parity candidate (the off-hand could
 only swing on a main-swing tick) was fixed by JEF-321: Rust now
 fires the hands independently like C++, proven at
@@ -117,19 +120,31 @@ theorem tickTimers_mono {s t : SwingTimers} {d : Nat}
       (tickTimers s d).off ≤ (tickTimers t d).off :=
   ⟨Timer.tickNat_mono_t hm, Timer.tickNat_mono_t ho⟩
 
-/-! ## Combat entry (`attackStart`, EXC-TMR-5) -/
+/-! ## Combat entry (`attackStart`, EXC-TMR-5 closed for fresh
+entry by JEF-495; switch-victim off-hand delay stays a named
+residual) -/
 
 /-- Switching victims keeps both timers. -/
-theorem attackStart_of_hadVictim (s : SwingTimers) :
-    attackStart s true = s := by
+theorem attackStart_of_hadVictim (s : SwingTimers)
+    (haveOffhand : Bool) (offField : Rat) :
+    attackStart s true haveOffhand offField = s := by
   simp [attackStart]
 
-/-- Entering combat from no victim zeroes the main timer and
-leaves the off timer alone (EXC-TMR-5 pin: C++ instead delays the
-off-hand; the modeled Rust side is what is proven here). -/
-theorem attackStart_of_noVictim (s : SwingTimers) :
-    attackStart s false = { s with main := 0 } ∧
-      (attackStart s false).off = s.off := by
+/-- Fresh entry without an off-hand weapon keeps both timers
+(main untouched, nothing to delay). -/
+theorem attackStart_of_noVictim_unarmed (s : SwingTimers)
+    (offField : Rat) :
+    attackStart s false false offField = s := by
+  simp [attackStart]
+
+/-- Fresh entry with an off-hand weapon delays the off-hand to a
+full interval and leaves the main timer alone (JEF-495 pin:
+C++ `Unit.cpp:4742-4744`). -/
+theorem attackStart_of_noVictim_armed (s : SwingTimers)
+    (offField : Rat) :
+    attackStart s false true offField
+      = { s with off := swingTimeMs offField } ∧
+      (attackStart s false true offField).main = s.main := by
   simp [attackStart]
 
 /-! ## SW-2 swing interval (`swingTimeMs`) -/
