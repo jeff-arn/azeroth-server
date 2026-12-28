@@ -170,6 +170,13 @@ audit on every build.
 #print axioms AzerothSpec.Swing.updateAiStep_eq
 #print axioms AzerothSpec.Swing.updateAiStep_exact_schedule
 #print axioms AzerothSpec.Swing.updateAiStep_pred_schedule
+#print axioms AzerothSpec.Swing.swapReset_main_reset
+#print axioms AzerothSpec.Swing.swapReset_off_reset
+#print axioms AzerothSpec.Swing.swapReset_of_outOfCombat
+#print axioms AzerothSpec.Swing.swapReset_of_zeroDelay
+#print axioms AzerothSpec.Swing.swapReset_of_ranged
+#print axioms AzerothSpec.Swing.swapReset_of_otherSlot
+#print axioms AzerothSpec.Swing.swapReset_hasted_scales
 
 /-! ## Cast theorems, CS-1..CS-11 (`AzerothSpec.CastTheorems`) -/
 

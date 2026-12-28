@@ -347,6 +347,28 @@ def updateAiStep (s : SwingTimers) (diff : Nat) (inp : MeleeInputs) :
     MeleeOutcome :=
   updateMelee (tickTimers s diff) inp
 
+/-- Weapon-swap swing reset (parity slice JEF-561): equipping an
+item with nonzero `Delay` to a melee hand slot while in combat
+restarts that hand's countdown to the weapon `Delay` scaled by
+the stored attack-speed pct (C++
+`Player::_ApplyItemBonuses`, `Player.cpp:7075-7093`, via
+`SetAttackTime`, `Unit.h:422-427`, and `ResetAttackTimer`,
+`Unit.cpp:501`; unhasted pct is `1`, so the timer lands
+exactly on `Delay`). Rust applies the same reset
+(`apply_weapon_swap_reset`, `inventory.rs`), called after every
+`equip_apply` into an equipment slot. `slot = 0` resets main,
+`slot = 1` resets off; anything else (ranged included) leaves
+both timers untouched — Rust models only two countdowns
+(`unit.rs:448`; EXC-TMR-1, the JEF-561 ranged residual).
+Out-of-combat and `Delay`-zero equips leave both timers
+untouched (JEF-475 PIN). -/
+def swapReset (s : SwingTimers) (slot : Nat) (inCombat : Bool)
+    (delay : Nat) (pct : Rat) : SwingTimers :=
+  if !inCombat || delay = 0 then s
+  else if slot = 0 then { s with main := Timer.truncToNat (delay * pct) }
+  else if slot = 1 then { s with off := Timer.truncToNat (delay * pct) }
+  else s
+
 end AzerothSpec.Swing
 
 

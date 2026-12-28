@@ -12553,12 +12553,13 @@ fn probe_t1kh_558_cd5_item_tail_rearm() {
 
 /// 561 swing reset, mainhand: in-combat weapon equip. C++
 /// (`Player.cpp:7086-7091`): equipping MAINHAND calls
-/// `SetAttackTime` (`BASE_ATTACK`, `proto->Delay`.
-/// `RESET_ATTACK_TIME=true` in combat). Rust `auto_equip_item` never touches `attack_timers`.
+/// `SetAttackTime` (`BASE_ATTACK`, `proto->Delay`,
+/// `RESET_ATTACK_TIME=true` in combat). Rust resets the countdown
+/// the same way (`apply_weapon_swap_reset`, `inventory.rs`).
 /// Staging: combat mage, 2H sword (forced slot 15), mid-swing timer
-/// 1500. WANT: timer == Delay (2000). NOW (RED): untouched.
+/// 1500. WANT: timer == Delay (2000). Was RED pre-fix (1500,
+/// untouched).
 #[test]
-#[ignore = "banked RED for JEF-561 mainhand (un-ignore in fix commit)"]
 fn probe_t1kh_561_swing_reset_mainhand() {
     use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND};
     let mut stores = trace_stores();
@@ -12589,18 +12590,18 @@ fn probe_t1kh_561_swing_reset_mainhand() {
     eprintln!("561 swing mainhand timer => {timer}");
     assert_eq!(
         timer, 2000,
-        "WANT post-fix: mainhand swing reset to Delay on in-combat swap; NOW (RED): untouched"
+        "mainhand swing reset to Delay on in-combat swap (was RED pre-fix: untouched)"
     );
 }
 
 /// 561 swing reset, offhand: same oracle arm for the OFFHAND slot.
 /// Staging: combat, dual-wield enabled, offhand-only 1H sword
 /// (inventory type 22 forces slot 16), off-hand timer 1200. WANT:
-/// timer == Delay (1500). NOW (RED): untouched. Ranged is unstageable:
+/// timer == Delay (1500). Was RED pre-fix (1200, untouched).
+/// Ranged is unstageable (documented JEF-561 residual):
 /// Rust models only two swing timers (`unit.rs:438` `[u32; 2]`
 /// base/off); there is no ranged swing countdown to reset.
 #[test]
-#[ignore = "banked RED for JEF-561 offhand (un-ignore in fix commit)"]
 fn probe_t1kh_561_swing_reset_offhand() {
     use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_OFF_HAND};
     let mut stores = trace_stores();
@@ -12632,7 +12633,7 @@ fn probe_t1kh_561_swing_reset_offhand() {
     eprintln!("561 swing offhand timer => {timer}");
     assert_eq!(
         timer, 1500,
-        "WANT post-fix: offhand swing reset to Delay on in-combat swap; NOW (RED): untouched"
+        "offhand swing reset to Delay on in-combat swap (was RED pre-fix: untouched)"
     );
 }
 

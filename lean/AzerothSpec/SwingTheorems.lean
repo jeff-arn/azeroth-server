@@ -20,7 +20,9 @@ one tick with no 200 ms separation (EXC-TMR-2, at
 The W3-s2 off-hand gating parity candidate (the off-hand could
 only swing on a main-swing tick) was fixed by JEF-321: Rust now
 fires the hands independently like C++, proven at
-`updateMelee_offhand_independent` below.
+`updateMelee_offhand_independent` below. JEF-561 adds the
+weapon-swap reset (`swapReset`), main/off only; the ranged arm
+stays EXC-TMR-1 (no third countdown).
 -/
 namespace AzerothSpec.Swing
 
@@ -474,5 +476,56 @@ theorem updateAiStep_pred_schedule {s : SwingTimers}
   cases hor : offReady (tickTimers s (s.main - 1)) <;>
     simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1, hor,
       meleeIdle]
+
+/-! ## Weapon-swap swing reset (JEF-561) -/
+
+/-- JEF-561 mainhand probe pin: an in-combat mainhand equip of a
+2000-Delay weapon restarts the main countdown to 2000 and keeps
+the off countdown. -/
+theorem swapReset_main_reset :
+    swapReset ⟨1500, 1200⟩ 0 true 2000 1 = ⟨2000, 1200⟩ := by
+  norm_num [swapReset, Timer.truncToNat, Timer.ratFloor]
+
+/-- JEF-561 offhand probe pin: an in-combat offhand equip of a
+1500-Delay weapon restarts the off countdown to 1500 and keeps
+the main countdown. -/
+theorem swapReset_off_reset :
+    swapReset ⟨1500, 1200⟩ 1 true 1500 1 = ⟨1500, 1500⟩ := by
+  norm_num [swapReset, Timer.truncToNat, Timer.ratFloor]
+
+/-- Out-of-combat equips leave both countdowns untouched
+(JEF-475 PIN: `RESET_ATTACK_TIME` is `IsInCombat()`). -/
+theorem swapReset_of_outOfCombat (s : SwingTimers) (slot delay : Nat)
+    (pct : Rat) :
+    swapReset s slot false delay pct = s := by
+  simp [swapReset]
+
+/-- `Delay`-zero equips (non-weapons) leave both countdowns
+untouched (the C++ `if (proto->Delay)` guard). -/
+theorem swapReset_of_zeroDelay (s : SwingTimers) (slot : Nat)
+    (pct : Rat) :
+    swapReset s slot true 0 pct = s := by
+  simp [swapReset]
+
+/-- The ranged slot never resets: Rust models only two
+countdowns (EXC-TMR-1, the JEF-561 ranged residual). -/
+theorem swapReset_of_ranged (s : SwingTimers) (delay : Nat)
+    (pct : Rat) (h : delay ≠ 0) :
+    swapReset s 2 true delay pct = s := by
+  simp [swapReset, h]
+
+/-- Any other slot (bags, armor, ammo) leaves both countdowns
+untouched. -/
+theorem swapReset_of_otherSlot (s : SwingTimers) (delay : Nat)
+    (pct : Rat) (h : delay ≠ 0) :
+    swapReset s 5 true delay pct = s := by
+  simp [swapReset, h]
+
+/-- Hasted reset scales by the stored pct (the C++
+`ResetAttackTimer` product): a 2000-Delay weapon at pct `1/2`
+restarts the main countdown to 1000. -/
+theorem swapReset_hasted_scales :
+    swapReset ⟨1500, 1200⟩ 0 true 2000 (1 / 2) = ⟨1000, 1200⟩ := by
+  norm_num [swapReset, Timer.truncToNat, Timer.ratFloor]
 
 end AzerothSpec.Swing

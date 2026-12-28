@@ -1323,6 +1323,50 @@ impl Map {
     /// (C++ `QuickEquipItem` has no cooldown call). The
     /// `SMSG_ITEM_COOLDOWN` send (`Player.cpp:19045-19048`) stays
     /// out of scope (JEF-472).
+    /// Weapon-swap swing reset (`Player::_ApplyItemBonuses`,
+    /// `Player.cpp:7075-7093`): equipping an item with nonzero `Delay`
+    /// to a melee weapon slot while in combat restarts that hand's
+    /// swing countdown to the weapon `Delay` scaled by the stored
+    /// attack-speed pct (`SetAttackTime`, `Unit.h:422-427`, via
+    /// `ResetAttackTimer`, `Unit.cpp:501`; unhasted pct is `1.0`, so
+    /// the timer lands exactly on `Delay`). Rust models only the
+    /// main/off countdowns (`unit.rs:448`); the C++ ranged arm has no
+    /// countdown to reset (EXC-TMR-1, JEF-561 residual).
+    /// Out-of-combat and `Delay`-zero equips leave the timers
+    /// untouched (JEF-475 PIN). Called after every `equip_apply` into
+    /// an equipment slot, matching the C++ call sites.
+    pub(crate) fn apply_weapon_swap_reset(
+        &mut self,
+        guid: ObjectGuid,
+        dest_slot: u8,
+        proto: &ItemPrototype,
+    ) {
+        if proto.delay == 0 {
+            return;
+        }
+        let idx = if dest_slot == SLOT_MAIN_HAND {
+            0
+        } else if dest_slot == SLOT_OFF_HAND {
+            1
+        } else {
+            return;
+        };
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        if !entry.player.unit.is_in_combat() {
+            return;
+        }
+        let pct = entry.player.unit.mod_attack_speed_pct[idx];
+        // `Delay` is a sub-second-range `u32` (weapon speeds); the
+        // `as f32` round-trip matches the C++ `float` product.
+        #[allow(clippy::cast_precision_loss)]
+        let reset = (proto.delay as f32 * pct) as u32;
+        if let Some(entry) = self.players.get_mut(&guid) {
+            entry.player.unit.attack_timers[idx] = reset;
+        }
+    }
+
     pub(crate) fn apply_equip_cooldown(&mut self, guid: ObjectGuid, proto: &ItemPrototype) {
         if proto.flags & ITEM_FLAG_NO_EQUIP_COOLDOWN != 0 {
             return;
@@ -2241,6 +2285,7 @@ impl Map {
                             &src_proto,
                         );
                         self.apply_equip_cooldown(guid, &src_proto);
+                        self.apply_weapon_swap_reset(guid, e_dest, &src_proto);
                         self.auto_unequip_offhand(guid);
                         self.sync_inventory(guid, &pre);
                     }
@@ -2348,6 +2393,7 @@ impl Map {
                             &src_proto,
                         );
                         self.apply_equip_cooldown(guid, &src_proto);
+                        self.apply_weapon_swap_reset(guid, e_dest, &src_proto);
                         self.auto_unequip_offhand(guid);
                     } else {
                         self.store_apply(guid, &dest, &owned);
@@ -2503,6 +2549,7 @@ impl Map {
                         entry.player.deferred.inventory.push(owned);
                         Self::equip_apply(&mut entry.player.deferred.inventory, g, *e, proto);
                         this.apply_equip_cooldown(guid, proto);
+                        this.apply_weapon_swap_reset(guid, *e, proto);
                     }
                 }
             };
@@ -2566,6 +2613,7 @@ impl Map {
                 &src_proto,
             );
             self.apply_equip_cooldown(guid, &src_proto);
+            self.apply_weapon_swap_reset(guid, dest, &src_proto);
             self.auto_unequip_offhand(guid);
             self.sync_inventory(guid, &pre);
             if dst_pos.is_bag_slot() {
@@ -2686,6 +2734,7 @@ impl Map {
                 &src_proto,
             );
             self.apply_equip_cooldown(guid, &src_proto);
+            self.apply_weapon_swap_reset(guid, dest, &src_proto);
         }
         match fallback {
             Fallback::Store(dest) => self.store_apply(guid, &dest, &dst_owned),
@@ -2699,6 +2748,7 @@ impl Map {
                     &dst_proto,
                 );
                 self.apply_equip_cooldown(guid, &dst_proto);
+                self.apply_weapon_swap_reset(guid, e, &dst_proto);
             }
         }
         self.auto_unequip_offhand(guid);
