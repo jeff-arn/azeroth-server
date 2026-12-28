@@ -2129,13 +2129,15 @@ impl Map {
             return;
         }
         // Combat entry delays the off-hand swing to the next
-        // attack time (`Unit.cpp:4742-4744`,
-        // `ResetAttackTimer(OFF_ATTACK)`); the main timer stays
-        // untouched.
+        // attack time (`Unit.cpp:4741-4744`,
+        // `ResetAttackTimer(OFF_ATTACK)`), on fresh entry and on
+        // victim switch alike (JEF-542 scope-add closes the 495
+        // residual: the oracle tail is unconditional); the main
+        // timer stays untouched.
         let delay_offhand = self.have_offhand_weapon(attacker);
         let off_ms = self.offhand_swing_time_ms(attacker);
         if let Some(u) = self.unit_base_mut(attacker) {
-            if u.melee_victim.is_none() && delay_offhand {
+            if delay_offhand {
                 u.attack_timers[1] = off_ms;
             }
             u.melee_victim = Some(victim);
@@ -3047,6 +3049,17 @@ impl Map {
             return;
         }
         if main_ready {
+            // Same-tick separation (`Unit.cpp:408-416`,
+            // JEF-542): a main-hand swing pushes a nearly-ready
+            // off-hand timer out to the 200 ms display floor
+            // before swinging (floor only, never hastens).
+            if self.have_offhand_weapon(attacker) {
+                if let Some(u) = self.unit_base_mut(attacker) {
+                    if u.attack_timers[1] < 200 {
+                        u.attack_timers[1] = 200;
+                    }
+                }
+            }
             let swing_ms = self.swing_time_ms(attacker);
             if let Some(u) = self.unit_base_mut(attacker) {
                 u.attack_timers[0] = swing_ms;
@@ -3056,8 +3069,23 @@ impl Map {
         // Off-hand swing (`Unit.cpp:419-427`): same
         // victim and reach check, off-hand timer and
         // damage, when dual-wielding — independent of
-        // the main hand (JEF-321).
-        if off_ready {
+        // the main hand (JEF-321). Readiness is re-checked
+        // here (not the stale entry flag): a main-hand swing
+        // this same tick pushes the off-hand timer to the
+        // display floor first (JEF-542).
+        if self.have_offhand_weapon(attacker)
+            && self
+                .unit_base(attacker)
+                .is_some_and(|u| u.attack_timers[1] == 0)
+        {
+            // Same-tick separation, off-hand half
+            // (`Unit.cpp:419-424`): an off-hand swing pushes a
+            // nearly-ready main timer out to 200 ms.
+            if let Some(u) = self.unit_base_mut(attacker) {
+                if u.attack_timers[0] < 200 {
+                    u.attack_timers[0] = 200;
+                }
+            }
             let off_ms = self.offhand_swing_time_ms(attacker);
             if let Some(u) = self.unit_base_mut(attacker) {
                 u.attack_timers[1] = off_ms;

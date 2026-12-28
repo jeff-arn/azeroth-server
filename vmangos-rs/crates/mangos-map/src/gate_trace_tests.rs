@@ -13365,9 +13365,13 @@ fn probe_tmr_499b_corpse_tick() {
 /// equipped (single weapon), timers [0, 0]. WANT: one swing, off
 /// timer 200. NOW (RED): both swing.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-542 staged RED; adopted by its fixer."]
 fn probe_tmr_542_dual_wield() {
-    let mut fix = setup(54201);
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_OFF_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91781, 7, 22, 1500));
+    let mut fix = setup_with_stores(stores, 54201);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
@@ -13377,14 +13381,38 @@ fn probe_tmr_542_dual_wield() {
         .teleport_unit_within_map(p2, Position::new(2.0, 0.0, 10.0, orient(true)));
     set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
     set_unit_life(&mut fix.map, p2, true, 60, 5000, 5000, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 43);
+    fix.map.player_mut(p1).expect("caster").can_dual_wield = true;
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7152, 91781, INVENTORY_SLOT_ITEM_START));
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_OFF_HAND),
+        Some(7152),
+        "weapon landed in offhand (staging pin)"
+    );
+    assert!(
+        fix.map.have_offhand_weapon(p1),
+        "staging: p1 dual-wields (push-out is offhand-gated)"
+    );
     fix.map.attack_start(p1, p2);
     fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 0];
     fix.map.update_melee_attacking(p1);
     let events = fix.map.drain_events();
+    // Broadcast delivers one packet per recipient: count the
+    // attacker's own deliveries so one swing counts once.
     let swings = events
         .iter()
         .filter(|e| {
-            matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+            matches!(&e, crate::map::MapEvent::Packet { to, packet }
+                if *to == p1 && packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
         })
         .count();
     let timers = fix.map.unit_base(p1).expect("base").attack_timers;
@@ -13394,8 +13422,70 @@ fn probe_tmr_542_dual_wield() {
         "WANT post-fix: exactly one swing event; NOW (RED): both swing"
     );
     assert_eq!(
-        timers[1], 200,
-        "WANT post-fix: the other timer == 200; got {}",
+        timers,
+        [2000, 200],
+        "WANT post-fix: main reset, other timer == 200; got {timers:?}"
+    );
+}
+
+/// JEF-542 switch arm (closes 495 residual (1)): a victim switch
+/// delays the off-hand to the full interval too (the
+/// `Unit.cpp:4741-4744` tail is unconditional). Staging:
+/// dual-wield p1 on p2, off timer zeroed (mid-countdown shape),
+/// switch to p3. WANT: off == full off-hand interval (1500),
+/// main untouched. Timers-only asserts (no swing counting).
+#[test]
+fn probe_tmr_542_switch_offhand() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_OFF_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91781, 7, 22, 1500));
+    let mut fix = setup_with_stores(stores, 54202);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    let p3 = fix.beast;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(2.0, 0.0, 10.0, orient(true)));
+    fix.map
+        .teleport_unit_within_map(p3, Position::new(2.0, 2.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 500, 500, 0, false).expect("attacker life");
+    set_unit_life(&mut fix.map, p2, true, 60, 5000, 5000, 0, false).expect("victim life");
+    set_unit_life(&mut fix.map, p3, true, 60, 5000, 5000, 0, false).expect("switch life");
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 43);
+    fix.map.player_mut(p1).expect("caster").can_dual_wield = true;
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7152, 91781, INVENTORY_SLOT_ITEM_START));
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_OFF_HAND),
+        Some(7152),
+        "weapon landed in offhand (staging pin)"
+    );
+    fix.map.attack_start(p1, p2);
+    let main_before = fix.map.unit_base(p1).expect("base").attack_timers[0];
+    fix.map.unit_base_mut(p1).expect("base").attack_timers[1] = 0;
+    fix.map.attack_start(p1, p3);
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("542 switch timers => {timers:?}");
+    assert_eq!(
+        timers[0], main_before,
+        "WANT post-fix: switch leaves main untouched; got {}",
+        timers[0]
+    );
+    assert_eq!(
+        timers[1], 1500,
+        "WANT post-fix: switch delays off-hand to full interval; got {}",
         timers[1]
     );
 }

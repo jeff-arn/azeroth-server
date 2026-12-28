@@ -134,7 +134,8 @@ audit on every build.
 #print axioms AzerothSpec.Swing.tickTimers_exact_main
 #print axioms AzerothSpec.Swing.tickTimers_pred_main
 #print axioms AzerothSpec.Swing.tickTimers_mono
-#print axioms AzerothSpec.Swing.attackStart_of_hadVictim
+#print axioms AzerothSpec.Swing.attackStart_of_hadVictim_armed
+#print axioms AzerothSpec.Swing.attackStart_of_hadVictim_unarmed
 #print axioms AzerothSpec.Swing.attackStart_of_noVictim_unarmed
 #print axioms AzerothSpec.Swing.attackStart_of_noVictim_armed
 #print axioms AzerothSpec.Swing.swingTimeMs_of_nonpos
@@ -167,7 +168,7 @@ audit on every build.
 #print axioms AzerothSpec.Swing.updateMelee_of_both_unready
 #print axioms AzerothSpec.Swing.updateMelee_of_unarmed_off_ready
 #print axioms AzerothSpec.Swing.updateMelee_main_swing
-#print axioms AzerothSpec.Swing.updateMelee_both_swing
+#print axioms AzerothSpec.Swing.updateMelee_both_separate
 #print axioms AzerothSpec.Swing.updateMelee_no_offhand
 #print axioms AzerothSpec.Swing.updateMelee_off_not_ready
 #print axioms AzerothSpec.Swing.updateAiStep_eq

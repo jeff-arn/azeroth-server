@@ -131,19 +131,19 @@ def swingTimeMs (field : Rat) : Nat :=
   if field > 0 then Timer.truncToNat field else defaultAttackTimeMs
 
 /-- Combat entry (Rust `attack_start`, `ai.rs:2110-2144`): the
-MAIN timer is never touched. A fresh entry (no melee victim)
-with an off-hand weapon equipped delays the OFF-hand to a full
-interval (`offhand_swing_time_ms`, `ai.rs:2973-2986`), matching
+MAIN timer is never touched. Any entry with an off-hand weapon
+equipped delays the OFF-hand to a full interval
+(`offhand_swing_time_ms`, `ai.rs:2973-2986`), matching
 C++ `Unit::Attack` ("delay offhand weapon attack to next attack
-time", `Unit.cpp:4742-4744`, `ResetAttackTimer(OFF_ATTACK)`,
+time", `Unit.cpp:4741-4744`, `ResetAttackTimer(OFF_ATTACK)`,
 `Unit.cpp:501`). JEF-495 closes EXC-TMR-5 for fresh entry: the
 old Rust behavior zeroed MAIN and kept OFF, the exact inverse.
-Residual (named, not modeled): switching victims keeps both
-timers in Rust while C++ delays the off-hand there too. -/
-def attackStart (s : SwingTimers) (hadVictim haveOffhand : Bool)
+JEF-542 closes the switch-victim residual the same way: the
+oracle tail is unconditional, so `hadVictim` no longer gates the
+delay (kept as a parameter for the golden surface). -/
+def attackStart (s : SwingTimers) (_hadVictim haveOffhand : Bool)
     (offField : Rat) : SwingTimers :=
-  if hadVictim then s
-  else if haveOffhand then { s with off := swingTimeMs offField }
+  if haveOffhand then { s with off := swingTimeMs offField }
   else s
 
 /-- The three attack-time fields the haste recompute rewrites:
@@ -308,14 +308,18 @@ exactly as Rust:
   `Unit.cpp:378-386`, called at :433). EXC-TMR-6 narrowed: the
   facing (`:440`) and cant-attack (`:447`) push-out arms stay
   unmodeled — Rust has no facing gate (EXC-TMR-7).
-* Otherwise each ready hand resets to its own field interval
-  and swings, independently: a ready main hand swings even
-  when the off-hand is on cooldown or no off-hand weapon is
-  equipped, and a ready off-hand (weapon equipped) swings
-  even when the main hand is on cooldown.
+* Otherwise each ready hand swings, with same-tick separation
+  (JEF-542, `Unit.cpp:408-427`): a swinging hand first pushes
+  the other nearly-ready (< 200) timer out to the 200 ms display
+  floor, and readiness is re-checked after the push — so a main
+  swing suppresses a ready off-hand this tick (and vice versa).
+  A ready main hand still swings when the off-hand is on cooldown
+  or no off-hand weapon is equipped; a ready off-hand (weapon
+  equipped) swings when the main hand is on cooldown.
 
-Kept divergences on this step: EXC-TMR-2 (no 200 ms separation —
-both-ready swings share the tick), EXC-TMR-3 (no parry haste:
+Kept divergences on this step: EXC-TMR-2 CLOSED by JEF-542
+(same-tick double swing is now impossible: the push-out plus the
+re-check suppress the second hand), EXC-TMR-3 (no parry haste:
 when a defender parries, C++ hastes the defender's nearer timer
 by 40% of its swing interval, floored at 20% remaining,
 `Unit.cpp:1604-1638`; the Rust parry outcome now hastens the
@@ -333,7 +337,10 @@ swing: its early-out needs both timers unready
 (`Unit.cpp:395-396`) and each hand then fires independently
 (:408-428). JEF-321 fixed Rust to the C++ shape (independent
 `main_ready` / `off_ready` arms); this definition models the
-fixed behavior, proven at `updateMelee_offhand_independent`. -/
+fixed behavior, proven at `updateMelee_offhand_independent`.
+JEF-542 models the same-tick separation inside that shape
+(push the other hand to 200 when nearly ready, re-check before
+swinging), proven at `updateMelee_both_separate`. -/
 def updateMelee (s : SwingTimers) (inp : MeleeInputs) : MeleeOutcome :=
   if !inp.hasVictim then meleeIdle s
   else if !inp.attackerAlive || !inp.victimAlive then
@@ -347,12 +354,21 @@ def updateMelee (s : SwingTimers) (inp : MeleeInputs) : MeleeOutcome :=
           off := if inp.haveOffhand && offReady s then delayAutoAttacksMs
             else s.off } }
   else
+    -- JEF-542 same-tick separation (`Unit.cpp:408-427`): a
+    -- swinging hand pushes the other nearly-ready (< 200) timer
+    -- out to the 200 ms display floor, and readiness is re-checked
+    -- after the push so a pushed hand does not swing this tick
+    -- (EXC-TMR-2 CLOSED: same-tick double swing is impossible).
+    let offPushed :=
+      if mainReady s && inp.haveOffhand && s.off < 200 then 200 else s.off
+    let offSwings := inp.haveOffhand && offPushed == 0
+    let mainPushed :=
+      if offSwings && s.main < 200 then 200 else s.main
     { timers :=
-        { main := if mainReady s then swingTimeMs inp.mainField else s.main
-          off := if inp.haveOffhand && offReady s then swingTimeMs inp.offField
-            else s.off }
+        { main := if mainReady s then swingTimeMs inp.mainField else mainPushed
+          off := if offSwings then swingTimeMs inp.offField else offPushed }
       mainSwung := mainReady s
-      offSwung := inp.haveOffhand && offReady s
+      offSwung := offSwings
       stopped := false }
 
 /-- One full AI timer tick for a unit: decrement first, then the

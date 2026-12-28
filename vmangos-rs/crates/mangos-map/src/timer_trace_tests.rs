@@ -55,7 +55,8 @@
 //! Named divergence pins (hit lists asserted non-empty at the end;
 //! the Lean model matches the Rust side of every EXC, so these pin
 //! behavior, not divergence): EXC-TMR-1 (two-timer structure +
-//! ranged-field rescale), -2 (both-ready same tick), -5 (entry
+//! ranged-field rescale), -2 CLOSED by JEF-542 (separation: main
+//! swings, ready off-hand pushed to 200), -5 (entry
 //! keeps main, delays offhand), -6 (ready timer stays 0 out of range),
 //! -7 (every swing lands with the victim behind the attacker),
 //! -9/-10 (cast time equals the DBC row, unscaled), -11 (triggered
@@ -1763,9 +1764,9 @@ fn replay_swing(steps: &[SwingStep], hits: &mut Hits, seed: u64) -> Result<(), S
             }
             hit(hits, "EXC-TMR-7", &trace, step.idx);
         }
-        if trace == "swing-offhand" && step.idx == 0 && step.main_swung && step.off_swung {
-            hit(hits, "EXC-TMR-2", &trace, step.idx);
-        }
+        // EXC-TMR-2 was pinned here (both-ready same-tick double
+        // swing); JEF-542 closes it — the push-out plus re-check
+        // make same-tick double swing impossible, so no pin fires.
         if trace == "swing-offhand" && step.idx == 1 {
             // JEF-321 (closed): off-hand swings alone while the
             // main hand is on cooldown.
@@ -3468,7 +3469,6 @@ fn timer_trace_drt() {
     // Every named pin must have fired at least once.
     for key in [
         "EXC-TMR-1",
-        "EXC-TMR-2",
         "EXC-TMR-3",
         "EXC-TMR-4",
         "EXC-TMR-5",

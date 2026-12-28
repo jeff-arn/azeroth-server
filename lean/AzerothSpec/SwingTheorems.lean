@@ -13,13 +13,14 @@ established by the slice-W3-s4 golden traces, not by extra
 assumptions in this file. The audit for every theorem below lives
 in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
 
-Named exceptions stay named, never closed. One theorem here pins
-a modeled divergence deliberately: both timers at zero swing on
-one tick with no 200 ms separation (EXC-TMR-2, at
-`updateMelee_both_swing`). EXC-TMR-5 was pinned at `attackStart`
-and is closed for fresh entry by JEF-495 (off-hand delay, main
-untouched); the switch-victim off-hand delay stays a named
-residual.
+Named exceptions stay named, never closed — with one exception
+closed by its fix: EXC-TMR-2 (at `updateMelee_both_separate`) now
+pins the C++ separation itself (main swings, ready off-hand
+pushed to 200, no same-tick double swing), closed by JEF-542.
+EXC-TMR-5 was pinned at `attackStart` and is closed for fresh
+entry by JEF-495 (off-hand delay, main untouched); the
+switch-victim off-hand delay is closed by JEF-542 (unconditional
+oracle tail).
 The W3-s2 off-hand gating parity candidate (the off-hand could
 only swing on a main-swing tick) was fixed by JEF-321: Rust now
 fires the hands independently like C++, proven at
@@ -125,13 +126,22 @@ theorem tickTimers_mono {s t : SwingTimers} {d : Nat}
   ⟨Timer.tickNat_mono_t hm, Timer.tickNat_mono_t ho⟩
 
 /-! ## Combat entry (`attackStart`, EXC-TMR-5 closed for fresh
-entry by JEF-495; switch-victim off-hand delay stays a named
-residual) -/
+entry by JEF-495; switch-victim delay closed by JEF-542) -/
 
-/-- Switching victims keeps both timers. -/
-theorem attackStart_of_hadVictim (s : SwingTimers)
-    (haveOffhand : Bool) (offField : Rat) :
-    attackStart s true haveOffhand offField = s := by
+/-- Switching victims with an off-hand equipped delays the
+off-hand to a full interval (JEF-542 scope-add closes the 495
+residual: the `Unit.cpp:4741-4744` tail is unconditional). -/
+theorem attackStart_of_hadVictim_armed (s : SwingTimers)
+    (offField : Rat) :
+    attackStart s true true offField
+      = { s with off := swingTimeMs offField } := by
+  simp [attackStart]
+
+/-- Switching victims without an off-hand weapon keeps both
+timers (nothing to delay). -/
+theorem attackStart_of_hadVictim_unarmed (s : SwingTimers)
+    (offField : Rat) :
+    attackStart s true false offField = s := by
   simp [attackStart]
 
 /-- Fresh entry without an off-hand weapon keeps both timers
@@ -389,12 +399,15 @@ theorem updateMelee_offhand_independent {s : SwingTimers}
     (updateMelee s inp).offSwung = true ∧
       (updateMelee s inp).mainSwung = false ∧
       (updateMelee s inp).timers.off = swingTimeMs inp.offField ∧
-      (updateMelee s inp).timers.main = s.main := by
+      (updateMelee s inp).timers.main =
+        if s.main < 200 then 200 else s.main := by
   have hmr : mainReady s = false := by
     simp [mainReady, Timer.readyNat, hm]
   have hor : offReady s = true := by
     simp [offReady, Timer.readyNat, ho]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+  by_cases hlt : s.main < 200 <;>
+    simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor, hlt,
+      ho]
 
 /-- Both hands unready: idle, timers untouched (the C++
 `Unit.cpp:395-396` early-out shape). Reach is irrelevant here:
@@ -444,24 +457,26 @@ theorem updateMelee_main_swing {s : SwingTimers}
   cases hofh : inp.haveOffhand <;> cases hor : offReady s <;>
     simp [updateMelee, hv, ha, hva, hc, hb, hre, hmr, hofh, hor]
 
-/-- Both-ready: the off-hand swings on the same tick and resets
-to its own field interval (EXC-TMR-2 pin: no separation push on
-the modeled Rust side). -/
-theorem updateMelee_both_swing {s : SwingTimers}
+/-- Both-ready with an off-hand equipped: the main hand swings
+and resets, and the ready off-hand is pushed to the 200 ms
+display floor instead of swinging (JEF-542 closes EXC-TMR-2:
+same-tick double swing is impossible — the push-out plus the
+re-check suppress the second hand). -/
+theorem updateMelee_both_separate {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
     (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
     (hm : s.main = 0) (ho : s.off = 0) :
     (updateMelee s inp).mainSwung = true ∧
-      (updateMelee s inp).offSwung = true ∧
+      (updateMelee s inp).offSwung = false ∧
       (updateMelee s inp).timers.main = swingTimeMs inp.mainField ∧
-      (updateMelee s inp).timers.off = swingTimeMs inp.offField := by
+      (updateMelee s inp).timers.off = 200 := by
   have hmr : mainReady s = true := by
     simp [mainReady, Timer.readyNat, hm]
   have hor : offReady s = true := by
     simp [offReady, Timer.readyNat, ho]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor, ho]
 
 /-- Without an off-hand weapon the off timer is never reset by a
 main swing and never reports. -/
@@ -486,12 +501,15 @@ theorem updateMelee_off_not_ready {s : SwingTimers}
     (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
     (hm : s.main = 0) (ho : s.off ≠ 0) :
     (updateMelee s inp).offSwung = false ∧
-      (updateMelee s inp).timers.off = s.off := by
+      (updateMelee s inp).timers.off =
+        if s.off < 200 then 200 else s.off := by
   have hmr : mainReady s = true := by
     simp [mainReady, Timer.readyNat, hm]
   have hor : offReady s = false := by
     simp [offReady, Timer.readyNat, ho]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor]
+  by_cases hlt : s.off < 200 <;>
+    simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor, hlt,
+      ho]
 
 /-! ## Full AI tick (`updateAiStep`): scheduling exactness -/
 
@@ -510,17 +528,22 @@ theorem updateAiStep_exact_schedule (s : SwingTimers) :
   exact h.1
 
 /-- One millisecond short end to end: the main hand does not
-swing, and the main timer sits at exactly one (the off-hand may
-swing on its own — JEF-321 — which never touches the main
-timer). -/
+swing. A ready off-hand swings on its own (JEF-321) and pushes
+the nearly-ready main timer to the 200 ms display floor
+(JEF-542); otherwise the main timer sits at exactly one. -/
 theorem updateAiStep_pred_schedule {s : SwingTimers}
     (h : 0 < s.main) :
     (updateAiStep s (s.main - 1) readyInputs).mainSwung = false ∧
-      (updateAiStep s (s.main - 1) readyInputs).timers.main = 1 := by
+      (updateAiStep s (s.main - 1) readyInputs).timers.main =
+        if offReady (tickTimers s (s.main - 1)) then 200 else 1 := by
   have hp := tickTimers_pred_main h
-  cases hor : offReady (tickTimers s (s.main - 1)) <;>
-    simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1, hor,
+  cases hor : offReady (tickTimers s (s.main - 1))
+  · simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1, hor,
       meleeIdle]
+  · have hoff : (tickTimers s (s.main - 1)).off = 0 := by
+      simpa [offReady, Timer.readyNat] using hor
+    simp [updateAiStep, updateMelee, readyInputs, hp.2, hp.1, hor,
+      hoff]
 
 /-! ## Weapon-swap swing reset (JEF-561) -/
 
