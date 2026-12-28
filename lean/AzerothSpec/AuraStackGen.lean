@@ -503,8 +503,8 @@ def spellRow (id : Nat) : SpellInfo :=
 /-- Cooldown seed info for the on-event spells (scripted twins of
 the installed entries' recovery fields, cross-checked at seed). -/
 def seedInfo (spellId : Nat) : SpellCooldownInfo :=
-  if spellId = CE_SPELL then ⟨CE_SPELL, 0, RemovalFunnel.attrCooldownOnEvent, 0, 6000, 0, 0, 0⟩
-  else ⟨CE_CAT, 38, RemovalFunnel.attrCooldownOnEvent, 0, 0, 10000, 0, 0⟩
+  if spellId = CE_SPELL then ⟨CE_SPELL, 0, RemovalFunnel.attrCooldownOnEvent, 0, 0, 6000, 0, 0, 0⟩
+  else ⟨CE_CAT, 38, RemovalFunnel.attrCooldownOnEvent, 0, 0, 0, 10000, 0, 0⟩
 
 /-! ## Trace scripts -/
 

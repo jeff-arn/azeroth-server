@@ -534,6 +534,7 @@ theorem cooldownInfo_fields (s : SpellInfo) :
     (cooldownInfo s).id = s.id
       ∧ (cooldownInfo s).category = s.category
       ∧ (cooldownInfo s).attributes = s.attributes
+      ∧ (cooldownInfo s).attributesEx2 = s.attributesEx2
       ∧ (cooldownInfo s).attributesEx3 = s.attributesEx3
       ∧ (cooldownInfo s).recoveryTime = s.recoveryTime
       ∧ (cooldownInfo s).categoryRecoveryTime
@@ -542,7 +543,7 @@ theorem cooldownInfo_fields (s : SpellInfo) :
           = s.startRecoveryCategory
       ∧ (cooldownInfo s).startRecoveryTime
           = s.startRecoveryTime :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Only the unit target carries a unit guid. -/
 theorem unitTargetOf_unit (g : Nat) :
@@ -1749,7 +1750,7 @@ theorem gateGcdCooldown_eq_castGate (c : CasterInfo)
     (store : Store) :
     gateGcdCooldown c s o now store
       = castGate (if c.unitPresent then c.gcdUntil else 0) now
-          o.triggered store c.guid (cooldownInfo s)
+          o.triggered c.isPlayerGuid store c.guid (cooldownInfo s)
           o.castItemEntry o.castItemRows := rfl
 
 /-- P-GAT-7: a missing unit record reads the GCD as ready. -/
@@ -1757,7 +1758,7 @@ theorem gateGcdCooldown_missing_unit (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) (h : c.unitPresent = false) :
     gateGcdCooldown c s o now store
-      = castGate 0 now o.triggered store c.guid
+      = castGate 0 now o.triggered c.isPlayerGuid store c.guid
           (cooldownInfo s) o.castItemEntry o.castItemRows := by
   simp [gateGcdCooldown, h]
 
@@ -1769,7 +1770,7 @@ theorem gateGcdCooldown_some_code (c : CasterInfo)
     (h : gateGcdCooldown c s o now store = some x) :
     x = failedNotReady := by
   rw [gateGcdCooldown_eq_castGate] at h
-  exact castGate_some_code _ _ _ _ _ _ _ _ _ h
+  exact castGate_some_code _ _ _ _ _ _ _ _ _ _ h
 
 /-- EXC-GATE-7 (cooldown seam, named at `gateGcdCooldown`):
 P-GAT-7 never returns `DONT_REPORT`. Stays named, unclosed. -/
@@ -1779,7 +1780,7 @@ theorem gateGcdCooldown_ne_dontReport (c : CasterInfo)
     gateGcdCooldown c s o now store
       ≠ some excGate7FailedDontReport := by
   rw [gateGcdCooldown_eq_castGate]
-  exact castGate_ne_some_excGate7 _ _ _ _ _ _ _ _
+  exact castGate_ne_some_excGate7 _ _ _ _ _ _ _ _ _
 
 /-- P-GAT-7: triggered casts bypass, by composition. -/
 theorem gateGcdCooldown_of_triggered (c : CasterInfo)
@@ -1787,7 +1788,7 @@ theorem gateGcdCooldown_of_triggered (c : CasterInfo)
     (store : Store) (h : o.triggered = true) :
     gateGcdCooldown c s o now store = none := by
   rw [gateGcdCooldown_eq_castGate, h]
-  exact castGate_of_triggered _ _ _ _ _ _ _
+  exact castGate_of_triggered _ _ _ _ _ _ _ _
 
 /-- P-GAT-7 boundary, by composition: `now = gcd_until`
 passes on an empty store (strict CD-1). -/
@@ -1801,13 +1802,32 @@ theorem gateGcdCooldown_before_boundary_pin :
     gateGcdCooldown { fxCaster with gcdUntil := 1500 } fxSpell
       fxOpts 1499 emptyStore = some failedNotReady := by decide
 
-/-- EXC-GATE-11 (cooldown seam, named at `gateGcdCooldown`):
-creature casters are gated too (no player-only scoping). -/
+/-- EXC-GATE-11 GCD half (CLOSED by JEF-560): the GCD arm
+keeps no player-only scoping — a creature caster with an
+active GCD still fails, matching C++ (`Spell.cpp:5497-5502`
+gates every caster). -/
 theorem gateGcdCooldown_creature_pin :
     gateGcdCooldown
       { fxCaster with
         isPlayerGuid := false, gcdUntil := 1500 } fxSpell fxOpts
       1499 emptyStore = some failedNotReady := by decide
+
+/-- EXC-GATE-11 player-only half (CLOSED by JEF-560): a
+creature caster with a live spell cooldown passes the joint
+gate, GCD ready. -/
+theorem gateGcdCooldown_creature_cd_pin :
+    gateGcdCooldown { fxCaster with isPlayerGuid := false }
+      fxSpell fxOpts 7999
+      [(1, 100, timedEntry 8000)] = none := by decide
+
+/-- EXC-GATE-11 autorepeat half (CLOSED by JEF-560): a player
+casting an autorepeat spell with a live cooldown passes the
+joint gate. -/
+theorem gateGcdCooldown_autorepeat_cd_pin :
+    gateGcdCooldown fxCaster
+      { fxSpell with attributes := 0x2, attributesEx2 := 0x20 }
+      fxOpts 7999
+      [(1, 100, timedEntry 8000)] = none := by decide
 
 /-- EXC-GAT-13 (named at `gateGcdCooldown`): passive spells
 get no readiness exemption at this gate. -/
@@ -1848,6 +1868,23 @@ theorem gateSpellCooldown_of_passive (c : CasterInfo)
     (hp : hasBit s.attributes attrPassiveBit = true) :
     gateSpellCooldown c s o now store = none := by
   simp [gateSpellCooldown, hp]
+
+/-- P-GAT-7 spell-CD arm: creature casters bypass
+(EXC-GATE-11 player-only half CLOSED by JEF-560). -/
+theorem gateSpellCooldown_of_creature (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store) (hc : c.isPlayerGuid = false) :
+    gateSpellCooldown c s o now store = none := by
+  simp [gateSpellCooldown, hc]
+
+/-- P-GAT-7 spell-CD arm: autorepeat spells bypass
+(EXC-GATE-11 autorepeat half CLOSED by JEF-560). -/
+theorem gateSpellCooldown_of_autorepeat (c : CasterInfo)
+    (s : SpellInfo) (o : CastOptions) (now : Nat)
+    (store : Store)
+    (har : isAutoRepeatRanged (cooldownInfo s) = true) :
+    gateSpellCooldown c s o now store = none := by
+  simp [gateSpellCooldown, har]
 
 /-- P-GAT-7 GCD arm single code: any denial is
 `FAILED_NOT_READY`. -/

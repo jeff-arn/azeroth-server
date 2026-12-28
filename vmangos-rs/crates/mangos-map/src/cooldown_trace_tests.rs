@@ -61,7 +61,8 @@
 //! arms), EXC-GATE-7 (on-event denies carry code 60, never 23),
 //! EXC-CD-8 (plain double-mod vs item single-mod), EXC-CD-9 (floored
 //! recovery inserts nothing), EXC-CD-10 (no keys outside the
-//! spell/category shapes), EXC-GATE-11 (the gate keys any caster).
+//! spell/category shapes), EXC-GATE-11 CLOSED by JEF-560 (the gate is
+//! player-only + autorepeat-exempt; the creature pin now asserts `allow`).
 //! Required slice behaviors get the same treatment: triggered GCD
 //! skip, guard no-refresh, overwrite, and the expiry-1/expiry
 //! boundaries for spell entries, category entries, and `gcd_until`.
@@ -1661,9 +1662,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         }
     }
     ctx.hit("exc-cd-10", step);
-    // EXC-GATE-11: the gate keys any caster (the creature is gated).
+    // EXC-GATE-11 CLOSED by JEF-560: the gate is player-only, so the
+    // creature with a live CD passes (oracle-true `allow` at bodies:
+    // `Spell.cpp:5482` gates `IsPlayer` casters only).
     if step.trace == "creature" && step.idx == 1 {
-        if step.gate != "deny:60" {
+        if step.gate != "allow" {
             ctx.fail(format!("{here}: EXC-GATE-11: gate {}", step.gate));
         }
         ctx.hit("exc-gate-11", step);

@@ -628,46 +628,67 @@ theorem hasCooldown_insert_permanent (s : Store) (now c : Nat)
 
 /-- Triggered casts bypass the gate entirely, whatever both
 counters say. -/
-theorem castGate_of_triggered (gu now : Nat) (s : Store) (c : Nat)
+theorem castGate_of_triggered (gu now : Nat) (ip : Bool) (s : Store) (c : Nat)
     (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow) :
-    castGate gu now true s c sp ie rows = none := by
+    castGate gu now true ip s c sp ie rows = none := by
   simp [castGate]
 
 /-- An active GCD alone denies a non-triggered cast with
 `FAILED_NOT_READY`. -/
-theorem castGate_denied_of_gcd (gu now : Nat) (s : Store) (c : Nat)
+theorem castGate_denied_of_gcd (gu now : Nat) (ip : Bool) (s : Store) (c : Nat)
     (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
     (h : now < gu) :
-    castGate gu now false s c sp ie rows = some failedNotReady := by
+    castGate gu now false ip s c sp ie rows = some failedNotReady := by
   simp [castGate, gcdActive, h]
 
 /-- An active cooldown alone denies a non-triggered
 non-passive cast with `FAILED_NOT_READY` (GAT-13 passive
 half CLOSED by 406-GAT-9: passives skip this half). -/
-theorem castGate_denied_of_cooldown (gu now : Nat) (s : Store) (c : Nat)
-    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+theorem castGate_denied_of_cooldown (gu now : Nat) (ip : Bool) (s : Store)
+    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+    (rows : List ItemSpellRow) (hip : ip = true)
     (hp : isPassive sp = false)
+    (har : isAutoRepeatRanged sp = false)
     (h : hasCooldown s now c sp ie rows = true) :
-    castGate gu now false s c sp ie rows = some failedNotReady := by
-  simp [castGate, hp, h]
+    castGate gu now false ip s c sp ie rows = some failedNotReady := by
+  simp [castGate, hip, hp, har, h]
+
+/-- EXC-GATE-11 player-only half (CLOSED by JEF-560): a
+creature caster with a live cooldown passes this gate, GCD
+ready. -/
+theorem castGate_creature_pin :
+    castGate 0 7999 false false
+      (insert emptyStore 42 102 (timedEntry 8000)) 42 noCatSpell none
+      [] = none := by decide
+
+/-- EXC-GATE-11 autorepeat half (CLOSED by JEF-560): a player
+casting an autorepeat spell (`USES_RANGED_SLOT` +
+`AUTO_REPEAT` Ex2) with a live cooldown passes this gate. -/
+theorem castGate_autorepeat_pin :
+    castGate 0 7999 false true
+      (insert emptyStore 42 102 (timedEntry 8000)) 42
+      { noCatSpell with attributes := 0x2, attributesEx2 := 0x20 } none
+      [] = none := by decide
 
 /-- Both halves inactive means the gate passes (`none`; other cast
 gates are outside the seam). -/
-theorem castGate_allowed_of_inactive (gu now : Nat) (s : Store) (c : Nat)
-    (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
+theorem castGate_allowed_of_inactive (gu now : Nat) (ip : Bool) (s : Store)
+    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+    (rows : List ItemSpellRow)
     (hg : gcdActive gu now = false)
     (hc : hasCooldown s now c sp ie rows = false) :
-    castGate gu now false s c sp ie rows = none := by
+    castGate gu now false ip s c sp ie rows = none := by
   simp [castGate, hg, hc]
 
 /-- GCD-5 single-code property: any denial this gate produces is
 `FAILED_NOT_READY` and no other code. -/
-theorem castGate_some_code (gu now : Nat) (tr : Bool) (s : Store) (c x : Nat)
+theorem castGate_some_code (gu now : Nat) (tr ip : Bool) (s : Store) (c x : Nat)
     (sp : SpellCooldownInfo) (ie : Option Nat) (rows : List ItemSpellRow)
-    (h : castGate gu now tr s c sp ie rows = some x) :
+    (h : castGate gu now tr ip s c sp ie rows = some x) :
     x = failedNotReady := by
   by_cases hc : (!tr && (gcdActive gu now ||
-      (!isPassive sp && hasCooldown s now c sp ie rows))) = true
+      (ip && !isPassive sp && !isAutoRepeatRanged sp
+        && hasCooldown s now c sp ie rows))) = true
   · simp [castGate, hc] at h
     exact h.symm
   · simp [castGate, hc] at h
@@ -676,20 +697,21 @@ theorem castGate_some_code (gu now : Nat) (tr : Bool) (s : Store) (c x : Nat)
 `FAILED_DONT_REPORT` (23). C++ returns it for cooldown-on-event
 spells at this gate; the Rust code exists but is unused there. The
 gap stays named and unclosed. -/
-theorem castGate_ne_some_excGate7 (gu now : Nat) (tr : Bool) (s : Store)
+theorem castGate_ne_some_excGate7 (gu now : Nat) (tr ip : Bool) (s : Store)
     (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
     (rows : List ItemSpellRow) :
-    castGate gu now tr s c sp ie rows ≠ some excGate7FailedDontReport := by
+    castGate gu now tr ip s c sp ie rows
+      ≠ some excGate7FailedDontReport := by
   intro h
-  have hc := castGate_some_code gu now tr s c excGate7FailedDontReport sp ie
-    rows h
+  have hc := castGate_some_code gu now tr ip s c excGate7FailedDontReport sp
+    ie rows h
   simp [failedNotReady, excGate7FailedDontReport] at hc
 
 /-- Gate boundary DENIED on `gcd_until` alone (empty store): at
 `expiry - 1` the cast fails. This is the trace step CD4 checks. -/
 theorem castGate_gcd_boundary_denied (e c : Nat) (sp : SpellCooldownInfo)
     (ie : Option Nat) (rows : List ItemSpellRow) (he : 1 ≤ e) :
-    castGate e (e - 1) false emptyStore c sp ie rows =
+    castGate e (e - 1) false true emptyStore c sp ie rows =
       some failedNotReady := by
   simp [castGate, gcdActive]
   omega
@@ -698,24 +720,25 @@ theorem castGate_gcd_boundary_denied (e c : Nat) (sp : SpellCooldownInfo)
 `expiry` the cast passes this gate. -/
 theorem castGate_gcd_boundary_allowed (e c : Nat) (sp : SpellCooldownInfo)
     (ie : Option Nat) (rows : List ItemSpellRow) :
-    castGate e e false emptyStore c sp ie rows = none := by
+    castGate e e false true emptyStore c sp ie rows = none := by
   simp [castGate, gcdActive, hasCooldown, optionActive, lookup, emptyStore]
 
 /-- Gate boundary DENIED on a timed entry: with `gcd_until = 0` and
 one timed spell-key entry, an attempt at `expiry - 1` fails. -/
 theorem castGate_entry_boundary_denied (expiry : Nat) (h : 1 ≤ expiry) :
-    castGate 0 (expiry - 1) false
+    castGate 0 (expiry - 1) false true
         (insert emptyStore 42 102 (timedEntry expiry)) 42 noCatSpell none
         [] = some failedNotReady := by
   simp [castGate, gcdActive, hasCooldown, optionActive, entryActive,
     timedEntry, cooldownDurations, noCatSpell, lookup, insert, remove,
-    emptyStore, isPassive, attrPassive]
+    emptyStore, isPassive, attrPassive, isAutoRepeatRanged,
+    attrUsesRangedSlot]
   omega
 
 /-- Gate boundary ALLOWED on a timed entry: the same attempt at
 `expiry` passes this gate (strict CD-1 inequality, end to end). -/
 theorem castGate_entry_boundary_allowed (expiry : Nat) :
-    castGate 0 expiry false
+    castGate 0 expiry false true
         (insert emptyStore 42 102 (timedEntry expiry)) 42 noCatSpell none
         [] = none := by
   simp [castGate, gcdActive, hasCooldown, optionActive, entryActive,

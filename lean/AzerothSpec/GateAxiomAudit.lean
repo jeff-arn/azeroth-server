@@ -262,11 +262,15 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateGcdCooldown_boundary_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_before_boundary_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_creature_pin
+#print axioms AzerothSpec.Gate.gateGcdCooldown_creature_cd_pin
+#print axioms AzerothSpec.Gate.gateGcdCooldown_autorepeat_cd_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_passive_pin
 #print axioms AzerothSpec.Gate.gateSpellCooldown_some_code
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_triggered
 #print axioms AzerothSpec.Gate.gateSpellCooldown_empty_store_pin
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_passive
+#print axioms AzerothSpec.Gate.gateSpellCooldown_of_creature
+#print axioms AzerothSpec.Gate.gateSpellCooldown_of_autorepeat
 #print axioms AzerothSpec.Gate.gateGcd_some_code
 #print axioms AzerothSpec.Gate.gateGcd_of_triggered
 #print axioms AzerothSpec.Gate.gateGcd_boundary_pin

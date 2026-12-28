@@ -36,6 +36,12 @@ const SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE: u32 = 0x0000_0004;
 /// `SPELL_ATTR_PASSIVE` (`SpellDefines.h:783`, D6):
 /// dead-gate and spell-cooldown bypass.
 const SPELL_ATTR_PASSIVE: u32 = 0x0000_0040;
+/// `SPELL_ATTR_EX2_AUTO_REPEAT` (`SpellDefines.h:858`,
+/// bit 5): wand-autorepeat half of
+/// `SpellEntry::IsAutoRepeatRangedSpell`
+/// (`SpellEntry.h:952`); the other half reuses
+/// `SPELL_ATTR_USES_RANGED_SLOT` via `super::*`.
+const SPELL_ATTR_EX2_AUTO_REPEAT: u32 = 0x0000_0020;
 /// `SPELL_ATTR_ALLOW_CAST_WHILE_DEAD`
 /// (`SpellDefines.h:800`, D23): dead-gate bypass.
 const SPELL_ATTR_ALLOW_CAST_WHILE_DEAD: u32 = 0x0080_0000;
@@ -286,13 +292,25 @@ impl Map {
         // cooldown and dead arms below (`CheckCast`
         // :5482 + :5489-5495).
         let passive = spell.attributes & SPELL_ATTR_PASSIVE != 0;
+        // Autorepeat bypass (`IsAutoRepeatRangedSpell`,
+        // `SpellEntry.h:952`): a wand-Shoot shape skips
+        // the arm (its attack timer manages firing).
+        let autorepeat = spell.attributes & SPELL_ATTR_USES_RANGED_SLOT != 0
+            && spell.attributes_ex2 & SPELL_ATTR_EX2_AUTO_REPEAT != 0;
         // Spell-cooldown arm first (`CheckCast`
         // Spell.cpp:5481-5486, before the dead check
         // :5489-5495; EXC-GAT-2 CLOSED): a dead caster
         // with a live spell cooldown fails here.
         // Passive spells skip the arm (`:5482`; the
         // GCD arm below keeps no such exemption).
-        if !options.triggered && !passive && self.has_cooldown(caster, &spell, options.cast_item) {
+        // Player-only + autorepeat-exempt (`:5482`;
+        // EXC-GATE-11 CLOSED by JEF-560).
+        if !options.triggered
+            && caster.is_player()
+            && !passive
+            && !autorepeat
+            && self.has_cooldown(caster, &spell, options.cast_item)
+        {
             return fail(self, cast_result::FAILED_NOT_READY);
         }
         // Dead-caster gate (`CheckCast` :5489-5495;

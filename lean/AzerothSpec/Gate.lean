@@ -921,6 +921,7 @@ def cooldownInfo (s : SpellInfo) : SpellCooldownInfo where
   id := s.id
   category := s.category
   attributes := s.attributes
+  attributesEx2 := s.attributesEx2
   attributesEx3 := s.attributesEx3
   recoveryTime := s.recoveryTime
   categoryRecoveryTime := s.categoryRecoveryTime
@@ -2030,8 +2031,11 @@ Named exceptions riding here, all kept:
   (23) for triggered-by-aura or cooldown-on-event casts
   (:5485, :5502). DRT adjudication input from JEF-400
   leans to a parity fix; no fix is modeled here.
-* EXC-GATE-11 (cooldown seam): C++ gates players only and
-  exempts autorepeat; Rust keys any caster.
+* EXC-GATE-11 CLOSED by JEF-560 (cooldown seam): C++
+  gates players only and exempts autorepeat
+  (`Spell.cpp:5482`); so does this joint form, through
+  `castGate`'s `isPlayer` input (`caster.isPlayerGuid`) and
+  the autorepeat exemption.
 * EXC-GAT-13: passive exemption (:5482) CLOSED by
   406-GAT-9 (at `gateSpellCooldown`; the GCD arm keeps no
   exemption, matching C++); no silence lockout
@@ -2046,8 +2050,8 @@ def gateGcdCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
   castGate (if caster.unitPresent then caster.gcdUntil else 0)
-    now opts.triggered store caster.guid (cooldownInfo s)
-    opts.castItemEntry opts.castItemRows
+    now opts.triggered caster.isPlayerGuid store caster.guid
+    (cooldownInfo s) opts.castItemEntry opts.castItemRows
 
 /-- P-GAT-7 spell-cooldown arm (cast.rs:120-122; C++
 Spell.cpp:5481-5486, `IsSpellReady`
@@ -2055,11 +2059,15 @@ SpellCaster.cpp:2202-2229). Runs after the slot check and
 before the dead gate (EXC-GAT-2 CLOSED): the `hasCooldown`
 half of `castGate` over `cooldownInfo` — compose, do not
 remodel — plus the passive exemption (:5482; GAT-13
-passive half CLOSED by 406-GAT-9). -/
+passive half CLOSED by 406-GAT-9), the player-only scoping,
+and the autorepeat exemption (EXC-GATE-11 CLOSED by
+JEF-560). -/
 def gateSpellCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
-  if !opts.triggered && !(hasBit s.attributes attrPassiveBit)
+  if !opts.triggered && caster.isPlayerGuid
+      && !(hasBit s.attributes attrPassiveBit)
+      && !(isAutoRepeatRanged (cooldownInfo s))
       && hasCooldown store now caster.guid
       (cooldownInfo s) opts.castItemEntry opts.castItemRows then
     some failedNotReady

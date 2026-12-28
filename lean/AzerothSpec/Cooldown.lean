@@ -94,6 +94,12 @@ def spellmodGlobalCooldown : Nat := 21
 `cooldown.rs:219`, :318; pin CD-4). -/
 def attrPassive : Nat := 0x40
 
+/-- `SPELL_ATTR_USES_RANGED_SLOT` bit (Rust `spells.rs:249`;
+C++ `SpellDefines.h:778`): every ranged ability carries it —
+the first half of `IsAutoRepeatRangedSpell`
+(`SpellEntry.h:952`). -/
+def attrUsesRangedSlot : Nat := 0x2
+
 /-- `SPELL_ATTR_COOLDOWN_ON_EVENT`, Attributes bit 25 (Rust
 `spells.rs:236-237`); drives the permanent hold (CD-6) and its
 aura-fade conversion (CD-9). -/
@@ -135,8 +141,12 @@ structure SpellCooldownInfo where
   id : Nat
   /-- `category`, fields[3]. -/
   category : Nat
-  /-- `attributes`, fields[7] (passive and cooldown-on-event bits). -/
+  /-- `attributes`, fields[7] (passive, cooldown-on-event, and
+  uses-ranged-slot bits). -/
   attributes : Nat
+  /-- `attributes_ex2`, fields[9] (autorepeat bit for the
+  GATE-11 autorepeat exemption, JEF-560). -/
+  attributesEx2 : Nat := 0
   /-- `attributes_ex3`, fields[10] (ignore-caster-modifiers bit). -/
   attributesEx3 : Nat
   /-- `recovery_time`, fields[20]. -/
@@ -216,6 +226,16 @@ def spellModApply (base : Rat) (flat pct : Int) : Rat :=
 `cooldown.rs:220`, :319; pin CD-4). -/
 def isPassive (spell : SpellCooldownInfo) : Bool :=
   spell.attributes &&& attrPassive != 0
+
+/-- Autorepeat test (`SpellEntry::IsAutoRepeatRangedSpell`,
+`SpellEntry.h:952`: `USES_RANGED_SLOT && AUTO_REPEAT Ex2`;
+Rust `cast.rs` autorepeat bypass, JEF-560 GATE-11
+autorepeat half): wand-Shoot shapes skip the cooldown gate.
+The Ex2 bit is `SPELL_ATTR_EX2_AUTO_REPEAT`
+(`SpellDefines.h:858` bit 5). -/
+def isAutoRepeatRanged (spell : SpellCooldownInfo) : Bool :=
+  spell.attributes &&& attrUsesRangedSlot != 0
+    && spell.attributesEx2 &&& 0x0000_0020 != 0
 
 /-- Cooldown-on-event test (Rust
 `spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0`,
@@ -433,16 +453,22 @@ through `CheckCast`'s `HasGCD` test (`Spell.cpp:5497-5502`).
 The cooldown half exempts passive spells (`Spell.cpp:5482`;
 GAT-13 passive half CLOSED by 406-GAT-9) while the GCD half
 keeps no exemption, matching C++.
-EXC-GATE-11 (scoping): the C++ cooldown gate is player-only and
-exempts autorepeat; the Rust gate keys any caster, so the model
-takes an opaque caster and checks player-ness nowhere (it gates
-spell mods only, GCD-4). EXC-GATE-7: the failure code is always
+EXC-GATE-11 CLOSED by JEF-560: the C++ cooldown gate is
+player-only and autorepeat-exempt (`Spell.cpp:5482`), and so is
+this gate — the cooldown half runs only for a player caster
+(`caster.is_player()`, guid lib) on a non-autorepeat spell
+(`isAutoRepeatRanged`, `SpellEntry.h:952`). The caster guid
+stays opaque (unit existence is caller-side), so player-ness
+arrives as an explicit `isPlayer` input, matching the seam's
+`moddedDuration`/`armGcd` convention. The GCD half keeps no
+such scoping, matching C++ (`:5497-5502` gates every caster).
+EXC-GATE-7: the failure code is always
 `failedNotReady`, never `excGate7FailedDontReport`. -/
-def castGate (gcdUntil now : Nat) (triggered : Bool) (s : Store)
+def castGate (gcdUntil now : Nat) (triggered isPlayer : Bool) (s : Store)
     (caster : Nat) (spell : SpellCooldownInfo)
     (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Option Nat :=
   if !triggered && (gcdActive gcdUntil now
-      || (!isPassive spell
+      || (isPlayer && !isPassive spell && !isAutoRepeatRanged spell
         && hasCooldown s now caster spell itemEntry itemRows)) then
     some failedNotReady
   else none

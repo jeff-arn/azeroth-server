@@ -11743,16 +11743,19 @@ fn probe_t1mj_559_onevent_gcd_fails60() {
     );
 }
 
-/// JEF-560a creature CD scoping (RED): a CREATURE caster with a LIVE spell
-/// CD on an otherwise-clean spell must NOW fail 60 — Rust runs the
-/// spell-CD arm for every caster (`cast.rs:284`, no player check) while C++
-/// skips the gate for non-players. Clean-fixture note (OPEN question
-/// resolved first-hand): 91059 (empty effects, STD range, recovery 8000,
+/// JEF-560a creature CD scoping (GREEN post-fix): a CREATURE caster with a
+/// LIVE spell CD on an otherwise-clean spell PASSES the spell-CD arm —
+/// the arm is player-only (`cast.rs:308-315`, EXC-GATE-11 CLOSED by
+/// JEF-560) while C++ skips the gate for non-players
+/// (`Spell.cpp:5482`). RED-before: the arm ran for every caster and this
+/// cast failed 60. Clean-fixture note
+/// (resolved first-hand): 91059 (empty effects, STD range, recovery 8000,
 /// no cost/GCD) starts for a creature with no CD (mode `UNIT_CASTER` =>
-/// caster-centered Started), so the ONLY failing gate here is the planted
-/// CD. Staging: hum alive + p2 alive + forced-free production plant
-/// (`add_cooldowns` `None` path, recovery 8000, now 0) + `skip_known` creature
-/// cast. WANT post-fix: this gate passes (cast proceeds past CD).
+/// caster-centered Started), so the ONLY failing gate here was the planted
+/// CD; post-fix no later gate fires either (full-lib flip enumeration in
+/// the fix report). Staging: hum alive + p2 alive + forced-free production
+/// plant (`add_cooldowns` `None` path, recovery 8000, now 0) +
+/// `skip_known` creature cast. NOW: `Started`.
 #[test]
 fn probe_t1mj_560a_creature_cd_fails60() {
     let mut fix = setup(56001);
@@ -11782,8 +11785,8 @@ fn probe_t1mj_560a_creature_cd_fails60() {
     eprintln!("560a creature + live spell CD => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
-        "creature with live spell CD must NOW fail 60 (RED: C++ skips); WANT pass"
+        CastOutcome::Started,
+        "creature with live spell CD must now pass the player-only arm (RED-before: Failed(60))"
     );
     let packets = cast_result_packets(&mut fix);
     assert!(
@@ -11792,13 +11795,15 @@ fn probe_t1mj_560a_creature_cd_fails60() {
     );
 }
 
-/// JEF-560b autorepeat exempt (RED): a PLAYER with a live CD casting an
-/// autorepeat spell (`USES_RANGED_SLOT` 0x2 + `AUTO_REPEAT` Ex2 0x20 — the wand
-/// Shoot shape per `spells.rs:249` + `procs.rs:208`) must NOW fail 60 —
-/// Rust has no autorepeat exemption in the spell-CD arm. C++ skips the
-/// gate for autorepeat (wands keep firing while the CD shows). Staging:
-/// custom 91943 (91059 clone: recovery 8000 + both bits) + production
-/// plant + player cast. WANT post-fix: this gate passes.
+/// JEF-560b autorepeat exempt (GREEN post-fix): a PLAYER with a live CD
+/// casting an autorepeat spell (`USES_RANGED_SLOT` 0x2 + `AUTO_REPEAT`
+/// Ex2 0x20 — the wand Shoot shape) PASSES the spell-CD arm — Rust now
+/// exempts autorepeat (`cast.rs:294-315`, EXC-GATE-11 CLOSED by JEF-560).
+/// C++
+/// skips the gate for autorepeat (`SpellEntry.h:952`; wands keep firing
+/// while the CD shows). RED-before: no exemption, this cast failed 60.
+/// Staging: custom 91943 (91059 clone: recovery 8000 + both bits) +
+/// production plant + player cast. NOW: `Started`, no failure packet.
 #[test]
 fn probe_t1mj_560b_autorepeat_cd_fails60() {
     let mut stores = trace_stores();
@@ -11841,13 +11846,16 @@ fn probe_t1mj_560b_autorepeat_cd_fails60() {
     eprintln!("560b autorepeat + live CD => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
-        "autorepeat with live CD must NOW fail 60 (RED); WANT pass"
+        CastOutcome::Started,
+        "autorepeat with live CD must now pass the exempt arm (RED-before: Failed(60))"
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
-    assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(packets[0][5], 60, "wire byte must be 60");
+    assert_eq!(packets[0].len(), 5, "OK shape stays 5 bytes");
+    assert_eq!(
+        packets[0][4], 0,
+        "status byte must be 0: Started casts send the success result (`Spell.cpp:3823`)"
+    );
 }
 
 /// Control (harness sanity, NOT a leg): the same DBC-30 damage shape

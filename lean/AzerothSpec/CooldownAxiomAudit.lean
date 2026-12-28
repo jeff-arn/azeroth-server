@@ -91,10 +91,13 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.hasCooldown_eq_false_mono_now
 #print axioms AzerothSpec.Cooldown.hasCooldown_insert_permanent
 
-/-! ## GCD-5 `castGate` (EXC-GATE-7 named, not closed) -/
+/-! ## GCD-5 `castGate` (EXC-GATE-7 named, not closed;
+EXC-GATE-11 CLOSED by JEF-560) -/
 #print axioms AzerothSpec.Cooldown.castGate_of_triggered
 #print axioms AzerothSpec.Cooldown.castGate_denied_of_gcd
 #print axioms AzerothSpec.Cooldown.castGate_denied_of_cooldown
+#print axioms AzerothSpec.Cooldown.castGate_creature_pin
+#print axioms AzerothSpec.Cooldown.castGate_autorepeat_pin
 #print axioms AzerothSpec.Cooldown.castGate_allowed_of_inactive
 #print axioms AzerothSpec.Cooldown.castGate_some_code
 #print axioms AzerothSpec.Cooldown.castGate_ne_some_excGate7
