@@ -1598,10 +1598,12 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
 fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineState) {
     let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
     let post_gcd = if step.caster == 0 { post.0 } else { post.1 };
-    // EXC-GCD-2: spells of different start categories share the one
-    // counter (S4/startcat 2 denied by S1/startcat 1's GCD).
+    // EXC-GCD-2 CLOSED (557-GCD2): per-category map, different
+    // categories do not share (S4/startcat 2 allowed past
+    // S1/startcat 1's GCD); same-category denial is pinned by
+    // `gcd-twocat:2` deny:60 through the gate.
     if step.trace == "gcd-twocat" && step.idx == 1 {
-        if step.gate != "deny:60" {
+        if step.gate != "allow" {
             ctx.fail(format!("{here}: EXC-GCD-2: gate {}", step.gate));
         }
         ctx.hit("exc-gcd-2", step);
@@ -1712,9 +1714,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         ctx.hit("gcd-finish-split", step);
     }
     // The in-window deny reads the START stamp through the modeled
-    // gate (stamp 1500 denies at 1000; the window runs from start).
-    if step.trace == "gcd-timed-start" && step.idx == 2 {
-        if step.gate != "deny:60" || post_gcd != 1500 {
+    // gate (EXC-GCD-2 CLOSED: same-category window; stamp 2500 denies
+    // at 1500; the window runs from start; different-category idx2
+    // allows, pinned by the gate).
+    if step.trace == "gcd-timed-start" && step.idx == 3 {
+        if step.gate != "deny:60" || post_gcd != 2500 {
             ctx.fail(format!(
                 "{here}: gcd-window-deny: gate {} gcd {post_gcd}",
                 step.gate
@@ -1977,7 +1981,10 @@ fn gcd_arms_at_cast_start_not_execution() {
         .get(&(caster, cat_key(7)))
         .expect("category cooldown stamped at finish");
     assert_eq!(cat_cd.expiry_ms, 500 + 20000);
-    // The GCD window runs from start: still armed past the finish.
+    // The GCD window runs from start (EXC-GCD-2 CLOSED): S13 armed
+    // category 2 at start; S1 is category 1, so a different-category
+    // cast is NOT gated (C++ `HasGCD` checks only its own category).
+    // Same-category window denial is pinned by `gcd-twocat:2`.
     let outcome = fix.map.cast_spell(
         caster,
         S1,
@@ -1987,7 +1994,7 @@ fn gcd_arms_at_cast_start_not_execution() {
             ..Default::default()
         },
     );
-    assert_eq!(outcome, CastOutcome::Failed(60));
+    assert_eq!(outcome, CastOutcome::Started);
 }
 
 /// W2b interrupt half: canceling a preparing cast clears the GCD it

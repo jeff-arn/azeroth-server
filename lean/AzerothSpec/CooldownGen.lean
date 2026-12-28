@@ -356,17 +356,15 @@ def traces : List TraceDef :=
 /-! ## Fold + JSONL rendering -/
 
 structure TraceState where
-  gcd : List (Nat × Nat)
+  gcd : GcdStore
   store : Store
 
 def initState : TraceState := ⟨[], emptyStore⟩
 
-def getGcd : List (Nat × Nat) → Nat → Nat
-  | [], _ => 0
-  | (c, g) :: rest, q => if c == q then g else getGcd rest q
-
-def setGcd (g : List (Nat × Nat)) (c v : Nat) : List (Nat × Nat) :=
-  (c, v) :: g.filter fun p => p.1 != c
+/-- Legacy scalar observability for golden emission: the map max
+per caster (single-category traces emit exactly the old scalar). -/
+def getGcd : GcdStore → Nat → Nat
+  | g, q => getGcdMax g q
 
 def jArr (xs : List String) : String :=
   "[" ++ joinWith "," xs ++ "]"
@@ -407,41 +405,38 @@ def jEntry (p : Nat × Nat × Entry) : String :=
     ("perm", jBool p.2.2.permanent), ("cat", toString p.2.2.category),
     ("spell", toString p.2.2.spellId)]
 
-/-- One fold step: verdict string plus post-step state. -/
+/-- One fold step: verdict string plus post-step state (per-category
+GCD map + gate, EXC-GCD-2 CLOSED). -/
 def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
     String × TraceState :=
   let info := spellById s.spellId
   match s.action with
   | .cast =>
       let rows := match s.item with | some e => itemRows e | none => []
-      let g := getGcd st.gcd s.caster
       -- No cd-trace step stages an aura-triggered cast (`StepDef`
       -- carries no by-aura field), so `false` is exact here.
-      match castGate g s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
+      match castGate st.gcd s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
       | some code => (s!"deny:{code}", st)
       | none =>
-          let (g', store') := onCastExecuted g s.now st.store s.caster
+          let (g', store') := onCastExecuted st.gcd s.caster s.now st.store
             s.triggered s.isPlayer info t.gcdMods t.cdMods s.item rows
-          ("allow", ⟨setGcd st.gcd s.caster g', store'⟩)
+          ("allow", ⟨g', store'⟩)
   | .start =>
       let rows := match s.item with | some e => itemRows e | none => []
-      let g := getGcd st.gcd s.caster
       -- As above: no staged by-aura casts, `false` is exact.
-      match castGate g s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
+      match castGate st.gcd s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
       | some code => (s!"deny:{code}", st)
       | none =>
-          let g' := armGcd g s.now s.triggered s.isPlayer info t.gcdMods
-          ("allow", ⟨setGcd st.gcd s.caster g', st.store⟩)
+          let g' := armGcd st.gcd s.caster s.now s.triggered s.isPlayer info t.gcdMods
+          ("allow", ⟨g', st.store⟩)
   | .finish =>
       let rows := match s.item with | some e => itemRows e | none => []
-      let g := getGcd st.gcd s.caster
-      let (g', store') := onCastFinished g s.now st.store s.caster
+      let (g', store') := onCastFinished st.gcd s.now st.store s.caster
         s.isPlayer info t.cdMods s.item rows
-      ("na", ⟨setGcd st.gcd s.caster g', store'⟩)
+      ("na", ⟨g', store'⟩)
   | .interrupt =>
-      let g := getGcd st.gcd s.caster
-      let g' := resetGcd g s.triggered info
-      ("na", ⟨setGcd st.gcd s.caster g', st.store⟩)
+      let g' := resetGcd st.gcd s.caster s.triggered info
+      ("na", ⟨g', st.store⟩)
   | .proc =>
       let store' := addCooldowns st.store s.now s.caster s.isPlayer info
         t.cdMods (some s.forced)

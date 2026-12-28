@@ -279,55 +279,90 @@ def gcdDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
     (gcdMods : SpellModSums) : Nat :=
   moddedDuration isPlayer spell gcdMods spell.startRecoveryTime
 
-/-- GCD-1 + GCD-3: arming the GCD counter at successful cast start
-(Rust `cast_spell`, `cast.rs:380-396`, reached only after every
-failure gate returns; C++ `Spell::prepare`, `Spell.cpp:3593`,
-inside the `!m_IsTriggeredSpell` block :3587-3594 that GCD-1 pins
-for the triggered skip). Triggered casts skip the GCD entirely,
-and so do spells with `start_recovery_time = 0`; otherwise the
-counter is overwritten with `start_now + gcd` (never maxed with
-the old value). A duration modded down to `0` still overwrites,
-leaving `gcd_until = start_now`, which the strict gate reads as
-ready. EXC-GCD-1 (execution-time arming) is CLOSED: both sides
-arm at start, exactly once per cast — instants arm here and
-`execute_cast` never re-arms.
-Named divergences from C++ kept, not matched:
-* EXC-GCD-6 (zero-base edge): C++ records a GCD whenever the start
-  recovery category is nonzero, even at time `0`; Rust requires
-  `start_recovery_time > 0`, so a `+flat` GCD mod on a zero-time
-  spell never arms anything. `gcdDuration` alone would return that
-  flat value — this gate is what discards it.
-* EXC-GCD-4 (no tick subtraction): C++ stores a remaining duration
-  and subtracts the map update interval, minimum 1
-  (`Player.cpp:21856-21860`); Rust stores the absolute `until`
-  modeled here, so passage of time is just `now` advancing.
+/-- Per-category GCD store: C++ `GCDMap` (`Objects/SpellCaster.h:437`,
+`SpellCaster.cpp:2111-2118`) keyed by `StartRecoveryCategory`.
+Rust (`cast.rs` map + gate, `mangos-entities` `unit.rs` `gcd_map`;
+legacy `gcd_until_ms` tracks the map max for golden observability +
+holdout staging) is modeled here as a flat association list of
+`(caster, category, expiry)`. Expired entries are retained and read
+as inactive (swept observable, `UpdateCooldowns` `:2138-2149`).
+EXC-GCD-2 CLOSED by 557-GCD2: the gate checks only the spell's own
+category (`HasGCD` `:2120-2129`), the arm emplaces by category
+(`AddGCD` `:2111-2118`, preserve-active else insert). -/
+abbrev GcdStore := List (Nat × Nat × Nat)
+
+/-- Empty per-category GCD store. -/
+def emptyGcd : GcdStore := []
+
+/-- Lookup one category expiry for a caster (`0` = never armed). -/
+def getGcdCat (g : GcdStore) (caster cat : Nat) : Nat :=
+  match g.find? fun p => p.1 == caster && p.2.1 == cat with
+  | some p => p.2.2
+  | none => 0
+
+/-- Scalar max for a caster (legacy `gcd_until_ms` observability +
+golden emission): the max expiry across its categories, `0` when
+none. Single-category traces emit exactly the old scalar. -/
+def getGcdMax (g : GcdStore) (caster : Nat) : Nat :=
+  g.foldl (fun acc p => if p.1 == caster then Nat.max acc p.2.2 else acc) 0
+
+/-- GCD-1 + GCD-3: arming the GCD at successful cast start
+(Rust `cast_spell`, `cast.rs` map arm; C++ `Spell::prepare`,
+`Spell.cpp:3593`, inside the `!m_IsTriggeredSpell` block :3587-3594
+that GCD-1 pins for the triggered skip). Triggered casts skip
+entirely, and so do spells with `start_recovery_time = 0` (EXC-GCD-6
+CLOSED not-a-bug: both sides return pre-record — `SpellCaster.cpp`
+`:2111-2115`, `Player.cpp` `:21853-21854` — so zero-time never
+arms, even with nonzero category). Otherwise emplace by category:
+preserve an ACTIVE same-category expiry (C++ `emplace`
+no-overwrite, the GCD-4 latent leg), overwrite when
+expired-or-absent (swept observable). A duration modded to `0`
+still inserts `now` when absent, which the strict gate reads as
+ready. EXC-GCD-1 (execution-time arming) stays CLOSED: both sides
+arm at start, exactly once per cast.
+Legged for 557-GCD3/4: duration is still `gcdDuration` only (no
+haste-scale/clamp `:21842-21851`, no tick subtraction
+`:21856-21860`); those arms fill the duration legs.
 * EXC-CD-5: C++ category cooldowns flagged global re-arm the GCD
   (`Player.cpp:21974-21984`); nothing in Rust does, and no add
-  definition below touches the GCD counter. -/
-def armGcd (gcdUntil now : Nat) (triggered isPlayer : Bool)
-    (spell : SpellCooldownInfo) (gcdMods : SpellModSums) : Nat :=
-  if triggered || spell.startRecoveryTime = 0 then gcdUntil
-  else now + gcdDuration isPlayer spell gcdMods
+  definition below touches the GCD store. -/
+def armGcd (g : GcdStore) (caster now : Nat) (triggered isPlayer : Bool)
+    (spell : SpellCooldownInfo) (gcdMods : SpellModSums) : GcdStore :=
+  if triggered || spell.startRecoveryTime = 0 then g
+  else if getGcdCat g caster spell.startRecoveryCategory > now then g
+  else
+    let expiry := now + gcdDuration isPlayer spell gcdMods
+    ((caster, spell.startRecoveryCategory, expiry) ::
+      g.filter fun p => !(p.1 == caster && p.2.1 == spell.startRecoveryCategory))
 
-/-- GCD reset on interrupting a preparing cast (Rust `cancel_cast`,
-`cast.rs:1188-1199`; C++ `Spell::cancel()` in `SPELL_STATE_PREPARING`,
-`Spell.cpp:3632`, via `SpellCaster::ResetGCD`,
-`SpellCaster.cpp:2273`). Only a preparing non-triggered cast with a
-GCD base armed anything, so only that shape clears the counter —
-back to never-armed `0`, the single-counter collapse of C++'s
-per-category erase (EXC-GCD-2 interaction, kept not closed).
+/-- GCD reset on interrupting a preparing cast (Rust `cancel_cast`;
+C++ `Spell::cancel()` in `SPELL_STATE_PREPARING`, `Spell.cpp:3632`,
+via `SpellCaster::ResetGCD`, `SpellCaster.cpp:2273-2283`
+per-category erase; EXC-GCD-2 CLOSED). Only a preparing
+non-triggered cast with a GCD base armed anything, so only that
+shape erases its own category; other categories stay armed.
 Channeling casts never reach this (Rust returns through
 `end_channel` first; C++ `SPELL_STATE_CASTING` keeps the GCD), and
 already-executed instants never sit in the slot — so
 preparing-ness is a call-site precondition, not an argument. -/
-def resetGcd (gcdUntil : Nat) (triggered : Bool)
-    (spell : SpellCooldownInfo) : Nat :=
-  if !triggered && spell.startRecoveryTime > 0 then 0 else gcdUntil
+def resetGcd (g : GcdStore) (caster : Nat) (triggered : Bool)
+    (spell : SpellCooldownInfo) : GcdStore :=
+  if !triggered && spell.startRecoveryTime > 0 then
+    g.filter fun p => !(p.1 == caster && p.2.1 == spell.startRecoveryCategory)
+  else g
 
-/-- The GCD half of the cast gate: strictly `gcd_until_ms > now`
-(Rust `cast.rs:124-127`; at `now = gcd_until` the cast is allowed). -/
+/-- The GCD scalar half: strictly `expiry > now`
+(Rust legacy `gcd_until_ms > now`; at `now = expiry` allowed).
+Kept for the scalar predicate; the gate below uses the
+per-category `gcdActiveCat`. -/
 def gcdActive (gcdUntil now : Nat) : Bool :=
   gcdUntil > now
+
+/-- Per-category GCD activity (`HasGCD` `:2120-2129`): only the
+spell's own category blocks, strictly (`UpdateCooldowns`
+`:2138-2149` swept observable). -/
+def gcdActiveCat (g : GcdStore) (caster cat now : Nat) : Bool :=
+  gcdActive (getGcdCat g caster cat) now
 
 /-- One cooldown entry (Rust `CooldownEntry`, `map.rs:663-682`): the
 expiry on the map millisecond clock, the item that created it (`0`
@@ -470,10 +505,10 @@ cooldown-on-event cast denies `excGate7FailedDontReport`
 (C++ `:5485` on the spell-CD arm, `:5502` on the strict GCD
 arm — the GCD half reads only the on-event bit, never the
 aura flag). -/
-def castGate (gcdUntil now : Nat) (triggered isPlayer byAura : Bool)
+def castGate (g : GcdStore) (now : Nat) (triggered isPlayer byAura : Bool)
     (s : Store) (caster : Nat) (spell : SpellCooldownInfo)
     (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Option Nat :=
-  if !triggered && (gcdActive gcdUntil now
+  if !triggered && (gcdActiveCat g caster spell.startRecoveryCategory now
       || (isPlayer && !isPassive spell && !isAutoRepeatRanged spell
         && hasCooldown s now caster spell itemEntry itemRows)) then
     some (if (byAura && (isPlayer && !isPassive spell
@@ -712,23 +747,22 @@ def seedCooldowns (s : Store) (now caster : Nat)
           spellId := row.spell }
     else acc1) (dropCaster s caster)
 
-/-- The finish half of one cast (Rust `execute_cast`,
-`cast.rs:2010-2014`): add cooldowns only — the item add when the
-cast used an item, the plain unforced add otherwise — stamping
-FINISH time. The GCD counter passes through untouched: it was
-armed once at cast start and execution never re-arms (EXC-GCD-1
-closed). Takes the GCD value as an opaque input so the
-start/finish split is explicit in traces. -/
-def onCastFinished (gcdUntil now : Nat) (s : Store) (caster : Nat)
+/-- The finish half of one cast (Rust `execute_cast`): add cooldowns
+only — the item add when the cast used an item, the plain unforced
+add otherwise — stamping FINISH time. The GCD store passes through
+untouched: it was armed once at cast start and execution never
+re-arms (EXC-GCD-1 closed). Takes the GCD store as an opaque input
+so the start/finish split is explicit in traces. -/
+def onCastFinished (g : GcdStore) (now : Nat) (s : Store) (caster : Nat)
     (isPlayer : Bool) (spell : SpellCooldownInfo)
     (cooldownMods : SpellModSums)
-    (castItem : Option Nat) (itemRows : List ItemSpellRow) : Nat × Store :=
+    (castItem : Option Nat) (itemRows : List ItemSpellRow) : GcdStore × Store :=
   let s' := match castItem with
     | some itemEntry =>
         addCooldownsItem s now caster isPlayer spell itemEntry itemRows
           cooldownMods
     | none => addCooldowns s now caster isPlayer spell cooldownMods none
-  (gcdUntil, s')
+  (g, s')
 
 /-- The instant-cast combined step: start and finish share one `now`,
 so arm-then-add in one fold. This is exactly
@@ -736,20 +770,20 @@ so arm-then-add in one fold. This is exactly
 `start_finish_eq_onCastExecuted`); CD-7: cooldowns are added for
 every cast including triggered ones (C++ `SendSpellCooldown()`
 inside `cast()`, `Spell.cpp:3778`, :3798); only the GCD arm
-checks `triggered`. Returns the new GCD counter together with
+checks `triggered`. Returns the new GCD store together with
 the new store. GCD and cooldown mods are separate ops (21 vs 11),
 so their collected sums are separate inputs. -/
-def onCastExecuted (gcdUntil now : Nat) (s : Store) (caster : Nat)
+def onCastExecuted (g : GcdStore) (caster now : Nat) (s : Store)
     (triggered isPlayer : Bool) (spell : SpellCooldownInfo)
     (gcdMods cooldownMods : SpellModSums)
-    (castItem : Option Nat) (itemRows : List ItemSpellRow) : Nat × Store :=
-  let gcdUntil' := armGcd gcdUntil now triggered isPlayer spell gcdMods
+    (castItem : Option Nat) (itemRows : List ItemSpellRow) : GcdStore × Store :=
+  let g' := armGcd g caster now triggered isPlayer spell gcdMods
   let s' := match castItem with
     | some itemEntry =>
         addCooldownsItem s now caster isPlayer spell itemEntry itemRows
           cooldownMods
     | none => addCooldowns s now caster isPlayer spell cooldownMods none
-  (gcdUntil', s')
+  (g', s')
 
 /-! ## Equip on-use lockout (JEF-475) -/
 

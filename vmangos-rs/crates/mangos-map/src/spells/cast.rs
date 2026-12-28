@@ -351,9 +351,21 @@ impl Map {
             // triggered-by-aura term there): a
             // cooldown-on-event cast fails `DONT_REPORT`.
             let now = self.now_ms;
-            let gcd = self
-                .unit_base_mut(caster)
-                .is_some_and(|u| u.gcd_until_ms > now);
+            // Per-category GCD gate (`HasGCD` `SpellCaster.cpp:2120-2129`
+            // checks only the spell's own `StartRecoveryCategory`;
+            // EXC-GCD-2 CLOSED): when the per-category map is in use
+            // (non-empty after a real arm), only that category blocks;
+            // the legacy scalar path stays for direct `gcd_until_ms`
+            // staging (holdouts). Swept observable (`UpdateCooldowns`
+            // `:2138-2149`): expired entries read as inactive.
+            let gcd_cat = spell.start_recovery_category;
+            let gcd = self.unit_base(caster).is_some_and(|u| {
+                if u.gcd_map.is_empty() {
+                    u.gcd_until_ms > now
+                } else {
+                    u.gcd_map.get(&gcd_cat).is_some_and(|exp| *exp > now)
+                }
+            });
             if gcd {
                 let reason = if spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0 {
                     cast_result::FAILED_DONT_REPORT
@@ -705,6 +717,13 @@ impl Map {
         // returned above, so reaching here arms exactly
         // once per cast — instants included — and
         // `execute_cast` no longer arms (EXC-GCD-1).
+        // Faithful `AddGCD` port (`SpellCaster::AddGCD`
+        // `SpellCaster.cpp:2111-2118` emplaces keyed by
+        // `StartRecoveryCategory`; EXC-GCD-2 CLOSED): preserve an
+        // ACTIVE same-category expiry (C++ `emplace` no-overwrite,
+        // the GCD-4 latent leg), overwrite when expired-or-absent
+        // (swept observable). Legacy scalar tracks the map max for
+        // golden observability + holdout reads.
         if !options.triggered && spell.start_recovery_time > 0 {
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let gcd = self
@@ -718,8 +737,17 @@ impl Map {
                 )
                 .max(0.0) as u32;
             let until = self.now_ms + gcd;
+            let gcd_cat = spell.start_recovery_category;
+            let now = self.now_ms;
             if let Some(u) = self.unit_base_mut(caster) {
-                u.gcd_until_ms = until;
+                let exp = match u.gcd_map.get(&gcd_cat) {
+                    Some(active) if *active > now => *active,
+                    _ => {
+                        u.gcd_map.insert(gcd_cat, until);
+                        until
+                    }
+                };
+                u.gcd_until_ms = u.gcd_until_ms.max(exp);
             }
         }
         // Slot placement: a triggered non-channeled
@@ -2172,22 +2200,26 @@ impl Map {
             return;
         };
         // C++ `cancel()` in `PREPARING` resets the GCD
-        // (`Spell.cpp:3632`; a channeling cast returned
-        // above — C++ `CASTING` keeps it). Only a
-        // preparing non-triggered cast with a GCD base
-        // armed anything, so only that shape clears the
-        // counter back to never-armed (the single-counter
-        // collapse of `ResetGCD`'s per-category erase,
-        // `SpellCaster.cpp:2273`; see EXC-GCD-2).
+        // (`Spell.cpp:3632` via `ResetGCD`
+        // `SpellCaster.cpp:2273-2283` per-category erase;
+        // EXC-GCD-2 CLOSED). Only a preparing non-triggered
+        // cast with a GCD base armed anything, so only that
+        // shape erases its own category; other categories
+        // stay armed. Legacy scalar tracks the map max (0
+        // when the map empties, preserving the old
+        // never-armed observable for single-category cases).
         if cast.total_ms > 0 && !cast.triggered {
-            let armed = self
-                .stores
-                .spells
-                .get(cast.spell_id)
-                .is_some_and(|spell| spell.start_recovery_time > 0);
-            if armed {
+            let armed_cat: Option<u32> = self.stores.spells.get(cast.spell_id).and_then(|spell| {
+                (spell.start_recovery_time > 0).then_some(spell.start_recovery_category)
+            });
+            if let Some(cat) = armed_cat {
                 if let Some(u) = self.unit_base_mut(caster) {
-                    u.gcd_until_ms = 0;
+                    u.gcd_map.remove(&cat);
+                    if u.gcd_map.is_empty() {
+                        u.gcd_until_ms = 0;
+                    } else {
+                        u.gcd_until_ms = u.gcd_map.values().copied().max().unwrap_or(0);
+                    }
                 }
             }
         }

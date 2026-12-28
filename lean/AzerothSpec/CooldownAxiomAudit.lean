@@ -69,18 +69,20 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.moddedDuration_floor_zero_pin
 #print axioms AzerothSpec.Cooldown.gcdDuration_of_not_player
 
-/-! ## GCD-1/GCD-3 `armGcd` -/
+/-! ## GCD-1/GCD-3 `armGcd` per-category (EXC-GCD-2 CLOSED, EXC-GCD-6 CLOSED) -/
 #print axioms AzerothSpec.Cooldown.armGcd_of_triggered
 #print axioms AzerothSpec.Cooldown.armGcd_of_startRecoveryTime_zero
-#print axioms AzerothSpec.Cooldown.armGcd_armed
-#print axioms AzerothSpec.Cooldown.armGcd_mono_now
+#print axioms AzerothSpec.Cooldown.armGcd_armed_absent
+#print axioms AzerothSpec.Cooldown.armGcd_preserve_active
 #print axioms AzerothSpec.Cooldown.now_le_armGcd_armed
-#print axioms AzerothSpec.Cooldown.armGcd_armed_eq_now_iff
-#print axioms AzerothSpec.Cooldown.gcdActive_armGcd_of_pos
-#print axioms AzerothSpec.Cooldown.gcdActive_armGcd_of_zero
-#print axioms AzerothSpec.Cooldown.armGcd_armed_independent
-#print axioms AzerothSpec.Cooldown.armGcd_shrink_pin
-#print axioms AzerothSpec.Cooldown.armGcd_zero_duration_pin
+#print axioms AzerothSpec.Cooldown.armGcd_armed_absent_eq_now_iff
+#print axioms AzerothSpec.Cooldown.gcdActiveCat_armGcd_of_pos
+#print axioms AzerothSpec.Cooldown.gcdActiveCat_armGcd_of_zero
+#print axioms AzerothSpec.Cooldown.armGcd_preserve_pin
+#print axioms AzerothSpec.Cooldown.armGcd_zero_duration_absent_pin
+#print axioms AzerothSpec.Cooldown.armGcd_different_category_pin
+#print axioms AzerothSpec.Cooldown.gcdActiveCat_same_active_pin
+#print axioms AzerothSpec.Cooldown.gcdActiveCat_different_inactive_pin
 
 /-! ## CD-2 `hasCooldown` -/
 #print axioms AzerothSpec.Cooldown.hasCooldown_emptyStore
@@ -91,14 +93,16 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.hasCooldown_eq_false_mono_now
 #print axioms AzerothSpec.Cooldown.hasCooldown_insert_permanent
 
-/-! ## GCD-5 `castGate` (EXC-GATE-7 CLOSED by JEF-559;
-EXC-GATE-11 CLOSED by JEF-560) -/
+/-! ## GCD-5 `castGate` per-category (EXC-GCD-2 CLOSED;
+EXC-GATE-7 CLOSED by JEF-559; EXC-GATE-11 CLOSED by JEF-560) -/
 #print axioms AzerothSpec.Cooldown.castGate_of_triggered
 #print axioms AzerothSpec.Cooldown.castGate_denied_of_gcd
 #print axioms AzerothSpec.Cooldown.castGate_denied_of_cooldown
 #print axioms AzerothSpec.Cooldown.castGate_creature_pin
 #print axioms AzerothSpec.Cooldown.castGate_autorepeat_pin
 #print axioms AzerothSpec.Cooldown.castGate_allowed_of_inactive
+#print axioms AzerothSpec.Cooldown.castGate_different_category_allow_pin
+#print axioms AzerothSpec.Cooldown.castGate_same_category_deny_pin
 #print axioms AzerothSpec.Cooldown.castGate_some_code
 #print axioms AzerothSpec.Cooldown.castGate_eq_some_dontReport_iff
 #print axioms AzerothSpec.Cooldown.castGate_onEvent_pin
@@ -161,7 +165,8 @@ EXC-GATE-11 CLOSED by JEF-560) -/
 #print axioms AzerothSpec.Cooldown.onCastFinished_fst
 #print axioms AzerothSpec.Cooldown.onCastFinished_snd_none
 #print axioms AzerothSpec.Cooldown.onCastFinished_snd_some
-#print axioms AzerothSpec.Cooldown.resetGcd_armed
+#print axioms AzerothSpec.Cooldown.resetGcd_erases_pin
+#print axioms AzerothSpec.Cooldown.resetGcd_preserves_other_pin
 #print axioms AzerothSpec.Cooldown.resetGcd_of_triggered
 #print axioms AzerothSpec.Cooldown.resetGcd_of_startRecoveryTime_zero
 #print axioms AzerothSpec.Cooldown.start_finish_eq_onCastExecuted

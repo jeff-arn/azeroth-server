@@ -432,8 +432,18 @@ pub struct UnitBase {
     /// Aura-fed stat-modifier rows (item stats compose separately as
     /// their own base-value aggregate on players).
     pub stat_mods: [StatModGroup; MAX_STATS],
-    /// Global cooldown expiry on the map ms clock.
+    /// Global cooldown expiry on the map ms clock (legacy scalar,
+    /// kept for holdout staging + golden observability; the gate
+    /// prefers `gcd_map` when non-empty).
     pub gcd_until_ms: u32,
+    /// Per-category GCD expiries (`SpellCaster::AddGCD` `m_GCDCatMap`
+    /// `SpellCaster.cpp:2111-2118`, keyed by `StartRecoveryCategory`;
+    /// `HasGCD` `SpellCaster.cpp:2120-2129` checks only the spell's
+    /// own category; `ResetGCD` `:2273-2283` erases one category).
+    /// Empty = legacy scalar path (pre-fix staging); non-empty =
+    /// per-category gate. Expired entries are retained and read as
+    /// inactive (swept observable, `UpdateCooldowns` `:2138-2149`).
+    pub gcd_map: std::collections::HashMap<u32, u32>,
     /// Ms until the next swing is due (main/offhand).
     pub attack_timers: [u32; 2],
     /// Current melee victim.
@@ -591,6 +601,7 @@ impl UnitBase {
             spell_crit_chance: [0.0; MAX_SPELL_SCHOOL],
             stat_mods: [StatModGroup::default(); MAX_STATS],
             gcd_until_ms: 0,
+            gcd_map: std::collections::HashMap::new(),
             attack_timers: [0, 0],
             melee_victim: None,
             last_combat_ms: 0,

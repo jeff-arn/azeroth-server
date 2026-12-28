@@ -11991,16 +11991,15 @@ fn t1kh_slot_occupant(fix: &Fixture, slot: u8) -> Option<u32> {
         .map(|r| r.item.item_guid)
 }
 
-/// 557 GCD-2 per-category: two spells of DIFFERENT `StartRecoveryCategory`
-/// cast back-to-back with the first on GCD. C++ oracle:
-/// `SpellCaster::AddGCD` keys `m_GCDCatMap` by category
-/// (`SpellCaster.cpp:2111`) and `HasGCD(spell)` checks only the spell's
-/// own category, so the different-category cast starts. Rust gates/arms
-/// one scalar `gcd_until_ms` (`cast.rs:312-318`, `:676`) with no
-/// category awareness. WANT: second `Started` (gated iff same category).
-/// NOW (RED): `Failed(60)`.
+/// 557 GCD-2 per-category (EXC-GCD-2 CLOSED): two spells of DIFFERENT
+/// `StartRecoveryCategory` cast back-to-back with the first on GCD.
+/// C++ oracle: `SpellCaster::AddGCD` keys `m_GCDCatMap` by category
+/// (`SpellCaster.cpp:2111-2118`) and `HasGCD(spell)` checks only the
+/// spell's own category (`:2120-2129`), so the different-category cast
+/// starts. Rust now arms/gates per category (`cast.rs` map + gate).
+/// WANT post-fix: second `Started` (gated iff same category).
+/// RED-before: `Failed(60)` via the single `gcd_until_ms`.
 #[test]
-#[ignore = "banked RED for JEF-557 GCD-2 (un-ignore in fix commit)"]
 fn probe_t1kh_557_gcd2_per_category() {
     let mut stores = trace_stores();
     let mut a = gate_spell(91750);
@@ -12052,7 +12051,7 @@ fn probe_t1kh_557_gcd2_per_category() {
     assert_eq!(
         second,
         CastOutcome::Started,
-        "WANT post-fix: different StartRecoveryCategory is not gated; NOW (RED): Failed(60) via the single gcd_until_ms"
+        "different StartRecoveryCategory is not gated (EXC-GCD-2 CLOSED); RED-before: Failed(60) via the single gcd_until_ms"
     );
 }
 
@@ -12174,16 +12173,17 @@ fn probe_t1kh_557_gcd4_rearm_subtraction() {
     );
 }
 
-/// 557 GCD-6 zero-base: zero-time spell with nonzero category. Rust
-/// (`cast.rs:662`) arms only when `start_recovery_time > 0`, so nothing
-/// is recorded NOW (RED). WANT as stated: recorded (until == now).
-/// FIRST-HAND ORACLE CONFLICT, reported for adjudication: C++ also
-/// records nothing — `SpellCaster::AddGCD` returns on `!gcdRecTime`
-/// (`SpellCaster.cpp:2111-2116`) and `Player::AddGCD` returns on
-/// `gcdDuration < 1` (`Player.cpp:21854`) — so the stated WANT diverges
-/// from the oracle.
+/// 557 GCD-6 zero-base (CLOSED not-a-bug inside 557-GCD2): zero-time
+/// spell with nonzero category records nothing on both sides.
+/// C++ `SpellCaster::AddGCD` returns on `!gcdRecTime`
+/// (`SpellCaster.cpp:2111-2115`) and `Player::AddGCD` returns on
+/// `gcdDuration < 1` (`Player.cpp:21853-21854`) pre-record; Rust
+/// (`cast.rs` arm gate `start_recovery_time > 0`) agrees. The filed
+/// WANT (record until == now) was FALSE vs the oracle; this probe
+/// pins agreement (stays 0). Disposition recorded on JEF-557 at
+/// landing per parent ruling (retires GCD-6, subsumes GCD-3/4 as
+/// legged duration lines).
 #[test]
-#[ignore = "banked RED pin for JEF-557 GCD-6 agreement (un-ignore in fix commit)"]
 fn probe_t1kh_557_gcd6_zero_base() {
     let mut stores = trace_stores();
     let mut e = gate_spell(91755);
@@ -12206,8 +12206,8 @@ fn probe_t1kh_557_gcd6_zero_base() {
     let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
     eprintln!("557 GCD-6 zero-time nonzero-category gcd_until => {gcd}");
     assert_eq!(
-        gcd, 100,
-        "WANT as stated: zero-duration GCD recorded (until == now); NOW (RED): no record (stays 0). NOTE: C++ records nothing either (see oracle conflict above)"
+        gcd, 0,
+        "agreement pin (CLOSED not-a-bug): zero-time nonzero-category records nothing on both sides; RED-before filed WANT 100 was FALSE vs oracle"
     );
 }
 

@@ -22,15 +22,20 @@ statements needs that scope bound, which CD4 traces enforce.
 
 Named exceptions stay named, never silently closed. Where Rust and
 the C++ oracle diverge, the theorems pin the modeled (Rust) side
-only and say so: `armGcd_of_startRecoveryTime_zero` (EXC-GCD-6),
-`addCooldowns_plain_cat_double_mod_pin` (EXC-CD-8), and
-`moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-2/3/4,
-EXC-CD-5/10, and EXC-GATE-11 describe behavior with no Rust
-counterpart to state a theorem against; they remain recorded at
-their model definitions. EXC-GCD-1 is closed (W2b): both sides
-arm the GCD at cast start, pinned by the `onCastExecuted` shape
-theorems together with the split-phase pins below
-(`onCastFinished_*`, `resetGcd_*`, `start_finish_*`).
+only and say so: `addCooldowns_plain_cat_double_mod_pin` (EXC-CD-8),
+and `moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-3/4 and
+EXC-CD-5/10 describe behavior with no Rust counterpart to pin
+(legged duration lines for 557-GCD3/4); they remain recorded at
+their model definitions. EXC-GCD-1 is closed (W2b):
+both sides arm the GCD at cast start, pinned by the
+`onCastExecuted` shape theorems together with the split-phase pins
+below (`onCastFinished_*`, `resetGcd_*`, `start_finish_*`).
+EXC-GCD-2 CLOSED by 557-GCD2: per-category map + gate
+(`armGcd` emplace, `gcdActiveCat`, `resetGcd` per-category erase,
+`castGate` per-category; different-category allow + same-category
+deny pins below). EXC-GCD-6 CLOSED not-a-bug inside 557-GCD2: both
+sides record nothing for zero-time (`armGcd_of_startRecoveryTime_zero`
+pins agreement, not divergence).
 EXC-GATE-7 is closed (JEF-559): the `castGate_*` theorems below
 pin the silent-23 code on aura-triggered and cooldown-on-event
 denies plus the GCD-half guard that keeps by-aura GCD-only
@@ -441,106 +446,130 @@ theorem gcdDuration_of_not_player (sp : SpellCooldownInfo)
     gcdDuration false sp mods = sp.startRecoveryTime :=
   moddedDuration_of_not_player sp mods sp.startRecoveryTime
 
-/-! ## GCD-1/GCD-3 arming: `armGcd`, ordering and overwrite -/
+/-! ## GCD-1/GCD-3 arming: `armGcd` per-category emplace -/
 
-/-- GCD-1: triggered casts skip the GCD entirely — the counter is
+/-- GCD-1: triggered casts skip the GCD entirely — the store is
 returned unchanged, whatever the spell would have armed. -/
-theorem armGcd_of_triggered (g now : Nat) (ip : Bool)
+theorem armGcd_of_triggered (g : GcdStore) (c now : Nat) (ip : Bool)
     (sp : SpellCooldownInfo) (mods : SpellModSums) :
-    armGcd g now true ip sp mods = g := by
+    armGcd g c now true ip sp mods = g := by
   simp [armGcd]
 
-/-- EXC-GCD-6 pin (Rust side only): a spell with
-`start_recovery_time = 0` arms nothing, even untriggered, so a
-`+flat` GCD mod on such a spell is discarded by this gate. C++
-records a GCD whenever the category is nonzero; the gap stays
-named at `armGcd` and is not closed here. -/
-theorem armGcd_of_startRecoveryTime_zero (g now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
+/-- EXC-GCD-6 CLOSED not-a-bug (agreement pin): a spell with
+`start_recovery_time = 0` arms nothing, even untriggered, on both
+sides (`SpellCaster.cpp:2111-2115` + `Player.cpp:21853-21854`
+return pre-record; Rust `start_recovery_time > 0` gate agrees).
+A `+flat` GCD mod on such a spell is discarded by this gate. -/
+theorem armGcd_of_startRecoveryTime_zero (g : GcdStore) (c now : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
     (h : sp.startRecoveryTime = 0) :
-    armGcd g now false ip sp mods = g := by
+    armGcd g c now false ip sp mods = g := by
   simp [armGcd, h]
 
-/-- GCD-1/GCD-3 armed value: `now + gcd`, exactly, with no reference
-to the previous counter. -/
-theorem armGcd_armed (g now : Nat) (ip : Bool)
+/-- GCD-1/GCD-3 armed value, absent-or-expired case: with no ACTIVE
+same-category entry, the arm inserts `now + gcd` for that
+category. -/
+theorem armGcd_armed_absent (g : GcdStore) (c now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0)
+    (ha : getGcdCat g c sp.startRecoveryCategory ≤ now) :
+    getGcdCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory =
+      now + gcdDuration ip sp mods := by
+  have hnot : ¬ now < getGcdCat g c sp.startRecoveryCategory := Nat.not_lt.mpr ha
+  simp [armGcd, h, hnot]
+  simp [getGcdCat]
+
+/-- Emplace preservation (C++ `emplace` no-overwrite, GCD-4 latent
+leg): with an ACTIVE same-category entry, the arm keeps the old
+expiry, never overwriting down (or up). -/
+theorem armGcd_preserve_active (g : GcdStore) (c now : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0)
+    (ha : now < getGcdCat g c sp.startRecoveryCategory) :
+    armGcd g c now false ip sp mods = g := by
+  simp [armGcd, h, ha]
+
+/-- Ordering: an armed category expiry is never before the arming
+instant (absent case inserts `now + dur`; active case preserves an
+expiry `> now`). -/
+theorem now_le_armGcd_armed (g : GcdStore) (c now : Nat) (ip : Bool)
     (sp : SpellCooldownInfo) (mods : SpellModSums)
     (h : sp.startRecoveryTime ≠ 0) :
-    armGcd g now false ip sp mods = now + gcdDuration ip sp mods := by
-  simp [armGcd, h]
+    now ≤ getGcdCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory := by
+  by_cases ha : now < getGcdCat g c sp.startRecoveryCategory
+  · rw [armGcd_preserve_active g c now ip sp mods h ha]
+    omega
+  · have hale : getGcdCat g c sp.startRecoveryCategory ≤ now :=
+      Nat.le_of_not_gt ha
+    rw [armGcd_armed_absent g c now ip sp mods h hale]
+    omega
 
-/-- Monotonicity of expiry in `now` (GCD counter): arming the same
-cast later never gives an earlier `gcd_until`. The triggered and
-zero-time branches are constant; the armed branch adds a duration
-that does not depend on `now`. -/
-theorem armGcd_mono_now (g : Nat) (tr ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums) {n1 n2 : Nat}
-    (h : n1 ≤ n2) :
-    armGcd g n1 tr ip sp mods ≤ armGcd g n2 tr ip sp mods := by
-  unfold armGcd
-  split_ifs <;> omega
-
-/-- Ordering: an armed `gcd_until` is never before the arming
-instant. -/
-theorem now_le_armGcd_armed (g now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
-    (h : sp.startRecoveryTime ≠ 0) :
-    now ≤ armGcd g now false ip sp mods := by
-  rw [armGcd_armed g now ip sp mods h]
+/-- Ordering boundary, absent case: the armed category equals the
+arming instant exactly when the duration modded to `0` — the cast
+is then immediately re-castable (GCD-3 floor outcome). -/
+theorem armGcd_armed_absent_eq_now_iff (g : GcdStore) (c now : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (h : sp.startRecoveryTime ≠ 0)
+    (ha : getGcdCat g c sp.startRecoveryCategory ≤ now) :
+    getGcdCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory = now ↔
+      gcdDuration ip sp mods = 0 := by
+  rw [armGcd_armed_absent g c now ip sp mods h ha]
   omega
 
-/-- Ordering boundary: the armed counter equals the arming instant
-exactly when the duration modded down to `0` — the cast is then
-immediately re-castable (GCD-3 floor outcome). -/
-theorem armGcd_armed_eq_now_iff (g now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
-    (h : sp.startRecoveryTime ≠ 0) :
-    armGcd g now false ip sp mods = now ↔ gcdDuration ip sp mods = 0 := by
-  rw [armGcd_armed g now ip sp mods h]
+/-- With a positive modded duration, the just-armed category (absent
+case) blocks an immediate same-category recast. -/
+theorem gcdActiveCat_armGcd_of_pos (g : GcdStore) (c now : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (hs : sp.startRecoveryTime ≠ 0)
+    (ha : getGcdCat g c sp.startRecoveryCategory ≤ now)
+    (h : 0 < gcdDuration ip sp mods) :
+    gcdActiveCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory now = true := by
+  rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods hs ha]
+  simp
   omega
 
-/-- With a positive modded duration, the just-armed GCD blocks an
-immediate recast at the same instant. -/
-theorem gcdActive_armGcd_of_pos (g now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
-    (hs : sp.startRecoveryTime ≠ 0) (h : 0 < gcdDuration ip sp mods) :
-    gcdActive (armGcd g now false ip sp mods) now = true := by
-  rw [armGcd_armed g now ip sp mods hs]
-  simp [gcdActive]
-  omega
+/-- With a zero modded duration, the absent-case insert leaves
+`expiry = now`, which the strict gate reads as ready. -/
+theorem gcdActiveCat_armGcd_of_zero (g : GcdStore) (c now : Nat)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (hs : sp.startRecoveryTime ≠ 0)
+    (ha : getGcdCat g c sp.startRecoveryCategory ≤ now)
+    (h : gcdDuration ip sp mods = 0) :
+    gcdActiveCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory now = false := by
+  rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods hs ha, h]
+  simp
 
-/-- With a zero modded duration, the overwrite still happens and
-leaves `gcd_until = now`, which the strict gate reads as ready. -/
-theorem gcdActive_armGcd_of_zero (g now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
-    (hs : sp.startRecoveryTime ≠ 0) (h : gcdDuration ip sp mods = 0) :
-    gcdActive (armGcd g now false ip sp mods) now = false := by
-  rw [armGcd_armed g now ip sp mods hs, h]
-  simp [gcdActive]
-
-/-- Overwrite, not max (GCD counter): the armed value does not
-depend on the previous counter at all. -/
-theorem armGcd_armed_independent (g1 g2 now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
-    (h : sp.startRecoveryTime ≠ 0) :
-    armGcd g1 now false ip sp mods = armGcd g2 now false ip sp mods := by
-  rw [armGcd_armed g1 now ip sp mods h, armGcd_armed g2 now ip sp mods h]
-
-/-- Overwrite-not-max pin by computation: a counter at 10000 is
-overwritten *down* to `100 + 1500 = 1600` by a fresh cast (never
-maxed with the old value). -/
-theorem armGcd_shrink_pin :
-    armGcd 10000 100 false false holdSpell ⟨0, 0⟩ = 1600 := by
-  norm_num [armGcd, gcdDuration, moddedDuration, holdSpell, truncToNat,
+/-- Emplace, not overwrite, pin (CLOSED GCD-2, GCD-4 latent): an
+ACTIVE category at 10000 is preserved by a fresh cast that would
+otherwise arm `100 + 1500 = 1600` (never shrunk; old scalar
+`armGcd_shrink_pin` falsified by the map). -/
+theorem armGcd_preserve_pin :
+    getGcdCat (armGcd [(0, 0, 10000)] 0 100 false false holdSpell ⟨0, 0⟩) 0 0 = 10000 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, moddedDuration, holdSpell, truncToNat,
     ratFloor]
 
-/-- Zero-duration overwrite pin: a `-1500` flat GCD mod on a 1500 ms
-base arms `gcd_until = now`, shrinking a 9999 counter to ready. -/
-theorem armGcd_zero_duration_pin :
-    armGcd 9999 5000 false true plainSpell ⟨-1500, 0⟩ = 5000 := by
-  norm_num [armGcd, gcdDuration, moddedDuration, plainSpell, spellModApply,
+/-- Zero-duration absent pin: a `-1500` flat GCD mod on a 1500 ms
+base inserts `now` when the category is absent. -/
+theorem armGcd_zero_duration_absent_pin :
+    getGcdCat (armGcd [] 0 5000 false true plainSpell ⟨-1500, 0⟩) 0 0 = 5000 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, moddedDuration, plainSpell, spellModApply,
     truncToNat, ratFloor, ignoresCasterMods,
     attrEx3IgnoreCasterModifiers]
+
+/-- Different categories do not interfere: arming category 2 leaves
+a category-1 expiry untouched. -/
+theorem armGcd_different_category_pin :
+    getGcdCat (armGcd [(0, 1, 1500)] 0 1000 false true
+      { plainSpell with startRecoveryCategory := 2 } ⟨0, 0⟩) 0 1 = 1500 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, moddedDuration, plainSpell,
+    truncToNat, ratFloor, ignoresCasterMods, attrEx3IgnoreCasterModifiers]
+
+/-- Per-category activity pins: same category active blocks,
+different category does not (the CLOSED GCD-2 shape). -/
+theorem gcdActiveCat_same_active_pin :
+    gcdActiveCat [(0, 1, 1500)] 0 1 1000 = true := by decide
+theorem gcdActiveCat_different_inactive_pin :
+    gcdActiveCat [(0, 1, 1500)] 0 2 1000 = false := by decide
 
 /-! ## CD-2 two-key check: `hasCooldown` -/
 
@@ -626,45 +655,47 @@ theorem hasCooldown_insert_permanent (s : Store) (now c : Nat)
   rw [lookup_insert_self]
   exact optionActive_of_permanent now e hp
 
-/-! ## GCD-5 cast gate: `castGate` -/
+/-! ## GCD-5 cast gate: `castGate` per-category -/
 
 /-- Triggered casts bypass the gate entirely, whatever both
-counters say. -/
-theorem castGate_of_triggered (gu now : Nat) (ip ba : Bool) (s : Store)
-    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+stores say. -/
+theorem castGate_of_triggered (g : GcdStore) (now : Nat) (ip ba : Bool)
+    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
     (rows : List ItemSpellRow) :
-    castGate gu now true ip ba s c sp ie rows = none := by
+    castGate g now true ip ba s c sp ie rows = none := by
   simp [castGate]
 
-/-- An active GCD alone denies a non-triggered non-on-event
-cast with `FAILED_NOT_READY` (the GCD half reads only the
-on-event bit, never the aura flag: `Spell.cpp:5502`). -/
-theorem castGate_denied_of_gcd (gu now : Nat) (ip ba : Bool) (s : Store)
-    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
-    (rows : List ItemSpellRow) (h : now < gu)
+/-- An active same-category GCD alone denies a non-triggered
+non-on-event cast with `FAILED_NOT_READY` (the GCD half reads
+only the on-event bit, never the aura flag: `Spell.cpp:5502`;
+EXC-GCD-2 CLOSED: only the spell's own category blocks). -/
+theorem castGate_denied_of_gcd (g : GcdStore) (now : Nat) (ip ba : Bool)
+    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+    (rows : List ItemSpellRow)
+    (h : gcdActiveCat g c sp.startRecoveryCategory now = true)
     (ho : cooldownOnEvent sp = false) (hba : ba = false) :
-    castGate gu now false ip ba s c sp ie rows = some failedNotReady := by
-  simp [castGate, gcdActive, h, ho, hba]
+    castGate g now false ip ba s c sp ie rows = some failedNotReady := by
+  simp [castGate, h, ho, hba]
 
 /-- An active cooldown alone denies a non-triggered
 non-passive, non-aura, non-on-event cast with `FAILED_NOT_READY`
 (GAT-13 passive half CLOSED by 406-GAT-9: passives skip this
 half; EXC-GATE-7 CLOSED: aura/on-event denies take 23 below). -/
-theorem castGate_denied_of_cooldown (gu now : Nat) (ip ba : Bool) (s : Store)
-    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+theorem castGate_denied_of_cooldown (g : GcdStore) (now : Nat) (ip ba : Bool)
+    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
     (rows : List ItemSpellRow) (hip : ip = true)
     (hp : isPassive sp = false)
     (har : isAutoRepeatRanged sp = false)
     (h : hasCooldown s now c sp ie rows = true)
     (hba : ba = false) (ho : cooldownOnEvent sp = false) :
-    castGate gu now false ip ba s c sp ie rows = some failedNotReady := by
-  simp [castGate, hip, hp, har, h, hba, ho]
+    castGate g now false ip ba s c sp ie rows = some failedNotReady := by
+  simp [castGate, hip, hp, har, h, hba, ho, gcdActiveCat]
 
 /-- EXC-GATE-11 player-only half (CLOSED by JEF-560): a
 creature caster with a live cooldown passes this gate, GCD
-ready. -/
+ready (empty map). -/
 theorem castGate_creature_pin :
-    castGate 0 7999 false false false
+    castGate [] 7999 false false false
       (insert emptyStore 42 102 (timedEntry 8000)) 42 noCatSpell none
       [] = none := by decide
 
@@ -672,28 +703,41 @@ theorem castGate_creature_pin :
 casting an autorepeat spell (`USES_RANGED_SLOT` +
 `AUTO_REPEAT` Ex2) with a live cooldown passes this gate. -/
 theorem castGate_autorepeat_pin :
-    castGate 0 7999 false true false
+    castGate [] 7999 false true false
       (insert emptyStore 42 102 (timedEntry 8000)) 42
       { noCatSpell with attributes := 0x2, attributesEx2 := 0x20 } none
       [] = none := by decide
 
 /-- Both halves inactive means the gate passes (`none`; other cast
 gates are outside the seam). -/
-theorem castGate_allowed_of_inactive (gu now : Nat) (ip ba : Bool) (s : Store)
-    (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+theorem castGate_allowed_of_inactive (g : GcdStore) (now : Nat) (ip ba : Bool)
+    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
     (rows : List ItemSpellRow)
-    (hg : gcdActive gu now = false)
+    (hg : gcdActiveCat g c sp.startRecoveryCategory now = false)
     (hc : hasCooldown s now c sp ie rows = false) :
-    castGate gu now false ip ba s c sp ie rows = none := by
+    castGate g now false ip ba s c sp ie rows = none := by
   simp [castGate, hg, hc]
+
+/-- CLOSED GCD-2 different-category allow pin: a live category-1
+GCD does not block a category-2 cast (no cooldown). -/
+theorem castGate_different_category_allow_pin :
+    castGate [(42, 1, 1500)] 1000 false true false emptyStore 42
+      { noCatSpell with startRecoveryCategory := 2 } none [] = none := by decide
+
+/-- CLOSED GCD-2 same-category deny pin: the same live category-1
+GCD blocks a category-1 cast with 60. -/
+theorem castGate_same_category_deny_pin :
+    castGate [(42, 1, 1500)] 1000 false true false emptyStore 42
+      { noCatSpell with startRecoveryCategory := 1 } none [] =
+      some failedNotReady := by decide
 
 /-- GCD-5 two-code property (EXC-GATE-7 CLOSED): any denial this
 gate produces is `FAILED_NOT_READY` or the silent
 `FAILED_DONT_REPORT`, and no other code. -/
-theorem castGate_some_code (gu now : Nat) (tr ip ba : Bool) (s : Store)
-    (c x : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
+theorem castGate_some_code (g : GcdStore) (now : Nat) (tr ip ba : Bool)
+    (s : Store) (c x : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
     (rows : List ItemSpellRow)
-    (h : castGate gu now tr ip ba s c sp ie rows = some x) :
+    (h : castGate g now tr ip ba s c sp ie rows = some x) :
     x = failedNotReady ∨ x = excGate7FailedDontReport := by
   unfold castGate at h
   split_ifs at h <;> simp_all
@@ -701,17 +745,17 @@ theorem castGate_some_code (gu now : Nat) (tr ip ba : Bool) (s : Store)
 /-- EXC-GATE-7 CLOSED (JEF-559) iff: the gate denies
 `DONT_REPORT` exactly on a firing gate with a live spell-CD
 half plus aura origin, or a cooldown-on-event spell. -/
-theorem castGate_eq_some_dontReport_iff (gu now : Nat) (tr ip ba : Bool)
-    (s : Store) (c : Nat) (sp : SpellCooldownInfo) (ie : Option Nat)
-    (rows : List ItemSpellRow) :
-    castGate gu now tr ip ba s c sp ie rows
+theorem castGate_eq_some_dontReport_iff (g : GcdStore) (now : Nat)
+    (tr ip ba : Bool) (s : Store) (c : Nat) (sp : SpellCooldownInfo)
+    (ie : Option Nat) (rows : List ItemSpellRow) :
+    castGate g now tr ip ba s c sp ie rows
         = some excGate7FailedDontReport ↔
-      (!tr && (gcdActive gu now ||
+      (!tr && (gcdActiveCat g c sp.startRecoveryCategory now ||
         (ip && !isPassive sp && !isAutoRepeatRanged sp
           && hasCooldown s now c sp ie rows))) = true ∧
       (((ba && (ip && !isPassive sp && !isAutoRepeatRanged sp
         && hasCooldown s now c sp ie rows)) || cooldownOnEvent sp)) = true := by
-  by_cases hg : (!tr && (gcdActive gu now ||
+  by_cases hg : (!tr && (gcdActiveCat g c sp.startRecoveryCategory now ||
       (ip && !isPassive sp && !isAutoRepeatRanged sp
         && hasCooldown s now c sp ie rows))) = true <;>
     by_cases hc2 : ((ba && (ip && !isPassive sp && !isAutoRepeatRanged sp
@@ -719,16 +763,16 @@ theorem castGate_eq_some_dontReport_iff (gu now : Nat) (tr ip ba : Bool)
     simp [castGate, failedNotReady, excGate7FailedDontReport, hg, hc2]
 
 /-- EXC-GATE-7 CLOSED: an on-event spell with an active GCD
-denies silent 23 (golden `gcdcd:4` shape). -/
+denies silent 23. -/
 theorem castGate_onEvent_pin :
-    castGate 1500 0 false true false emptyStore 42
+    castGate [(42, 0, 1500)] 0 false true false emptyStore 42
       { noCatSpell with attributes := 0x0200_0000 } none [] =
       some excGate7FailedDontReport := by decide
 
 /-- EXC-GATE-7 CLOSED: an aura-triggered cast with a live spell
 cooldown denies silent 23 (`Spell.cpp:5485`). -/
 theorem castGate_byAura_cooldown_pin :
-    castGate 0 7999 false true true
+    castGate [] 7999 false true true
       (insert emptyStore 42 102 (timedEntry 8000)) 42 noCatSpell none [] =
       some excGate7FailedDontReport := by decide
 
@@ -736,52 +780,53 @@ theorem castGate_byAura_cooldown_pin :
 by-aura term (`Spell.cpp:5502`), so an aura-triggered
 non-on-event cast denied on GCD alone still denies 60. -/
 theorem castGate_byAura_gcd_only_pin :
-    castGate 1500 0 false true true emptyStore 42 noCatSpell none [] =
+    castGate [(42, 0, 1500)] 0 false true true emptyStore 42 noCatSpell none [] =
       some failedNotReady := by decide
 
-/-- Gate boundary DENIED on `gcd_until` alone (empty store): at
-`expiry - 1` the cast fails. This is the trace step CD4 checks.
-Non-on-event only: an on-event spell takes 23 here (pin above). -/
+/-- Gate boundary DENIED on the GCD category alone (empty store):
+at `expiry - 1` the same-category cast fails. Non-on-event only. -/
 theorem castGate_gcd_boundary_denied (e c : Nat) (sp : SpellCooldownInfo)
     (ie : Option Nat) (rows : List ItemSpellRow) (he : 1 ≤ e)
     (ho : cooldownOnEvent sp = false) :
-    castGate e (e - 1) false true false emptyStore c sp ie rows =
-      some failedNotReady := by
-  simp [castGate, gcdActive, ho]
+    castGate [(c, sp.startRecoveryCategory, e)] (e - 1) false true false
+      emptyStore c sp ie rows = some failedNotReady := by
+  simp [castGate, gcdActiveCat, gcdActive, getGcdCat, ho]
   omega
 
-/-- Gate boundary ALLOWED on `gcd_until` alone (empty store): at
-`expiry` the cast passes this gate. -/
+/-- Gate boundary ALLOWED on the GCD category alone (empty store):
+at `expiry` the same-category cast passes. -/
 theorem castGate_gcd_boundary_allowed (e c : Nat) (sp : SpellCooldownInfo)
     (ie : Option Nat) (rows : List ItemSpellRow) :
-    castGate e e false true false emptyStore c sp ie rows = none := by
-  simp [castGate, gcdActive, hasCooldown, optionActive, lookup, emptyStore]
+    castGate [(c, sp.startRecoveryCategory, e)] e false true false
+      emptyStore c sp ie rows = none := by
+  simp [castGate, gcdActiveCat, gcdActive, getGcdCat, hasCooldown,
+    optionActive, lookup, emptyStore]
 
-/-- Gate boundary DENIED on a timed entry: with `gcd_until = 0` and
+/-- Gate boundary DENIED on a timed entry: with empty GCD map and
 one timed spell-key entry, an attempt at `expiry - 1` fails.
 `noCatSpell` carries no on-event bit, so the code stays 60. -/
 theorem castGate_entry_boundary_denied (expiry : Nat) (h : 1 ≤ expiry) :
-    castGate 0 (expiry - 1) false true false
+    castGate [] (expiry - 1) false true false
         (insert emptyStore 42 102 (timedEntry expiry)) 42 noCatSpell none
         [] = some failedNotReady := by
   have ho : cooldownOnEvent noCatSpell = false := by decide
   unfold castGate
   rw [ho]
-  simp [gcdActive, hasCooldown, optionActive, entryActive,
-    timedEntry, cooldownDurations, noCatSpell, lookup, insert, remove,
-    emptyStore, isPassive, attrPassive, isAutoRepeatRanged,
-    attrUsesRangedSlot]
+  simp [gcdActiveCat, gcdActive, getGcdCat, hasCooldown, optionActive,
+    entryActive, timedEntry, cooldownDurations, noCatSpell, lookup,
+    insert, remove, emptyStore, isPassive, attrPassive,
+    isAutoRepeatRanged, attrUsesRangedSlot]
   omega
 
 /-- Gate boundary ALLOWED on a timed entry: the same attempt at
 `expiry` passes this gate (strict CD-1 inequality, end to end). -/
 theorem castGate_entry_boundary_allowed (expiry : Nat) :
-    castGate 0 expiry false true false
+    castGate [] expiry false true false
         (insert emptyStore 42 102 (timedEntry expiry)) 42 noCatSpell none
         [] = none := by
-  simp [castGate, gcdActive, hasCooldown, optionActive, entryActive,
-    timedEntry, cooldownDurations, noCatSpell, lookup, insert, remove,
-    emptyStore]
+  simp [castGate, gcdActiveCat, gcdActive, getGcdCat, hasCooldown,
+    optionActive, entryActive, timedEntry, cooldownDurations, noCatSpell,
+    lookup, insert, remove, emptyStore]
 
 /-! ## CD-5 unexpired guard: no refresh -/
 
@@ -1235,108 +1280,114 @@ and the instant combined step is exactly start-then-finish at one
 `now` (`start_finish_eq_onCastExecuted`). -/
 
 /-- The GCD half of a cast execution is exactly `armGcd`: no add
-path touches the counter (also the EXC-CD-5 absence — no category
+path touches the store (also the EXC-CD-5 absence — no category
 route back into the GCD exists in the model). -/
-theorem onCastExecuted_fst (gu now : Nat) (s : Store) (c : Nat) (tr ip : Bool)
-    (sp : SpellCooldownInfo) (gm cm : SpellModSums) (ci : Option Nat)
-    (rows : List ItemSpellRow) :
-    (onCastExecuted gu now s c tr ip sp gm cm ci rows).1 =
-      armGcd gu now tr ip sp gm := by
+theorem onCastExecuted_fst (g : GcdStore) (c now : Nat) (s : Store)
+    (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (ci : Option Nat) (rows : List ItemSpellRow) :
+    (onCastExecuted g c now s tr ip sp gm cm ci rows).1 =
+      armGcd g c now tr ip sp gm := by
   simp [onCastExecuted]
 
 /-- Without a cast item, the store half is the plain unforced add,
 for either `triggered` value. -/
-theorem onCastExecuted_snd_none (gu now : Nat) (s : Store) (c : Nat)
+theorem onCastExecuted_snd_none (g : GcdStore) (c now : Nat) (s : Store)
     (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
     (rows : List ItemSpellRow) :
-    (onCastExecuted gu now s c tr ip sp gm cm none rows).2 =
+    (onCastExecuted g c now s tr ip sp gm cm none rows).2 =
       addCooldowns s now c ip sp cm none := by
   simp [onCastExecuted]
 
 /-- With a cast item, the store half is the item add. -/
-theorem onCastExecuted_snd_some (gu now : Nat) (s : Store) (c : Nat)
+theorem onCastExecuted_snd_some (g : GcdStore) (c now : Nat) (s : Store)
     (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
     (ie : Nat) (rows : List ItemSpellRow) :
-    (onCastExecuted gu now s c tr ip sp gm cm (some ie) rows).2 =
+    (onCastExecuted g c now s tr ip sp gm cm (some ie) rows).2 =
       addCooldownsItem s now c ip sp ie rows cm := by
   simp [onCastExecuted]
 
 /-- CD-7 ordering against the triggered skip: a triggered cast
-leaves `gcd_until` unchanged while its store half is still the
-add (previous theorem) — cooldowns are added for triggered casts,
-only the GCD arm skips. -/
-theorem onCastExecuted_triggered_fst (gu now : Nat) (s : Store) (c : Nat)
+leaves the GCD store unchanged while its store half is still the
+add — cooldowns are added for triggered casts, only the GCD arm
+skips. -/
+theorem onCastExecuted_triggered_fst (g : GcdStore) (c now : Nat) (s : Store)
     (ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
     (ci : Option Nat) (rows : List ItemSpellRow) :
-    (onCastExecuted gu now s c true ip sp gm cm ci rows).1 = gu := by
+    (onCastExecuted g c now s true ip sp gm cm ci rows).1 = g := by
   rw [onCastExecuted_fst]
-  exact armGcd_of_triggered gu now ip sp gm
+  exact armGcd_of_triggered g c now ip sp gm
 
 /-! ## W2b split-phase pins: `onCastFinished`, `resetGcd`, start/finish bridge
 
-The finish half passes the GCD counter through untouched, the
-interrupt half clears it to never-armed, and start-then-finish at
-one `now` is exactly the instant combined step. -/
+The finish half passes the GCD store through untouched, the
+interrupt half erases the spell's own category, and start-then-finish
+at one `now` is exactly the instant combined step. -/
 
-/-- The finish half never touches the GCD counter. -/
-theorem onCastFinished_fst (gu now : Nat) (s : Store) (c : Nat)
+/-- The finish half never touches the GCD store. -/
+theorem onCastFinished_fst (g : GcdStore) (now : Nat) (s : Store) (c : Nat)
     (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
     (ci : Option Nat) (rows : List ItemSpellRow) :
-    (onCastFinished gu now s c ip sp cm ci rows).1 = gu := by
+    (onCastFinished g now s c ip sp cm ci rows).1 = g := by
   simp [onCastFinished]
 
 /-- Without a cast item, the finish store half is the plain unforced add. -/
-theorem onCastFinished_snd_none (gu now : Nat) (s : Store) (c : Nat)
-    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+theorem onCastFinished_snd_none (g : GcdStore) (now : Nat) (s : Store)
+    (c : Nat) (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
     (rows : List ItemSpellRow) :
-    (onCastFinished gu now s c ip sp cm none rows).2 =
+    (onCastFinished g now s c ip sp cm none rows).2 =
       addCooldowns s now c ip sp cm none := by
   simp [onCastFinished]
 
 /-- With a cast item, the finish store half is the item add. -/
-theorem onCastFinished_snd_some (gu now : Nat) (s : Store) (c : Nat)
-    (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
+theorem onCastFinished_snd_some (g : GcdStore) (now : Nat) (s : Store)
+    (c : Nat) (ip : Bool) (sp : SpellCooldownInfo) (cm : SpellModSums)
     (ie : Nat) (rows : List ItemSpellRow) :
-    (onCastFinished gu now s c ip sp cm (some ie) rows).2 =
+    (onCastFinished g now s c ip sp cm (some ie) rows).2 =
       addCooldownsItem s now c ip sp ie rows cm := by
   simp [onCastFinished]
 
 /-- Interrupting a preparing non-triggered cast with a GCD base
-clears the counter to never-armed. -/
-theorem resetGcd_armed (gu : Nat) (sp : SpellCooldownInfo)
-    (h : sp.startRecoveryTime > 0) :
-    resetGcd gu false sp = 0 := by
-  simp [resetGcd, h]
+erases its own category (EXC-GCD-2 CLOSED per-category erase pin). -/
+theorem resetGcd_erases_pin :
+    getGcdCat (resetGcd [(42, 1, 1500)] 42 false
+      { noCatSpell with startRecoveryCategory := 1 }) 42 1 = 0 := by decide
+
+/-- Per-category erase preserves other categories: erasing
+category 1 leaves category 2 untouched. -/
+theorem resetGcd_preserves_other_pin :
+    getGcdCat (resetGcd [(42, 1, 1500), (42, 2, 2500)] 42 false
+      { noCatSpell with startRecoveryCategory := 1 }) 42 2 = 2500 := by decide
 
 /-- A triggered cast armed nothing, so interrupting it clears nothing. -/
-theorem resetGcd_of_triggered (gu : Nat) (sp : SpellCooldownInfo) :
-    resetGcd gu true sp = gu := by
+theorem resetGcd_of_triggered (g : GcdStore) (c : Nat)
+    (sp : SpellCooldownInfo) :
+    resetGcd g c true sp = g := by
   simp [resetGcd]
 
 /-- A zero-base spell armed nothing, so interrupting it clears nothing. -/
-theorem resetGcd_of_startRecoveryTime_zero (gu : Nat)
+theorem resetGcd_of_startRecoveryTime_zero (g : GcdStore) (c : Nat)
     (sp : SpellCooldownInfo) (h : sp.startRecoveryTime = 0) :
-    resetGcd gu false sp = gu := by
+    resetGcd g c false sp = g := by
   simp [resetGcd, h]
 
 /-- Start-then-finish at one `now` is exactly the instant combined
 step: the proven pin closing EXC-GCD-1. -/
-theorem start_finish_eq_onCastExecuted (gu now : Nat) (s : Store)
-    (c : Nat) (tr ip : Bool) (sp : SpellCooldownInfo)
+theorem start_finish_eq_onCastExecuted (g : GcdStore) (c now : Nat) (s : Store)
+    (tr ip : Bool) (sp : SpellCooldownInfo)
     (gm cm : SpellModSums) (ci : Option Nat)
     (rows : List ItemSpellRow) :
-    onCastFinished (armGcd gu now tr ip sp gm) now s c ip sp cm ci rows =
-      onCastExecuted gu now s c tr ip sp gm cm ci rows := by
+    onCastFinished (armGcd g c now tr ip sp gm) now s c ip sp cm ci rows =
+      onCastExecuted g c now s tr ip sp gm cm ci rows := by
   simp [onCastFinished, onCastExecuted]
 
 /-- The GCD half of a start/finish pair uses START time only: the
 finish instant cannot move the stamp, however late it lands. -/
-theorem start_finish_gcd_uses_start (gu n1 n2 : Nat) (s : Store)
-    (c : Nat) (tr ip : Bool) (sp : SpellCooldownInfo)
+theorem start_finish_gcd_uses_start (g : GcdStore) (c n1 n2 : Nat) (s : Store)
+    (tr ip : Bool) (sp : SpellCooldownInfo)
     (gm cm : SpellModSums) (ci : Option Nat)
     (rows : List ItemSpellRow) :
-    (onCastFinished (armGcd gu n1 tr ip sp gm) n2 s c ip sp cm ci rows).1 =
-      armGcd gu n1 tr ip sp gm := by
+    (onCastFinished (armGcd g c n1 tr ip sp gm) n2 s c ip sp cm ci rows).1 =
+      armGcd g c n1 tr ip sp gm := by
   simp [onCastFinished]
 
 /-! ## CD-9 aura-fade conversion: `startEventCooldown` -/
