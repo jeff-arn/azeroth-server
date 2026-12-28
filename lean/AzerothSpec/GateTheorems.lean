@@ -1744,12 +1744,13 @@ theorem gateCastSlot_of_free (c : CasterInfo)
 /-! ## P-GAT-7 GCD plus cooldown (composition) -/
 
 /-- P-GAT-7 is exactly the cooldown seam's `castGate` over
-`cooldownInfo`, with a missing unit record reading GCD 0. -/
+`cooldownInfo`, with a missing unit record reading GCD 0
+(EXC-GCD-2 CLOSED: scalar as single-entry per-category map). -/
 theorem gateGcdCooldown_eq_castGate (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) :
     gateGcdCooldown c s o now store
-      = castGate (if c.unitPresent then c.gcdUntil else 0) now
+      = castGate (gcdStoreOf c (cooldownInfo s).startRecoveryCategory) now
           o.triggered c.isPlayerGuid o.triggeredByAura store c.guid
           (cooldownInfo s) o.castItemEntry o.castItemRows := rfl
 
@@ -1758,10 +1759,10 @@ theorem gateGcdCooldown_missing_unit (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) (h : c.unitPresent = false) :
     gateGcdCooldown c s o now store
-      = castGate 0 now o.triggered c.isPlayerGuid o.triggeredByAura
+      = castGate [] now o.triggered c.isPlayerGuid o.triggeredByAura
           store c.guid (cooldownInfo s) o.castItemEntry
           o.castItemRows := by
-  simp [gateGcdCooldown, h]
+  simp [gateGcdCooldown, gcdStoreOf, h]
 
 /-- P-GAT-7 two codes, by composition: any denial is
 `FAILED_NOT_READY` or the silent `DONT_REPORT` (cooldown seam
@@ -1776,13 +1777,14 @@ theorem gateGcdCooldown_some_code (c : CasterInfo)
 
 /-- EXC-GATE-7 CLOSED (JEF-559) iff, by composition: the joint
 gate denies `DONT_REPORT` exactly on a firing gate with a live
-spell-CD half plus aura origin, or a cooldown-on-event spell. -/
+spell-CD half plus aura origin, or a cooldown-on-event spell
+(EXC-GCD-2 CLOSED: GCD half per-category). -/
 theorem gateGcdCooldown_eq_some_dontReport_iff (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) :
     gateGcdCooldown c s o now store = some excGate7FailedDontReport ↔
-      (!o.triggered && (gcdActive
-          (if c.unitPresent then c.gcdUntil else 0) now ||
+      (!o.triggered && (gcdActiveCat (gcdStoreOf c (cooldownInfo s).startRecoveryCategory)
+          c.guid (cooldownInfo s).startRecoveryCategory now ||
         (c.isPlayerGuid && !(hasBit s.attributes attrPassiveBit) &&
           !(isAutoRepeatRanged (cooldownInfo s)) &&
           hasCooldown store now c.guid (cooldownInfo s)

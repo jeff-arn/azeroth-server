@@ -2016,6 +2016,15 @@ def gateCastSlot (caster : CasterInfo)
     some failedSpellInProgress
   else none
 
+/-- Per-category GCD store for the joint gate (EXC-GCD-2 CLOSED):
+scalar `gcdUntil` (0 = never armed / missing unit) as a single-entry
+map keyed by the spell's own `startRecoveryCategory` (isolated Gate
+rows stage at most one category, so this composes exactly). -/
+def gcdStoreOf (caster : CasterInfo) (cat : Nat) : GcdStore :=
+  if caster.unitPresent && caster.gcdUntil > 0 then
+    [(caster.guid, cat, caster.gcdUntil)]
+  else []
+
 /-- P-GAT-7 GCD plus cooldown, joint form
 (cast.rs:107-109 + :123-129; C++
 Spell.cpp:5481-5486 + :5497-5508, `IsSpellReady`
@@ -2045,11 +2054,12 @@ Named exceptions riding here, all kept:
 The pipeline sequences the two arms around the dead gate
 (EXC-GAT-2 CLOSED): `gateSpellCooldown` runs before dead,
 `gateGcd` first inside `gatesAfterSlot`; this joint form
-stays exactly `castGate`. -/
+stays exactly `castGate` (EXC-GCD-2 CLOSED: scalar as single-entry
+per-category map via `gcdStoreOf`). -/
 def gateGcdCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
-  castGate (if caster.unitPresent then caster.gcdUntil else 0)
+  castGate (gcdStoreOf caster (cooldownInfo s).startRecoveryCategory)
     now opts.triggered caster.isPlayerGuid opts.triggeredByAura store
     caster.guid (cooldownInfo s) opts.castItemEntry opts.castItemRows
 
