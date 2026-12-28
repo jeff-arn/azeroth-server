@@ -395,14 +395,19 @@ def castFixtureById : Nat → CastFixture
   | 9828 => fxT18
   | _ => fxT1
 
-/-- Raw DBC cast time for a fixture (missing row reads 0). -/
+/-- Raw DBC cast time for a fixture (missing row reads 0;
+rank `0`: the traces stage no ranked chain, matching the
+skill-less/level-capped-zero Rust rank on their casters). -/
 def fixtureRawCast (fx : CastFixture) : Nat :=
   if fx.ctMissing then 0
-  else dbcCastTime fx.ctCast fx.ctPerLevel fx.ctBase fx.ctMin
+  else dbcCastTime fx.ctCast fx.ctPerLevel 0 fx.ctBase fx.ctMin
 
-/-- Modded cast time under the identity mod. -/
+/-- Modded cast time under the identity mod, threaded through
+the JEF-544 scaling half with neutral inputs (factor `1`, no
+ranged-slot bonus: no trace stages haste, ranged pct, or the
+ranged slot, so the scaled arms ride the Rust probes). -/
 def fixtureCastTime (fx : CastFixture) : Nat :=
-  moddedCastTime ((fixtureRawCast fx : Nat) : Rat)
+  scaledCastTime (moddedCastTime ((fixtureRawCast fx : Nat) : Rat)) 1 false
 
 inductive CastAction where
   | start

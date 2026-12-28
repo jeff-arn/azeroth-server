@@ -1157,9 +1157,14 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
         0x0002 | 0x0020,
         "ranged START flags carry AMMO"
     );
+    // JEF-544: `USES_RANGED_SLOT` non-autorepeat adds +500 to the
+    // row value (`SpellEntry::GetCastTime`, `SpellEntry.cpp`
+    // `USES_RANGED_SLOT` arm; `m_casttime` at `Spell.cpp:3532` →
+    // `ReSetTimer` → `SendSpellStart` writes `m_timer`), so START
+    // carries the computed 3500, not the bare 3000 row.
     assert_eq!(
         u32::from_le_bytes(rest[6..10].try_into().expect("cast time")),
-        3_000,
+        3_500,
         "ranged START cast time ms"
     );
     let targets = &rest[10..];

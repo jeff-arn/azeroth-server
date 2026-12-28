@@ -19,7 +19,9 @@ parity candidate an earlier revision pinned here (an
 unlimited-range channel on another unit used to freeze before
 drain and decrement); `updateChannel_noDistLimit_ticks` and
 `updateChannel_noDistLimit_ignores_distance` prove the fixed
-shape instead.
+shape instead. JEF-544 closed EXC-TMR-9/10/12/14 (the rank term
+and post-mod scaling are now modeled; the `dbcCastTime`
+theorems above carry the rank argument, golden traces pass `0`).
 -/
 namespace AzerothSpec.Cast
 
@@ -88,24 +90,26 @@ theorem powerHealth_eq : powerHealth = 4294967294 := rfl
 /-! ## CS-1 cast-time init (`dbcCastTime`, `moddedCastTime`, `newCast`) -/
 
 /-- Below the minimum, the DBC cast time is the minimum. -/
-theorem dbcCastTime_of_le_min {ct per base mn : Int}
-    (h : ct + per * (-base) ≤ mn) :
-    dbcCastTime ct per base mn = mn.toNat := by
+theorem dbcCastTime_of_le_min {ct per rank base mn : Int}
+    (h : ct + per * (rank / 5 - base) ≤ mn) :
+    dbcCastTime ct per rank base mn = mn.toNat := by
   unfold dbcCastTime
   rw [max_eq_right h]
 
 /-- At or above the minimum, the DBC cast time is the computed
 value. -/
-theorem dbcCastTime_of_ge_min {ct per base mn : Int}
-    (h : mn ≤ ct + per * (-base)) :
-    dbcCastTime ct per base mn = (ct + per * (-base)).toNat := by
+theorem dbcCastTime_of_ge_min {ct per rank base mn : Int}
+    (h : mn ≤ ct + per * (rank / 5 - base)) :
+    dbcCastTime ct per rank base mn =
+      (ct + per * (rank / 5 - base)).toNat := by
   unfold dbcCastTime
   rw [max_eq_left h]
 
 /-- A longer raw cast time never gives a shorter DBC cast time. -/
-theorem dbcCastTime_mono_castTime {a b per base mn : Int}
+theorem dbcCastTime_mono_castTime {a b per rank base mn : Int}
     (h : a ≤ b) :
-    dbcCastTime a per base mn ≤ dbcCastTime b per base mn := by
+    dbcCastTime a per rank base mn ≤
+      dbcCastTime b per rank base mn := by
   unfold dbcCastTime
   exact Int.toNat_le_toNat (max_le_max (by omega) le_rfl)
 

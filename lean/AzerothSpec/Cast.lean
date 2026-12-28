@@ -20,7 +20,7 @@ cancel :1169-1210, damage interference :1331-1540, preparing tick
 :1543-1568, channel start :2376-2439, channel tick :2445-2540,
 channel end :2569-2599, all-casts tick :2741-2791),
 `mangos-map/src/spells.rs:438-448` (delay schedule),
-`mangos-spells/src/entry.rs:315-324` (DBC cast time),
+`mangos-spells/src/entry.rs:322-346` (DBC cast time),
 `mangos-map/src/spells/cooldown.rs:64-95` (power read/write,
 hostile pair), `:712-727` (modded duration).
 
@@ -97,33 +97,47 @@ cancelled. Recorded; packet emission is outside the seam. -/
 def failedInterrupted : Nat := 35
 
 /-- CS-1 (DBC half): the raw cast time from the
-`SpellCastTimes` row (Rust `cast_time_ms`,
-`mangos-spells/src/entry.rs:315-324`): `cast_time +
-per_level * (-base_level)`, floored at `min_cast_time`, negative
-results reading as instant. A missing row is `0` and is a
-caller-side input choice. EXC-TMR-12 (kept): the per-level term
-uses rank `0` — C++ uses `(spellRank / 5 - baseLevel)`
-(`SpellEntry.cpp:480-482`), so a ranked chain's cast time differs
-where the per-level slope is nonzero. EXC-TMR-9, -10, and -14 live in
-the modded half below and at `newCast`. -/
-def dbcCastTime (castTime castTimePerLevel baseLevel minCastTime :
+`SpellCastTimes` row (Rust `cast_time_ms_for_rank`,
+`mangos-spells/src/entry.rs:336-346`; `cast_time_ms`,
+`:322-324`, is the rank-`0` special case): `cast_time +
+per_level * (rank / 5 - base_level)`, floored at `min_cast_time`,
+negative results reading as instant (JEF-544 closed EXC-TMR-12:
+the per-level term now threads the C++ `spellRank / 5`
+(`SpellEntry.cpp:480-482`) — the caller passes the caster rank,
+`0` for players/skill-less units, so the golden traces keep
+passing `0`). A missing row is `0` and is a caller-side input
+choice. The post-mod scaling half (`scaledCastTime` below)
+closes EXC-TMR-9, -10, and -14. -/
+def dbcCastTime (castTime castTimePerLevel rank baseLevel minCastTime :
     Int) : Nat :=
-  (max (castTime + castTimePerLevel * (-baseLevel)) minCastTime).toNat
+  (max (castTime + castTimePerLevel * (rank / 5 - baseLevel)) minCastTime).toNat
 
 /-- CS-1 (modded half): the CASTING_TIME-modded cast time with
-the `.max(0.0) as u32` tail (Rust `cast.rs:320-334`). The modded
-value arrives post-scan as exact `Rat`. Named divergences kept
-from C++ `GetCastTime` (`SpellEntry.cpp:454-512`): EXC-TMR-9 (no
-`UNIT_MOD_CAST_SPEED` scaling — Rust applies no cast-speed term
-after the mod), EXC-TMR-10 (no ranged-slot `+500` ms), EXC-TMR-13
-(the mod runs — and in Rust drops charges — even when the raw
-cast time is `0`; C++ skips the mod on a zero base so charges
-survive, :488-491), EXC-TMR-14 (no ranged-haste scaling of
-cast time by the ranged attack-speed pct, :501-504). Script
+the `.max(0.0) as u32` tail (Rust `cast.rs:706-717`). The modded
+value arrives post-scan as exact `Rat`. EXC-TMR-13 (kept): the
+mod runs — and in Rust drops charges — even when the raw cast
+time is `0`; C++ skips the mod on a zero base so charges survive
+(`SpellEntry.cpp:488-491`; JEF-545 owns the charge half). Script
 start hooks may still rewrite the value afterwards
-(`cast.rs:336`); that rewrite is a caller-side input here. -/
+(`cast.rs:761`); that rewrite is a caller-side input here. -/
 def moddedCastTime (modded : Rat) : Nat :=
   Timer.truncToNat (max modded 0)
+
+/-- CS-1 (scaling half, JEF-544): post-mod cast-speed scaling
+with the ranged-slot `+500` (Rust `cast.rs:733-759`; C++
+`GetCastTime`, `SpellEntry.cpp:493-509`). The caller passes the
+scale `factor` — the `UNIT_MOD_CAST_SPEED` float for
+non-ability/non-tradeskill casts, the ranged attack-speed pct for
+ability-or-tradeskill ranged non-autorepeat casts, else `1` — and
+sets `rangedSlotBonus` exactly when the spell is ranged-slot,
+non-autorepeat, and its DBC row is present. EXC-TMR-9, -10, and
+-14 closed: the modded-half divergences they named are gone; the
+golden traces thread neutral inputs (`1`, no bonus), so the
+scaled arms ride the Rust probes instead. -/
+def scaledCastTime (modded : Nat) (factor : Rat)
+    (rangedSlotBonus : Bool) : Nat :=
+  Timer.truncToNat ((modded : Rat) * factor) +
+    if rangedSlotBonus then 500 else 0
 
 /-- One in-progress cast, timer-relevant fields of Rust
 `ActiveCast` (`spells.rs:318-369`). Proc flags, applied-mod

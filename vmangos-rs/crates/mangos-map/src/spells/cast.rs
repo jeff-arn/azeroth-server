@@ -65,6 +65,10 @@ const SPELLCATEGORY_GLOBAL: u32 = 133;
 /// `SPELL_ATTR_IS_ABILITY` (`SpellDefines.h:781`): hastes never
 /// (`Player.cpp:21842`).
 const SPELL_ATTR_IS_ABILITY: u32 = 0x0000_0010;
+/// `SPELL_ATTR_IS_TRADESKILL` (`SpellDefines.h:782`): trade spells
+/// skip the cast-speed arm exactly like abilities
+/// (`SpellEntry.cpp:493`).
+const SPELL_ATTR_IS_TRADESKILL: u32 = 0x0000_0020;
 /// `MapUpdateInterval` (`World.cpp:573`): the map-update tick the
 /// GCD arm subtracts (`Player.cpp:21856-21860`), default 100
 /// (min 50). Rust has no equivalent knob (`MapConfig` carries
@@ -108,6 +112,27 @@ impl Map {
     /// keeps rank 0 too (the oracle takes a `Unit*`, so GO
     /// levels never scale cost).
     fn power_cost_rank(&self, caster: ObjectGuid, spell: &SpellEntry) -> u32 {
+        if !caster.is_creature_or_pet() {
+            return 0;
+        }
+        let level = self.unit_level(caster);
+        if spell.max_level > 0 && level >= spell.max_level * 5 {
+            spell.max_level * 5
+        } else {
+            level
+        }
+    }
+
+    /// Cast-time spell rank (`Unit::GetSpellRank`,
+    /// `Unit.cpp:5332`): creatures and pets read the caster
+    /// level capped at `maxLevel * 5`. Players read 0 — the C++
+    /// `Player::GetSpellRank` skill value (`Player.cpp:20270`)
+    /// with no skill data modeled — and every other guid kind
+    /// keeps rank 0 too (the oracle takes a `Unit*`, so GO
+    /// levels never scale time). Downranked casts keep this
+    /// full rank (the oracle reads the caster, never the
+    /// chain), so no chain lookup happens here.
+    fn cast_time_rank(&self, caster: ObjectGuid, spell: &SpellEntry) -> u32 {
         if !caster.is_creature_or_pet() {
             return 0;
         }
@@ -674,7 +699,10 @@ impl Map {
         // no cast bar and ticks outside the current-cast
         // slot).
         let mut cast_time = {
-            let raw = spell.cast_time_ms(&self.stores.spells.tables);
+            let raw = spell.cast_time_ms_for_rank(
+                &self.stores.spells.tables,
+                self.cast_time_rank(caster, &spell),
+            );
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             {
                 self.apply_spell_mod(
@@ -688,6 +716,47 @@ impl Map {
                 .max(0.0) as u32
             }
         };
+        // JEF-544: post-mod cast-speed scaling + ranged-slot `+500`
+        // (`SpellEntry::GetCastTime`, `SpellEntry.cpp:493-509`).
+        // Non-ability/non-tradeskill casts scale by the 1.12.1
+        // `UNIT_MOD_CAST_SPEED` float; ability/tradeskill casts
+        // that are ranged (and not auto-repeat) scale by the
+        // ranged attack-speed pct instead; ranged-slot
+        // non-autorepeat casts then add 500 ms. The `+500` rides
+        // on a present DBC row (C++ returns 0 before it when the
+        // row is missing, `:474-478`), and `IsAutoRepeat` is the
+        // wand shape (`IsAutoRepeatRangedSpell`,
+        // `SpellEntry.h:952`), already read as `autorepeat`
+        // above. Triggered casts keep this full time (no
+        // zeroing); the pending-list placement below is
+        // unchanged (`Spell.cpp:3595-3607`).
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        {
+            let ability_or_trade =
+                spell.attributes & (SPELL_ATTR_IS_ABILITY | SPELL_ATTR_IS_TRADESKILL) != 0;
+            let ranged = spell.attributes & SPELL_ATTR_USES_RANGED_SLOT != 0;
+            if !ability_or_trade {
+                let haste = self.unit_value_f32(caster, offsets::UNIT_MOD_CAST_SPEED);
+                let haste = if haste > 0.0 { haste } else { 1.0 };
+                cast_time = (cast_time as f32 * haste) as u32;
+            } else if ranged && !autorepeat {
+                let pct = self
+                    .unit_base(caster)
+                    .map_or(1.0, |u| u.mod_attack_speed_pct[2]);
+                cast_time = (cast_time as f32 * pct) as u32;
+            }
+            if ranged
+                && !autorepeat
+                && self
+                    .stores
+                    .spells
+                    .tables
+                    .cast_times
+                    .contains_key(&spell.casting_time_index)
+            {
+                cast_time = cast_time.saturating_add(500);
+            }
+        }
         // Script successful-start hook.
         self.spell_script_on_successful_start(caster, &spell, &mut cast_time);
         let position = self.unit_position(caster).unwrap_or_default();

@@ -351,7 +351,7 @@ def durationMsOf (column : Option Int) : Int :=
   | some d => if d = -1 then -1 else (d.natAbs : Int)
 
 /-- P-COE-1 cast-time source (Rust `cast_time_ms`,
-`entry.rs:315-324`; C++ `GetCastTime(nullptr, nullptr)`,
+`entry.rs:322-324`; C++ `GetCastTime(nullptr, nullptr)`,
 `SpellEntry.cpp:454-512` with the spell-dependent arms
 skipped and the rank term 0): a missing row is 0, else
 `castTime + perLevel * (-baseLevel)` floored at

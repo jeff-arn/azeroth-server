@@ -13670,7 +13670,6 @@ fn probe_tmr_543a_behind_arc() {
 /// WANT: scaled values. NOW (RED): engine `cast_time_ms` is rank-0
 /// only and the cast path applies no haste, no ranged pct, no +500.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-544 staged RED; adopted by its fixer."]
 fn probe_tmr_544_cast_time() {
     use mangos_spells::entry::CastTimeEntry;
     let mut stores = trace_stores();
@@ -13706,7 +13705,10 @@ fn probe_tmr_544_cast_time() {
     row_a.attributes = 0x0000_0002;
     stores.spells.spells.insert(row_a.id, row_a);
     let entry = stores.spells.get(91965).cloned().expect("91965 row");
-    let base = entry.cast_time_ms(&stores.spells.tables);
+    // Rank rides an explicit oracle-rank argument (JEF-544 restage:
+    // the chain node stages `spellRank` 5; the rank-0 `cast_time_ms`
+    // stays the bonus-path shape).
+    let base = entry.cast_time_ms_for_rank(&stores.spells.tables, stores.spells.spell_rank(91965));
     eprintln!("544 vector1 rank/per-level row => {base}");
     assert_eq!(
         base, 4800,

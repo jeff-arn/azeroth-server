@@ -312,17 +312,35 @@ impl SpellEntry {
         self.duration_ms(tables)
     }
 
-    /// Cast time subset: DBC row + per-level with rank 0 (no chain
-    /// data — instant rows dominate the candidates), min-cast-time
-    /// clamp, no cast-speed modifiers.
+    /// Cast time subset: DBC row + per-level with rank 0 (no
+    /// caster data — instant rows dominate the candidates),
+    /// min-cast-time clamp, no cast-speed modifiers. This is the
+    /// `GetCastTime(nullptr)` shape the bonus-coefficient path
+    /// (`cast_time_for_bonus`) shares with C++; the cast path
+    /// threads a real rank through [`SpellEntry::cast_time_ms_for_rank`].
     #[must_use]
     pub fn cast_time_ms(&self, tables: &SpellDbcTables) -> u32 {
+        self.cast_time_ms_for_rank(tables, 0)
+    }
+
+    /// Cast time with an explicit oracle rank
+    /// (`SpellEntry::GetCastTime`, `SpellEntry.cpp:480-482`):
+    /// `castTime + perLevel * (rank / 5 - baseLevel)` floored at
+    /// `minCastTime` and read as unsigned. `spell_rank` is the C++
+    /// `Unit::GetSpellRank` value (creature level capped at
+    /// `maxLevel * 5`, player skill value or 0 — callers pass 0
+    /// for players since Rust models no skill values). A missing
+    /// row is 0. Post-base spell mods, cast-speed scaling, and
+    /// the ranged-slot `+500` all apply caller-side, as in C++.
+    #[must_use]
+    pub fn cast_time_ms_for_rank(&self, tables: &SpellDbcTables, spell_rank: u32) -> u32 {
         let Some(row) = tables.cast_times.get(&self.casting_time_index) else {
             return 0;
         };
-        // Rank term is 0 without chain data.
+        // Rank term uses C++ int division (`spellRank / 5`).
         #[allow(clippy::cast_possible_wrap)]
-        let mut cast_time = row.cast_time + row.cast_time_per_level * (-(self.base_level as i32));
+        let mut cast_time = row.cast_time
+            + row.cast_time_per_level * (spell_rank as i32 / 5 - self.base_level as i32);
         cast_time = cast_time.max(row.min_cast_time);
         if cast_time > 0 { cast_time as u32 } else { 0 }
     }
