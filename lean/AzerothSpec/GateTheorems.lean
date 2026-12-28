@@ -4719,6 +4719,50 @@ theorem unitTooClose_at_min_pin :
     unitTooClose 5 5 = false := by
   norm_num [unitTooClose]
 
+/-! ## Landing range pins (EXC-GAT-33 close) -/
+
+/-- Landing bonus: player casters read +6.25 (strict +1.25
+plus the player-only +5.0 give). -/
+theorem landingRangeBonus_player :
+    landingRangeBonus true = 25 / 4 := by
+  norm_num [landingRangeBonus]
+
+/-- Landing bonus: creature casters read +2.25. -/
+theorem landingRangeBonus_creature :
+    landingRangeBonus false = 9 / 4 := by
+  norm_num [landingRangeBonus]
+
+/-- Landing window, player: combat 32 clears max 30 with
+the landing bonus (the 415 window leg: dist 32 lands). -/
+theorem unitRangeExceeded_landing_window_pin :
+    unitRangeExceeded 32 30 (25 / 4) 0 = false := by
+  norm_num [unitRangeExceeded]
+
+/-- The give is load-bearing: the same point fails with
+the strict bonus (dist 32 vs max 31.25). -/
+theorem unitRangeExceeded_strict_deny_pin :
+    unitRangeExceeded 32 30 (5 / 4) 0 = true := by
+  norm_num [unitRangeExceeded]
+
+/-- Landing window, creature: combat 31 clears max 30
+with the +2.25 bonus (the 415 creature window leg). -/
+theorem unitRangeExceeded_landing_creature_window_pin :
+    unitRangeExceeded 31 30 (9 / 4) 0 = false := by
+  norm_num [unitRangeExceeded]
+
+/-- Split pin: combat 34 denies for a creature (past
+32.25) while a player lands (inside 36.25) — the 415
+creature trip leg. -/
+theorem unitRangeExceeded_landing_creature_trip_pin :
+    unitRangeExceeded 34 30 (9 / 4) 0 = true := by
+  norm_num [unitRangeExceeded]
+
+/-- Split pin, player side: combat 34 with the player
+bonus still lands. -/
+theorem unitRangeExceeded_landing_player_trip_pass_pin :
+    unitRangeExceeded 34 30 (25 / 4) 0 = false := by
+  norm_num [unitRangeExceeded]
+
 /-- Combat reach: flat 1.0 lands pre-floor (the 23
 shape: 1.5 + 5 + 1.0 + 4/3 = 53/6, stationary). -/
 theorem meleeSpellReach_flat_pin :
@@ -5329,10 +5373,12 @@ theorem checkCast_failed_of_tail (ctx : GateContext)
 
 /-- Started characterization: the cast starts exactly when
 the row resolves and the whole chain passes. EXC-GAT-30,
-EXC-GAT-31, EXC-GAT-32, EXC-GAT-33 (named at `checkCast`):
-no other arm exists in the pipeline — this iff is the whole
-check, with no hidden state/effect/aura gate and no landing
-re-check. -/
+EXC-GAT-31, EXC-GAT-32 (named at `checkCast`): no other
+prepare arm exists in the pipeline — this iff is the whole
+prepare check, with no hidden state/effect/aura gate.
+EXC-GAT-33 CLOSED by 415-GAT-33: the landing re-check runs
+after this iff, in execution (`landingRangeBonus` plus Rust
+probes) — a `Started` cast can still interrupt at landing. -/
 theorem checkCast_started_iff (ctx : GateContext)
     (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
@@ -5418,8 +5464,9 @@ theorem checkCast_started_iff (ctx : GateContext)
 This is precedence totality's pass side — the cast starts
 iff all fourteen recorded gates pass (reagents, the
 LOWLEVEL miss, and the behind arms ride inside
-`checkTarget`; EXC-GAT-30/31/32/33: nothing else can
-intervene). -/
+`checkTarget`; EXC-GAT-30/31/32: nothing else can
+intervene at prepare — the EXC-GAT-33 landing re-check
+rides after, in execution). -/
 theorem checkCast_started_all_gates (ctx : GateContext)
     (c : CasterInfo) (req : Option SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)

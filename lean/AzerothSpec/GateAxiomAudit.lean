@@ -589,6 +589,13 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.unitRangeExceeded_no_bonus_pin
 #print axioms AzerothSpec.Gate.unitTooClose_raw_min_pin
 #print axioms AzerothSpec.Gate.unitTooClose_at_min_pin
+#print axioms AzerothSpec.Gate.landingRangeBonus_player
+#print axioms AzerothSpec.Gate.landingRangeBonus_creature
+#print axioms AzerothSpec.Gate.unitRangeExceeded_landing_window_pin
+#print axioms AzerothSpec.Gate.unitRangeExceeded_strict_deny_pin
+#print axioms AzerothSpec.Gate.unitRangeExceeded_landing_creature_window_pin
+#print axioms AzerothSpec.Gate.unitRangeExceeded_landing_creature_trip_pin
+#print axioms AzerothSpec.Gate.unitRangeExceeded_landing_player_trip_pass_pin
 #print axioms AzerothSpec.Gate.meleeSpellReach_flat_pin
 #print axioms AzerothSpec.Gate.meleeSpellInReach_23_pin
 

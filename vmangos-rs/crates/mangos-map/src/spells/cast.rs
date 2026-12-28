@@ -13,6 +13,17 @@ const ATTACK_DISTANCE: f32 = 5.0;
 /// (`CheckRange(true)`, `Spell.cpp:6982-6983`):
 /// +1.25; creature casters get +0.
 const STRICT_PLAYER_RANGE_BONUS: f32 = 1.25;
+/// Landing (non-strict) range bonus for player casters
+/// (`CheckRange(false)`, `Spell.cpp:6982-6983`):
+/// +6.25, the strict +1.25 plus the +5.0 landing give.
+/// Runs at landing (`Spell::cast`, `Spell.cpp:3765`
+/// → `CheckCast(false)`); EXC-GAT-33.
+const LANDING_PLAYER_RANGE_BONUS: f32 = 6.25;
+/// Landing (non-strict) range bonus for creature casters
+/// (`CheckRange(false)`, `Spell.cpp:6982-6983`): +2.25.
+/// The +5.0 landing give is player-only; creatures land
+/// at strict +0 plus +2.25. EXC-GAT-33.
+const LANDING_CREATURE_RANGE_BONUS: f32 = 2.25;
 /// `SPELL_CUSTOM_FACE_TARGET` (`SpellDefines.h:955`):
 /// the custom-bit half of the facing gate.
 const SPELL_CUSTOM_FACE_TARGET: u32 = 0x080;
@@ -3613,6 +3624,81 @@ impl Map {
         // caster (death-event spells).
         if !alive && !cast.triggered {
             return;
+        }
+
+        // Landing range re-check (`Spell::cast`,
+        // `Spell.cpp:3765` → `CheckCast(false)` →
+        // `CheckRange(false)`, `:5837` + `:6982-6983`;
+        // EXC-GAT-33 CLOSED): the generic unit-target max
+        // re-runs at landing with the non-strict bonus
+        // (+6.25 player, +2.25 creature) plus a fresh
+        // ability leeway, against the 3D combat distance;
+        // the RAW DBC min re-runs unchanged (no bonus,
+        // like the strict arm). Skips mirror the strict
+        // tail exactly: triggered / aura-triggered
+        // (`:5833-5835`), next-swing (D5, `:6957`),
+        // self casts (`target != m_caster`), combat-range
+        // spells (own arm, no bonus split), and every
+        // non-explicit-unit mode (the strict arm runs
+        // inside that arm only). A failed landing
+        // interrupts before any power take, cooldown,
+        // reagent, or effect (`SendInterrupted(2)` +
+        // `SendCastResult`, `:3766-3769`), so this sits
+        // ahead of the power take below. Residuals:
+        // dest re-check (static dests can never newly
+        // fail), combat-range re-check at landing (no
+        // bonus split there), face re-check at landing.
+        let explicit_unit_mode = matches!(
+            spell
+                .effects
+                .iter()
+                .find(|e| e.effect != effect::NONE)
+                .map_or(tgt::UNIT_CASTER, |e| e.implicit_target_a),
+            tgt::UNIT_ENEMY
+                | tgt::UNIT_FRIEND
+                | tgt::UNIT
+                | tgt::UNIT_FRIEND_CHAIN_HEAL
+                | tgt::UNIT_RAID
+                | tgt::UNIT_RAID_AND_CLASS
+                | tgt::UNIT_SCRIPT_NEAR_CASTER
+                | tgt::LOCATION_CASTER_TARGET_POSITION
+                | tgt::UNIT_PARTY
+        );
+        if let CastTarget::Unit(victim) = cast.target
+            && victim != caster
+            && !cast.triggered
+            && !cast.triggered_by_aura
+            && spell.range_index != SPELL_RANGE_IDX_COMBAT
+            && spell.attributes & (SPELL_ATTR_ON_NEXT_SWING | SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE)
+                == 0
+            && explicit_unit_mode
+        {
+            let landing_bonus = if caster.is_player() {
+                LANDING_PLAYER_RANGE_BONUS
+            } else {
+                LANDING_CREATURE_RANGE_BONUS
+            };
+            let max_range = self.apply_spell_mod(
+                caster,
+                &spell,
+                spellmod::RANGE,
+                spell.range_max(&self.stores.spells.tables),
+                false,
+                Some(&mut cast.applied_mods),
+            ) + landing_bonus
+                + self.leeway_bonus_range_ability(caster, victim);
+            let dist = self.combat_distance(caster, victim);
+            if dist > max_range {
+                self.send_spell_failed_other(caster, spell.id);
+                self.send_cast_result(caster, spell.id, cast_result::FAILED_OUT_OF_RANGE);
+                return;
+            }
+            let raw_min = spell.range_min(&self.stores.spells.tables);
+            if raw_min > 0.0 && dist < raw_min {
+                self.send_spell_failed_other(caster, spell.id);
+                self.send_cast_result(caster, spell.id, cast_result::FAILED_TOO_CLOSE);
+                return;
+            }
         }
 
         // Power + cooldowns at execution, split:

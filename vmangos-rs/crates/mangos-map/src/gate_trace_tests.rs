@@ -11183,3 +11183,1477 @@ fn probe_410_gat16c_creature_nonweapon_allows() {
         "creature caster sends no cast-result packet"
     );
 }
+
+// ===== Run-1 (t1mj) RUNTIME RED LEGS: gating tail, 7 legs (triage-ordered) =====
+// HOLDOUT RULE: append-only. No existing line above was touched; every probe
+// below is new in this section. Each asserts the NOW-expect (RED) outcome from
+// the leg table; fixers flip the asserts to WANT post-fix. Seeds are unique
+// per probe (41xxx). Custom rows use ids 91941-91943 (free: banked customs
+// occupy 91990-91999). Geometry mirrors the golden stances: caster at
+// (0,0,10), x-axis victims, wall plane at x=10 (wall spot (20,0,10) blocked,
+// x<=0 rays clear).
+//
+// Leg map:
+//  411-char: 91065 (effect-116 insignia mirror of 8877) Unit+dead => Started.
+//  411-real: 91065 at Corpse(...) => Failed(10) (Rust Unit-only arm; record).
+//  415: DBC-max-30 cast-time custom (91004-clone + 3s) at 35yd => deny:89.
+//  416a: 13278-shape custom (e=(6,3,0) ta=(1,6,0)) at 35yd clear => Started.
+//  416b: same shape wall-blocked (20,0,10) => Started.
+//  559: 91061 (COOLDOWN_ON_EVENT, verified first-hand) + live GCD => 60+10B.
+//  560a: creature + live 91059 CD => Failed(60) (clean: 91059 empty/STD).
+//  560b: player + live CD + autorepeat custom (USES_RANGED_SLOT+AUTO_REPEAT).
+// Control: 91004 at 5yd duel => Started (harness sanity, not a leg).
+
+/// JEF-411 char (keep-exception lock): effect-116 insignia mirror (91065,
+/// same shape as fixture 8877) cast at a UNIT target with a DEAD victim
+/// must START — the Rust insignia arm accepts any unit target outright
+/// (`check_insignia_target`, `cast.rs`), never reading alive. Staging:
+/// p1 alive 60 + p2 dead + knows 91065 + pools + 5yd duel. NOW: Started
+/// (locks current behavior). WANT (keep): Started (no fix; exception).
+#[test]
+fn probe_t1mj_411_insignia_dead_unit_starts() {
+    let mut fix = setup(41101);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, false, 10, 0, 100, 0, false).expect("victim dead");
+    fix.map.unit_base_mut(p2).expect("victim").death_state = DeathState::Dead;
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91065);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91065,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("411-char insignia dead-unit => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "insignia at dead unit target must start (keep-exception lock); NOW-expect Started"
+    );
+}
+
+/// JEF-411 real-22027 corpse shape (characterization, NOT a discriminator):
+/// the same effect-116 spell (91065) cast at a CORPSE target records the
+/// Rust Unit-only arm outcome. Staging: p1 alive + corpse fixture + knows
+/// 91065. NOW-expect: Failed(10) via `check_insignia_target` non-Unit arm
+/// (C++ has no such arm — nuance record). WANT: unchanged (record only).
+#[test]
+fn probe_t1mj_411_real22027_corpse_records() {
+    let mut fix = setup(41102);
+    let p1 = fix.p1;
+    let corpse = fix.corpse;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91065);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91065,
+        CastTarget::Corpse(corpse),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("411-real corpse-shape => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_BAD_TARGETS),
+        "corpse-shape record: Rust Unit-only arm fails 10; C++ has no arm"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 10, "wire byte must be 10");
+}
+
+/// JEF-415 landing re-check (RED): a DBC-max-30 CAST-TIME spell, stationary
+/// caster, target at 35yd (center) must NOW deny 89 — Rust applies only the
+/// strict bonus (+1.25 player => 31.25). The prepare-time deny stands in
+/// both engines (C++ `Spell::prepare`, `Spell.cpp:3503` → `CheckCast(true)`
+/// denies past 31.25 too); the landing give (+5.0 player-only, max 36.25
+/// player / 32.25 creature, `Spell.cpp:6983`) applies to casts that were
+/// in range at prepare and drift out mid-cast. Staging: custom 91941
+/// (91004 clone + 3s cast time via table row 91, STD max 30) at hum -35yd
+/// clear ray, stationary both ends (leeway 0). Stays deny-89 post-fix
+/// (prepare pin); the landing window is pinned by the moved-target legs
+/// below (`..._landing_window_..._starts`).
+#[test]
+fn probe_t1mj_415_casttime_dbc30_at35_denies89() {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91004].clone();
+    row.id = 91941;
+    row.casting_time_index = 91;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.cast_times.insert(
+        91,
+        mangos_spells::entry::CastTimeEntry {
+            cast_time: 3_000,
+            cast_time_per_level: 0,
+            min_cast_time: 3_000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 41501);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-35.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91941);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91941,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("415 cast-time DBC30 at 35yd => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE),
+        "DBC-30 cast-time at 35yd must NOW deny 89 (RED); WANT Started (36.25 landing)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 89, "wire byte must be 89");
+}
+
+/// JEF-415 landing row shared by the moved-target legs: 91004 clone + 3s
+/// cast time (table row 91, STD max 30) + 50 mana cost so the power take
+/// observes landing success (100 -> 50) vs landing interrupt (stays 100).
+fn landing_91941_stores() -> WorldStores {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91004].clone();
+    row.id = 91941;
+    row.casting_time_index = 91;
+    row.mana_cost = 50;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.cast_times.insert(
+        91,
+        mangos_spells::entry::CastTimeEntry {
+            cast_time: 3_000,
+            cast_time_per_level: 0,
+            min_cast_time: 3_000,
+        },
+    );
+    stores
+}
+
+/// JEF-415 landing window, player caster (GREEN-after guard): a cast started
+/// in strict range (25yd) whose target drifts to 35yd mid-cast (combat
+/// dist past the 31.25 strict max, inside the 36.25 landing max) must LAND:
+/// success cast-result, power taken. Pre-fix this also starts (no landing
+/// gate at all); post-fix it guards a strict-bonus landing regression
+/// (a landing check with +1.25 would deny here). Staging mirrors the 415
+/// probe (stationary both ends, leeway 0); only the victim moves, so no
+/// caster-movement cancel fires.
+#[test]
+fn probe_t1mj_415_landing_window_player_starts() {
+    let mut fix = setup_with_stores(landing_91941_stores(), 41502);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-25.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91941);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91941,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "25yd prepare must start (strict max 31.25)"
+    );
+    let _ = fix.map.drain_events();
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-35.0, 0.0, 10.0, orient(true)));
+    let dist = fix.map.combat_distance(p1, hum);
+    eprintln!("415 landing window player at 35yd center (dist {dist})");
+    fix.map.update_cast(p1, 3_000);
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0].len(), 5, "success shape is bare id + 0");
+    assert_eq!(packets[0][4], 0, "landing inside 36.25 must succeed");
+    assert_eq!(
+        fix.map.unit_value_u32(p1, offsets::UNIT_FIELD_POWER1),
+        50,
+        "power take runs on a landed cast"
+    );
+}
+
+/// JEF-415 landing trip, player caster (must-trip RED-before): a cast
+/// started in strict range (25yd) whose target drifts to 41yd mid-cast
+/// (combat dist past the 36.25 landing max) must INTERRUPT at landing with
+/// 89 + the `SendInterrupted(2)` broadcast, taking no power. RED pre-fix:
+/// no landing gate, so the cast lands (success packet). Staging mirrors the
+/// window leg; only the drift distance differs.
+#[test]
+fn probe_t1mj_415_landing_beyond_max_player_denies() {
+    let mut fix = setup_with_stores(landing_91941_stores(), 41503);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-25.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91941);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91941,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "25yd prepare must start (strict max 31.25)"
+    );
+    let _ = fix.map.drain_events();
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-41.0, 0.0, 10.0, orient(true)));
+    let dist = fix.map.combat_distance(p1, hum);
+    eprintln!("415 landing trip player at 41yd center (dist {dist})");
+    fix.map.update_cast(p1, 3_000);
+    let mut packets = Vec::new();
+    let mut failed_other = 0;
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_CAST_RESULT {
+                packets.push(packet.body().to_vec());
+            }
+            if packet.opcode() == op::SMSG_SPELL_FAILED_OTHER {
+                failed_other += 1;
+            }
+        }
+    }
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 89, "landing past 36.25 must deny 89");
+    assert!(
+        failed_other >= 1,
+        "failed landing must broadcast FAILED_OTHER (SendInterrupted(2))"
+    );
+    assert_eq!(
+        fix.map.unit_value_u32(p1, offsets::UNIT_FIELD_POWER1),
+        100,
+        "failed landing takes no power"
+    );
+}
+
+/// JEF-415 landing window, creature caster (GREEN-after guard, split pin):
+/// start 25yd, land 34yd (combat dist 31 — past the 30 strict creature
+/// max, inside the 32.25 creature landing max) must LAND for a creature
+/// caster, taking power. Creature casters send no cast-result packet, so
+/// the power take (100 -> 50) is the success signal. Pre-fix this also
+/// lands (no gate); post-fix it pins the creature half of the split
+/// against a strict port (max 30 would deny dist 31).
+#[test]
+fn probe_t1mj_415_landing_window_creature_starts() {
+    let mut fix = setup_with_stores(landing_91941_stores(), 41504);
+    let beast = fix.beast;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(beast, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(-25.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        beast,
+        91941,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "25yd creature prepare must start (strict max 30)"
+    );
+    let _ = fix.map.drain_events();
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(-34.0, 0.0, 10.0, orient(true)));
+    let dist = fix.map.combat_distance(beast, p2);
+    eprintln!("415 landing window creature at 34yd center (dist {dist})");
+    fix.map.update_cast(beast, 3_000);
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+    assert_eq!(
+        fix.map.unit_value_u32(beast, offsets::UNIT_FIELD_POWER1),
+        50,
+        "creature landing inside 32.25 takes power"
+    );
+}
+
+/// JEF-415 landing trip, creature caster (must-trip RED-before, split
+/// pin): start 25yd, drift to 37yd (combat dist 34 — past the 32.25
+/// creature landing max while inside the 36.25 player max) must
+/// INTERRUPT at landing, taking no power. RED pre-fix: the cast lands
+/// (no gate). This discriminates the split against a player-bonus port
+/// (max 36.25 would land dist 34); the window leg above discriminates
+/// it against a strict port.
+#[test]
+fn probe_t1mj_415_landing_beyond_max_creature_denies() {
+    let mut fix = setup_with_stores(landing_91941_stores(), 41505);
+    let beast = fix.beast;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(beast, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(-25.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        beast,
+        91941,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "25yd creature prepare must start (strict max 30)"
+    );
+    let _ = fix.map.drain_events();
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(-37.0, 0.0, 10.0, orient(true)));
+    let dist = fix.map.combat_distance(beast, p2);
+    eprintln!("415 landing trip creature at 37yd center (dist {dist})");
+    fix.map.update_cast(beast, 3_000);
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+    assert_eq!(
+        fix.map.unit_value_u32(beast, offsets::UNIT_FIELD_POWER1),
+        100,
+        "creature landing past 32.25 takes no power"
+    );
+}
+
+/// JEF-416a mode-collapse RANGE (RED): 13278-shape staging (self-aura effect
+/// plus enemy dummy effect, e=(6,3,0) ta=(1,6,0) — cf. Gnomish Death Ray; repo
+/// fixture reproduced as custom 91942) with a UNIT target at 35yd stationary
+/// must NOW Start — Rust collapses to mode `UNIT_CASTER` (first effect ta=1)
+/// and the caster-centered arm returns Started with no range check. C++
+/// `CheckRange` denies 89 on ANY unit target regardless of mode collapse.
+/// Staging: -35yd clear ray. WANT post-fix: deny:89.
+#[test]
+fn probe_t1mj_416a_collapse_range_starts() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91942);
+    row.effects[0] = fx1(6, 1, 0);
+    row.effects[1] = fx1(3, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41601);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(-35.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91942);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91942,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("416a collapse-shape at 35yd => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "collapse shape at 35yd must NOW start (RED: C++ denies 89); WANT deny:89"
+    );
+}
+
+/// JEF-416b mode-collapse LOS (RED): same 13278-shape (custom 91942,
+/// e=(6,3,0) ta=(1,6,0)), wall-blocked UNIT target at the (20,0,10) wall
+/// spot (proven-blocked ray per 414-L1: crosses the x=10 wall plane).
+/// Range passes here (20yd < 31.25) so LOS is the isolated arm. NOW:
+/// Started (caster-centered arm skips LOS). WANT post-fix: deny:42
+/// (C++ `:5621` unit-LOS block).
+#[test]
+fn probe_t1mj_416b_collapse_los_starts() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91942);
+    row.effects[0] = fx1(6, 1, 0);
+    row.effects[1] = fx1(3, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 41602);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(20.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91942);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91942,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("416b collapse-shape wall-blocked => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "collapse shape wall-blocked must NOW start (RED: C++ denies 42); WANT deny:42"
+    );
+}
+
+/// JEF-559 on-event `DONT_REPORT` (RED): a `COOLDOWN_ON_EVENT` spell (91061 —
+/// attr verified first-hand below: `attributes & 0x0200_0000 != 0`, the
+/// `ATTR_COOLDOWN_ON_EVENT` bit per `spells.rs:271` and the `trace_stores`
+/// row) with a LIVE GCD must NOW fail 60 with the 10-byte on-event shape
+/// (`u32 id + 02 + 3c + u32 perm`, `Spell.cpp:4546-4549`, perm 0 here:
+/// empty store, GCD-led). C++ sends `DONT_REPORT` (23) for this gate; Rust
+/// returns the generic `NOT_READY`. WANT post-fix: Failed(23).
+#[test]
+fn probe_t1mj_559_onevent_gcd_fails60() {
+    let mut fix = setup(55901);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    // First-hand attr check: the 91061 row really carries COOLDOWN_ON_EVENT.
+    assert!(
+        fix.stores
+            .spells
+            .get(91061)
+            .is_some_and(|e| e.attributes & 0x0200_0000 != 0),
+        "91061 must carry COOLDOWN_ON_EVENT (0x0200_0000) first-hand"
+    );
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91061);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map.unit_base_mut(p1).expect("caster").gcd_until_ms = 1500;
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91061,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("559 on-event + live GCD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "on-event with live GCD must NOW fail 60 (RED); WANT Failed(23)"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    eprintln!("559 wire bytes: {:02x?}", packets[0]);
+    assert_eq!(packets[0].len(), 10, "on-event shape must be 10 bytes NOW");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 60, "reason byte must be 60 NOW");
+    assert_eq!(
+        &packets[0][6..10],
+        &[0, 0, 0, 0],
+        "perm flag must be live 0 (empty store, GCD-led)"
+    );
+}
+
+/// JEF-560a creature CD scoping (RED): a CREATURE caster with a LIVE spell
+/// CD on an otherwise-clean spell must NOW fail 60 — Rust runs the
+/// spell-CD arm for every caster (`cast.rs:284`, no player check) while C++
+/// skips the gate for non-players. Clean-fixture note (OPEN question
+/// resolved first-hand): 91059 (empty effects, STD range, recovery 8000,
+/// no cost/GCD) starts for a creature with no CD (mode `UNIT_CASTER` =>
+/// caster-centered Started), so the ONLY failing gate here is the planted
+/// CD. Staging: hum alive + p2 alive + forced-free production plant
+/// (`add_cooldowns` `None` path, recovery 8000, now 0) + `skip_known` creature
+/// cast. WANT post-fix: this gate passes (cast proceeds past CD).
+#[test]
+fn probe_t1mj_560a_creature_cd_fails60() {
+    let mut fix = setup(56001);
+    let hum = fix.hum;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, hum, p2);
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_pools(&mut fix.map, hum, 0, 100, 100, 100, 100).expect("pools");
+    let entry = fix.stores.spells.get(91059).cloned().expect("91059 row");
+    fix.map.add_cooldowns(hum, &entry, &mut Vec::new(), None);
+    assert!(
+        fix.map.has_cooldown(hum, &entry, None),
+        "plant must take: 91059 rec 8000 live at now 0"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        hum,
+        91059,
+        CastTarget::Unit(p2),
+        CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("560a creature + live spell CD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "creature with live spell CD must NOW fail 60 (RED: C++ skips); WANT pass"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert!(
+        packets.is_empty(),
+        "creature caster sends no cast-result packet"
+    );
+}
+
+/// JEF-560b autorepeat exempt (RED): a PLAYER with a live CD casting an
+/// autorepeat spell (`USES_RANGED_SLOT` 0x2 + `AUTO_REPEAT` Ex2 0x20 — the wand
+/// Shoot shape per `spells.rs:249` + `procs.rs:208`) must NOW fail 60 —
+/// Rust has no autorepeat exemption in the spell-CD arm. C++ skips the
+/// gate for autorepeat (wands keep firing while the CD shows). Staging:
+/// custom 91943 (91059 clone: recovery 8000 + both bits) + production
+/// plant + player cast. WANT post-fix: this gate passes.
+#[test]
+fn probe_t1mj_560b_autorepeat_cd_fails60() {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91059].clone();
+    row.id = 91943;
+    row.attributes |= 0x0000_0002;
+    row.attributes_ex2 |= 0x0000_0020;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 56002);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    // First-hand bit check: both autorepeat bits really set on the row.
+    assert!(
+        fix.stores.spells.get(91943).is_some_and(|e| e.attributes & 0x0000_0002 != 0
+            && e.attributes_ex2 & 0x0000_0020 != 0),
+        "91943 must carry USES_RANGED_SLOT + AUTO_REPEAT first-hand"
+    );
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91943);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let entry = fix.stores.spells.get(91943).cloned().expect("91943 row");
+    fix.map.add_cooldowns(p1, &entry, &mut Vec::new(), None);
+    assert!(
+        fix.map.has_cooldown(p1, &entry, None),
+        "plant must take: 91943 rec 8000 live at now 0"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91943,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("560b autorepeat + live CD => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "autorepeat with live CD must NOW fail 60 (RED); WANT pass"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 60, "wire byte must be 60");
+}
+
+/// Control (harness sanity, NOT a leg): the same DBC-30 damage shape
+/// (91004) at 5yd duel distance must START — proves a broken harness or
+/// aura/stance/level gate is not masquerading as the range/CD verdicts
+/// above. Staging mirrors the legs exactly (alive + known + pools).
+#[test]
+fn probe_t1mj_control_91004_at5_starts() {
+    let mut fix = setup(40001);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    // Hostile pair (player vs creature): 91004 is ENEMY-implicit damage, so
+    // p1-vs-p2 (player-player) would fail the hostile-pair gate 10. Park at
+    // 5yd on the clear -x ray instead of `park_duel`.
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(false)));
+    fix.map
+        .teleport_unit_within_map(hum, Position::new(5.0, 0.0, 10.0, orient(true)));
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91004);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91004,
+        CastTarget::Unit(hum),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("control 91004 at 5yd => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "control: in-range clean cast must start (else harness broken)"
+    );
+}
+
+// ============================================================================
+// T1KH parity-burndown runtime RED legs 557 (GCD), 558 (cooldown), 561
+// (swing reset), 562 (weapon-change throttle): appended probe section,
+// single writer, no commits. Each probe stages the smallest repeatable
+// scenario through the real product path (`Map::cast_spell` /
+// `Map::auto_equip_item` / `Map::remove_aura_at`) and asserts the post-fix
+// WANT, so each is RED now; the NOW behavior is recorded in the assert
+// message plus the `eprintln!` line. Run-1's block above (through the
+// 560b/control probes) is untouched. Synthetic-only fixtures use the
+// 91750-91759 spell / 91780-91785 item bands, free in `trace_stores`
+// (spells 91001+ / 91810+ / 91996+, templates 91701-91706). Open-data
+// lineage note: no real spell rows carry both nonzero recovery and
+// category-recovery, so the CD-8 fixtures are synthetic-only by
+// necessity, named honestly as such.
+// ============================================================================
+
+/// T1KH helper: minimal cast-ready caster (alive 60, mage, one known
+/// spell, full pools), mirroring the 91004 control staging.
+fn t1kh_stage_caster(fix: &mut Fixture, spell: u32) {
+    let p1 = fix.p1;
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut *fix, p1, 8);
+    teach_only(&mut *fix, p1, spell);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+}
+
+/// T1KH helper: in-combat caster (flag 0x00080000, `is_in_combat`).
+fn t1kh_stage_combat(fix: &mut Fixture) {
+    let p1 = fix.p1;
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0x0008_0000, false).expect("caster life");
+}
+
+/// T1KH helper: teach one extra skill at 300 (direct row push, the
+/// skinning-probe precedent).
+fn t1kh_skill(fix: &mut Fixture, skill: u32) {
+    fix.map
+        .player_mut(fix.p1)
+        .expect("caster")
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill,
+            value: 300,
+            max: 300,
+        });
+}
+
+/// T1KH helper: backpack row (bag 0) for auto-equip staging.
+fn t1kh_bag_row(item_guid: u32, item_id: u32, slot: u8) -> InventoryRow {
+    InventoryRow {
+        item: ItemInstanceRow {
+            creator_guid: 0,
+            gift_creator_guid: 0,
+            count: 1,
+            duration: 0,
+            charges: String::new(),
+            flags: 0,
+            enchantments: String::new(),
+            random_property_id: 0,
+            durability: 0,
+            text: 0,
+            item_guid,
+            item_id,
+            generated_loot: 0,
+        },
+        bag: 0,
+        slot,
+    }
+}
+
+/// T1KH helper: weapon proto (masks open, no requirements).
+fn t1kh_weapon(item_id: u32, subclass: u32, inventory_type: u32, delay: u32) -> ItemPrototype {
+    ItemPrototype {
+        item_id,
+        class: 2,
+        subclass,
+        inventory_type,
+        delay,
+        allowable_class: 0xffff_ffff,
+        allowable_race: 0xffff_ffff,
+        stackable: 1,
+        ..Default::default()
+    }
+}
+
+/// T1KH helper: low-guid occupant of one equipment slot, if any.
+fn t1kh_slot_occupant(fix: &Fixture, slot: u8) -> Option<u32> {
+    fix.map
+        .snapshot(fix.p1)
+        .iter()
+        .find(|r| r.bag == 0 && r.slot == slot)
+        .map(|r| r.item.item_guid)
+}
+
+/// 557 GCD-2 per-category: two spells of DIFFERENT `StartRecoveryCategory`
+/// cast back-to-back with the first on GCD. C++ oracle:
+/// `SpellCaster::AddGCD` keys `m_GCDCatMap` by category
+/// (`SpellCaster.cpp:2111`) and `HasGCD(spell)` checks only the spell's
+/// own category, so the different-category cast starts. Rust gates/arms
+/// one scalar `gcd_until_ms` (`cast.rs:312-318`, `:676`) with no
+/// category awareness. WANT: second `Started` (gated iff same category).
+/// NOW (RED): `Failed(60)`.
+#[test]
+#[ignore = "banked RED for JEF-557 GCD-2 (un-ignore in fix commit)"]
+fn probe_t1kh_557_gcd2_per_category() {
+    let mut stores = trace_stores();
+    let mut a = gate_spell(91750);
+    a.start_recovery_time = 1500;
+    a.start_recovery_category = 1;
+    let mut b = gate_spell(91751);
+    b.start_recovery_time = 1500;
+    b.start_recovery_category = 2;
+    stores.spells.spells.insert(a.id, a);
+    stores.spells.spells.insert(b.id, b);
+    let mut fix = setup_with_stores(stores, 55721);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91750);
+    fix.map
+        .player_mut(fix.p1)
+        .expect("caster")
+        .deferred
+        .spells
+        .push(SpellRow {
+            spell: 91751,
+            active: 1,
+            disabled: 0,
+        });
+    let _ = fix.map.drain_events();
+    let p1 = fix.p1;
+    let first = fix.map.cast_spell(
+        p1,
+        91750,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(first, CastOutcome::Started, "first cast must arm the GCD");
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").gcd_until_ms,
+        1500,
+        "GCD armed to 1500"
+    );
+    let second = fix.map.cast_spell(
+        p1,
+        91751,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("557 GCD-2 different-category second => {second:?}");
+    assert_eq!(
+        second,
+        CastOutcome::Started,
+        "WANT post-fix: different StartRecoveryCategory is not gated; NOW (RED): Failed(60) via the single gcd_until_ms"
+    );
+}
+
+/// 557 GCD-3 clamp: 1500-base global-category non-melee/ranged spell GCD
+/// under haste. C++ oracle `Player::AddGCD` (`Player.cpp:21832-21851`):
+/// spellmod, then haste-scale, then clamp to [1000, 1500] (category 133
+/// = `SPELLCATEGORY_GLOBAL`, `SpellDefines.h:1153`; `dmg_class` 0 is
+/// neither melee nor ranged). Rust (`cast.rs:662-678`) applies only the
+/// `GLOBAL_COOLDOWN` spellmod: no haste factor and no clamp. WANT:
+/// haste-0.5 GCD clamped to 1000 (until 3000 at now 2000). NOW (RED):
+/// haste ignored outright, unclamped 1500 (until 3500). The haste-2.0
+/// pin (C++ `min(3000,1500)` = 1500) passes now and later.
+#[test]
+#[ignore = "banked RED for JEF-557 GCD-3 (un-ignore in fix commit)"]
+fn probe_t1kh_557_gcd3_clamp() {
+    let mut stores = trace_stores();
+    let mut s = gate_spell(91753);
+    s.start_recovery_time = 1500;
+    s.start_recovery_category = 133;
+    stores.spells.spells.insert(s.id, s);
+    let mut fix = setup_with_stores(stores, 55731);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91753);
+    let p1 = fix.p1;
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_MOD_CAST_SPEED, 2.0);
+    let slow = fix.map.cast_spell(
+        p1,
+        91753,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(slow, CastOutcome::Started, "slow-haste cast must start");
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").gcd_until_ms,
+        1500,
+        "haste 2.0 clamps 3000 -> 1500 (passes now and post-fix)"
+    );
+    fix.map.now_ms = 2000;
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_MOD_CAST_SPEED, 0.5);
+    let fast = fix.map.cast_spell(
+        p1,
+        91753,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(fast, CastOutcome::Started, "fast-haste cast must start");
+    let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
+    eprintln!("557 GCD-3 haste-0.5 gcd_until => {gcd}");
+    assert_eq!(
+        gcd, 3000,
+        "WANT post-fix: haste 0.5 scales 1500 -> 750, clamped to 1000 (until 3000); NOW (RED): unclamped 1500 (until 3500), haste ignored"
+    );
+}
+
+/// 557 GCD-4 re-arm subtraction: re-arm while a same-category GCD is
+/// partially elapsed. C++ `SpellCaster::AddGCD` emplaces keyed by
+/// category (`SpellCaster.cpp:2111-2116`): re-arming an ACTIVE
+/// same-category GCD keeps the original (earlier) expiry, i.e.
+/// remaining-time subtraction; Rust overwrites unconditionally
+/// (`cast.rs:674-677`, no map-update subtraction). This probe attempts
+/// the real-path re-arm (cast, advance 500, recast same category) and
+/// pins the gate-block plus preserved expiry. The overwrite is
+/// UNREACHABLE on the clean path: the cast gate (`cast.rs:312-318`)
+/// blocks every same-category re-arm while active, and no un-gated
+/// re-arm caller exists in Rust (no equip GCD, no cooldown GCD re-arm),
+/// so the defect stays LATENT until the CD-5 re-arm lands. NOT
+/// REPRODUCED via public path; kept as the regression pin for that fix.
+#[test]
+fn probe_t1kh_557_gcd4_rearm_subtraction() {
+    let mut stores = trace_stores();
+    let mut a = gate_spell(91754);
+    a.start_recovery_time = 1500;
+    a.start_recovery_category = 1;
+    stores.spells.spells.insert(a.id, a);
+    let mut fix = setup_with_stores(stores, 55741);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91754);
+    let p1 = fix.p1;
+    let first = fix.map.cast_spell(
+        p1,
+        91754,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(first, CastOutcome::Started, "first cast must arm");
+    fix.map.now_ms = 500;
+    let second = fix.map.cast_spell(
+        p1,
+        91754,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
+    eprintln!("557 GCD-4 same-category recast at 500 => {second:?}, gcd_until {gcd}");
+    assert_eq!(
+        second,
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
+        "same-category recast while GCD active must fail 60 (now and post-fix)"
+    );
+    assert_eq!(
+        gcd, 1500,
+        "no re-arm happened (gate blocked): expiry preserved; the overwrite defect is latent until an un-gated re-arm path exists"
+    );
+}
+
+/// 557 GCD-6 zero-base: zero-time spell with nonzero category. Rust
+/// (`cast.rs:662`) arms only when `start_recovery_time > 0`, so nothing
+/// is recorded NOW (RED). WANT as stated: recorded (until == now).
+/// FIRST-HAND ORACLE CONFLICT, reported for adjudication: C++ also
+/// records nothing — `SpellCaster::AddGCD` returns on `!gcdRecTime`
+/// (`SpellCaster.cpp:2111-2116`) and `Player::AddGCD` returns on
+/// `gcdDuration < 1` (`Player.cpp:21854`) — so the stated WANT diverges
+/// from the oracle.
+#[test]
+#[ignore = "banked RED pin for JEF-557 GCD-6 agreement (un-ignore in fix commit)"]
+fn probe_t1kh_557_gcd6_zero_base() {
+    let mut stores = trace_stores();
+    let mut e = gate_spell(91755);
+    e.start_recovery_time = 0;
+    e.start_recovery_category = 5;
+    stores.spells.spells.insert(e.id, e);
+    let mut fix = setup_with_stores(stores, 55761);
+    fix.map.now_ms = 100;
+    t1kh_stage_caster(&mut fix, 91755);
+    let p1 = fix.p1;
+    let outcome = fix.map.cast_spell(
+        p1,
+        91755,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "zero-base cast must start");
+    let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
+    eprintln!("557 GCD-6 zero-time nonzero-category gcd_until => {gcd}");
+    assert_eq!(
+        gcd, 100,
+        "WANT as stated: zero-duration GCD recorded (until == now); NOW (RED): no record (stays 0). NOTE: C++ records nothing either (see oracle conflict above)"
+    );
+}
+
+/// 558 CD-5 re-arm route: category-cooldown spell whose category entry
+/// carries `SCF_COOLDOWN_IS_GLOBAL` (0x2, `SpellDefines.h:1235`,
+/// verified first-hand). C++ `Player::AddCooldown` tail
+/// (`Player.cpp:21975-21984`): `spellCategory && recTime` re-arms the
+/// GCD with `recTime`. Rust `add_cooldowns` (`cooldown.rs:277-369`)
+/// never arms GCD. Staging isolates the re-arm (`start_recovery_time`
+/// 0, so no start GCD): recovery 2000, category 7, catRec 3000. WANT:
+/// `gcd_until_ms` == 2000. NOW (RED): 0. Note: Rust has no
+/// spell-category store, so the SCF side needs plumbing; the probe pins
+/// the missing re-arm.
+#[test]
+#[ignore = "banked RED for JEF-558 CD-5 (un-ignore in fix commit)"]
+fn probe_t1kh_558_cd5_category_rearm() {
+    let mut stores = trace_stores();
+    let mut f = gate_spell(91756);
+    f.recovery_time = 2000;
+    f.category = 7;
+    f.category_recovery_time = 3000;
+    stores.spells.spells.insert(f.id, f);
+    let mut fix = setup_with_stores(stores, 55851);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91756);
+    let p1 = fix.p1;
+    let outcome = fix.map.cast_spell(
+        p1,
+        91756,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "category-cooldown cast must start"
+    );
+    assert_eq!(
+        fix.map.cooldowns.get(&(p1, 91756)).map(|e| e.expiry_ms),
+        Some(2000),
+        "execution added the spell cooldown (staging pin)"
+    );
+    assert_eq!(
+        fix.map
+            .cooldowns
+            .get(&(p1, 7 | 0x8000_0000))
+            .map(|e| e.expiry_ms),
+        Some(3000),
+        "execution added the category cooldown (staging pin)"
+    );
+    let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
+    eprintln!("558 CD-5 category-cooldown cast gcd_until => {gcd}");
+    assert_eq!(
+        gcd, 2000,
+        "WANT post-fix: category cooldown re-arms GCD with recTime; NOW (RED): GCD not re-armed"
+    );
+}
+
+/// 558 CD-8 double-mod (execution): synthetic-only spell with BOTH
+/// `recovery_time` and `category_recovery_time` nonzero (no real spell
+/// rows carry both; named honestly as synthetic-only). C++
+/// (`Player.cpp:21929-21937`, "blizzlike code for choosing"): the
+/// `SPELLMOD_COOLDOWN` mod applies to `recTime`, ELSE to the category
+/// time — exactly one. Rust `add_cooldowns` (`cooldown.rs:334-368`)
+/// mods BOTH. Staging: G (rec 7000 / cat 9 / catRec 8000, rogue family
+/// 8 mask 1) plus a persistent flat -1000 `COOLDOWN` holder from source
+/// M (family 8, affect mask 1). WANT: spell-key 6000, category-key raw
+/// 8000. NOW (RED): both 6000.
+#[test]
+#[ignore = "banked RED for JEF-558 CD-8 (un-ignore in fix commit)"]
+fn probe_t1kh_558_cd8_double_mod() {
+    let mut stores = trace_stores();
+    let mut g = gate_spell(91757);
+    g.recovery_time = 7000;
+    g.category = 9;
+    g.category_recovery_time = 8000;
+    g.spell_family_name = 8;
+    g.spell_family_flags = 1;
+    stores.spells.spells.insert(g.id, g);
+    let mut m = gate_spell(91758);
+    m.spell_family_name = 8;
+    m.effects[0].item_type = 1;
+    stores.spells.spells.insert(m.id, m);
+    let mut fix = setup_with_stores(stores, 55881);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91757);
+    let p1 = fix.p1;
+    let mut holder = AuraHolder::new(91758, p1, 60, -1, true, false);
+    holder.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::ADD_FLAT_MODIFIER,
+        amount: -1000,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spellmod::COOLDOWN as i32,
+        mod_charges: 0,
+    });
+    fix.map.unit_base_mut(p1).expect("base").auras.push(holder);
+    let outcome = fix.map.cast_spell(
+        p1,
+        91757,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "double-mod cast must start");
+    let spell_cd = fix.map.cooldowns.get(&(p1, 91757)).map(|e| e.expiry_ms);
+    let cat_cd = fix
+        .map
+        .cooldowns
+        .get(&(p1, 9 | 0x8000_0000))
+        .map(|e| e.expiry_ms);
+    eprintln!("558 CD-8 exec spell-key => {spell_cd:?}, category-key => {cat_cd:?}");
+    assert_eq!(spell_cd, Some(6000), "spell recovery takes the mod");
+    assert_eq!(
+        cat_cd,
+        Some(8000),
+        "WANT post-fix: category recovery stays raw (exactly-one rule); NOW (RED): modded too"
+    );
+}
+
+/// 558 CD-8 fade path (adjacent double-mod finding):
+/// `start_event_cooldown` (`cooldown.rs:490-514`) mods BOTH the spell
+/// and the category recovery on aura fade; C++ applies the mod to
+/// exactly one (same "blizzlike choosing" rule). Staging: H
+/// (`COOLDOWN_ON_EVENT` `0x0200_0000`, rec 7000 / cat 9 / catRec 8000,
+/// family 8 mask 1) cast at 0 lays the permanent hold; a persistent
+/// flat -1000 `COOLDOWN` holder plus a fabricated H aura (standing in
+/// for the event aura the real cast would apply) are installed, then
+/// `remove_aura_at` drives the `aura.rs:3935` conversion. WANT:
+/// spell-key 6000, category-key raw 8000. NOW (RED): both modded
+/// (6000 / 7000).
+#[test]
+#[ignore = "banked RED for JEF-558 CD-8 fade (un-ignore in fix commit)"]
+fn probe_t1kh_558_cd8_fade_double_mod() {
+    let mut stores = trace_stores();
+    let mut h = gate_spell(91759);
+    h.attributes = 0x0200_0000;
+    h.recovery_time = 7000;
+    h.category = 9;
+    h.category_recovery_time = 8000;
+    h.spell_family_name = 8;
+    h.spell_family_flags = 1;
+    stores.spells.spells.insert(h.id, h);
+    let mut m = gate_spell(91758);
+    m.spell_family_name = 8;
+    m.effects[0].item_type = 1;
+    stores.spells.spells.insert(m.id, m);
+    let mut fix = setup_with_stores(stores, 55882);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91759);
+    let p1 = fix.p1;
+    let outcome = fix.map.cast_spell(
+        p1,
+        91759,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "on-event cast must start");
+    assert!(
+        fix.map
+            .cooldowns
+            .get(&(p1, 91759))
+            .is_some_and(|e| e.permanent),
+        "permanent hold laid (staging pin)"
+    );
+    let mut mods = AuraHolder::new(91758, p1, 60, -1, true, false);
+    mods.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::ADD_FLAT_MODIFIER,
+        amount: -1000,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: spellmod::COOLDOWN as i32,
+        mod_charges: 0,
+    });
+    let mut event_aura = AuraHolder::new(91759, p1, 60, -1, true, false);
+    event_aura.effects[0] = Some(AuraEffectState {
+        aura_type: aura_type::MOD_STEALTH,
+        amount: 1,
+        base_points: 0,
+        period_ms: 0,
+        periodic_timer: 0,
+        periodic_ticks: 0,
+        misc_value: 0,
+        mod_charges: 0,
+    });
+    fix.map.unit_base_mut(p1).expect("base").auras.push(mods);
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .auras
+        .push(event_aura);
+    fix.map.remove_aura_at(p1, 1);
+    let spell_cd = fix
+        .map
+        .cooldowns
+        .get(&(p1, 91759))
+        .map(|e| (e.expiry_ms, e.permanent));
+    let cat_cd = fix
+        .map
+        .cooldowns
+        .get(&(p1, 9 | 0x8000_0000))
+        .map(|e| e.expiry_ms);
+    eprintln!("558 CD-8 fade spell-key => {spell_cd:?}, category-key => {cat_cd:?}");
+    assert_eq!(
+        spell_cd,
+        Some((6000, false)),
+        "fade converts the hold to a modded timed spell cooldown"
+    );
+    assert_eq!(
+        cat_cd,
+        Some(8000),
+        "WANT post-fix: fade category recovery stays raw (exactly-one rule); NOW (RED): modded too"
+    );
+}
+
+/// 558 CD-10 ranged arm: `USES_RANGED_SLOT` spell. C++
+/// `Player::AddCooldown` (`Player.cpp:21924-21928`): without
+/// `EX2_DO_NOT_RESET_COMBAT_TIMERS`, `recTime +=
+/// UNIT_FIELD_RANGEDATTACKTIME`. Rust `add_cooldowns` has no such
+/// term. Staging: R (recovery 1000, attributes 0x2), ranged attack time
+/// 2000. WANT: spell-key expiry 3000. NOW (RED): 1000.
+#[test]
+#[ignore = "banked RED for JEF-558 CD-10 (un-ignore in fix commit)"]
+fn probe_t1kh_558_cd10_ranged_arm() {
+    let mut stores = trace_stores();
+    let mut r = gate_spell(91755);
+    r.recovery_time = 1000;
+    r.attributes = 0x0000_0002;
+    stores.spells.spells.insert(r.id, r);
+    let mut fix = setup_with_stores(stores, 55811);
+    fix.map.now_ms = 0;
+    t1kh_stage_caster(&mut fix, 91755);
+    let p1 = fix.p1;
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 2000.0);
+    let outcome = fix.map.cast_spell(
+        p1,
+        91755,
+        CastTarget::SelfCast,
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "ranged-slot cast must start");
+    let spell_cd = fix.map.cooldowns.get(&(p1, 91755)).map(|e| e.expiry_ms);
+    eprintln!("558 CD-10 ranged-slot spell-key => {spell_cd:?}");
+    assert_eq!(
+        spell_cd,
+        Some(3000),
+        "WANT post-fix: recovery + RANGEDATTACKTIME; NOW (RED): no ranged addition"
+    );
+}
+
+/// 561 swing reset, mainhand: in-combat weapon equip. C++
+/// (`Player.cpp:7086-7091`): equipping MAINHAND calls
+/// `SetAttackTime` (`BASE_ATTACK`, `proto->Delay`.
+/// `RESET_ATTACK_TIME=true` in combat). Rust `auto_equip_item` never touches `attack_timers`.
+/// Staging: combat mage, 2H sword (forced slot 15), mid-swing timer
+/// 1500. WANT: timer == Delay (2000). NOW (RED): untouched.
+#[test]
+#[ignore = "banked RED for JEF-561 mainhand (un-ignore in fix commit)"]
+fn probe_t1kh_561_swing_reset_mainhand() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91780, 8, 17, 2000));
+    let mut fix = setup_with_stores(stores, 56111);
+    t1kh_stage_combat(&mut fix);
+    let p1 = fix.p1;
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 55);
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7151, 91780, INVENTORY_SLOT_ITEM_START));
+    fix.map.unit_base_mut(p1).expect("base").attack_timers[0] = 1500;
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_MAIN_HAND),
+        Some(7151),
+        "weapon landed in mainhand (staging pin)"
+    );
+    let timer = fix.map.unit_base(p1).expect("base").attack_timers[0];
+    eprintln!("561 swing mainhand timer => {timer}");
+    assert_eq!(
+        timer, 2000,
+        "WANT post-fix: mainhand swing reset to Delay on in-combat swap; NOW (RED): untouched"
+    );
+}
+
+/// 561 swing reset, offhand: same oracle arm for the OFFHAND slot.
+/// Staging: combat, dual-wield enabled, offhand-only 1H sword
+/// (inventory type 22 forces slot 16), off-hand timer 1200. WANT:
+/// timer == Delay (1500). NOW (RED): untouched. Ranged is unstageable:
+/// Rust models only two swing timers (`unit.rs:438` `[u32; 2]`
+/// base/off); there is no ranged swing countdown to reset.
+#[test]
+#[ignore = "banked RED for JEF-561 offhand (un-ignore in fix commit)"]
+fn probe_t1kh_561_swing_reset_offhand() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_OFF_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91781, 7, 22, 1500));
+    let mut fix = setup_with_stores(stores, 56112);
+    t1kh_stage_combat(&mut fix);
+    let p1 = fix.p1;
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 43);
+    fix.map.player_mut(p1).expect("caster").can_dual_wield = true;
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7152, 91781, INVENTORY_SLOT_ITEM_START));
+    fix.map.unit_base_mut(p1).expect("base").attack_timers[1] = 1200;
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_OFF_HAND),
+        Some(7152),
+        "weapon landed in offhand (staging pin)"
+    );
+    let timer = fix.map.unit_base(p1).expect("base").attack_timers[1];
+    eprintln!("561 swing offhand timer => {timer}");
+    assert_eq!(
+        timer, 1500,
+        "WANT post-fix: offhand swing reset to Delay on in-combat swap; NOW (RED): untouched"
+    );
+}
+
+/// 562 weapon-change throttle: in-combat weapon-class equip while the
+/// throttle should run. C++ `CanEquipItem` (`Player.cpp:9658`):
+/// `IsInCombat() && Class == WEAPON && m_weaponChangeTimer != 0`
+/// refuses with `EQUIP_ERR_CANT_DO_RIGHT_NOW`; the timer starts on
+/// every in-combat weapon swap (`Player.cpp:10286-10307`). Rust has no
+/// `m_weaponChangeTimer` gate (`inventory.rs:906-908` refuses only
+/// non-weapon classes, a different arm that must keep passing — pinned
+/// by the control probe below). Staging: combat, two 2H swords; first
+/// swap starts the would-be throttle, second swap must refuse. WANT:
+/// second swap refused, W1 still equipped. NOW (RED): allowed.
+#[test]
+#[ignore = "banked RED for JEF-562 (un-ignore in fix commit)"]
+fn probe_t1kh_562_throttle() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91780, 8, 17, 2000));
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91782, 8, 17, 2200));
+    let mut fix = setup_with_stores(stores, 56211);
+    t1kh_stage_combat(&mut fix);
+    let p1 = fix.p1;
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 55);
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7153, 91780, INVENTORY_SLOT_ITEM_START));
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7154, 91782, INVENTORY_SLOT_ITEM_START + 1));
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_MAIN_HAND),
+        Some(7153),
+        "first in-combat swap lands (staging pin: throttle starts here post-fix)"
+    );
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START + 1));
+    let failures: Vec<u8> = fix
+        .map
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::map::MapEvent::Packet { packet, .. } => (packet.opcode()
+                == op::SMSG_INVENTORY_CHANGE_FAILURE)
+                .then(|| packet.body().first().copied().unwrap_or(255)),
+            _ => None,
+        })
+        .collect();
+    eprintln!("562 throttle failures after second swap => {failures:?}");
+    let occupant = t1kh_slot_occupant(&fix, SLOT_MAIN_HAND);
+    eprintln!("562 throttle second-swap occupant => {occupant:?}");
+    assert_eq!(
+        occupant,
+        Some(7153),
+        "WANT post-fix: second in-combat weapon swap refused (CANT_DO_RIGHT_NOW), W1 stays; NOW (RED): allowed"
+    );
+}
+
+/// 562 control (kept passing): the non-weapon in-combat refusal
+/// (`inventory.rs:906-908`) is a different arm from the missing weapon
+/// throttle. Chest (class 4, subclass 0, inventory type 5 -> slot 4,
+/// no proficiency skill) equips fine out of combat (staging validity)
+/// and is refused in combat (control, passes now and post-fix).
+#[test]
+fn probe_t1kh_562_control_nonweapon() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos};
+    let gear = |seed: u64, combat: bool| {
+        let mut stores = trace_stores();
+        stores.item_prototypes.insert_for_tests(ItemPrototype {
+            item_id: 91783,
+            class: 4,
+            subclass: 0,
+            inventory_type: 5,
+            allowable_class: 0xffff_ffff,
+            allowable_race: 0xffff_ffff,
+            ..Default::default()
+        });
+        let mut fix = setup_with_stores(stores, seed);
+        if combat {
+            t1kh_stage_combat(&mut fix);
+        } else {
+            let p0 = fix.p1;
+            set_unit_life(&mut fix.map, p0, true, 60, 100, 100, 0, false).expect("caster life");
+        }
+        let p1 = fix.p1;
+        set_class(&mut fix, p1, 8);
+        fix.map
+            .player_mut(p1)
+            .expect("caster")
+            .deferred
+            .inventory
+            .push(t1kh_bag_row(7155, 91783, INVENTORY_SLOT_ITEM_START));
+        let _ = fix.map.drain_events();
+        fix.map
+            .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+        fix
+    };
+    let calm = gear(56212, false);
+    assert_eq!(
+        t1kh_slot_occupant(&calm, 4),
+        Some(7155),
+        "armor equips out of combat (staging validity)"
+    );
+    let hot = gear(56213, true);
+    let occupant = t1kh_slot_occupant(&hot, 4);
+    eprintln!("562 control in-combat armor occupant => {occupant:?}");
+    assert!(
+        occupant != Some(7155),
+        "non-weapon in-combat equip stays refused (control, passes now and post-fix)"
+    );
+}

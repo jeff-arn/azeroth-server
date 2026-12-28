@@ -124,12 +124,17 @@ arming, cooldown writes, power/reagent taking, packet bytes
 past code values (GAT-29), the script-arm bodies behind
 P-GAT-20, and every C++ arm with no Rust counterpart —
 GAT-30 (caster/target-state arms), GAT-31 (effect arms),
-GAT-32 (aura arms plus trade), GAT-33 (landing re-check) are
-named at `checkCast`, the one definition that would hold
-them. Unresolved items U-GAT-1..U-GAT-5 from the inventory
-stay unresolved here and are named at the definitions they
-touch (U-GAT-5: no C++ execution anywhere; enum values were
-verified by counting under 1.12.1 flags, see GAT-29).
+GAT-32 (aura arms plus trade) are named at `checkCast`,
+the one definition that would hold them. GAT-33 (landing
+re-check) is CLOSED: it landed in execution
+(`execute_cast`, EXC-GAT-33 CLOSED), which is outside
+`checkCast`'s prepare surface — the re-check is pinned by
+`landingRangeBonus` below plus Rust probes, not by this
+pipeline. Unresolved items U-GAT-1..U-GAT-5 from the
+inventory stay unresolved here and are named at the
+definitions they touch (U-GAT-5: no C++ execution anywhere;
+enum values were verified by counting under 1.12.1 flags,
+see GAT-29).
 -/
 
 import AzerothSpec.Cooldown
@@ -3119,11 +3124,23 @@ verbatim (P-LOT-32/33). -/
 /-- Strict cast-time range bonus (`CheckRange(true)`,
 `Spell.cpp:6982-6983`; Rust
 `STRICT_PLAYER_RANGE_BONUS`, cast.rs:15): +1.25 for
-player casters, +0 for creatures. The non-strict
-landing values (6.25/2.25) are GAT-33, out of this
-seam. -/
+player casters, +0 for creatures. Runs at prepare
+(`Spell::prepare`, `Spell.cpp:3503` → `CheckCast(true)`). -/
 def strictRangeBonus (casterIsPlayer : Bool) : Rat :=
   if casterIsPlayer then 5 / 4 else 0
+
+/-- Landing (non-strict) range bonus (`CheckRange(false)`,
+`Spell.cpp:6982-6983`; Rust `LANDING_PLAYER_RANGE_BONUS` /
+`LANDING_CREATURE_RANGE_BONUS`, cast.rs): +6.25 for player
+casters, +2.25 for creatures — the strict bonus plus the
++5.0 landing give, which is player-only. Runs at landing
+(`Spell::cast`, `Spell.cpp:3765` → `CheckCast(false)`).
+EXC-GAT-33 CLOSED by 415-GAT-33: the execution arm reuses
+`unitRangeExceeded` with this bonus (Rust probes pin the
+window: dist 32 player lands, dist 38 denies; dist 31
+creature lands, dist 34 denies). -/
+def landingRangeBonus (casterIsPlayer : Bool) : Rat :=
+  if casterIsPlayer then 25 / 4 else 9 / 4
 
 /-- 3D combat distance (`combat_distance`,
 customs.rs:150; C++ `GetCombatDistance`,
@@ -3666,8 +3683,11 @@ Precedence exceptions (kept ones, none smoothed):
   summons, teleports, duel, dispel; charm, mounted,
   disarm, stalked, trade) are named here at the one
   definition that would hold them.
-* EXC-GAT-33: no strict=`false` landing re-check; this is
-  the only check (C++ re-checks at cast, Spell.cpp:7016). -/
+* EXC-GAT-33 CLOSED by 415-GAT-33: the strict=`false`
+  landing re-check landed in execution (`execute_cast`;
+  C++ re-checks at cast, Spell.cpp:3765 → `CheckCast(false)`).
+  `checkCast` stays the prepare-only check — the landing arm
+  is pinned by `landingRangeBonus` plus Rust probes. -/
 def checkCast (ctx : GateContext) (caster : CasterInfo)
     (requested : Option SpellInfo) (target : CastTarget)
     (victim : UnitTargetInfo) (opts : CastOptions)
