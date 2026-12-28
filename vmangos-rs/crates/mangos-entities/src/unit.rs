@@ -446,6 +446,11 @@ pub struct UnitBase {
     pub gcd_map: std::collections::HashMap<u32, u32>,
     /// Ms until the next swing is due (main/offhand).
     pub attack_timers: [u32; 2],
+    /// Ms until the next ranged shot is due (`m_attackTimer[RANGED_ATTACK]`,
+    /// `Unit.cpp:87` + `:309-310`; `IsAttackReady(RANGED_ATTACK)` `:9378`;
+    /// reset is the ranged attack-time field, `Unit.h:421` + `Unit.cpp:501`
+    /// net to the field word — JEF-492 Opt-3 scalar, no auto-shot machine).
+    pub ranged_attack_timer: u32,
     /// Current melee victim.
     pub melee_victim: Option<ObjectGuid>,
     /// Queued extra attacks (`m_extraAttacks`, `Unit.h:902`):
@@ -612,6 +617,7 @@ impl UnitBase {
             gcd_until_ms: 0,
             gcd_map: std::collections::HashMap::new(),
             attack_timers: [0, 0],
+            ranged_attack_timer: 0,
             melee_victim: None,
             extra_attacks: 0,
             last_combat_ms: 0,

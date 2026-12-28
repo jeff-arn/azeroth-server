@@ -2244,6 +2244,11 @@ impl Map {
                 for timer in &mut u.attack_timers {
                     *timer = timer.saturating_sub(diff_ms);
                 }
+                // Ranged attack-timer slot (`Unit::Update`,
+                // `Unit.cpp:309-310`, JEF-492 Opt-3): same tick,
+                // same saturating shape as the melee pair; no
+                // auto-shot machine rides here.
+                u.ranged_attack_timer = u.ranged_attack_timer.saturating_sub(diff_ms);
                 // Healthless-20% aura-state maintenance
                 // (`Unit::Update`, `Unit.cpp:312-313`,
                 // alive-only): sits with the attack-timer
@@ -3010,6 +3015,39 @@ impl Map {
             }
         } else {
             2000
+        }
+    }
+
+    /// Ranged attack interval: the ranged attack-time field
+    /// (`UNIT_FIELD_RANGEDATTACKTIME`, `Unit.h:421` + `Unit.cpp:501`
+    /// net to the field word on reset; JEF-492 Opt-3 base value).
+    fn ranged_attack_time_ms(&self, attacker: ObjectGuid) -> u32 {
+        let ms =
+            f32::from_bits(self.unit_value_u32(attacker, offsets::UNIT_FIELD_RANGEDATTACKTIME));
+        if ms > 0.0 {
+            #[allow(clippy::cast_possible_truncation)]
+            {
+                ms as u32
+            }
+        } else {
+            2000
+        }
+    }
+
+    /// Ranged readiness (`Unit::IsAttackReady(RANGED_ATTACK)`,
+    /// `Unit.cpp:9378`; JEF-492 Opt-3 read, no auto-shot machine).
+    #[must_use]
+    pub fn is_ranged_attack_ready(&self, attacker: ObjectGuid) -> bool {
+        self.unit_base(attacker)
+            .is_some_and(|u| u.ranged_attack_timer == 0)
+    }
+
+    /// Ranged timer reset (`Unit::ResetAttackTimer(RANGED_ATTACK)`,
+    /// `Unit.cpp:501`; JEF-492 Opt-3 base value, no auto-shot machine).
+    pub fn reset_ranged_attack_timer(&mut self, attacker: ObjectGuid) {
+        let ms = self.ranged_attack_time_ms(attacker);
+        if let Some(u) = self.unit_base_mut(attacker) {
+            u.ranged_attack_timer = ms;
         }
     }
 

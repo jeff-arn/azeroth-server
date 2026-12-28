@@ -14244,18 +14244,18 @@ fn probe_tmr_550_expire_combo() {
 // ===== COMPILE-FAIL legs (staged LAST per run order). Both reference
 // missing runtime APIs; the compiler errors are the RED evidence. =====
 
-/// JEF-492 COMPILE-FAIL (commented out post-evidence-capture; the
-/// E0599 below is the RED evidence): the ranged attack-timer slot
-/// counts down over `tickTimers`. `Map::tick_attack_timers` does not
-/// exist.
+/// JEF-492 Opt-3 scalar (RED-before was the E0599 below, kept quoted;
+/// the `tick_attack_timers` name is retired — decrement rides the
+/// existing melee-tick path `update_ai`, `Unit.cpp:303-310`): the ranged
+/// slot counts down in the same tick and resets from the ranged
+/// attack-time field (`Unit.h:421` + `Unit.cpp:501` net to the field).
 #[test]
 fn probe_tmr_492_ranged_tick() {
-    // RED evidence (captured pre-comment):
+    // RED-before evidence (captured pre-fix, not re-captured):
     // error[E0599]: no method named `tick_attack_timers` found for
-    // struct `map::Map` in the current scope
-    //  --> crates/mangos-map/src/gate_trace_tests.rs:13860:13
-    //  fix.map.tick_attack_timers(p1, 100);
-    // WANT post-fix: the API exists and the ranged slot decrements.
+    // struct `map::Map` in the current scope.
+    // Opt-3 resolution: no `tick_attack_timers` API — the ranged slot
+    // decrements inline in `update_ai` with the melee pair.
     let mut fix = setup(49201);
     let p1 = fix.p1;
     let p2 = fix.p2;
@@ -14263,10 +14263,49 @@ fn probe_tmr_492_ranged_tick() {
     park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 2000.0);
     fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 1000];
-    // fix.map.tick_attack_timers(p1, 100); // E0599: no such method
-    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
-    eprintln!("492 timers (no tick API) => {timers:?}");
+    fix.map.unit_base_mut(p1).expect("base").ranged_attack_timer = 2000;
+    assert!(
+        !fix.map.is_ranged_attack_ready(p1),
+        "precondition: ranged slot unready at 2000"
+    );
+    fix.map.update_ai(2);
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").ranged_attack_timer,
+        1998,
+        "unhasted: ranged 2000 ticks to 1998 in the melee tick"
+    );
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").attack_timers,
+        [0, 998],
+        "same tick still decrements the melee pair"
+    );
+    fix.map
+        .unit_base_mut(p1)
+        .expect("base")
+        .values()
+        .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 1500.0);
+    fix.map.reset_ranged_attack_timer(p1);
+    assert_eq!(
+        fix.map.unit_base(p1).expect("base").ranged_attack_timer,
+        1500,
+        "hasted: reset reads the ranged attack-time field"
+    );
+    assert!(
+        !fix.map.is_ranged_attack_ready(p1),
+        "hasted reset leaves the slot unready"
+    );
+    fix.map.unit_base_mut(p1).expect("base").ranged_attack_timer = 0;
+    assert!(
+        fix.map.is_ranged_attack_ready(p1),
+        "zero ranged slot reads ready"
+    );
+    eprintln!("492 ranged tick GREEN: 2000->1998 same-tick, reset 1500, ready gate");
 }
 
 /// JEF-494: extra-attack queue + drain (`Unit.cpp:284-301`,
