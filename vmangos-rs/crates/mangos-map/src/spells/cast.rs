@@ -1069,11 +1069,54 @@ impl Map {
         {
             return pet_outcome;
         }
-        let mode = spell
+        // Per-effect mode dispatch (EXC-GAT-34 CLOSED):
+        // C++ validates per-effect loops over
+        // `EffectImplicitTargetA` (pet/alive `:5677-5708`,
+        // hostile/friendly `:5726-5748`) and ranges any
+        // non-caster unit target (`CheckRange`,
+        // `:6936-7030`), so a caster-mode effect 0 no
+        // longer hides a later explicit-unit effect. The
+        // first live effect still supplies the collapsed
+        // mode for the caster/dest/script arms and for
+        // self/non-unit targets (C++ `non_caster_target`,
+        // `:5611`, skips those validations on self
+        // casts); a non-caster unit target with any live
+        // explicit-unit effect routes to the explicit-unit
+        // arm under the first such effect's mode.
+        // Multi-explicit polarity past the first explicit
+        // mode keeps the first-mode read (named residual;
+        // no staged shape distinguishes, U-GAT-2 owns the
+        // real-spell scan).
+        let first_mode = spell
             .effects
             .iter()
             .find(|e| e.effect != effect::NONE)
             .map_or(tgt::UNIT_CASTER, |e| e.implicit_target_a);
+        let first_explicit_mode = spell
+            .effects
+            .iter()
+            .find(|e| {
+                e.effect != effect::NONE
+                    && matches!(
+                        e.implicit_target_a,
+                        tgt::UNIT_ENEMY
+                            | tgt::UNIT_FRIEND
+                            | tgt::UNIT
+                            | tgt::UNIT_FRIEND_CHAIN_HEAL
+                            | tgt::UNIT_RAID
+                            | tgt::UNIT_RAID_AND_CLASS
+                            | tgt::UNIT_SCRIPT_NEAR_CASTER
+                            | tgt::LOCATION_CASTER_TARGET_POSITION
+                            | tgt::UNIT_PARTY
+                    )
+            })
+            .map(|e| e.implicit_target_a);
+        let mode = match target {
+            CastTarget::Unit(victim) if victim != caster && first_explicit_mode.is_some() => {
+                first_explicit_mode.unwrap_or(first_mode)
+            }
+            _ => first_mode,
+        };
         // (G) behind gate for non-explicit modes
         // (EXC-GAT-8 CLOSED): C++ `:5576` runs the
         // unit block for ANY unit target, so a
@@ -1355,6 +1398,15 @@ impl Map {
             // cast fails `:2936-2943`); the fill
             // validates the row entry match (S9d).
             tgt::UNIT_ENEMY | tgt::UNIT_FRIEND | tgt::UNIT | tgt::UNIT_FRIEND_CHAIN_HEAL | tgt::UNIT_RAID | tgt::UNIT_RAID_AND_CLASS | tgt::UNIT_SCRIPT_NEAR_CASTER | tgt::LOCATION_CASTER_TARGET_POSITION | tgt::UNIT_PARTY => {
+                // Script-rows gate (EXC-GAT-34 dispatch feeds
+                // this arm the first explicit-unit mode, so a
+                // later 38 effect routes here): rowless casts
+                // fail closed (`CheckScriptTargeting`,
+                // `Spell.cpp:650-665`). Multi-explicit shapes
+                // past the first explicit mode keep the
+                // first-mode read (named residual; no staged
+                // shape distinguishes, U-GAT-2 owns the
+                // real-spell scan).
                 if mode == tgt::UNIT_SCRIPT_NEAR_CASTER
                     && self.stores.spell_script_targets.get(spell.id).is_empty()
                 {
@@ -1580,6 +1632,16 @@ impl Map {
                 // named residuals (no such state); the
                 // self-deny matches `:3575-3576` (self
                 // is never hostile, so the xor denies).
+                // Explicit-enemy hostility gate
+                // (`IsExplicitNegativeTarget {6,53}`,
+                // `SpellEntry.h:250-262`, via the C++
+                // `:5726-5748` loop as voted by the routed
+                // mode): an enemy-mode spell at a
+                // non-hostile unit fails `BAD_TARGETS`.
+                // (EXC-GAT-34 dispatch supplies the first
+                // explicit-unit mode; later-effect polarity
+                // past the first explicit mode is the named
+                // residual above.)
                 if (mode == tgt::UNIT_ENEMY || mode == tgt::LOCATION_CASTER_TARGET_POSITION)
                     && !Self::is_hostile_pair(caster, victim)
                 {
@@ -1600,6 +1662,14 @@ impl Map {
                 // residuals (the gate passes self pairs,
                 // matching the oracle's `non_caster_target`
                 // skip, `:5611`).
+                // Explicit-friendly hostility gate
+                // (`IsExplicitPositiveTarget
+                // {21,35,45,57,61}`, `SpellEntry.h:233-248`,
+                // via the C++ `:5726-5748` loop as voted by
+                // the routed mode): a friendly-mode spell at
+                // a hostile unit fails `BAD_TARGETS`.
+                // (Later-effect polarity past the first
+                // explicit mode is the named residual above.)
                 if (mode == tgt::UNIT_FRIEND
                     || mode == tgt::UNIT_PARTY
                     || mode == tgt::UNIT_FRIEND_CHAIN_HEAL
@@ -1624,6 +1694,14 @@ impl Map {
                 // per this seam's settled order (C++
                 // runs it before `:5768`; the overlap
                 // shape keeps the immunity code).
+                // Pet/charmed-caster positivity rule: an
+                // owned/charmed creature casting a
+                // non-dispel NON-explicit-mode spell (C++
+                // `explicit_target_mode` from the
+                // `:5726-5748` loop over {21,35,45,57,61} +
+                // {6,53}, read here off the routed mode —
+                // later-effect polarity past the first
+                // explicit mode is the named residual above).
                 if !matches!(
                     mode,
                     tgt::UNIT_ENEMY

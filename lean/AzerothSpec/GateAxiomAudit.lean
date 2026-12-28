@@ -478,6 +478,14 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.spellMode_first_live_pin
 #print axioms AzerothSpec.Gate.spellMode_all_none_pin
 #print axioms AzerothSpec.Gate.spellMode_collapse_pin
+#print axioms AzerothSpec.Gate.firstExplicitMode_collapse_pin
+#print axioms AzerothSpec.Gate.firstExplicitMode_none_pin
+#print axioms AzerothSpec.Gate.dispatchMode_collapse_unit_pin
+#print axioms AzerothSpec.Gate.dispatchMode_collapse_self_pin
+#print axioms AzerothSpec.Gate.dispatchMode_collapse_nonunit_pin
+#print axioms AzerothSpec.Gate.checkTarget_collapse_friendly_pin
+#print axioms AzerothSpec.Gate.checkTarget_collapse_hostile_pin
+#print axioms AzerothSpec.Gate.checkExplicitUnit_mixed_first_mode_pin
 #print axioms AzerothSpec.Gate.casterModes_length
 #print axioms AzerothSpec.Gate.destModes_length
 #print axioms AzerothSpec.Gate.explicitUnitModes_length

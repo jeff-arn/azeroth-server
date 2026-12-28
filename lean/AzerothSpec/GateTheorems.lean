@@ -67,8 +67,8 @@ explicit-unit arms (EXC-GAT-17..EXC-GAT-23), the dest arm
 (EXC-GAT-29 CLOSED), the unmodeled C++ arms and landing re-check
 (EXC-GAT-30/31/32/33, named at the totality theorems: the
 pipeline starts exactly when the modeled gates pass, so no
-hidden arm can fire), and single-mode collapse
-(EXC-GAT-34). Unresolved U-GAT-1..U-GAT-5 stay open at
+hidden arm can fire), and per-effect collapse dispatch
+(EXC-GAT-34 CLOSED). Unresolved U-GAT-1..U-GAT-5 stay open at
 their model definitions; no theorem here settles them.
 
 Proof methods follow the earlier seams: `decide` only on
@@ -3972,14 +3972,87 @@ theorem spellMode_all_none_pin :
     spellMode { fxSpell with effects := [zeroEffect] } = 1 := by
   decide
 
-/-- EXC-GAT-34 (named at `spellMode`): a caster-mode first
-effect hides a later unit-mode effect — the mode is 1 and
-no later effect is consulted. -/
+/-- EXC-GAT-34 (named at `spellMode`, CLOSED by the
+per-effect dispatch): the collapse still reads 1 for a
+caster-mode first effect — but the dispatch (`dispatchMode`)
+no longer hides the later unit-mode effect from a
+non-caster unit target. -/
 theorem spellMode_collapse_pin :
     spellMode
       { fxSpell with
         effects := [{ fxEnemyEffect with implicitTargetA := 1 },
           fxEnemyEffect] } = 1 := by decide
+
+/-- EXC-GAT-34 CLOSED: the first live explicit-unit mode is
+found past a caster-mode effect 0. -/
+theorem firstExplicitMode_collapse_pin :
+    firstExplicitMode
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] } = some 6 := by decide
+
+/-- Effect-free spells carry no explicit mode. -/
+theorem firstExplicitMode_none_pin :
+    firstExplicitMode fxSpell = none := by decide
+
+/-- EXC-GAT-34 CLOSED: a non-caster unit target takes the
+first explicit-unit mode, not the collapse. -/
+theorem dispatchMode_collapse_unit_pin :
+    dispatchMode
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] }
+      fxCaster (.unit 2) = 6 := by decide
+
+/-- A self unit target keeps the collapse (C++
+`non_caster_target` skip, `:5611`). -/
+theorem dispatchMode_collapse_self_pin :
+    dispatchMode
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] }
+      fxCaster (.unit 1) = 1 := by decide
+
+/-- Non-unit targets keep the collapse. -/
+theorem dispatchMode_collapse_nonunit_pin :
+    dispatchMode
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] }
+      fxCaster .selfCast = 1 := by decide
+
+/-- EXC-GAT-34 CLOSED, golden `modes:0` shape: the collapse
+spell at a friendly unit victim denies `BAD_TARGETS` (the
+explicit-negative vote fires where the collapse allowed). -/
+theorem checkTarget_collapse_friendly_pin :
+    checkTarget fxCtx fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] } (.unit 2)
+      { fxVictim with isPlayer := true } fxOpts false
+      = some failedBadTargets := by decide
+
+/-- EXC-GAT-34 CLOSED, golden `modes:1` shape: the collapse
+spell at a hostile in-range unit victim allows. -/
+theorem checkTarget_collapse_hostile_pin :
+    checkTarget fxCtx fxCaster
+      { fxSpell with
+        effects := [{ fxEnemyEffect with implicitTargetA := 1 },
+          fxEnemyEffect] } (.unit 2)
+      fxVictim fxOpts false = none := by decide
+
+/-- EXC-GAT-34 named residual: an enemy-first mixed spell
+allows at a hostile victim — votes read the routed (first
+explicit) mode, so a later friendly effect casts no vote
+(C++ `:5726-5748` votes every effect; no staged shape
+distinguishes, U-GAT-2 owns the real-spell scan). -/
+theorem checkExplicitUnit_mixed_first_mode_pin :
+    checkExplicitUnit fxCtx fxCaster
+      { fxSpell with
+        effects := [fxEnemyEffect,
+          { fxEnemyEffect with implicitTargetA := 21 }] }
+      (.unit 2) fxVictim fxOpts 6 false
+      = none := by decide
 
 /-- Dispatch census: 33 caster modes (35 rides the
 explicit arm, EXC-GAT-20 CLOSED). -/

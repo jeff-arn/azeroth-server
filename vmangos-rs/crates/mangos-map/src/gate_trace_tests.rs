@@ -4058,10 +4058,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-26", step);
     }
-    // EXC-GAT-34: single-mode collapse (caster-mode effect 0
-    // starts on a victim the later unit effect would reject).
+    // EXC-GAT-34 CLOSED: per-effect dispatch (caster-mode
+    // effect 0 no longer hides the later unit-mode effect —
+    // modes:0 denies 10 on the friendly victim where the
+    // collapse allowed).
     if step.trace == "modes" && step.idx == 0 {
-        if step.gate != "allow" {
+        if step.gate != "deny:10" {
             ctx.fail(format!("{here}: EXC-GAT-34: gate {}", step.gate));
         }
         ctx.hit("exc-gat-34", step);
@@ -4271,11 +4273,13 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("dest-arms", step);
     }
-    // Mode census: collapse pass/control, skip-NONE fail/pass,
-    // combo+mode-35, mode-53 friendly (denies 10 since
-    // 408-GAT-20: 53 checks as explicit-negative).
+    // Mode census: collapse now denies on the friendly
+    // victim (EXC-GAT-34 CLOSED) but allows on the hostile
+    // in-range one, skip-NONE fail/pass, combo+mode-35,
+    // mode-53 friendly (denies 10 since 408-GAT-20: 53
+    // checks as explicit-negative).
     if step.trace == "modes" {
-        let want = if step.idx == 2 || step.idx == 5 {
+        let want = if step.idx == 0 || step.idx == 2 || step.idx == 5 {
             "deny:10"
         } else {
             "allow"
@@ -11197,8 +11201,8 @@ fn probe_410_gat16c_creature_nonweapon_allows() {
 //  411-char: 91065 (effect-116 insignia mirror of 8877) Unit+dead => Started.
 //  411-real: 91065 at Corpse(...) => Failed(10) (Rust Unit-only arm; record).
 //  415: DBC-max-30 cast-time custom (91004-clone + 3s) at 35yd => deny:89.
-//  416a: 13278-shape custom (e=(6,3,0) ta=(1,6,0)) at 35yd clear => Started.
-//  416b: same shape wall-blocked (20,0,10) => Started.
+//  416a: 13278-shape custom (e=(6,3,0) ta=(1,6,0)) at 35yd clear => deny:89.
+//  416b: same shape wall-blocked (20,0,10) => deny:42.
 //  559: 91061 (COOLDOWN_ON_EVENT, verified first-hand) + live GCD => 60+10B.
 //  560a: creature + live 91059 CD => Failed(60) (clean: 91059 empty/STD).
 //  560b: player + live CD + autorepeat custom (USES_RANGED_SLOT+AUTO_REPEAT).
@@ -11584,13 +11588,13 @@ fn probe_t1mj_415_landing_beyond_max_creature_denies() {
     );
 }
 
-/// JEF-416a mode-collapse RANGE (RED): 13278-shape staging (self-aura effect
-/// plus enemy dummy effect, e=(6,3,0) ta=(1,6,0) — cf. Gnomish Death Ray; repo
-/// fixture reproduced as custom 91942) with a UNIT target at 35yd stationary
-/// must NOW Start — Rust collapses to mode `UNIT_CASTER` (first effect ta=1)
-/// and the caster-centered arm returns Started with no range check. C++
-/// `CheckRange` denies 89 on ANY unit target regardless of mode collapse.
-/// Staging: -35yd clear ray. WANT post-fix: deny:89.
+/// JEF-416a mode-collapse RANGE (EXC-GAT-34 CLOSED): 13278-shape staging
+/// (self-aura effect plus enemy dummy effect, e=(6,3,0) ta=(1,6,0) — cf.
+/// Gnomish Death Ray; repo fixture reproduced as custom 91942) with a UNIT
+/// target at 35yd stationary must deny 89 — the per-effect dispatch routes
+/// the non-caster unit target to the explicit-unit arm (first explicit mode
+/// 6) and `CheckRange` denies past the strict max. Staging: -35yd clear ray.
+/// Pre-fix this Started (first-non-NONE collapse to `UNIT_CASTER`).
 #[test]
 fn probe_t1mj_416a_collapse_range_starts() {
     let mut stores = trace_stores();
@@ -11623,17 +11627,21 @@ fn probe_t1mj_416a_collapse_range_starts() {
     eprintln!("416a collapse-shape at 35yd => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Started,
-        "collapse shape at 35yd must NOW start (RED: C++ denies 89); WANT deny:89"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE),
+        "collapse shape at 35yd must deny 89 (per-effect explicit dispatch + CheckRange)"
     );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 89, "wire byte must be 89");
 }
 
-/// JEF-416b mode-collapse LOS (RED): same 13278-shape (custom 91942,
-/// e=(6,3,0) ta=(1,6,0)), wall-blocked UNIT target at the (20,0,10) wall
-/// spot (proven-blocked ray per 414-L1: crosses the x=10 wall plane).
-/// Range passes here (20yd < 31.25) so LOS is the isolated arm. NOW:
-/// Started (caster-centered arm skips LOS). WANT post-fix: deny:42
-/// (C++ `:5621` unit-LOS block).
+/// JEF-416b mode-collapse LOS (EXC-GAT-34 CLOSED): same 13278-shape
+/// (custom 91942, e=(6,3,0) ta=(1,6,0)), wall-blocked UNIT target at the
+/// (20,0,10) wall spot (proven-blocked ray per 414-L1: crosses the x=10 wall
+/// plane). Range passes here (20yd < 31.25) so LOS is the isolated arm.
+/// Post-fix: deny:42 (C++ `:5621` unit-LOS block via the explicit-unit arm).
+/// Pre-fix this Started (collapse skipped LOS).
 #[test]
 fn probe_t1mj_416b_collapse_los_starts() {
     let mut stores = trace_stores();
@@ -11642,6 +11650,10 @@ fn probe_t1mj_416b_collapse_los_starts() {
     row.effects[1] = fx1(3, 6, 0);
     stores.spells.spells.insert(row.id, row);
     let mut fix = setup_with_stores(stores, 41602);
+    // Wall vmaps (`setup_with_stores` stages none, unlike
+    // `setup`; the 414-L1 proven-blocked ray needs the wall
+    // dir or LOS reads clear and the leg cannot trip).
+    fix.map.set_vmaps_dir(Some(wall_dir("gate")), true, false);
     let p1 = fix.p1;
     let hum = fix.hum;
     fix.map.now_ms = 0;
@@ -11666,9 +11678,13 @@ fn probe_t1mj_416b_collapse_los_starts() {
     eprintln!("416b collapse-shape wall-blocked => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Started,
-        "collapse shape wall-blocked must NOW start (RED: C++ denies 42); WANT deny:42"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_LINE_OF_SIGHT),
+        "collapse shape wall-blocked must deny 42 (per-effect explicit dispatch + unit LOS)"
     );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 42, "wire byte must be 42");
 }
 
 /// JEF-559 on-event `DONT_REPORT` (RED): a `COOLDOWN_ON_EVENT` spell (91061 —

@@ -3018,20 +3018,54 @@ def gatePetTarget (ctx : GateContext) (s : SpellInfo)
 
 /-! ## Mode dispatch (P-GAT-14) and its arms -/
 
-/-- P-GAT-14 target mode (cast.rs:797-801): the first
+/-- P-GAT-14 target mode (cast.rs:1090-1119): the first
 effect with `effect ≠ NONE` supplies `implicit_target_a`,
 else `UNIT_CASTER`. Mode 0 then behaves as caster-targeted.
 
-Divergences kept:
-* EXC-GAT-34: this single-mode collapse has no C++
-  counterpart (C++ runs per-arm effect loops). A spell with
-  a caster-mode effect 0 and a later unit-mode effect
-  skips all target validation here but is validated in
-  C++. U-GAT-2 (no DBC witness scan) is named here. -/
+EXC-GAT-34 CLOSED: the collapse still supplies the
+caster/dest/script arms and self/non-unit targets, but a
+non-caster unit target with any live explicit-unit effect
+routes to the explicit-unit arm under the first such
+effect's mode (`dispatchMode`, C++ `non_caster_target`,
+`:5611`). U-GAT-2 (no DBC witness scan) stays named here. -/
 def spellMode (s : SpellInfo) : Nat :=
   match s.effects.find? fun e => e.effect ≠ effectNone with
   | some e => e.implicitTargetA
   | none => tgtUnitCaster
+
+/-- First live explicit-unit effect's mode, if any (the
+C++ per-effect voter scope: the explicit dispatch list —
+plain-`UNIT` and script-near-caster ride the arm even
+though the `:5726-5748` xor loop only votes its 7-set). -/
+def firstExplicitMode (s : SpellInfo) : Option Nat :=
+  (s.effects.find? fun e => e.effect ≠ effectNone
+    && (e.implicitTargetA = tgtUnitEnemy
+      || e.implicitTargetA = tgtUnitFriend
+      || e.implicitTargetA = tgtUnit
+      || e.implicitTargetA = tgtUnitFriendChainHeal
+      || e.implicitTargetA = tgtUnitRaid
+      || e.implicitTargetA = tgtUnitRaidAndClass
+      || e.implicitTargetA = tgtUnitScriptNearCaster
+      || e.implicitTargetA
+        = tgtLocationCasterTargetPosition
+      || e.implicitTargetA = tgtUnitPartyId)).map
+    fun e => e.implicitTargetA
+
+/-- Dispatch mode (EXC-GAT-34 CLOSED, cast.rs
+per-effect dispatch): the collapse, except a non-caster
+unit target with a live explicit-unit effect takes the
+first such effect's mode — C++ validates per-effect loops
+(pet/alive `:5677-5708`, hostile/friendly `:5726-5748`)
+and ranges any non-caster unit target (`CheckRange`,
+`:6936-7030`), so the collapse hid those arms. -/
+def dispatchMode (s : SpellInfo) (caster : CasterInfo)
+    (target : CastTarget) : Nat :=
+  match target with
+  | .unit v =>
+      if v ≠ caster.guid then
+        (firstExplicitMode s).getD (spellMode s)
+      else spellMode s
+  | _ => spellMode s
 
 /-- Caster-centered dispatch arm (cast.rs:835-911):
 these modes start with no target check. Totalities follow
@@ -3241,7 +3275,7 @@ def inBounceScope (s : SpellInfo) : Bool :=
       isAreaEffectTarget e.implicitTargetA
         || isAreaEffectTarget e.implicitTargetB)
 
-/-- Explicit-unit arm (cast.rs:1068-1362; C++ target block
+/-- Explicit-unit arm (cast.rs:1400-1925; C++ target block
 Spell.cpp:5576-5785 plus `CheckRange` :6936-7030), the
 P-GAT-14 dispatch tail. Order verbatim:
 
@@ -3450,7 +3484,7 @@ def checkExplicitUnit (ctx : GateContext)
         else some failedBadTargets
 
 /-- Whole target validation (Rust `check_target`,
-cast.rs:724-1378): spell-loot, resurrect corpse, pet,
+cast.rs:996-1942): spell-loot, resurrect corpse, pet,
 the (G) behind gate for non-explicit modes
 (EXC-GAT-8 CLOSED), mode dispatch. An unlisted mode
 fails `failedUnknown`. The downrank-miss flag threads
@@ -3483,7 +3517,7 @@ def checkTarget (ctx : GateContext) (caster : CasterInfo)
           match gatePetTarget ctx s opts with
           | some code => some code
           | none =>
-              let mode := spellMode s
+              let mode := dispatchMode s caster target
               if !inModes explicitUnitModes mode
                   && (gateBehind caster s target victim).isSome then
                 some failedNotBehind

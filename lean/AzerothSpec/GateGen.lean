@@ -214,8 +214,11 @@ def gMode99 : SpellInfo :=
 def gMode0 : SpellInfo :=
   { gQuiet with id := 91017, effects := [fx 2 0 0 true] }
 
-/-- EXC-GAT-34 collapse probe: caster-mode effect 0 plus a
-unit-mode effect 1 (non-positive overall). -/
+/-- EXC-GAT-34 probe (CLOSED: per-effect dispatch): caster-mode
+effect 0 plus a unit-mode effect 1 (non-positive overall).
+A non-caster unit target routes to the explicit-unit arm;
+a friendly victim denies `BAD_TARGETS`, a hostile in-range
+one allows. -/
 def gCollapse : SpellInfo :=
   { gQuiet with id := 91018, isPositive := false, effects := [fx 2 1 0 true, fx 2 6 0 false] }
 
@@ -1553,8 +1556,10 @@ def bounceSteps : List StepDef :=
   , { quietStep with reqId := 91046, victim := { baseVictim with isPlayer := true, isCreatureRecord := false, level := 25, chainHigherHeld := true }, holdersVictim := [{ spell := 91047, casterSym := symP1, auraType := 0, amount := 0, misc := 0 }] }
   ]
 
-/-- Batch C, mode census: single-mode collapse (EXC-GAT-34),
-skip-NONE, combo+mode-35, mode-53 friendly. -/
+/-- Batch C, mode census: per-effect collapse dispatch
+(EXC-GAT-34 CLOSED: 91018 denies on friendly unit victims,
+allows on hostile in-range ones), skip-NONE, combo+mode-35,
+mode-53 friendly. -/
 def modesSteps : List StepDef :=
   [ { quietStep with reqId := 91018 }
   , { quietStep with reqId := 91018, victimIdx := 2, victim := baseVictim }
