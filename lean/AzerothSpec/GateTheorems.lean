@@ -1750,37 +1750,66 @@ theorem gateGcdCooldown_eq_castGate (c : CasterInfo)
     (store : Store) :
     gateGcdCooldown c s o now store
       = castGate (if c.unitPresent then c.gcdUntil else 0) now
-          o.triggered c.isPlayerGuid store c.guid (cooldownInfo s)
-          o.castItemEntry o.castItemRows := rfl
+          o.triggered c.isPlayerGuid o.triggeredByAura store c.guid
+          (cooldownInfo s) o.castItemEntry o.castItemRows := rfl
 
 /-- P-GAT-7: a missing unit record reads the GCD as ready. -/
 theorem gateGcdCooldown_missing_unit (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) (h : c.unitPresent = false) :
     gateGcdCooldown c s o now store
-      = castGate 0 now o.triggered c.isPlayerGuid store c.guid
-          (cooldownInfo s) o.castItemEntry o.castItemRows := by
+      = castGate 0 now o.triggered c.isPlayerGuid o.triggeredByAura
+          store c.guid (cooldownInfo s) o.castItemEntry
+          o.castItemRows := by
   simp [gateGcdCooldown, h]
 
-/-- P-GAT-7 single code, by composition: any denial is
-`FAILED_NOT_READY` (cooldown seam `castGate_some_code`). -/
+/-- P-GAT-7 two codes, by composition: any denial is
+`FAILED_NOT_READY` or the silent `DONT_REPORT` (cooldown seam
+`castGate_some_code`; EXC-GATE-7 CLOSED by JEF-559). -/
 theorem gateGcdCooldown_some_code (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) (x : Nat)
     (h : gateGcdCooldown c s o now store = some x) :
-    x = failedNotReady := by
+    x = failedNotReady ∨ x = excGate7FailedDontReport := by
   rw [gateGcdCooldown_eq_castGate] at h
-  exact castGate_some_code _ _ _ _ _ _ _ _ _ _ h
+  exact castGate_some_code _ _ _ _ _ _ _ _ _ _ _ h
 
-/-- EXC-GATE-7 (cooldown seam, named at `gateGcdCooldown`):
-P-GAT-7 never returns `DONT_REPORT`. Stays named, unclosed. -/
-theorem gateGcdCooldown_ne_dontReport (c : CasterInfo)
+/-- EXC-GATE-7 CLOSED (JEF-559) iff, by composition: the joint
+gate denies `DONT_REPORT` exactly on a firing gate with a live
+spell-CD half plus aura origin, or a cooldown-on-event spell. -/
+theorem gateGcdCooldown_eq_some_dontReport_iff (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) :
-    gateGcdCooldown c s o now store
-      ≠ some excGate7FailedDontReport := by
+    gateGcdCooldown c s o now store = some excGate7FailedDontReport ↔
+      (!o.triggered && (gcdActive
+          (if c.unitPresent then c.gcdUntil else 0) now ||
+        (c.isPlayerGuid && !(hasBit s.attributes attrPassiveBit) &&
+          !(isAutoRepeatRanged (cooldownInfo s)) &&
+          hasCooldown store now c.guid (cooldownInfo s)
+            o.castItemEntry o.castItemRows))) = true ∧
+      (((o.triggeredByAura && (c.isPlayerGuid &&
+        !(hasBit s.attributes attrPassiveBit) &&
+          !(isAutoRepeatRanged (cooldownInfo s)) &&
+          hasCooldown store now c.guid (cooldownInfo s)
+            o.castItemEntry o.castItemRows)) ||
+        cooldownOnEvent (cooldownInfo s))) = true := by
   rw [gateGcdCooldown_eq_castGate]
-  exact castGate_ne_some_excGate7 _ _ _ _ _ _ _ _ _
+  exact castGate_eq_some_dontReport_iff _ _ _ _ _ _ _ _ _ _
+
+/-- EXC-GATE-7 CLOSED: an on-event spell with an active GCD
+denies 23 through the joint gate (golden `gcdcd:4` shape). -/
+theorem gateGcdCooldown_onEvent_pin :
+    gateGcdCooldown { fxCaster with gcdUntil := 1500 }
+      { fxSpell with attributes := 0x0200_0000 } fxOpts 1499
+      emptyStore = some excGate7FailedDontReport := by decide
+
+/-- EXC-GATE-7 GCD-half guard CLOSED: a by-aura non-on-event
+cast denied on GCD alone stays 60 through the joint gate (the
+GCD half has no by-aura term; golden `gcdcd:5` shape). -/
+theorem gateGcdCooldown_byAura_gcd_only_pin :
+    gateGcdCooldown { fxCaster with gcdUntil := 1500 } fxSpell
+      { fxOpts with triggeredByAura := true } 1499
+      emptyStore = some failedNotReady := by decide
 
 /-- P-GAT-7: triggered casts bypass, by composition. -/
 theorem gateGcdCooldown_of_triggered (c : CasterInfo)
@@ -1788,7 +1817,7 @@ theorem gateGcdCooldown_of_triggered (c : CasterInfo)
     (store : Store) (h : o.triggered = true) :
     gateGcdCooldown c s o now store = none := by
   rw [gateGcdCooldown_eq_castGate, h]
-  exact castGate_of_triggered _ _ _ _ _ _ _ _
+  exact castGate_of_triggered _ _ _ _ _ _ _ _ _
 
 /-- P-GAT-7 boundary, by composition: `now = gcd_until`
 passes on an empty store (strict CD-1). -/
@@ -1838,15 +1867,32 @@ theorem gateGcdCooldown_passive_pin :
 
 /-! ## P-GAT-7 arms (EXC-GAT-2 CLOSED split) -/
 
-/-- P-GAT-7 spell-CD arm single code: any denial is
-`FAILED_NOT_READY`. -/
+/-- P-GAT-7 spell-CD arm two codes (EXC-GATE-7 CLOSED):
+any denial is `FAILED_NOT_READY` or the silent `DONT_REPORT`. -/
 theorem gateSpellCooldown_some_code (c : CasterInfo)
     (s : SpellInfo) (o : CastOptions) (now : Nat)
     (store : Store) (x : Nat)
     (h : gateSpellCooldown c s o now store = some x) :
-    x = failedNotReady := by
+    x = failedNotReady ∨ x = excGate7FailedDontReport := by
   unfold gateSpellCooldown at h
-  split_ifs at h; simp_all
+  split_ifs at h <;> simp_all
+
+/-- EXC-GATE-7 CLOSED: an on-event spell with a live spell
+cooldown denies 23 on the spell-CD arm (`Spell.cpp:5485`). -/
+theorem gateSpellCooldown_onEvent_pin :
+    gateSpellCooldown fxCaster
+      { fxSpell with attributes := 0x0200_0000 } fxOpts 7999
+      [(1, 100, timedEntry 8000)] = some excGate7FailedDontReport := by
+  decide
+
+/-- EXC-GATE-7 CLOSED: an aura-triggered cast with a live
+spell cooldown denies 23 on the spell-CD arm
+(`Spell.cpp:5485`). -/
+theorem gateSpellCooldown_byAura_pin :
+    gateSpellCooldown fxCaster fxSpell
+      { fxOpts with triggeredByAura := true } 7999
+      [(1, 100, timedEntry 8000)] = some excGate7FailedDontReport := by
+  decide
 
 /-- P-GAT-7 spell-CD arm: triggered casts bypass. -/
 theorem gateSpellCooldown_of_triggered (c : CasterInfo)
@@ -1886,31 +1932,46 @@ theorem gateSpellCooldown_of_autorepeat (c : CasterInfo)
     gateSpellCooldown c s o now store = none := by
   simp [gateSpellCooldown, har]
 
-/-- P-GAT-7 GCD arm single code: any denial is
-`FAILED_NOT_READY`. -/
-theorem gateGcd_some_code (c : CasterInfo)
+/-- P-GAT-7 GCD arm two codes (EXC-GATE-7 CLOSED): any
+denial is `FAILED_NOT_READY` or the silent `DONT_REPORT`. -/
+theorem gateGcd_some_code (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (now : Nat) (x : Nat)
-    (h : gateGcd c o now = some x) :
-    x = failedNotReady := by
+    (h : gateGcd c s o now = some x) :
+    x = failedNotReady ∨ x = excGate7FailedDontReport := by
   unfold gateGcd at h
-  split at h <;> simp_all
+  split_ifs at h <;> simp_all
 
 /-- P-GAT-7 GCD arm: triggered casts bypass. -/
-theorem gateGcd_of_triggered (c : CasterInfo)
+theorem gateGcd_of_triggered (c : CasterInfo) (s : SpellInfo)
     (o : CastOptions) (now : Nat) (h : o.triggered = true) :
-    gateGcd c o now = none := by
+    gateGcd c s o now = none := by
   simp [gateGcd, h]
 
 /-- P-GAT-7 GCD arm boundary: `now = gcd_until` passes
 (strict CD-1). -/
 theorem gateGcd_boundary_pin :
-    gateGcd { fxCaster with gcdUntil := 1500 } fxOpts
+    gateGcd { fxCaster with gcdUntil := 1500 } fxSpell fxOpts
       1500 = none := by decide
 
 /-- P-GAT-7 GCD arm boundary: `now = gcd_until - 1` fails
-with code 60. -/
+with code 60 (`fxSpell` carries no on-event bit). -/
 theorem gateGcd_before_boundary_pin :
-    gateGcd { fxCaster with gcdUntil := 1500 } fxOpts
+    gateGcd { fxCaster with gcdUntil := 1500 } fxSpell fxOpts
+      1499 = some failedNotReady := by decide
+
+/-- EXC-GATE-7 CLOSED: an on-event spell with an active GCD
+denies 23 on the GCD arm (`Spell.cpp:5502`). -/
+theorem gateGcd_onEvent_pin :
+    gateGcd { fxCaster with gcdUntil := 1500 }
+      { fxSpell with attributes := 0x0200_0000 } fxOpts
+      1499 = some excGate7FailedDontReport := by decide
+
+/-- EXC-GATE-7 GCD-half guard CLOSED: an aura-triggered
+non-on-event cast denied on GCD alone stays 60 on the GCD
+arm (no by-aura term, `Spell.cpp:5502`). -/
+theorem gateGcd_byAura_gcd_only_pin :
+    gateGcd { fxCaster with gcdUntil := 1500 } fxSpell
+      { fxOpts with triggeredByAura := true }
       1499 = some failedNotReady := by decide
 
 /-! ## P-GAT-8 shapeshift call-site gate -/
@@ -5137,7 +5198,7 @@ theorem gatesAfterSlot_first_gcd (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h : gateGcd c o now = some code) :
+    (h : gateGcd c s o now = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
   simp [gatesAfterSlot, h]
 
@@ -5146,7 +5207,7 @@ theorem gatesAfterSlot_first_shapeshift (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
   simp [gatesAfterSlot, h1, h2]
@@ -5161,7 +5222,7 @@ theorem gatesAfterSlot_first_target (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = some code) :
     gatesAfterSlot ctx c s t v o now store p = some code := by
@@ -5174,7 +5235,7 @@ theorem gatesAfterSlot_first_battleground
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = none)
     (h4 : gateBattleground ctx c s o = some code) :
@@ -5188,7 +5249,7 @@ theorem gatesAfterSlot_first_power (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = none)
     (h4 : gateBattleground ctx c s o = none)
@@ -5203,7 +5264,7 @@ theorem gatesAfterSlot_first_control (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = none)
     (h4 : gateBattleground ctx c s o = none)
@@ -5219,7 +5280,7 @@ theorem gatesAfterSlot_first_aura20 (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = none)
     (h4 : gateBattleground ctx c s o = none)
@@ -5236,7 +5297,7 @@ theorem gatesAfterSlot_first_combo (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) (code : Nat)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = none)
     (h4 : gateBattleground ctx c s o = none)
@@ -5254,7 +5315,7 @@ theorem gatesAfterSlot_last_script (ctx : GateContext)
     (c : CasterInfo) (s : SpellInfo) (t : CastTarget)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool)
-    (h1 : gateGcd c o now = none)
+    (h1 : gateGcd c s o now = none)
     (h2 : gateShapeshift c s o = none)
     (h3 : checkTarget ctx c s t v o p = none)
     (h4 : gateBattleground ctx c s o = none)
@@ -5274,7 +5335,7 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
     (v : UnitTargetInfo) (o : CastOptions) (now : Nat)
     (store : Store) (p : Bool) :
     gatesAfterSlot ctx c s t v o now store p = none
-      ↔ (gateGcd c o now = none
+      ↔ (gateGcd c s o now = none
         ∧ gateShapeshift c s o = none
         ∧ checkTarget ctx c s t v o p = none
         ∧ gateBattleground ctx c s o = none
@@ -5285,8 +5346,8 @@ theorem gatesAfterSlot_none_iff (ctx : GateContext)
         ∧ gateScriptHook ctx = none) := by
   constructor
   · intro h
-    have h1 : gateGcd c o now = none := by
-      cases hc : gateGcd c o now with
+    have h1 : gateGcd c s o now = none := by
+      cases hc : gateGcd c s o now with
       | none => rfl
       | some code =>
           have hf := gatesAfterSlot_first_gcd ctx c s t v o
@@ -5589,7 +5650,7 @@ theorem checkCast_started_all_gates (ctx : GateContext)
           ∧ gateCastSlot c o = none
           ∧ gateSpellCooldown c s o now store = none
           ∧ gateDeadCaster c s o = none
-          ∧ gateGcd c o now = none
+          ∧ gateGcd c s o now = none
           ∧ gateShapeshift c s o = none
           ∧ checkTarget ctx c s t v o p = none
           ∧ gateBattleground ctx c s o = none
@@ -5717,7 +5778,7 @@ theorem checkCast_started_pin :
     gateCastSlot_of_free _ _ rfl
   have hspellcd : gateSpellCooldown fxCaster fxSpell fxOpts 0
       emptyStore = none := by decide
-  have hgcd : gateGcd fxCaster fxOpts 0 = none := by decide
+  have hgcd : gateGcd fxCaster fxSpell fxOpts 0 = none := by decide
   have hshape : gateShapeshift fxCaster fxSpell fxOpts
       = none := by decide
   have hcombo : gateCombo fxCaster fxSpell .selfCast fxOpts

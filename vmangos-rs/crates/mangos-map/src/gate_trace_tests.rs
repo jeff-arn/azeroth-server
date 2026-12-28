@@ -55,11 +55,13 @@
 //!   `UnknownSpell`). Failure packets are decoded too: a deny
 //!   must emit exactly one `SMSG_CAST_RESULT` carrying the
 //!   requested id, status 2, and the problem byte (the golden
-//!   code, except passive rows send 23, on-event `NOT_READY`
-//!   appends the `u32` perm flag, and `ex2 0x80` rows collapse to
-//!   the OK shape; the downrank id pin) — triggered denies
-//!   included (EXC-GAT-29 CLOSED). Triggered allows and unknown
-//!   spells emit none.
+//!   code, except passive rows send 23, on-event gate denies
+//!   carry 23 with no tail (EXC-GATE-7 CLOSED — the
+//!   `NOT_READY + COOLDOWN_ON_EVENT` `u32` arm survives only
+//!   for non-gate 60s, none staged), and `ex2 0x80` rows
+//!   collapse to the OK shape; the downrank id pin) — triggered
+//!   denies included (EXC-GAT-29 CLOSED). Triggered allows and
+//!   unknown spells emit none.
 //!
 //! Named divergence pins (one exact predicate each, hit lists
 //! asserted non-empty at the end; the Lean model matches the Rust
@@ -81,9 +83,10 @@
 //! to arrange), -28 CLOSED (AV code 99, triggered/by-aura
 //! skips), -29 CLOSED (triggered
 //! failures send), -30/31/32 (no hidden arms on all-clean start), -33
-//! (single check), -34 (single-mode collapse), EXC-GATE-7 (on-event
-//! and by-aura denies carry 60, never 23 — decision (a), consistent
-//! with the CD seam's pin), EXC-GATE-11 (creature gated).
+//! (single check), -34 (single-mode collapse), EXC-GATE-7 CLOSED
+//! (JEF-559: on-event gate denies carry 23; by-aura GCD-only
+//! denies stay 60 — the GCD half has no by-aura term),
+//! EXC-GATE-11 (creature gated).
 //!
 //! Layout: `AZEROTH_GOLDENS` overrides the golden file (default:
 //! `lean/goldens/gate.jsonl` beside the workspace root, located via
@@ -3647,8 +3650,16 @@ fn check_pins(ctx: &mut Ctx, step: &Step) {
         }
         ctx.hit("exc-gat-13", step);
     }
-    // EXC-GATE-7: on-event and by-aura denies carry 60, never 23.
-    if step.trace == "gcdcd" && (step.idx == 4 || step.idx == 5) {
+    // EXC-GATE-7 CLOSED (JEF-559): the on-event GCD row denies
+    // 23 (`:5502`); the by-aura non-on-event GCD row stays 60
+    // (the GCD half has no by-aura term).
+    if step.trace == "gcdcd" && step.idx == 4 {
+        if step.gate != "deny:23" {
+            ctx.fail(format!("{here}: EXC-GATE-7: gate {}", step.gate));
+        }
+        ctx.hit("exc-gate-7", step);
+    }
+    if step.trace == "gcdcd" && step.idx == 5 {
         if step.gate != "deny:60" {
             ctx.fail(format!("{here}: EXC-GATE-7: gate {}", step.gate));
         }
@@ -5596,11 +5607,11 @@ fn probe_414_arm2_l2_passive_notready_shifted_code() {
     );
 }
 
-/// JEF-414 ARM2-L3 (golden gcdcd:4): a cooldown-on-event `NOT_READY` must
-/// emit the 10-byte shape (`u32 id + 02 + 3c + u32 perm`,
-/// `Spell.cpp:4546-4549`) with the live permanent-hold flag (0 here: empty
-/// store, GCD-led deny). Staging: alive + GCD 1500 + 91061 (on-event). RED
-/// pre-fix: 5-byte body.
+/// JEF-414 ARM2-L3 (golden gcdcd:4): a cooldown-on-event gate deny
+/// is silent-23 (EXC-GATE-7 CLOSED by JEF-559: `Spell.cpp:5502`)
+/// and emits the 6-byte shape (`u32 id + 02 + 17`, no `u32` tail —
+/// the tail keys on `NOT_READY` only, `Spell.cpp:4546-4549`).
+/// Staging: alive + GCD 1500 + 91061 (on-event). Pre-559: 60 + 10B.
 #[test]
 fn probe_414_arm2_l3_onevent_notready_perm_flag() {
     let mut fix = setup(41423);
@@ -5626,24 +5637,19 @@ fn probe_414_arm2_l3_onevent_notready_perm_flag() {
     eprintln!("414 ARM2-L3 on-event GCD => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
-        "on-event with live GCD must fail 60"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "on-event with live GCD must fail silent 23 (EXC-GATE-7 CLOSED)"
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
     eprintln!("414 ARM2-L3 wire bytes: {:02x?}", packets[0]);
     assert_eq!(
         packets[0].len(),
-        10,
-        "on-event shape must be 10 bytes; RED pre-fix: 5"
+        6,
+        "silent-23 shape must be 6 bytes (no u32 tail)"
     );
     assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(packets[0][5], 60, "reason byte must be 60");
-    assert_eq!(
-        &packets[0][6..10],
-        &[0, 0, 0, 0],
-        "perm flag must be live (0: no hold)"
-    );
+    assert_eq!(packets[0][5], 23, "reason byte must be 23");
 }
 
 /// JEF-414 ARM2-L4 (fresh-staged): a `DO_NOT_REPORT_SPELL_FAILURE`
@@ -5703,13 +5709,12 @@ fn probe_414_arm2_l4_dnr_notready_ok_shape() {
     );
 }
 
-/// JEF-414 ARM2-L3b (fresh-staged): a cooldown-on-event `NOT_READY`
-/// with a live NON-permanent entry sends perm `u32` 0 — C++ sends
-/// the stored permanent flag gated on present-and-not-expired
-/// (`SpellCaster.cpp:2240-2248` + `SpellCaster.h:123-128`), so a
-/// live non-permanent hold reads 0. Staging: alive + forced
-/// (non-permanent) live plant on 91061 (on-event) + cast 91061.
-/// RED pre-fix: perm `u32` 1 (the `||` expiry term).
+/// JEF-414 ARM2-L3b (fresh-staged): a cooldown-on-event spell-CD
+/// deny is silent-23 (EXC-GATE-7 CLOSED by JEF-559:
+/// `Spell.cpp:5485`) with the 6-byte shape — no `u32` tail (the
+/// tail keys on `NOT_READY` only, `Spell.cpp:4546-4549`).
+/// Staging: alive + forced (non-permanent) live plant on 91061
+/// (on-event) + cast 91061. Pre-559: 60 + 10B with perm `u32` 0.
 #[test]
 fn probe_414_arm2_l3b_onevent_live_nonperm_perm_zero() {
     let mut fix = setup(41425);
@@ -5739,20 +5744,19 @@ fn probe_414_arm2_l3b_onevent_live_nonperm_perm_zero() {
     eprintln!("414 ARM2-L3b forced live => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
-        "live spell CD must fail 60"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "live on-event spell CD must fail silent 23 (EXC-GATE-7 CLOSED)"
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
     eprintln!("414 ARM2-L3b wire bytes: {:02x?}", packets[0]);
-    assert_eq!(packets[0].len(), 10, "on-event shape must be 10 bytes");
-    assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(packets[0][5], 60, "reason byte must be 60");
     assert_eq!(
-        &packets[0][6..10],
-        &[0, 0, 0, 0],
-        "live non-perm hold sends perm 0; RED pre-fix: 1"
+        packets[0].len(),
+        6,
+        "silent-23 shape must be 6 bytes (no u32 tail)"
     );
+    assert_eq!(packets[0][4], 2, "status byte must be 2");
+    assert_eq!(packets[0][5], 23, "reason byte must be 23");
 }
 
 // ===== Batch-8b runtime RED legs: JEF-406 dead gate (GAT-9) + power (GAT-15)
@@ -11687,13 +11691,13 @@ fn probe_t1mj_416b_collapse_los_starts() {
     assert_eq!(packets[0][5], 42, "wire byte must be 42");
 }
 
-/// JEF-559 on-event `DONT_REPORT` (RED): a `COOLDOWN_ON_EVENT` spell (91061 —
-/// attr verified first-hand below: `attributes & 0x0200_0000 != 0`, the
-/// `ATTR_COOLDOWN_ON_EVENT` bit per `spells.rs:271` and the `trace_stores`
-/// row) with a LIVE GCD must NOW fail 60 with the 10-byte on-event shape
-/// (`u32 id + 02 + 3c + u32 perm`, `Spell.cpp:4546-4549`, perm 0 here:
-/// empty store, GCD-led). C++ sends `DONT_REPORT` (23) for this gate; Rust
-/// returns the generic `NOT_READY`. WANT post-fix: Failed(23).
+/// JEF-559 on-event `DONT_REPORT` (GREEN post-fix): a `COOLDOWN_ON_EVENT`
+/// spell (91061 — attr verified first-hand below:
+/// `attributes & 0x0200_0000 != 0`, the `ATTR_COOLDOWN_ON_EVENT` bit per
+/// `spells.rs:271` and the `trace_stores` row) with a LIVE GCD fails
+/// silent 23 (EXC-GATE-7 CLOSED: `Spell.cpp:5502`) with the 6-byte shape
+/// (`u32 id + 02 + 17`, no `u32` tail — the tail keys on `NOT_READY`
+/// only, `Spell.cpp:4546-4549`). Pre-fix: Failed(60) + 10B.
 #[test]
 fn probe_t1mj_559_onevent_gcd_fails60() {
     let mut fix = setup(55901);
@@ -11727,20 +11731,15 @@ fn probe_t1mj_559_onevent_gcd_fails60() {
     eprintln!("559 on-event + live GCD => {outcome:?}");
     assert_eq!(
         outcome,
-        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_NOT_READY),
-        "on-event with live GCD must NOW fail 60 (RED); WANT Failed(23)"
+        CastOutcome::Failed(mangos_spells::defines::cast_result::FAILED_DONT_REPORT),
+        "on-event with live GCD must fail silent 23 (EXC-GATE-7 CLOSED)"
     );
     let packets = cast_result_packets(&mut fix);
     assert_eq!(packets.len(), 1, "one cast-result packet");
     eprintln!("559 wire bytes: {:02x?}", packets[0]);
-    assert_eq!(packets[0].len(), 10, "on-event shape must be 10 bytes NOW");
+    assert_eq!(packets[0].len(), 6, "silent-23 shape must be 6 bytes");
     assert_eq!(packets[0][4], 2, "status byte must be 2");
-    assert_eq!(packets[0][5], 60, "reason byte must be 60 NOW");
-    assert_eq!(
-        &packets[0][6..10],
-        &[0, 0, 0, 0],
-        "perm flag must be live 0 (empty store, GCD-led)"
-    );
+    assert_eq!(packets[0][5], 23, "reason byte must be 23");
 }
 
 /// JEF-560a creature CD scoping (GREEN post-fix): a CREATURE caster with a

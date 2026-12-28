@@ -423,8 +423,8 @@ def gCD : SpellInfo :=
 def gCat : SpellInfo :=
   { gQuiet with id := 91060, category := 38, categoryRecoveryTime := 10000 }
 
-/-- Cooldown-on-event probe (EXC-GATE-7 pin: denies carry
-60, never 23). -/
+/-- Cooldown-on-event probe (EXC-GATE-7 CLOSED by
+JEF-559: on-event denies carry 23). -/
 def gOnEvent : SpellInfo :=
   { gQuiet with id := 91061, attributes := 0x0200_0000, startRecoveryTime := 1500, startRecoveryCategory := 1 }
 
@@ -1264,7 +1264,8 @@ def slotSteps : List StepDef :=
   [ { quietStep with caster := { baseCaster with slotOccupied := true }, opts := { baseOpts with triggered := true } } ]
 
 /-- Batch A, GCD/cooldown keys: boundaries, EXC-GATE-7 pins
-(on-event and by-aura carry 60), creature gating
+(on-event carries 23; by-aura GCD-only stays 60 — CLOSED by
+JEF-559), creature gating
 (EXC-GATE-11), the passive no-exemption (EXC-GAT-13;
 gcdcd:8 now drops silent at the 407b handler gate before
 reaching GCD), and the item-row pick. -/

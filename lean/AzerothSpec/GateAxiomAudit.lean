@@ -257,7 +257,9 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateGcdCooldown_eq_castGate
 #print axioms AzerothSpec.Gate.gateGcdCooldown_missing_unit
 #print axioms AzerothSpec.Gate.gateGcdCooldown_some_code
-#print axioms AzerothSpec.Gate.gateGcdCooldown_ne_dontReport
+#print axioms AzerothSpec.Gate.gateGcdCooldown_eq_some_dontReport_iff
+#print axioms AzerothSpec.Gate.gateGcdCooldown_onEvent_pin
+#print axioms AzerothSpec.Gate.gateGcdCooldown_byAura_gcd_only_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_of_triggered
 #print axioms AzerothSpec.Gate.gateGcdCooldown_boundary_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_before_boundary_pin
@@ -266,12 +268,16 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateGcdCooldown_autorepeat_cd_pin
 #print axioms AzerothSpec.Gate.gateGcdCooldown_passive_pin
 #print axioms AzerothSpec.Gate.gateSpellCooldown_some_code
+#print axioms AzerothSpec.Gate.gateSpellCooldown_onEvent_pin
+#print axioms AzerothSpec.Gate.gateSpellCooldown_byAura_pin
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_triggered
 #print axioms AzerothSpec.Gate.gateSpellCooldown_empty_store_pin
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_passive
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_creature
 #print axioms AzerothSpec.Gate.gateSpellCooldown_of_autorepeat
 #print axioms AzerothSpec.Gate.gateGcd_some_code
+#print axioms AzerothSpec.Gate.gateGcd_onEvent_pin
+#print axioms AzerothSpec.Gate.gateGcd_byAura_gcd_only_pin
 #print axioms AzerothSpec.Gate.gateGcd_of_triggered
 #print axioms AzerothSpec.Gate.gateGcd_boundary_pin
 #print axioms AzerothSpec.Gate.gateGcd_before_boundary_pin

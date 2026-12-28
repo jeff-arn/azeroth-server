@@ -120,12 +120,12 @@ def categoryKeyTag : Nat := 0x8000_0000
 GCD/cooldown gate produces (pin GCD-5). -/
 def failedNotReady : Nat := 60
 
-/-- EXC-GATE-7 record (named exception, `docs/spec-mapping.md`):
-C++ returns `SPELL_FAILED_DONT_REPORT` for cooldown-on-event spells
-failing the GCD/CD gate (`vmangos/src/game/Spells/Spell.cpp:5485`,
-:5502). The Rust code exists (`FAILED_DONT_REPORT = 23`,
-`defines.rs:618-621`) but the Rust gate never returns it, so neither
-does `castGate` below; the value is recorded here only. -/
+/-- EXC-GATE-7 (CLOSED by JEF-559, `docs/spec-mapping.md`):
+C++ returns `SPELL_FAILED_DONT_REPORT` for aura-triggered or
+cooldown-on-event spells failing the GCD/CD gate
+(`vmangos/src/game/Spells/Spell.cpp:5485`, :5502), and so does
+`castGate` below (Rust `FAILED_DONT_REPORT = 23`,
+`defines.rs:824-827`). -/
 def excGate7FailedDontReport : Nat := 23
 
 /-- The `SpellEntry` fields the GCD/cooldown machine reads, with DBC
@@ -462,15 +462,25 @@ stays opaque (unit existence is caller-side), so player-ness
 arrives as an explicit `isPlayer` input, matching the seam's
 `moddedDuration`/`armGcd` convention. The GCD half keeps no
 such scoping, matching C++ (`:5497-5502` gates every caster).
-EXC-GATE-7: the failure code is always
-`failedNotReady`, never `excGate7FailedDontReport`. -/
-def castGate (gcdUntil now : Nat) (triggered isPlayer : Bool) (s : Store)
-    (caster : Nat) (spell : SpellCooldownInfo)
+Aura origin likewise arrives as an explicit `byAura` input
+(Rust `CastOptions.triggered_by_aura`, C++
+`m_triggeredByAuraSpell`, set at `Spell.cpp:3467`).
+EXC-GATE-7 CLOSED by JEF-559: a failing aura-triggered or
+cooldown-on-event cast denies `excGate7FailedDontReport`
+(C++ `:5485` on the spell-CD arm, `:5502` on the strict GCD
+arm — the GCD half reads only the on-event bit, never the
+aura flag). -/
+def castGate (gcdUntil now : Nat) (triggered isPlayer byAura : Bool)
+    (s : Store) (caster : Nat) (spell : SpellCooldownInfo)
     (itemEntry : Option Nat) (itemRows : List ItemSpellRow) : Option Nat :=
   if !triggered && (gcdActive gcdUntil now
       || (isPlayer && !isPassive spell && !isAutoRepeatRanged spell
         && hasCooldown s now caster spell itemEntry itemRows)) then
-    some failedNotReady
+    some (if (byAura && (isPlayer && !isPassive spell
+        && !isAutoRepeatRanged spell
+        && hasCooldown s now caster spell itemEntry itemRows))
+        || cooldownOnEvent spell then
+      excGate7FailedDontReport else failedNotReady)
   else none
 
 /-- CD-5: the already-existing guard shared by both add paths (Rust

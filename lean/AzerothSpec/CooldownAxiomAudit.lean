@@ -91,7 +91,7 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.hasCooldown_eq_false_mono_now
 #print axioms AzerothSpec.Cooldown.hasCooldown_insert_permanent
 
-/-! ## GCD-5 `castGate` (EXC-GATE-7 named, not closed;
+/-! ## GCD-5 `castGate` (EXC-GATE-7 CLOSED by JEF-559;
 EXC-GATE-11 CLOSED by JEF-560) -/
 #print axioms AzerothSpec.Cooldown.castGate_of_triggered
 #print axioms AzerothSpec.Cooldown.castGate_denied_of_gcd
@@ -100,7 +100,10 @@ EXC-GATE-11 CLOSED by JEF-560) -/
 #print axioms AzerothSpec.Cooldown.castGate_autorepeat_pin
 #print axioms AzerothSpec.Cooldown.castGate_allowed_of_inactive
 #print axioms AzerothSpec.Cooldown.castGate_some_code
-#print axioms AzerothSpec.Cooldown.castGate_ne_some_excGate7
+#print axioms AzerothSpec.Cooldown.castGate_eq_some_dontReport_iff
+#print axioms AzerothSpec.Cooldown.castGate_onEvent_pin
+#print axioms AzerothSpec.Cooldown.castGate_byAura_cooldown_pin
+#print axioms AzerothSpec.Cooldown.castGate_byAura_gcd_only_pin
 #print axioms AzerothSpec.Cooldown.castGate_gcd_boundary_denied
 #print axioms AzerothSpec.Cooldown.castGate_gcd_boundary_allowed
 #print axioms AzerothSpec.Cooldown.castGate_entry_boundary_denied

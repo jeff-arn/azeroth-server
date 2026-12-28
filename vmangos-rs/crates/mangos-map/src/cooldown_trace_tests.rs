@@ -58,7 +58,8 @@
 //! EXC-GCD-2 (shared counter across start categories), EXC-GCD-3 (no haste clamp),
 //! EXC-GCD-4 (absolute `until`, deny changes nothing), EXC-CD-5
 //! (category cooldown arms no GCD), EXC-GCD-6 (zero-base +flat never
-//! arms), EXC-GATE-7 (on-event denies carry code 60, never 23),
+//! arms), EXC-GATE-7 CLOSED by JEF-559 (on-event denies carry
+//! the golden code — 23 post-fix),
 //! EXC-CD-8 (plain double-mod vs item single-mod), EXC-CD-9 (floored
 //! recovery inserts nothing), EXC-CD-10 (no keys outside the
 //! spell/category shapes), EXC-GATE-11 CLOSED by JEF-560 (the gate is
@@ -1445,9 +1446,16 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                 }
                 ctx.hit("gcd-start-arm", step);
             }
-            // EXC-GATE-7: on-event denies carry 60, never 23.
+            // EXC-GATE-7 CLOSED (JEF-559): on-event denies carry
+            // the golden code (23 post-fix; Rust agrees with Lean).
             if step.gate.starts_with("deny:") && step.fields[2] & ATTR_COOLDOWN_ON_EVENT != 0 {
-                if outcome != CastOutcome::Failed(60) {
+                let want: u8 = step
+                    .gate
+                    .strip_prefix("deny:")
+                    .unwrap_or("?")
+                    .parse()
+                    .unwrap_or(255);
+                if outcome != CastOutcome::Failed(want) {
                     ctx.fail(format!("{here}: EXC-GATE-7: rust {outcome:?}"));
                 }
                 ctx.hit("exc-gate-7", step);

@@ -305,13 +305,22 @@ impl Map {
         // GCD arm below keeps no such exemption).
         // Player-only + autorepeat-exempt (`:5482`;
         // EXC-GATE-11 CLOSED by JEF-560).
+        // EXC-GATE-7 CLOSED: an aura-triggered or
+        // cooldown-on-event cast fails `DONT_REPORT`
+        // (`:5485`), not `NOT_READY`.
         if !options.triggered
             && caster.is_player()
             && !passive
             && !autorepeat
             && self.has_cooldown(caster, &spell, options.cast_item)
         {
-            return fail(self, cast_result::FAILED_NOT_READY);
+            let reason =
+                if options.triggered_by_aura || spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0 {
+                    cast_result::FAILED_DONT_REPORT
+                } else {
+                    cast_result::FAILED_NOT_READY
+                };
+            return fail(self, reason);
         }
         // Dead-caster gate (`CheckCast` :5489-5495;
         // EXC-GAT-2 CLOSED): after the spell-cooldown
@@ -338,12 +347,20 @@ impl Map {
             // dead check; EXC-GAT-2 CLOSED): the fused
             // `gcd || has_cooldown` gate is sequenced
             // around the dead gate, spell-CD above.
+            // EXC-GATE-7 CLOSED (GCD half, `:5502` — no
+            // triggered-by-aura term there): a
+            // cooldown-on-event cast fails `DONT_REPORT`.
             let now = self.now_ms;
             let gcd = self
                 .unit_base_mut(caster)
                 .is_some_and(|u| u.gcd_until_ms > now);
             if gcd {
-                return fail(self, cast_result::FAILED_NOT_READY);
+                let reason = if spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0 {
+                    cast_result::FAILED_DONT_REPORT
+                } else {
+                    cast_result::FAILED_NOT_READY
+                };
+                return fail(self, reason);
             }
             // Shapeshifted-cast strict gate
             // (non-triggered only).

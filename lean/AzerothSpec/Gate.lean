@@ -2026,11 +2026,11 @@ unit record reads the GCD through `is_some_and` (ready),
 encoded by passing 0 for the counter.
 
 Named exceptions riding here, all kept:
-* EXC-GATE-7 (cooldown seam): the code is always
-  `FAILED_NOT_READY` (60), never the C++ `DONT_REPORT`
-  (23) for triggered-by-aura or cooldown-on-event casts
-  (:5485, :5502). DRT adjudication input from JEF-400
-  leans to a parity fix; no fix is modeled here.
+* EXC-GATE-7 CLOSED by JEF-559 (cooldown seam): a failing
+  aura-triggered or cooldown-on-event cast denies
+  `DONT_REPORT` (23), per `castGate` (`:5485`, `:5502`; the
+  GCD half reads only the on-event bit). Aura origin rides
+  `castGate`'s `byAura` input (`opts.triggeredByAura`).
 * EXC-GATE-11 CLOSED by JEF-560 (cooldown seam): C++
   gates players only and exempts autorepeat
   (`Spell.cpp:5482`); so does this joint form, through
@@ -2050,8 +2050,8 @@ def gateGcdCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
   castGate (if caster.unitPresent then caster.gcdUntil else 0)
-    now opts.triggered caster.isPlayerGuid store caster.guid
-    (cooldownInfo s) opts.castItemEntry opts.castItemRows
+    now opts.triggered caster.isPlayerGuid opts.triggeredByAura store
+    caster.guid (cooldownInfo s) opts.castItemEntry opts.castItemRows
 
 /-- P-GAT-7 spell-cooldown arm (cast.rs:120-122; C++
 Spell.cpp:5481-5486, `IsSpellReady`
@@ -2061,7 +2061,8 @@ half of `castGate` over `cooldownInfo` — compose, do not
 remodel — plus the passive exemption (:5482; GAT-13
 passive half CLOSED by 406-GAT-9), the player-only scoping,
 and the autorepeat exemption (EXC-GATE-11 CLOSED by
-JEF-560). -/
+JEF-560). EXC-GATE-7 CLOSED by JEF-559: an aura-triggered
+or cooldown-on-event deny takes `DONT_REPORT` (`:5485`). -/
 def gateSpellCooldown (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) (store : Store) :
     Option Nat :=
@@ -2070,7 +2071,8 @@ def gateSpellCooldown (caster : CasterInfo) (s : SpellInfo)
       && !(isAutoRepeatRanged (cooldownInfo s))
       && hasCooldown store now caster.guid
       (cooldownInfo s) opts.castItemEntry opts.castItemRows then
-    some failedNotReady
+    some (if opts.triggeredByAura || cooldownOnEvent (cooldownInfo s) then
+      excGate7FailedDontReport else failedNotReady)
   else none
 
 /-- P-GAT-7 GCD arm (cast.rs:123-129; C++ :5497-5502,
@@ -2079,13 +2081,16 @@ def gateSpellCooldown (caster : CasterInfo) (s : SpellInfo)
 the `gcdActive` half of `castGate` — compose, do not
 remodel. A missing unit record reads the GCD through
 `is_some_and` (ready), encoded by passing 0 for the
-counter. -/
-def gateGcd (caster : CasterInfo)
+counter. EXC-GATE-7 CLOSED by JEF-559: a cooldown-on-event
+deny takes `DONT_REPORT`; the half reads no aura flag
+(`:5502`). -/
+def gateGcd (caster : CasterInfo) (s : SpellInfo)
     (opts : CastOptions) (now : Nat) : Option Nat :=
   if !opts.triggered && gcdActive
       (if caster.unitPresent then caster.gcdUntil else 0)
       now then
-    some failedNotReady
+    some (if cooldownOnEvent (cooldownInfo s) then
+      excGate7FailedDontReport else failedNotReady)
   else none
 
 /-- P-GAT-8 shapeshift, call-site gate (cast.rs:131-135
@@ -3652,7 +3657,7 @@ def gatesAfterSlot (ctx : GateContext) (caster : CasterInfo)
     (victim : UnitTargetInfo) (opts : CastOptions)
     (now : Nat) (_store : Store) (lowlevelPending : Bool) :
     Option Nat :=
-  match gateGcd caster opts now with
+  match gateGcd caster s opts now with
   | some code => some code
   | none =>
   match gateShapeshift caster s opts with

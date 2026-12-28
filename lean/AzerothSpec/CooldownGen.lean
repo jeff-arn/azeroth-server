@@ -415,7 +415,9 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
   | .cast =>
       let rows := match s.item with | some e => itemRows e | none => []
       let g := getGcd st.gcd s.caster
-      match castGate g s.now s.triggered s.isPlayer st.store s.caster info s.item rows with
+      -- No cd-trace step stages an aura-triggered cast (`StepDef`
+      -- carries no by-aura field), so `false` is exact here.
+      match castGate g s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
       | some code => (s!"deny:{code}", st)
       | none =>
           let (g', store') := onCastExecuted g s.now st.store s.caster
@@ -424,7 +426,8 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
   | .start =>
       let rows := match s.item with | some e => itemRows e | none => []
       let g := getGcd st.gcd s.caster
-      match castGate g s.now s.triggered s.isPlayer st.store s.caster info s.item rows with
+      -- As above: no staged by-aura casts, `false` is exact.
+      match castGate g s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
       | some code => (s!"deny:{code}", st)
       | none =>
           let g' := armGcd g s.now s.triggered s.isPlayer info t.gcdMods

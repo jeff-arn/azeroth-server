@@ -1256,8 +1256,8 @@ fn stealth_category_only_cooldown_on_event_converts_on_fade() {
     let outcome = map.cast_spell(caster, STEALTH_SPELL, CastTarget::SelfCast, cast_options());
     assert_eq!(
         outcome,
-        CastOutcome::Failed(cast_result::FAILED_NOT_READY),
-        "converted 10 s category cooldown must block an immediate recast"
+        CastOutcome::Failed(cast_result::FAILED_DONT_REPORT),
+        "converted 10 s category cooldown must block an immediate recast (EXC-GATE-7 CLOSED: on-event spell-CD deny is silent 23, Spell.cpp:5485)"
     );
     let mut now_ms = map.now_ms;
     for _ in 0..220 {
