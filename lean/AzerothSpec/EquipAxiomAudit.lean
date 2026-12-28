@@ -24,3 +24,11 @@ full audit on every build.
 #print axioms AzerothSpec.Equip.offhandGate_weapon_deny
 #print axioms AzerothSpec.Equip.offhandGate_twohand_shield
 #print axioms AzerothSpec.Equip.offhandGate_twohand_order
+#print axioms AzerothSpec.Equip.weaponThrottleBlocks_pins
+#print axioms AzerothSpec.Equip.weaponThrottleArm_rogue_pin
+#print axioms AzerothSpec.Equip.weaponThrottleArm_nonrogue_pin
+#print axioms AzerothSpec.Equip.weaponThrottleArm_relic_pins
+#print axioms AzerothSpec.Equip.weaponThrottleArm_running_no_restart
+#print axioms AzerothSpec.Equip.weaponThrottleArm_calm_noop
+#print axioms AzerothSpec.Equip.weaponThrottleArm_nonweapon_noop
+#print axioms AzerothSpec.Equip.weaponThrottleTick_pins

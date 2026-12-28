@@ -90,6 +90,9 @@ impl Map {
             self.update_death_timer(guid, diff_ms);
             self.update_player_regen(guid, diff_ms);
             self.update_player_rest(guid);
+            // Weapon-swap throttle countdown (`Player::Update`,
+            // `Player.cpp:1203-1209`), JEF-562.
+            self.update_weapon_change_timer(guid, diff_ms);
         }
     }
 

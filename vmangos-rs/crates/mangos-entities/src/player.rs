@@ -551,6 +551,18 @@ pub struct Player {
     /// clears; unlearning the spell keeps dual-wield, exactly
     /// like the oracle. EXC-DRV-32.
     pub can_dual_wield: bool,
+    /// `m_weaponChangeTimer` (`Player.h:1459`, zeroed at
+    /// `Player.cpp:143`): the in-combat weapon-swap throttle
+    /// countdown in milliseconds. While nonzero, equipping a
+    /// weapon-class item in combat is refused
+    /// (`CanEquipItem`, `Player.cpp:9658`); a successful
+    /// in-combat weapon-or-relic equip restarts it when it
+    /// reads zero (`EquipItem`, `Player.cpp:10286-10307`:
+    /// rogue 1000, everyone else 1500) and it ticks down in
+    /// `Player::Update` (`Player.cpp:1203-1209`). Runtime-only,
+    /// never persisted (login reconstructs zero via
+    /// [`Player::materialize`], matching the constructor).
+    pub weapon_change_timer_ms: u32,
     pub deferred: DeferredLoad,
     /// Battleground queue/instance state, seeded from
     /// `deferred.bg_data` at materialize.
@@ -1354,6 +1366,7 @@ impl Player {
             group_loot_threshold: 2,
             group_loot_master_low: 0,
             regen_timer_ms: 0,
+            weapon_change_timer_ms: 0,
             carry_health_regen: 0.0,
             shield_block_flat: 0.0,
             equipped: EquippedBonuses::default(),

@@ -12647,8 +12647,9 @@ fn probe_t1kh_561_swing_reset_offhand() {
 /// by the control probe below). Staging: combat, two 2H swords; first
 /// swap starts the would-be throttle, second swap must refuse. WANT:
 /// second swap refused, W1 still equipped. NOW (RED): allowed.
+/// JEF-562 LANDED: banked `#[ignore]` removed in the fix commit;
+/// the throttle arm below now holds and this probe runs green.
 #[test]
-#[ignore = "banked RED for JEF-562 (un-ignore in fix commit)"]
 fn probe_t1kh_562_throttle() {
     use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND};
     let mut stores = trace_stores();

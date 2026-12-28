@@ -74,7 +74,7 @@
 #         `AzerothSpec/CoeffAxiomAudit.lean`, 288 theorems;
 #         `AzerothSpec/DerivedAxiomAudit.lean`, 522 theorems;
 #         `AzerothSpec/RegenAxiomAudit.lean`, 326 theorems;
-#         `AzerothSpec/EquipAxiomAudit.lean`, 8 theorems;
+#         `AzerothSpec/EquipAxiomAudit.lean`, 16 theorems;
 #         `AzerothSpec/AnticheatAxiomAudit.lean`, 5 theorems;
 #         `AzerothSpec/AggroAxiomAudit.lean`, 5 theorems) is
 #         elaborated directly via `lake env lean`, its capture

@@ -62,4 +62,39 @@ def offhandGate (inventoryType : Nat) (canDualWield twoHandUsed : Bool) : Nat :=
     if canDualWield then 0 else 14
   else 0
 
+/-- Weapon-change throttle gate (Rust `inventory.rs`
+`can_equip_item` throttle arm; C++
+`Player::CanEquipItem`, `Player.cpp:9658`): an in-combat
+weapon-class equip (`ITEM_CLASS_WEAPON = 2`,
+`ItemPrototype.h:139`) is refused while the swap timer
+still runs. The gate reads the weapon CLASS only:
+relics arm the timer but are never gated (the oracle
+asymmetry, `Player.cpp:9658` vs `:10286`). -/
+def weaponThrottleBlocks (classId : Nat) (inCombat : Bool) (timerMs : Nat) : Bool :=
+  inCombat && classId == 2 && timerMs != 0
+
+/-- Weapon-change throttle start (Rust `inventory.rs`
+`apply_weapon_throttle`; C++ `Player::EquipItem`,
+`Player.cpp:10286-10307`): a successful in-combat equip
+of a weapon-class item or a relic (`INVTYPE_RELIC = 28`)
+restarts the timer when it reads zero — 1000 ms for
+rogues, 1500 ms for everyone else (the 1.7.0 rule; the
+switch spells `6119`/`6123`, `SharedDefines.h:1188-1189`).
+Out of scope (named residual at the Rust def): the
+oracle also arms the switch spell's GCD
+(`AddGCD(*spellProto, 0, true)`, `Player.cpp:10304`). -/
+def weaponThrottleArm (classId invType : Nat) (inCombat rogue : Bool) (timerMs : Nat) : Nat :=
+  if inCombat && (classId == 2 || invType == 28) && timerMs == 0 then
+    (if rogue then 1000 else 1500)
+  else timerMs
+
+/-- Weapon-change throttle tick (Rust `inventory.rs`
+`update_weapon_change_timer`; C++ `Player::Update`,
+`Player.cpp:1203-1209`): counts the timer down by the
+update diff, clamping at zero. -/
+def weaponThrottleTick (timerMs diffMs : Nat) : Nat :=
+  if timerMs == 0 then 0
+  else if diffMs >= timerMs then 0
+  else timerMs - diffMs
+
 end AzerothSpec.Equip

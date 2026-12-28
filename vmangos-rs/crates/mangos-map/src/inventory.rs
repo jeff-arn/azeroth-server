@@ -906,6 +906,16 @@ impl Map {
         if player.unit.is_in_combat() && !can_change_equip_in_combat(proto) {
             return Err(ERR_NOT_IN_COMBAT);
         }
+        // Weapon-change throttle (`Player::CanEquipItem`,
+        // `Player.cpp:9658`): an in-combat weapon-class equip
+        // is refused while the swap timer still runs. The gate
+        // reads the weapon class only (`ITEM_CLASS_WEAPON = 2`;
+        // relics arm the timer but are never gated, matching the
+        // oracle asymmetry). Sits after the combat-state gate,
+        // mirroring the C++ check order.
+        if player.unit.is_in_combat() && proto.class == 2 && player.weapon_change_timer_ms != 0 {
+            return Err(ERR_CANT_DO_RIGHT_NOW);
+        }
         if player
             .unit
             .world
@@ -1364,6 +1374,64 @@ impl Map {
         let reset = (proto.delay as f32 * pct) as u32;
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.unit.attack_timers[idx] = reset;
+        }
+    }
+
+    /// Weapon-change throttle start (`Player::EquipItem`,
+    /// `Player.cpp:10286-10307`): a successful in-combat equip
+    /// of a weapon-class item (`ITEM_CLASS_WEAPON = 2`) or a
+    /// relic (`INVTYPE_RELIC = 28`) restarts the swap timer when
+    /// it reads zero — 1000 ms for rogues
+    /// (`CLASS_ROGUE = 4`, `SharedDefines.h:85`), 1500 ms for
+    /// everyone else (the 1.7.0 rule, `Player.cpp:10284-10285`;
+    /// post-1.8.4 both come from the switch-cooldown spells'
+    /// `StartRecoveryTime`, `6119` 1.5 s / `6123` 1.0 s rogue,
+    /// `SharedDefines.h:1188-1189`). Called after every
+    /// `equip_apply`, matching the C++ `EquipItem` call sites.
+    /// Residual (GCD half): the oracle also arms the switch
+    /// spell's GCD here (`AddGCD(*spellProto, 0, true)`,
+    /// `Player.cpp:10304`). Rust skips it: the switch spells'
+    /// `StartRecoveryCategory` has no first-hand source in-tree
+    /// (DBC-extracted data is gitignored), and `inventory.rs`
+    /// owns no GCD arm path, so any category plumbed in would
+    /// be a guess against the Tier-1 bodies. Post-swap casts
+    /// therefore stay allowed for one throttle window.
+    pub(crate) fn apply_weapon_throttle(&mut self, guid: ObjectGuid, proto: &ItemPrototype) {
+        let Some(entry) = self.players.get(&guid) else {
+            return;
+        };
+        if !entry.player.unit.is_in_combat() {
+            return;
+        }
+        if proto.class != 2 && proto.inventory_type != 28 {
+            return;
+        }
+        if entry.player.weapon_change_timer_ms != 0 {
+            return;
+        }
+        let rogue = self.unit_class_of(guid) == 4;
+        let restart = if rogue { 1000 } else { 1500 };
+        if let Some(entry) = self.players.get_mut(&guid) {
+            entry.player.weapon_change_timer_ms = restart;
+        }
+    }
+
+    /// Weapon-change throttle tick (`Player::Update`,
+    /// `Player.cpp:1203-1209`): counts the swap timer down by
+    /// the update diff, clamping at zero. Wired into
+    /// `update_players` (the `UpdatePlayers` -> `Update` path).
+    pub(crate) fn update_weapon_change_timer(&mut self, guid: ObjectGuid, diff_ms: u32) {
+        let Some(entry) = self.players.get_mut(&guid) else {
+            return;
+        };
+        let timer = &mut entry.player.weapon_change_timer_ms;
+        if *timer == 0 {
+            return;
+        }
+        if diff_ms >= *timer {
+            *timer = 0;
+        } else {
+            *timer -= diff_ms;
         }
     }
 
@@ -2286,6 +2354,7 @@ impl Map {
                         );
                         self.apply_equip_cooldown(guid, &src_proto);
                         self.apply_weapon_swap_reset(guid, e_dest, &src_proto);
+                        self.apply_weapon_throttle(guid, &src_proto);
                         self.auto_unequip_offhand(guid);
                         self.sync_inventory(guid, &pre);
                     }
@@ -2394,6 +2463,7 @@ impl Map {
                         );
                         self.apply_equip_cooldown(guid, &src_proto);
                         self.apply_weapon_swap_reset(guid, e_dest, &src_proto);
+                        self.apply_weapon_throttle(guid, &src_proto);
                         self.auto_unequip_offhand(guid);
                     } else {
                         self.store_apply(guid, &dest, &owned);
@@ -2550,6 +2620,7 @@ impl Map {
                         Self::equip_apply(&mut entry.player.deferred.inventory, g, *e, proto);
                         this.apply_equip_cooldown(guid, proto);
                         this.apply_weapon_swap_reset(guid, *e, proto);
+                        this.apply_weapon_throttle(guid, proto);
                     }
                 }
             };
@@ -2614,6 +2685,7 @@ impl Map {
             );
             self.apply_equip_cooldown(guid, &src_proto);
             self.apply_weapon_swap_reset(guid, dest, &src_proto);
+            self.apply_weapon_throttle(guid, &src_proto);
             self.auto_unequip_offhand(guid);
             self.sync_inventory(guid, &pre);
             if dst_pos.is_bag_slot() {
@@ -2735,6 +2807,7 @@ impl Map {
             );
             self.apply_equip_cooldown(guid, &src_proto);
             self.apply_weapon_swap_reset(guid, dest, &src_proto);
+            self.apply_weapon_throttle(guid, &src_proto);
         }
         match fallback {
             Fallback::Store(dest) => self.store_apply(guid, &dest, &dst_owned),
@@ -2749,6 +2822,7 @@ impl Map {
                 );
                 self.apply_equip_cooldown(guid, &dst_proto);
                 self.apply_weapon_swap_reset(guid, e, &dst_proto);
+                self.apply_weapon_throttle(guid, &dst_proto);
             }
         }
         self.auto_unequip_offhand(guid);

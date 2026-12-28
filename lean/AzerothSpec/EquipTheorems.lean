@@ -77,4 +77,60 @@ theorem offhandGate_twohand_order :
     offhandGate 22 false true = 13 :=
   rfl
 
+/-- Throttle gate pins (C++ `Player.cpp:9658`): a running
+timer blocks an in-combat weapon-class equip; a zero
+timer, out-of-combat, and a non-weapon class all pass. -/
+theorem weaponThrottleBlocks_pins :
+    weaponThrottleBlocks 2 true 1500 = true ∧
+    weaponThrottleBlocks 2 true 0 = false ∧
+    weaponThrottleBlocks 2 false 1500 = false ∧
+    weaponThrottleBlocks 4 true 1500 = false := by
+  decide
+
+/-- Throttle arm: a rogue's in-combat weapon swap restarts
+the timer to 1000 (`CLASS_ROGUE = 4`). -/
+theorem weaponThrottleArm_rogue_pin :
+    weaponThrottleArm 2 17 true true 0 = 1000 :=
+  rfl
+
+/-- Throttle arm: a non-rogue's in-combat weapon swap
+restarts the timer to 1500 (the 1.7.0 rule). -/
+theorem weaponThrottleArm_nonrogue_pin :
+    weaponThrottleArm 2 17 true false 0 = 1500 :=
+  rfl
+
+/-- Oracle asymmetry: a relic arms the timer
+(`Player.cpp:10286`) but is never gated
+(`Player.cpp:9658` reads the weapon class only). -/
+theorem weaponThrottleArm_relic_pins :
+    weaponThrottleArm 4 28 true false 0 = 1500 ∧
+    weaponThrottleBlocks 4 true 1500 = false := by
+  decide
+
+/-- A running timer is never restarted by a further equip
+(C++ `m_weaponChangeTimer == 0` guard). -/
+theorem weaponThrottleArm_running_no_restart :
+    weaponThrottleArm 2 17 true false 750 = 750 :=
+  rfl
+
+/-- Out-of-combat equips never start the timer. -/
+theorem weaponThrottleArm_calm_noop :
+    weaponThrottleArm 2 17 false false 0 = 0 :=
+  rfl
+
+/-- Non-weapon, non-relic equips never start the timer. -/
+theorem weaponThrottleArm_nonweapon_noop :
+    weaponThrottleArm 4 5 true false 0 = 0 :=
+  rfl
+
+/-- Throttle tick pins (C++ `Player.cpp:1203-1209`): zero
+stays zero, an exact diff zeroes, a partial diff
+subtracts, an overshooting diff clamps at zero. -/
+theorem weaponThrottleTick_pins :
+    weaponThrottleTick 0 100 = 0 ∧
+    weaponThrottleTick 1500 1500 = 0 ∧
+    weaponThrottleTick 1500 500 = 1000 ∧
+    weaponThrottleTick 500 600 = 0 := by
+  decide
+
 end AzerothSpec.Equip
