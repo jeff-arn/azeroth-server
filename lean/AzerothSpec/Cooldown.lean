@@ -161,6 +161,12 @@ structure SpellCooldownInfo where
   startRecoveryCategory : Nat
   /-- `start_recovery_time`, fields[134]: the base GCD duration. -/
   startRecoveryTime : Nat
+  /-- `dmg_class`, fields[140] (drives the GCD haste gate,
+  `Player.cpp:21842-21851`: melee 2 / ranged 3 skip haste).
+  Default 0: no cd-trace golden stages a weapon spell
+  (probe-only, GAT-4b precedent), so the default is
+  verdict-inert. -/
+  dmgClass : Nat := 0
 deriving DecidableEq
 
 /-- One item-spell row, the `ItemSpell` fields the duration pick
@@ -270,14 +276,54 @@ def moddedDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
     else (raw : Rat)
   truncToNat (max value 0)
 
-/-- GCD-2: the GCD duration for one cast — `start_recovery_time`
-through the GLOBAL_COOLDOWN (21) mod with the `0` floor (Rust
-`cast.rs:1968-1977`). EXC-GCD-3: C++ clamps a 1500 ms base into
-`[1000, 1500]` under haste (`Player.cpp:21842-21851`); Rust has no
-clamp anywhere in this path, and none is applied here. -/
+/-- `SPELLCATEGORY_GLOBAL` (`SpellDefines.h:1153`): the only
+category whose GCD hastes (`Player.cpp:21842`). -/
+def spellcategoryGlobal : Nat := 133
+
+/-- `SPELL_DAMAGE_CLASS_MELEE` (`SpellDefines.h:190`): hastes never. -/
+def dmgClassMelee : Nat := 2
+
+/-- `SPELL_DAMAGE_CLASS_RANGED` (`SpellDefines.h:191`): hastes never. -/
+def dmgClassRanged : Nat := 3
+
+/-- `SPELL_ATTR_IS_ABILITY` (`SpellDefines.h:781`): hastes never;
+`SPELL_ATTR_USES_RANGED_SLOT` reuses the existing `attrUsesRangedSlot`
+(`SpellDefines.h:778`) above. -/
+def attrIsAbility : Nat := 0x10
+
+/-- Haste-clamp floor (`Player.cpp:21849`). -/
+def gcdHasteMin : Nat := 1000
+
+/-- Haste-clamp ceiling (`Player.cpp:21850`) + the gated base:
+only a modded 1500 ms GCD hastes (`Player.cpp:21842`). -/
+def gcdHasteBase : Nat := 1500
+
+/-- The haste gate (`Player.cpp:21842-21844`): global category,
+modded 1500, player caster (call-site: creatures ride
+`SpellCaster::AddGCD` with no haste), non-melee, non-ranged,
+no uses-ranged-slot, no is-ability. `modded` is the
+post-spellmod value, exactly as C++ reads it. -/
+def gcdHasteApplies (isPlayer : Bool) (spell : SpellCooldownInfo)
+    (modded : Nat) : Bool :=
+  isPlayer && spell.startRecoveryCategory == spellcategoryGlobal
+    && modded == gcdHasteBase && spell.dmgClass != dmgClassMelee
+    && spell.dmgClass != dmgClassRanged
+    && spell.attributes &&& attrUsesRangedSlot == 0
+    && spell.attributes &&& attrIsAbility == 0
+
+/-- GCD-2 + GCD-3: the GCD duration for one cast —
+`start_recovery_time` through the GLOBAL_COOLDOWN (21) mod with
+the `0` floor (Rust `cast.rs` GCD arm), then EXC-GCD-3 CLOSED:
+the haste-scale plus `[1000, 1500]` clamp
+(`Player.cpp:21842-21851`). `haste` is the 1.12.1
+`GetFloatValue(UNIT_MOD_CAST_SPEED)` pin
+(`UpdateFields_1_12_1.h:90`, float). -/
 def gcdDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
-    (gcdMods : SpellModSums) : Nat :=
-  moddedDuration isPlayer spell gcdMods spell.startRecoveryTime
+    (gcdMods : SpellModSums) (haste : Rat) : Nat :=
+  let modded := moddedDuration isPlayer spell gcdMods spell.startRecoveryTime
+  if gcdHasteApplies isPlayer spell modded then
+    Nat.min gcdHasteBase (Nat.max gcdHasteMin (truncToNat ((modded : Rat) * haste)))
+  else modded
 
 /-- Per-category GCD store: C++ `GCDMap` (`Objects/SpellCaster.h:437`,
 `SpellCaster.cpp:2111-2118`) keyed by `StartRecoveryCategory`.
@@ -320,18 +366,18 @@ expired-or-absent (swept observable). A duration modded to `0`
 still inserts `now` when absent, which the strict gate reads as
 ready. EXC-GCD-1 (execution-time arming) stays CLOSED: both sides
 arm at start, exactly once per cast.
-Legged for 557-GCD3/4: duration is still `gcdDuration` only (no
-haste-scale/clamp `:21842-21851`, no tick subtraction
-`:21856-21860`); those arms fill the duration legs.
+Duration is `gcdDuration` with haste (EXC-GCD-3 CLOSED); the
+tick-subtraction leg stays open (EXC-GCD-4: no `:21856-21860`
+subtraction is applied here).
 * EXC-CD-5: C++ category cooldowns flagged global re-arm the GCD
   (`Player.cpp:21974-21984`); nothing in Rust does, and no add
   definition below touches the GCD store. -/
 def armGcd (g : GcdStore) (caster now : Nat) (triggered isPlayer : Bool)
-    (spell : SpellCooldownInfo) (gcdMods : SpellModSums) : GcdStore :=
+    (spell : SpellCooldownInfo) (gcdMods : SpellModSums) (haste : Rat) : GcdStore :=
   if triggered || spell.startRecoveryTime = 0 then g
   else if getGcdCat g caster spell.startRecoveryCategory > now then g
   else
-    let expiry := now + gcdDuration isPlayer spell gcdMods
+    let expiry := now + gcdDuration isPlayer spell gcdMods haste
     ((caster, spell.startRecoveryCategory, expiry) ::
       g.filter fun p => !(p.1 == caster && p.2.1 == spell.startRecoveryCategory))
 
@@ -772,12 +818,13 @@ every cast including triggered ones (C++ `SendSpellCooldown()`
 inside `cast()`, `Spell.cpp:3778`, :3798); only the GCD arm
 checks `triggered`. Returns the new GCD store together with
 the new store. GCD and cooldown mods are separate ops (21 vs 11),
-so their collected sums are separate inputs. -/
+so their collected sums are separate inputs; `haste` is the
+`UNIT_MOD_CAST_SPEED` read the GCD arm scales by. -/
 def onCastExecuted (g : GcdStore) (caster now : Nat) (s : Store)
     (triggered isPlayer : Bool) (spell : SpellCooldownInfo)
-    (gcdMods cooldownMods : SpellModSums)
+    (gcdMods : SpellModSums) (haste : Rat) (cooldownMods : SpellModSums)
     (castItem : Option Nat) (itemRows : List ItemSpellRow) : GcdStore × Store :=
-  let g' := armGcd g caster now triggered isPlayer spell gcdMods
+  let g' := armGcd g caster now triggered isPlayer spell gcdMods haste
   let s' := match castItem with
     | some itemEntry =>
         addCooldownsItem s now caster isPlayer spell itemEntry itemRows

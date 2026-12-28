@@ -58,6 +58,13 @@ const SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY: u32 = 0x0000_2000;
 /// flagged template fails `CANT_BE_DISENCHANTED` even with
 /// a nonzero `DisenchantID` (`Spell.cpp:7457`).
 const ITEM_FLAG_NO_DISENCHANT: u32 = 0x0000_8000;
+/// `SPELLCATEGORY_GLOBAL` (`SpellDefines.h:1153`): the only
+/// `StartRecoveryCategory` whose GCD hastes
+/// (`Player::AddGCD`, `Player.cpp:21842`).
+const SPELLCATEGORY_GLOBAL: u32 = 133;
+/// `SPELL_ATTR_IS_ABILITY` (`SpellDefines.h:781`): hastes never
+/// (`Player.cpp:21842`).
+const SPELL_ATTR_IS_ABILITY: u32 = 0x0000_0010;
 
 /// `CREATE_ITEM` gate denial (`Spell::CheckItems`,
 /// `Spell.cpp:7378-7388`): a non-player target fails loud
@@ -726,7 +733,7 @@ impl Map {
         // golden observability + holdout reads.
         if !options.triggered && spell.start_recovery_time > 0 {
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-            let gcd = self
+            let modded = self
                 .apply_spell_mod(
                     caster,
                     &spell,
@@ -735,7 +742,40 @@ impl Map {
                     true,
                     Some(&mut cast.applied_mods),
                 )
-                .max(0.0) as u32;
+                .max(0.0);
+            // EXC-GCD-3 CLOSED (JEF-557 GCD-3): haste-scale then
+            // clamp to [1000, 1500], faithful to `Player::AddGCD`
+            // (`Player.cpp:21842-21851`). The gate reads the modded
+            // value exactly as C++ does (post-`ApplySpellMod`
+            // `gcdDuration == 1500`): global category
+            // (`SPELLCATEGORY_GLOBAL = 133`, `SpellDefines.h:1153`),
+            // non-melee / non-ranged (`SPELL_DAMAGE_CLASS_MELEE = 2`,
+            // `SPELL_DAMAGE_CLASS_RANGED = 3`, `SpellDefines.h:190-191`),
+            // no `SPELL_ATTR_USES_RANGED_SLOT` (0x2, `:778`), no
+            // `SPELL_ATTR_IS_ABILITY` (0x10, `:781`). Haste is the
+            // 1.12.1 `GetFloatValue(UNIT_MOD_CAST_SPEED)` pin
+            // (`UpdateFields_1_12_1.h:90`, float; the `> 1.11.2`
+            // arm — the `else` int-percent arm is a dead branch at
+            // this pin). Players-only: creature GCDs ride
+            // `SpellCaster::AddGCD` (`SpellCaster.cpp:2111-2118`)
+            // with no haste. A non-positive read (missing record)
+            // fails open to 1.0 so default fixtures stay exact.
+            let mut gcd = modded as u32;
+            if spell.start_recovery_category == SPELLCATEGORY_GLOBAL
+                && gcd == 1500
+                && caster.is_player()
+                && spell.dmg_class != dmg_class::MELEE
+                && spell.dmg_class != dmg_class::RANGED
+                && spell.attributes & SPELL_ATTR_USES_RANGED_SLOT == 0
+                && spell.attributes & SPELL_ATTR_IS_ABILITY == 0
+            {
+                let haste = self.unit_value_f32(caster, offsets::UNIT_MOD_CAST_SPEED);
+                let haste = if haste > 0.0 { haste } else { 1.0 };
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                {
+                    gcd = ((gcd as f32 * haste) as u32).clamp(1000, 1500);
+                }
+            }
             let until = self.now_ms + gcd;
             let gcd_cat = spell.start_recovery_category;
             let now = self.now_ms;

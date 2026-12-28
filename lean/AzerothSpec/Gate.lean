@@ -927,6 +927,7 @@ def cooldownInfo (s : SpellInfo) : SpellCooldownInfo where
   categoryRecoveryTime := s.categoryRecoveryTime
   startRecoveryCategory := s.startRecoveryCategory
   startRecoveryTime := s.startRecoveryTime
+  dmgClass := s.dmgClass
 
 /-- Cast request target (Rust `CastTarget`, spells.rs:260-278).
 Destination coordinates are exact `Rat`; only the variant

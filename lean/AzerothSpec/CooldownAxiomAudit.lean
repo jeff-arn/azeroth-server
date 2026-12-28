@@ -68,6 +68,16 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.moddedDuration_flat_pin
 #print axioms AzerothSpec.Cooldown.moddedDuration_floor_zero_pin
 #print axioms AzerothSpec.Cooldown.gcdDuration_of_not_player
+#print axioms AzerothSpec.Cooldown.gcdHasteApplies_true_pin
+#print axioms AzerothSpec.Cooldown.gcdHasteApplies_nonglobal_pin
+#print axioms AzerothSpec.Cooldown.gcdHasteApplies_creature_pin
+#print axioms AzerothSpec.Cooldown.gcdHasteApplies_melee_pin
+#print axioms AzerothSpec.Cooldown.gcdHasteApplies_slot_pin
+#print axioms AzerothSpec.Cooldown.gcdHasteApplies_modded_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_haste_half_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_haste_double_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_haste_one_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_nonglobal_ignores_haste_pin
 
 /-! ## GCD-1/GCD-3 `armGcd` per-category (EXC-GCD-2 CLOSED, EXC-GCD-6 CLOSED) -/
 #print axioms AzerothSpec.Cooldown.armGcd_of_triggered
@@ -81,6 +91,7 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.armGcd_preserve_pin
 #print axioms AzerothSpec.Cooldown.armGcd_zero_duration_absent_pin
 #print axioms AzerothSpec.Cooldown.armGcd_different_category_pin
+#print axioms AzerothSpec.Cooldown.armGcd_haste_half_pin
 #print axioms AzerothSpec.Cooldown.gcdActiveCat_same_active_pin
 #print axioms AzerothSpec.Cooldown.gcdActiveCat_different_inactive_pin
 

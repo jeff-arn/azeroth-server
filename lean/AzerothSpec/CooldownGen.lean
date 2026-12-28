@@ -79,33 +79,33 @@ open AzerothSpec.Gen
 /-! ## Spell table (shared with the Rust fixture by id) -/
 
 /-- GCD-only probe (category 1). -/
-def s1 : SpellCooldownInfo := ⟨9501, 0, 0, 0, 0, 0, 0, 1, 1500⟩
+def s1 : SpellCooldownInfo := ⟨9501, 0, 0, 0, 0, 0, 0, 1, 1500, 0⟩
 /-- Pure spell-cooldown probe. -/
-def s2 : SpellCooldownInfo := ⟨9502, 0, 0, 0, 0, 8000, 0, 0, 0⟩
+def s2 : SpellCooldownInfo := ⟨9502, 0, 0, 0, 0, 8000, 0, 0, 0, 0⟩
 /-- Category-only probe (Stealth shape, non-event). -/
-def s3 : SpellCooldownInfo := ⟨9503, 38, 0, 0, 0, 0, 10000, 0, 0⟩
+def s3 : SpellCooldownInfo := ⟨9503, 38, 0, 0, 0, 0, 10000, 0, 0, 0⟩
 /-- Both keys + GCD (category 2, unlike `s1`). -/
-def s4 : SpellCooldownInfo := ⟨9504, 7, 0, 0, 0, 8000, 20000, 2, 1500⟩
+def s4 : SpellCooldownInfo := ⟨9504, 7, 0, 0, 0, 8000, 20000, 2, 1500, 0⟩
 /-- Cooldown-on-event hold (timed shape). -/
-def s5 : SpellCooldownInfo := ⟨9505, 0, 0x0200_0000, 0, 0, 6000, 0, 1, 1500⟩
+def s5 : SpellCooldownInfo := ⟨9505, 0, 0x0200_0000, 0, 0, 6000, 0, 1, 1500, 0⟩
 /-- Cooldown-on-event category-only hold. -/
-def s6 : SpellCooldownInfo := ⟨9506, 38, 0x0200_0000, 0, 0, 0, 10000, 0, 0⟩
+def s6 : SpellCooldownInfo := ⟨9506, 38, 0x0200_0000, 0, 0, 0, 10000, 0, 0, 0⟩
 /-- Passive probe. -/
-def s7 : SpellCooldownInfo := ⟨9507, 0, 0x40, 0, 0, 8000, 0, 1, 1500⟩
+def s7 : SpellCooldownInfo := ⟨9507, 0, 0x40, 0, 0, 8000, 0, 1, 1500, 0⟩
 /-- Double-mod probe (mirrors the CD3 7100/8100 pins at +100 flat). -/
-def s8 : SpellCooldownInfo := ⟨9508, 9, 0, 0, 0, 7000, 8000, 1, 1500⟩
+def s8 : SpellCooldownInfo := ⟨9508, 9, 0, 0, 0, 7000, 8000, 1, 1500, 0⟩
 /-- GCD-mod probe. -/
-def s9 : SpellCooldownInfo := ⟨9509, 0, 0, 0, 0, 0, 0, 1, 1500⟩
+def s9 : SpellCooldownInfo := ⟨9509, 0, 0, 0, 0, 0, 0, 1, 1500, 0⟩
 /-- Zero-GCD-base probe (EXC-GCD-6). -/
-def s10 : SpellCooldownInfo := ⟨9510, 0, 0, 0, 0, 0, 0, 0, 0⟩
+def s10 : SpellCooldownInfo := ⟨9510, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 /-- Ignore-caster-mods probe. -/
-def s11 : SpellCooldownInfo := ⟨9511, 0, 0, 0, 0x2000_0000, 7000, 0, 1, 1500⟩
+def s11 : SpellCooldownInfo := ⟨9511, 0, 0, 0, 0x2000_0000, 7000, 0, 1, 1500, 0⟩
 /-- Item-path probe. -/
-def s12 : SpellCooldownInfo := ⟨9512, 5, 0, 0, 0, 5000, 9000, 0, 0⟩
+def s12 : SpellCooldownInfo := ⟨9512, 5, 0, 0, 0, 5000, 9000, 0, 0, 0⟩
 /-- Timed probe (W2b): S4's cooldown shape with a real 500 ms cast
 on the Rust side (the Lean fold scripts start/finish times
 directly; cast timers themselves are W3 scope). -/
-def s13 : SpellCooldownInfo := ⟨9513, 7, 0, 0, 0, 8000, 20000, 2, 1500⟩
+def s13 : SpellCooldownInfo := ⟨9513, 7, 0, 0, 0, 8000, 20000, 2, 1500, 0⟩
 
 def spellById : Nat → SpellCooldownInfo
   | 9501 => s1
@@ -418,8 +418,10 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
       match castGate st.gcd s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
       | some code => (s!"deny:{code}", st)
       | none =>
+          -- No cd-trace step stages haste: the default 1.0 read is
+          -- exact (players materialize 1.0; the gate needs 133).
           let (g', store') := onCastExecuted st.gcd s.caster s.now st.store
-            s.triggered s.isPlayer info t.gcdMods t.cdMods s.item rows
+            s.triggered s.isPlayer info t.gcdMods 1 t.cdMods s.item rows
           ("allow", ⟨g', store'⟩)
   | .start =>
       let rows := match s.item with | some e => itemRows e | none => []
@@ -427,7 +429,7 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
       match castGate st.gcd s.now s.triggered s.isPlayer false st.store s.caster info s.item rows with
       | some code => (s!"deny:{code}", st)
       | none =>
-          let g' := armGcd st.gcd s.caster s.now s.triggered s.isPlayer info t.gcdMods
+          let g' := armGcd st.gcd s.caster s.now s.triggered s.isPlayer info t.gcdMods 1
           ("allow", ⟨g', st.store⟩)
   | .finish =>
       let rows := match s.item with | some e => itemRows e | none => []

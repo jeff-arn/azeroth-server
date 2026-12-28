@@ -23,10 +23,12 @@ statements needs that scope bound, which CD4 traces enforce.
 Named exceptions stay named, never silently closed. Where Rust and
 the C++ oracle diverge, the theorems pin the modeled (Rust) side
 only and say so: `addCooldowns_plain_cat_double_mod_pin` (EXC-CD-8),
-and `moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-3/4 and
+and `moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-4 and
 EXC-CD-5/10 describe behavior with no Rust counterpart to pin
-(legged duration lines for 557-GCD3/4); they remain recorded at
-their model definitions. EXC-GCD-1 is closed (W2b):
+(the tick-subtraction leg for 557-GCD4 remains recorded at its
+model definition); EXC-GCD-3 is CLOSED by 557-GCD3 (haste-scale
+plus [1000, 1500] clamp, pinned by the `gcdDuration_haste_*` and
+`gcdHasteApplies_*` theorems below). EXC-GCD-1 is closed (W2b):
 both sides arm the GCD at cast start, pinned by the
 `onCastExecuted` shape theorems together with the split-phase pins
 below (`onCastFinished_*`, `resetGcd_*`, `start_finish_*`).
@@ -73,6 +75,20 @@ def plainSpell : SpellCooldownInfo where
   recoveryTime := 2000
   categoryRecoveryTime := 3000
   startRecoveryCategory := 0
+  startRecoveryTime := 1500
+
+/-- Fixture: a global-category spell (133) with a 1500 ms base,
+the only shape whose GCD hastes (`Player.cpp:21842`). `dmgClass`
+0 is neither melee nor ranged; attributes carry neither
+uses-ranged-slot nor is-ability. -/
+def globalSpell : SpellCooldownInfo where
+  id := 104
+  category := 7
+  attributes := 0
+  attributesEx3 := 0
+  recoveryTime := 2000
+  categoryRecoveryTime := 3000
+  startRecoveryCategory := 133
   startRecoveryTime := 1500
 
 /-- Fixture: an ordinary timed spell with no category, so the
@@ -440,19 +456,96 @@ theorem moddedDuration_floor_zero_pin :
     truncToNat, ratFloor, attrEx3IgnoreCasterModifiers]
 
 /-- GCD-2 for non-players: the GCD duration is the raw
-`start_recovery_time`. -/
+`start_recovery_time`, whatever the haste reads — creatures ride
+`SpellCaster::AddGCD` with no haste (`SpellCaster.cpp:2111-2118`). -/
 theorem gcdDuration_of_not_player (sp : SpellCooldownInfo)
-    (mods : SpellModSums) :
-    gcdDuration false sp mods = sp.startRecoveryTime :=
-  moddedDuration_of_not_player sp mods sp.startRecoveryTime
+    (mods : SpellModSums) (haste : Rat) :
+    gcdDuration false sp mods haste = sp.startRecoveryTime := by
+  unfold gcdDuration gcdHasteApplies
+  rw [moddedDuration_of_not_player]
+  simp
+
+/-- EXC-GCD-3 CLOSED (haste gate applies): global category, modded
+1500, player, non-melee/ranged, no slot/ability bits. -/
+theorem gcdHasteApplies_true_pin :
+    gcdHasteApplies true globalSpell 1500 = true := by
+  decide
+
+/-- EXC-GCD-3 CLOSED (gate rejects non-global): a startcat-1 spell
+never hastes, even at modded 1500. -/
+theorem gcdHasteApplies_nonglobal_pin :
+    gcdHasteApplies true plainSpell 1500 = false := by
+  decide
+
+/-- EXC-GCD-3 CLOSED (gate rejects creatures): a global spell on a
+non-player never hastes. -/
+theorem gcdHasteApplies_creature_pin :
+    gcdHasteApplies false globalSpell 1500 = false := by
+  decide
+
+/-- EXC-GCD-3 CLOSED (gate rejects melee): a melee global spell
+never hastes. -/
+theorem gcdHasteApplies_melee_pin :
+    gcdHasteApplies true { globalSpell with dmgClass := 2 } 1500 = false := by
+  decide
+
+/-- EXC-GCD-3 CLOSED (gate rejects uses-ranged-slot): a slotted
+global spell never hastes. -/
+theorem gcdHasteApplies_slot_pin :
+    gcdHasteApplies true { globalSpell with attributes := 0x2 } 1500 = false := by
+  decide
+
+/-- EXC-GCD-3 CLOSED (gate reads the modded value): a modded 900
+never hastes, even global. -/
+theorem gcdHasteApplies_modded_pin :
+    gcdHasteApplies true globalSpell 900 = false := by
+  decide
+
+/-- EXC-GCD-3 CLOSED (haste 0.5): 1500 scales to 750, clamped to
+the 1000 floor. -/
+theorem gcdDuration_haste_half_pin :
+    gcdDuration true globalSpell ⟨0, 0⟩ (1/2) = 1000 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, globalSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
+    attrIsAbility]
+
+/-- EXC-GCD-3 CLOSED (haste 2.0): 1500 scales to 3000, clamped to
+the 1500 ceiling. -/
+theorem gcdDuration_haste_double_pin :
+    gcdDuration true globalSpell ⟨0, 0⟩ 2 = 1500 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, globalSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
+    attrIsAbility]
+
+/-- EXC-GCD-3 CLOSED (haste 1.0): 1500 stays 1500. -/
+theorem gcdDuration_haste_one_pin :
+    gcdDuration true globalSpell ⟨0, 0⟩ 1 = 1500 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, globalSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
+    attrIsAbility]
+
+/-- EXC-GCD-3 CLOSED (non-global ignores haste): a startcat-1
+1500-base spell stays 1500 at haste 0.5 (the `gcd-mod` golden
+shape, which mods to 900 instead, is unaffected by this arm). -/
+theorem gcdDuration_nonglobal_ignores_haste_pin :
+    gcdDuration true plainSpell ⟨0, 0⟩ (1/2) = 1500 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, plainSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase]
 
 /-! ## GCD-1/GCD-3 arming: `armGcd` per-category emplace -/
 
 /-- GCD-1: triggered casts skip the GCD entirely — the store is
 returned unchanged, whatever the spell would have armed. -/
 theorem armGcd_of_triggered (g : GcdStore) (c now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums) :
-    armGcd g c now true ip sp mods = g := by
+    (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat) :
+    armGcd g c now true ip sp mods haste = g := by
   simp [armGcd]
 
 /-- EXC-GCD-6 CLOSED not-a-bug (agreement pin): a spell with
@@ -462,19 +555,19 @@ return pre-record; Rust `start_recovery_time > 0` gate agrees).
 A `+flat` GCD mod on such a spell is discarded by this gate. -/
 theorem armGcd_of_startRecoveryTime_zero (g : GcdStore) (c now : Nat)
     (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
-    (h : sp.startRecoveryTime = 0) :
-    armGcd g c now false ip sp mods = g := by
+    (haste : Rat) (h : sp.startRecoveryTime = 0) :
+    armGcd g c now false ip sp mods haste = g := by
   simp [armGcd, h]
 
 /-- GCD-1/GCD-3 armed value, absent-or-expired case: with no ACTIVE
 same-category entry, the arm inserts `now + gcd` for that
 category. -/
 theorem armGcd_armed_absent (g : GcdStore) (c now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (h : sp.startRecoveryTime ≠ 0)
     (ha : getGcdCat g c sp.startRecoveryCategory ≤ now) :
-    getGcdCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory =
-      now + gcdDuration ip sp mods := by
+    getGcdCat (armGcd g c now false ip sp mods haste) c sp.startRecoveryCategory =
+      now + gcdDuration ip sp mods haste := by
   have hnot : ¬ now < getGcdCat g c sp.startRecoveryCategory := Nat.not_lt.mpr ha
   simp [armGcd, h, hnot]
   simp [getGcdCat]
@@ -483,60 +576,61 @@ theorem armGcd_armed_absent (g : GcdStore) (c now : Nat) (ip : Bool)
 leg): with an ACTIVE same-category entry, the arm keeps the old
 expiry, never overwriting down (or up). -/
 theorem armGcd_preserve_active (g : GcdStore) (c now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (h : sp.startRecoveryTime ≠ 0)
     (ha : now < getGcdCat g c sp.startRecoveryCategory) :
-    armGcd g c now false ip sp mods = g := by
+    armGcd g c now false ip sp mods haste = g := by
   simp [armGcd, h, ha]
 
 /-- Ordering: an armed category expiry is never before the arming
 instant (absent case inserts `now + dur`; active case preserves an
 expiry `> now`). -/
 theorem now_le_armGcd_armed (g : GcdStore) (c now : Nat) (ip : Bool)
-    (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (h : sp.startRecoveryTime ≠ 0) :
-    now ≤ getGcdCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory := by
+    now ≤ getGcdCat (armGcd g c now false ip sp mods haste) c sp.startRecoveryCategory := by
   by_cases ha : now < getGcdCat g c sp.startRecoveryCategory
-  · rw [armGcd_preserve_active g c now ip sp mods h ha]
+  · rw [armGcd_preserve_active g c now ip sp mods haste h ha]
     omega
   · have hale : getGcdCat g c sp.startRecoveryCategory ≤ now :=
       Nat.le_of_not_gt ha
-    rw [armGcd_armed_absent g c now ip sp mods h hale]
+    rw [armGcd_armed_absent g c now ip sp mods haste h hale]
     omega
 
 /-- Ordering boundary, absent case: the armed category equals the
 arming instant exactly when the duration modded to `0` — the cast
 is then immediately re-castable (GCD-3 floor outcome). -/
 theorem armGcd_armed_absent_eq_now_iff (g : GcdStore) (c now : Nat)
-    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (h : sp.startRecoveryTime ≠ 0)
     (ha : getGcdCat g c sp.startRecoveryCategory ≤ now) :
-    getGcdCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory = now ↔
-      gcdDuration ip sp mods = 0 := by
-  rw [armGcd_armed_absent g c now ip sp mods h ha]
+    getGcdCat (armGcd g c now false ip sp mods haste) c sp.startRecoveryCategory = now ↔
+      gcdDuration ip sp mods haste = 0 := by
+  rw [armGcd_armed_absent g c now ip sp mods haste h ha]
   omega
 
 /-- With a positive modded duration, the just-armed category (absent
 case) blocks an immediate same-category recast. -/
 theorem gcdActiveCat_armGcd_of_pos (g : GcdStore) (c now : Nat)
-    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (hs : sp.startRecoveryTime ≠ 0)
     (ha : getGcdCat g c sp.startRecoveryCategory ≤ now)
-    (h : 0 < gcdDuration ip sp mods) :
-    gcdActiveCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory now = true := by
-  rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods hs ha]
+    (h : 0 < gcdDuration ip sp mods haste) :
+    gcdActiveCat (armGcd g c now false ip sp mods haste) c sp.startRecoveryCategory now = true := by
+  rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods haste hs ha]
   simp
   omega
 
 /-- With a zero modded duration, the absent-case insert leaves
 `expiry = now`, which the strict gate reads as ready. -/
 theorem gcdActiveCat_armGcd_of_zero (g : GcdStore) (c now : Nat)
-    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums)
+    (ip : Bool) (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (hs : sp.startRecoveryTime ≠ 0)
     (ha : getGcdCat g c sp.startRecoveryCategory ≤ now)
-    (h : gcdDuration ip sp mods = 0) :
-    gcdActiveCat (armGcd g c now false ip sp mods) c sp.startRecoveryCategory now = false := by
-  rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods hs ha, h]
+    (h : gcdDuration ip sp mods haste = 0) :
+    gcdActiveCat (armGcd g c now false ip sp mods haste) c
+      sp.startRecoveryCategory now = false := by
+  rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods haste hs ha, h]
   simp
 
 /-- Emplace, not overwrite, pin (CLOSED GCD-2, GCD-4 latent): an
@@ -544,25 +638,37 @@ ACTIVE category at 10000 is preserved by a fresh cast that would
 otherwise arm `100 + 1500 = 1600` (never shrunk; old scalar
 `armGcd_shrink_pin` falsified by the map). -/
 theorem armGcd_preserve_pin :
-    getGcdCat (armGcd [(0, 0, 10000)] 0 100 false false holdSpell ⟨0, 0⟩) 0 0 = 10000 := by
-  norm_num [armGcd, getGcdCat, gcdDuration, moddedDuration, holdSpell, truncToNat,
-    ratFloor]
+    getGcdCat (armGcd [(0, 0, 10000)] 0 100 false false holdSpell ⟨0, 0⟩ 1) 0 0 = 10000 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, gcdHasteApplies, moddedDuration,
+    holdSpell, truncToNat, ratFloor, spellcategoryGlobal, gcdHasteBase]
 
 /-- Zero-duration absent pin: a `-1500` flat GCD mod on a 1500 ms
 base inserts `now` when the category is absent. -/
 theorem armGcd_zero_duration_absent_pin :
-    getGcdCat (armGcd [] 0 5000 false true plainSpell ⟨-1500, 0⟩) 0 0 = 5000 := by
-  norm_num [armGcd, getGcdCat, gcdDuration, moddedDuration, plainSpell, spellModApply,
-    truncToNat, ratFloor, ignoresCasterMods,
-    attrEx3IgnoreCasterModifiers]
+    getGcdCat (armGcd [] 0 5000 false true plainSpell ⟨-1500, 0⟩ 1) 0 0 = 5000 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, gcdHasteApplies, moddedDuration,
+    plainSpell, spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase]
 
 /-- Different categories do not interfere: arming category 2 leaves
 a category-1 expiry untouched. -/
 theorem armGcd_different_category_pin :
     getGcdCat (armGcd [(0, 1, 1500)] 0 1000 false true
-      { plainSpell with startRecoveryCategory := 2 } ⟨0, 0⟩) 0 1 = 1500 := by
-  norm_num [armGcd, getGcdCat, gcdDuration, moddedDuration, plainSpell,
-    truncToNat, ratFloor, ignoresCasterMods, attrEx3IgnoreCasterModifiers]
+      { plainSpell with startRecoveryCategory := 2 } ⟨0, 0⟩ 1) 0 1 = 1500 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, gcdHasteApplies, moddedDuration,
+    plainSpell, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase]
+
+/-- EXC-GCD-3 CLOSED (arm with haste): arming a global 1500-base
+spell at haste 0.5 inserts `now + 1000` (the clamped floor). -/
+theorem armGcd_haste_half_pin :
+    getGcdCat (armGcd [] 0 2000 false true globalSpell ⟨0, 0⟩ (1/2)) 0 133
+      = 3000 := by
+  norm_num [armGcd, getGcdCat, gcdDuration, gcdHasteApplies, moddedDuration,
+    globalSpell, spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
+    attrIsAbility]
 
 /-- Per-category activity pins: same category active blocks,
 different category does not (the CLOSED GCD-2 shape). -/
@@ -1283,26 +1389,29 @@ and the instant combined step is exactly start-then-finish at one
 path touches the store (also the EXC-CD-5 absence — no category
 route back into the GCD exists in the model). -/
 theorem onCastExecuted_fst (g : GcdStore) (c now : Nat) (s : Store)
-    (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (tr ip : Bool) (sp : SpellCooldownInfo) (gm : SpellModSums)
+    (haste : Rat) (cm : SpellModSums)
     (ci : Option Nat) (rows : List ItemSpellRow) :
-    (onCastExecuted g c now s tr ip sp gm cm ci rows).1 =
-      armGcd g c now tr ip sp gm := by
+    (onCastExecuted g c now s tr ip sp gm haste cm ci rows).1 =
+      armGcd g c now tr ip sp gm haste := by
   simp [onCastExecuted]
 
 /-- Without a cast item, the store half is the plain unforced add,
 for either `triggered` value. -/
 theorem onCastExecuted_snd_none (g : GcdStore) (c now : Nat) (s : Store)
-    (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (tr ip : Bool) (sp : SpellCooldownInfo) (gm : SpellModSums)
+    (haste : Rat) (cm : SpellModSums)
     (rows : List ItemSpellRow) :
-    (onCastExecuted g c now s tr ip sp gm cm none rows).2 =
+    (onCastExecuted g c now s tr ip sp gm haste cm none rows).2 =
       addCooldowns s now c ip sp cm none := by
   simp [onCastExecuted]
 
 /-- With a cast item, the store half is the item add. -/
 theorem onCastExecuted_snd_some (g : GcdStore) (c now : Nat) (s : Store)
-    (tr ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (tr ip : Bool) (sp : SpellCooldownInfo) (gm : SpellModSums)
+    (haste : Rat) (cm : SpellModSums)
     (ie : Nat) (rows : List ItemSpellRow) :
-    (onCastExecuted g c now s tr ip sp gm cm (some ie) rows).2 =
+    (onCastExecuted g c now s tr ip sp gm haste cm (some ie) rows).2 =
       addCooldownsItem s now c ip sp ie rows cm := by
   simp [onCastExecuted]
 
@@ -1311,11 +1420,12 @@ leaves the GCD store unchanged while its store half is still the
 add — cooldowns are added for triggered casts, only the GCD arm
 skips. -/
 theorem onCastExecuted_triggered_fst (g : GcdStore) (c now : Nat) (s : Store)
-    (ip : Bool) (sp : SpellCooldownInfo) (gm cm : SpellModSums)
+    (ip : Bool) (sp : SpellCooldownInfo) (gm : SpellModSums)
+    (haste : Rat) (cm : SpellModSums)
     (ci : Option Nat) (rows : List ItemSpellRow) :
-    (onCastExecuted g c now s true ip sp gm cm ci rows).1 = g := by
+    (onCastExecuted g c now s true ip sp gm haste cm ci rows).1 = g := by
   rw [onCastExecuted_fst]
-  exact armGcd_of_triggered g c now ip sp gm
+  exact armGcd_of_triggered g c now ip sp gm haste
 
 /-! ## W2b split-phase pins: `onCastFinished`, `resetGcd`, start/finish bridge
 
@@ -1374,20 +1484,20 @@ theorem resetGcd_of_startRecoveryTime_zero (g : GcdStore) (c : Nat)
 step: the proven pin closing EXC-GCD-1. -/
 theorem start_finish_eq_onCastExecuted (g : GcdStore) (c now : Nat) (s : Store)
     (tr ip : Bool) (sp : SpellCooldownInfo)
-    (gm cm : SpellModSums) (ci : Option Nat)
+    (gm : SpellModSums) (haste : Rat) (cm : SpellModSums) (ci : Option Nat)
     (rows : List ItemSpellRow) :
-    onCastFinished (armGcd g c now tr ip sp gm) now s c ip sp cm ci rows =
-      onCastExecuted g c now s tr ip sp gm cm ci rows := by
+    onCastFinished (armGcd g c now tr ip sp gm haste) now s c ip sp cm ci rows =
+      onCastExecuted g c now s tr ip sp gm haste cm ci rows := by
   simp [onCastFinished, onCastExecuted]
 
 /-- The GCD half of a start/finish pair uses START time only: the
 finish instant cannot move the stamp, however late it lands. -/
 theorem start_finish_gcd_uses_start (g : GcdStore) (c n1 n2 : Nat) (s : Store)
     (tr ip : Bool) (sp : SpellCooldownInfo)
-    (gm cm : SpellModSums) (ci : Option Nat)
+    (gm : SpellModSums) (haste : Rat) (cm : SpellModSums) (ci : Option Nat)
     (rows : List ItemSpellRow) :
-    (onCastFinished (armGcd g c n1 tr ip sp gm) n2 s c ip sp cm ci rows).1 =
-      armGcd g c n1 tr ip sp gm := by
+    (onCastFinished (armGcd g c n1 tr ip sp gm haste) n2 s c ip sp cm ci rows).1 =
+      armGcd g c n1 tr ip sp gm haste := by
   simp [onCastFinished]
 
 /-! ## CD-9 aura-fade conversion: `startEventCooldown` -/

@@ -12065,7 +12065,6 @@ fn probe_t1kh_557_gcd2_per_category() {
 /// haste ignored outright, unclamped 1500 (until 3500). The haste-2.0
 /// pin (C++ `min(3000,1500)` = 1500) passes now and later.
 #[test]
-#[ignore = "banked RED for JEF-557 GCD-3 (un-ignore in fix commit)"]
 fn probe_t1kh_557_gcd3_clamp() {
     let mut stores = trace_stores();
     let mut s = gate_spell(91753);
