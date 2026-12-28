@@ -359,6 +359,10 @@ impl Map {
                 },
             );
         }
+        // EXC-CD-8 CLOSED (JEF-558): blizzlike choosing
+        // (`Player.cpp:21933-21937`): mod exactly one of
+        // (rec, catRec) — `rec` when nonzero, else the
+        // category time when present.
         let mut spell_recovery = 0;
         if base_recovery > 0 {
             let recovery = self.modded_cooldown(caster, spell, base_recovery, Some(applied_mods));
@@ -375,8 +379,22 @@ impl Map {
                 );
                 spell_recovery = recovery;
             }
-        }
-        if spell.category != 0 && spell.category_recovery_time > 0 {
+            if spell.category != 0 && spell.category_recovery_time > 0 {
+                let recovery = spell.category_recovery_time;
+                if recovery > 0 {
+                    self.cooldowns.insert(
+                        (caster, spell.category | 0x8000_0000),
+                        CooldownEntry {
+                            expiry_ms: self.now_ms + recovery,
+                            item_id: 0,
+                            permanent,
+                            category: 0,
+                            spell_id: spell.id,
+                        },
+                    );
+                }
+            }
+        } else if spell.category != 0 && spell.category_recovery_time > 0 {
             let recovery = self.modded_cooldown(
                 caster,
                 spell,
@@ -545,20 +563,37 @@ impl Map {
             self.cooldowns
                 .remove(&(caster, held_category | 0x8000_0000));
         }
-        let recovery = self.modded_cooldown(caster, spell, rec, None);
-        if recovery > 0 {
-            self.cooldowns.insert(
-                (caster, spell.id),
-                CooldownEntry {
-                    expiry_ms: self.now_ms + recovery,
-                    item_id,
-                    permanent: false,
-                    category,
-                    spell_id: spell.id,
-                },
-            );
-        }
-        if category != 0 && cat_rec > 0 {
+        // EXC-CD-8 CLOSED (JEF-558) fade fold-in: same blizzlike
+        // choosing on the re-add (`Player.cpp:21933-21937`
+        // via the `haveToSendEvent` re-add): mod exactly one
+        // of (rec, catRec).
+        if rec > 0 {
+            let recovery = self.modded_cooldown(caster, spell, rec, None);
+            if recovery > 0 {
+                self.cooldowns.insert(
+                    (caster, spell.id),
+                    CooldownEntry {
+                        expiry_ms: self.now_ms + recovery,
+                        item_id,
+                        permanent: false,
+                        category,
+                        spell_id: spell.id,
+                    },
+                );
+            }
+            if category != 0 && cat_rec > 0 {
+                let cat_recovery = cat_rec;
+                if cat_recovery > 0 {
+                    self.cooldowns.insert(
+                        (caster, category | 0x8000_0000),
+                        CooldownEntry {
+                            spell_id: spell.id,
+                            ..CooldownEntry::timed(self.now_ms + cat_recovery)
+                        },
+                    );
+                }
+            }
+        } else if category != 0 && cat_rec > 0 {
             let cat_recovery = self.modded_cooldown(caster, spell, cat_rec, None);
             if cat_recovery > 0 {
                 self.cooldowns.insert(

@@ -22,8 +22,12 @@ statements needs that scope bound, which CD4 traces enforce.
 
 Named exceptions stay named, never silently closed. Where Rust and
 the C++ oracle diverge, the theorems pin the modeled (Rust) side
-only and say so: `addCooldowns_plain_category_double_mod_pin` (EXC-CD-8),
-and `moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-4 is
+only and say so: `moddedDuration_floor_zero_pin` (EXC-CD-9).
+EXC-CD-8 is CLOSED by JEF-558 (single-mod choosing + fade fold-in:
+`addCooldowns_plain_category_single_mod_pin`,
+`addCooldowns_category_lookup` raw arm,
+`addCooldowns_category_modded_lookup` zero arm,
+`startEventCooldown_*single_mod_*` fade arms). EXC-GCD-4 is
 CLOSED by JEF-558 GCD-4 (map-update subtraction, `gcdDuration_*`
 pins below); EXC-CD-5 is CLOSED by JEF-558 CD-5
 (`armGcdCategory_*` + `rearmAfterPlain_*` pins below); EXC-CD-10
@@ -1269,47 +1273,64 @@ theorem addCooldowns_spell_lookup (s : Store) (now c : Nat) (ip : Bool)
     lookup (addCooldowns s now c ip sp cm none) c sp.id =
       some ⟨now + moddedDuration ip sp cm sp.recoveryTime, 0,
         cooldownOnEvent sp, sp.category, sp.id⟩ := by
+  have hrecne : sp.recoveryTime ≠ 0 := Nat.ne_of_gt hrec
   unfold addCooldowns
-  split_ifs with h1 h2
-  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
-      Bool.false_eq_true]
-  · simp_all only [Bool.true_eq_false]
-  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
-      Bool.false_eq_true, not_false_eq_true, Bool.not_eq_true, decide_not,
-      gt_iff_lt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
-      decide_eq_false_iff_not, decide_eq_true_eq, decide_true, Bool.and_self,
-      ↓reduceIte, Bool.true_and, Bool.and_true]
-    split_ifs
-    all_goals
-      have hne' : ¬(c = c ∧ sp.id = categoryKey sp.category) :=
-        fun hh => hkey hh.2
-    all_goals
-      first
-        | rw [lookup_insert_other _ _ _ _ _ _ hne', lookup_insert_self]
-        | exact lookup_insert_self _ _ _ _
+  simp only [Option.isNone_none, hpass, hguard, hrec, hmod, hrecne,
+    ne_eq, gt_iff_lt, decide_not, decide_true, decide_false,
+    decide_eq_true_eq, decide_eq_false_iff_not,
+    Bool.and_false, Bool.false_eq_true, Bool.and_self,
+    Bool.and_self_right, Bool.and_eq_true, Bool.true_and,
+    Bool.false_and, Bool.not_eq_eq_eq_not, Bool.not_true,
+    ↓reduceIte]
+  have hne' : ¬(c = c ∧ sp.id = categoryKey sp.category) :=
+    fun hh => hkey hh.2
+  split
+  · rw [lookup_insert_other _ _ _ _ _ _ hne']
+    exact lookup_insert_self _ _ _ _
+  · exact lookup_insert_self _ _ _ _
 
-/-- Plain add, category entry: the category insert runs last, so
-the tagged key holds `now + moddedDuration categoryRecovery` with
-no item and no recorded category. No key hypothesis is needed. -/
+/-- Plain add, category entry, spell-nonzero arm (EXC-CD-8
+CLOSED choosing): when the spell recovery is nonzero the single
+allowed mod lands on the spell half, so the tagged key holds the
+RAW `now + categoryRecoveryTime` with no item and no recorded
+category. No key hypothesis is needed. -/
 theorem addCooldowns_category_lookup (s : Store) (now c : Nat) (ip : Bool)
     (sp : SpellCooldownInfo) (cm : SpellModSums)
     (hpass : isPassive sp = false)
     (hguard : unexpiredGuardBlocks s now c sp.id = false)
+    (hrec : 0 < sp.recoveryTime)
+    (hcat : sp.category ≠ 0) (hcatrec : 0 < sp.categoryRecoveryTime) :
+    lookup (addCooldowns s now c ip sp cm none) c (categoryKey sp.category) =
+      some ⟨now + sp.categoryRecoveryTime, 0,
+        cooldownOnEvent sp, 0, sp.id⟩ := by
+  unfold addCooldowns
+  simp only [Option.isNone_none, hpass, hguard, hrec, hcat, hcatrec,
+    ne_eq, gt_iff_lt, not_false_eq_true, decide_true,
+    decide_eq_true_eq, Bool.and_false, Bool.false_eq_true,
+    Bool.and_self, Bool.true_and, Bool.and_true, Bool.and_eq_true,
+    ↓reduceIte]
+  exact lookup_insert_self _ _ _ _
+
+/-- Plain add, category entry, spell-zero arm (EXC-CD-8 CLOSED
+choosing): when the spell recovery is zero the single allowed mod
+lands on the category half, so the tagged key holds
+`now + moddedDuration categoryRecovery`. -/
+theorem addCooldowns_category_modded_lookup (s : Store) (now c : Nat) (ip : Bool)
+    (sp : SpellCooldownInfo) (cm : SpellModSums)
+    (hpass : isPassive sp = false)
+    (hguard : unexpiredGuardBlocks s now c sp.id = false)
+    (hrec : sp.recoveryTime = 0)
     (hcat : sp.category ≠ 0) (hcatrec : 0 < sp.categoryRecoveryTime)
     (hmod : 0 < moddedDuration ip sp cm sp.categoryRecoveryTime) :
     lookup (addCooldowns s now c ip sp cm none) c (categoryKey sp.category) =
       some ⟨now + moddedDuration ip sp cm sp.categoryRecoveryTime, 0,
         cooldownOnEvent sp, 0, sp.id⟩ := by
   unfold addCooldowns
-  split_ifs with h1 h2
-  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
-      Bool.false_eq_true]
-  · simp_all only [Bool.true_eq_false]
-  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
-      Bool.false_eq_true, not_false_eq_true, Bool.not_eq_true, decide_true,
-      gt_iff_lt, Bool.and_self, ↓reduceIte, Bool.and_eq_true,
-      decide_eq_true_eq, Bool.true_and, Bool.and_true]
-    exact lookup_insert_self _ _ _ _
+  simp only [Option.isNone_none, hpass, hguard, hrec, hcat, hcatrec,
+    hmod, ne_eq, gt_iff_lt, lt_self_iff_false, not_false_eq_true,
+    decide_true, decide_false, Bool.and_false, Bool.false_eq_true,
+    Bool.and_self, Bool.true_and, Bool.and_true, ↓reduceIte]
+  exact lookup_insert_self _ _ _ _
 
 /-- Monotonicity of the written spell expiry in `now`: the same
 unblocked plain add at a later clock writes a no-earlier spell
@@ -1357,24 +1378,28 @@ theorem addCooldowns_hold_lookup (s : Store) (now c : Nat) (ip : Bool)
     lookup (addCooldowns s now c ip sp cm none) c sp.id =
       some ⟨now + sp.categoryRecoveryTime, 0, true, sp.category, sp.id⟩ := by
   unfold addCooldowns
-  split_ifs with h1 h2
-  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
-      Bool.false_eq_true]
-  · simp_all only [Bool.true_eq_false]
-  · simp_all only [ne_eq, Option.isNone_none, Bool.and_false,
-      Bool.false_eq_true, not_false_eq_true, Bool.not_eq_true, decide_not,
-      gt_iff_lt, decide_true, Bool.and_true, Bool.and_eq_true,
-      Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_false_iff_not,
-      decide_eq_true_eq, lt_self_iff_false, decide_false, Bool.false_and,
-      ↓reduceIte, Bool.and_self]
-    split_ifs
-    all_goals
-      have hne' : ¬(c = c ∧ sp.id = categoryKey sp.category) :=
-        fun hh => hkey hh.2
-    all_goals
-      first
-        | rw [lookup_insert_other _ _ _ _ _ _ hne', lookup_insert_self]
-        | exact lookup_insert_self _ _ _ _
+  simp only [Option.isNone_none, hpass, hguard, hrec, hcatrec, hperm,
+    ne_eq, gt_iff_lt, lt_self_iff_false, decide_not, decide_true,
+    decide_false, decide_eq_true_eq, decide_eq_false_iff_not,
+    ite_not, Bool.and_false, Bool.false_eq_true, Bool.and_self,
+    Bool.and_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
+    Bool.not_true, ↓reduceIte]
+  have hne' : ¬(c = c ∧ sp.id = categoryKey sp.category) :=
+    fun hh => hkey hh.2
+  -- CD-8: the choosing rule nests `moddedDuration` (itself an
+  -- `isPlayer` if) inside the outer category-arm if, so bare
+  -- `split` attacks the inner if. Decide the inner `sp.category
+  -- = 0` ifs first, then case on the modded bound.
+  by_cases hcat : sp.category = 0
+  · simp only [hcat, ite_true, not_true_eq_false, false_and,
+      ite_false]
+    exact lookup_insert_self _ _ _ _
+  · simp only [hcat, not_false_eq_true, true_and, ite_false]
+    by_cases hC : 0 < moddedDuration ip sp cm sp.categoryRecoveryTime
+    · rw [ite_eq_left hC, lookup_insert_other _ _ _ _ _ _ hne']
+      exact lookup_insert_self _ _ _ _
+    · rw [ite_eq_right hC]
+      exact lookup_insert_self _ _ _ _
 
 /-- Item category-only hold: permanent, with expiry
 `now + moddedDuration pickedCategoryRecovery` — the post-selection
@@ -1445,15 +1470,14 @@ theorem addCooldowns_plain_spell_mod_pin :
     categoryKeyTag, attrPassive, attrCooldownOnEvent,
     attrEx3IgnoreCasterModifiers]
 
-/-- EXC-CD-8 pin (Rust side only), plain path category key: the
-plain add *also* mods the category recovery (`3000 → 3100`), so
-both durations move. C++ mods exactly one of the pair on every
-path, as the item path does just below. The divergence bites
-exactly when both raw recoveries are nonzero; it stays named at
-`addCooldowns` and is not closed here. -/
-theorem addCooldowns_plain_category_double_mod_pin :
+/-- EXC-CD-8 CLOSED (JEF-558), plain path category key: with
+`+100` flat the single allowed mod is spent on the spell half
+(`2000 → 2100`), so the category recovery stays raw (`3000`,
+expiry 8000, not 8100). Matches the C++ single-mod shape
+(`Player.cpp:21933-21937`) and the item pin just below. -/
+theorem addCooldowns_plain_category_single_mod_pin :
     lookup (addCooldowns emptyStore 5000 42 true plainSpell ⟨100, 0⟩ none)
-        42 (categoryKey 7) = some ⟨8100, 0, false, 0, 101⟩ := by
+        42 (categoryKey 7) = some ⟨8000, 0, false, 0, 101⟩ := by
   norm_num [addCooldowns, plainSpell, isPassive, cooldownOnEvent,
     unexpiredGuardBlocks, lookup, emptyStore, moddedDuration, spellModApply,
     truncToNat, ratFloor, ignoresCasterMods, insert, remove, categoryKey,
@@ -1719,6 +1743,57 @@ theorem startEventCooldown_conversion_spell_pin :
     lookup (startEventCooldown
         (insert emptyStore 42 100 ⟨6000, 0, true, 7, 100⟩) 8000 42 false
         holdSpell ⟨0, 0⟩ []) 42 100 = none := by
+  norm_num [startEventCooldown, holdSpell, lookup, insert, remove, emptyStore,
+    cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,
+    timedEntry, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-8 CLOSED fade fold-in, spell-nonzero arm: a permanent
+hold of a dual-recovery spell converts with the spell half modded
+(`2000 → 2100`) and the category half RAW (`3000`, expiry 11000,
+not 11100). -/
+theorem startEventCooldown_single_mod_spell_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 101 ⟨5000, 0, true, 7, 101⟩) 8000 42 true
+        plainSpell ⟨100, 0⟩ []) 42 101 =
+      some ⟨10100, 0, false, 7, 101⟩ := by
+  norm_num [startEventCooldown, plainSpell, lookup, insert, remove, emptyStore,
+    cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,
+    timedEntry, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-8 CLOSED fade fold-in, spell-nonzero arm, category side:
+same conversion leaves the category raw (`8000 + 3000 = 11000`). -/
+theorem startEventCooldown_single_mod_category_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 101 ⟨5000, 0, true, 7, 101⟩) 8000 42 true
+        plainSpell ⟨100, 0⟩ []) 42 (categoryKey 7) =
+      some ⟨11000, 0, false, 0, 101⟩ := by
+  norm_num [startEventCooldown, plainSpell, lookup, insert, remove, emptyStore,
+    cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,
+    timedEntry, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-8 CLOSED fade fold-in, spell-zero arm: a `+100` flat mod
+on the category-only hold does NOT create a timed spell entry —
+the spell half stays raw `0` (old double-mod inserted `8100`). -/
+theorem startEventCooldown_single_mod_zero_spell_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 100 ⟨6000, 0, true, 7, 100⟩) 8000 42 true
+        holdSpell ⟨100, 0⟩ []) 42 100 = none := by
+  norm_num [startEventCooldown, holdSpell, lookup, insert, remove, emptyStore,
+    cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
+    truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,
+    timedEntry, attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-8 CLOSED fade fold-in, spell-zero arm, category side:
+the single allowed mod lands on the category (`1000 → 1100`,
+expiry 9100). -/
+theorem startEventCooldown_single_mod_zero_category_pin :
+    lookup (startEventCooldown
+        (insert emptyStore 42 100 ⟨6000, 0, true, 7, 100⟩) 8000 42 true
+        holdSpell ⟨100, 0⟩ []) 42 (categoryKey 7) =
+      some ⟨9100, 0, false, 0, 100⟩ := by
   norm_num [startEventCooldown, holdSpell, lookup, insert, remove, emptyStore,
     cooldownDurations, pickItemSpellRow, moddedDuration, spellModApply,
     truncToNat, ratFloor, ignoresCasterMods, categoryKey, categoryKeyTag,

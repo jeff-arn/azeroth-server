@@ -12285,9 +12285,9 @@ fn probe_t1kh_558_cd5_category_rearm() {
 /// mods BOTH. Staging: G (rec 7000 / cat 9 / catRec 8000, rogue family
 /// 8 mask 1) plus a persistent flat -1000 `COOLDOWN` holder from source
 /// M (family 8, affect mask 1). WANT: spell-key 6000, category-key raw
-/// 8000. NOW (RED): both 6000.
+/// 8000. NOW (RED): 6000/7000, both modded (verified live on the
+/// pre-fix tree: spell-key `Some(6000)`, category-key `Some(7000)`).
 #[test]
-#[ignore = "banked RED for JEF-558 CD-8 (un-ignore in fix commit)"]
 fn probe_t1kh_558_cd8_double_mod() {
     let mut stores = trace_stores();
     let mut g = gate_spell(91757);
@@ -12353,7 +12353,6 @@ fn probe_t1kh_558_cd8_double_mod() {
 /// spell-key 6000, category-key raw 8000. NOW (RED): both modded
 /// (6000 / 7000).
 #[test]
-#[ignore = "banked RED for JEF-558 CD-8 fade (un-ignore in fix commit)"]
 fn probe_t1kh_558_cd8_fade_double_mod() {
     let mut stores = trace_stores();
     let mut h = gate_spell(91759);

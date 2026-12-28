@@ -644,19 +644,22 @@ def unexpiredGuardBlocks (s : Store) (now caster spellId : Nat) : Bool :=
 * The spell entry: `now + recovery` for the COOLDOWN-modded (11)
   recovery, inserted only when both the raw and the modded values
   are positive. A recovery modded to `0` inserts nothing.
-* The category entry likewise, under the tagged key.
+* The category entry: the RAW category recovery when the spell
+  recovery is nonzero (single-mod choosing leaves it unmodded),
+  else the modded category recovery — under the tagged key.
 
-EXC-CD-8 (double-mod): both recoveries are modded independently
-here, each from the same collected sums. C++ mods exactly one of
-the pair on every path (`Player.cpp:21933-21937` shape), as the
-item path below does. The divergence bites only when both raw
-recoveries are nonzero (U3: unchecked against real spell data).
-EXC-CD-10: C++ also starts a ranged-attack-time cooldown for
-ranged-slot spells at this site; Rust has no such write in the
-cooldown path, and the model has none. The modded values are pure,
-so computing them before the branch tests changes no result; Rust
-calls the mod inside each positive branch (charge drops from those
-calls are holder state, outside the model). -/
+EXC-CD-8 CLOSED by JEF-558: blizzlike choosing
+(`Player.cpp:21933-21937`) — mod exactly one of the pair: the
+spell recovery when nonzero, else the category recovery when a
+category and its recovery are present. The divergence bit only
+when both raw recoveries are nonzero (U3: unchecked against real
+spell data; synthetic-only fixtures). EXC-CD-10: C++ also starts
+a ranged-attack-time cooldown for ranged-slot spells at this site;
+Rust has no such write in the cooldown path, and the model has
+none. The modded values are pure, so computing them before the
+branch tests changes no result; Rust calls the mod inside each
+positive branch (charge drops from those calls are holder state,
+outside the model). -/
 def addCooldowns (s : Store) (now caster : Nat) (isPlayer : Bool)
     (spell : SpellCooldownInfo) (cooldownMods : SpellModSums)
     (forced : Option Nat) : Store :=
@@ -668,9 +671,14 @@ def addCooldowns (s : Store) (now caster : Nat) (isPlayer : Bool)
       | some f => f
       | none => spell.recoveryTime
     let spellRecovery :=
-      moddedDuration isPlayer spell cooldownMods baseRecovery
+      if baseRecovery > 0 then
+        moddedDuration isPlayer spell cooldownMods baseRecovery
+      else baseRecovery
     let categoryRecovery :=
-      moddedDuration isPlayer spell cooldownMods spell.categoryRecoveryTime
+      if baseRecovery > 0 then spell.categoryRecoveryTime
+      else if spell.category ≠ 0 && spell.categoryRecoveryTime > 0 then
+        moddedDuration isPlayer spell cooldownMods spell.categoryRecoveryTime
+      else spell.categoryRecoveryTime
     let s1 :=
       if permanent && baseRecovery = 0 && spell.categoryRecoveryTime > 0 then
         insert s caster spell.id
@@ -773,9 +781,13 @@ store is untouched. Otherwise the held spell entry and its
 category entry (held category if recorded, else the freshly
 picked one) are removed and fresh timed entries start from `now`:
 durations are re-picked from the held entry's item when it has one
-(`heldItemRows` are that item's rows), and both recoveries take
-the COOLDOWN mod — the spell recovery unconditionally, so a
-`+flat` mod can create a timed entry from a zero raw recovery,
+(`heldItemRows` are that item's rows), and the COOLDOWN mod takes
+exactly one of the pair (EXC-CD-8 CLOSED fade fold-in, same
+blizzlike choosing `Player.cpp:21933-21937` via the
+`haveToSendEvent` re-add): the spell recovery when nonzero, else
+the category recovery. A `+flat` mod can therefore no longer
+create a timed spell entry from a zero raw recovery — the spell
+half stays raw `0` when the category half takes the mod,
 subject to the zero-base collection rule in `SpellModSums`. The
 Rust mod calls here pass no charge-drop list (value applies, no
 charge drops, exhausted gate ignored); that is sum-collection
@@ -799,7 +811,9 @@ def startEventCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
           if heldCategory ≠ 0 then remove s1 caster (categoryKey heldCategory)
           else s1
         let recovery :=
-          moddedDuration isPlayer spell cooldownMods picked.recovery
+          if picked.recovery > 0 then
+            moddedDuration isPlayer spell cooldownMods picked.recovery
+          else picked.recovery
         let s3 :=
           if recovery > 0 then
             insert s2 caster spell.id
@@ -808,7 +822,10 @@ def startEventCooldown (s : Store) (now caster : Nat) (isPlayer : Bool)
                 spellId := spell.id }
           else s2
         let catRecovery :=
-          moddedDuration isPlayer spell cooldownMods picked.categoryRecovery
+          if picked.recovery > 0 then picked.categoryRecovery
+          else if picked.category ≠ 0 && picked.categoryRecovery > 0 then
+            moddedDuration isPlayer spell cooldownMods picked.categoryRecovery
+          else picked.categoryRecovery
         if picked.category ≠ 0 && picked.categoryRecovery > 0
             && catRecovery > 0 then
           insert s3 caster (categoryKey picked.category)

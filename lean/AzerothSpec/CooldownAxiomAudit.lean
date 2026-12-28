@@ -170,15 +170,16 @@ EXC-GATE-7 CLOSED by JEF-559; EXC-GATE-11 CLOSED by JEF-560) -/
 /-! ## Add-path expiries and CD-6 holds -/
 #print axioms AzerothSpec.Cooldown.addCooldowns_spell_lookup
 #print axioms AzerothSpec.Cooldown.addCooldowns_category_lookup
+#print axioms AzerothSpec.Cooldown.addCooldowns_category_modded_lookup
 #print axioms AzerothSpec.Cooldown.addCooldowns_spell_expiry_mono_now
 #print axioms AzerothSpec.Cooldown.addCooldowns_hold_lookup
 #print axioms AzerothSpec.Cooldown.addCooldownsItem_hold_lookup
 
-/-! ## Add-path pins (EXC-CD-8 named, not closed) -/
+/-! ## Add-path pins (EXC-CD-8 CLOSED) -/
 #print axioms AzerothSpec.Cooldown.addCooldowns_plain_spell_pin
 #print axioms AzerothSpec.Cooldown.addCooldowns_plain_category_pin
 #print axioms AzerothSpec.Cooldown.addCooldowns_plain_spell_mod_pin
-#print axioms AzerothSpec.Cooldown.addCooldowns_plain_category_double_mod_pin
+#print axioms AzerothSpec.Cooldown.addCooldowns_plain_category_single_mod_pin
 #print axioms AzerothSpec.Cooldown.addCooldownsItem_spell_mod_pin
 #print axioms AzerothSpec.Cooldown.addCooldownsItem_category_raw_pin
 #print axioms AzerothSpec.Cooldown.addCooldowns_modded_zero_pin
@@ -205,12 +206,16 @@ EXC-GATE-7 CLOSED by JEF-559; EXC-GATE-11 CLOSED by JEF-560) -/
 #print axioms AzerothSpec.Cooldown.start_finish_eq_onCastExecuted
 #print axioms AzerothSpec.Cooldown.start_finish_gcd_uses_start
 
-/-! ## CD-9 `startEventCooldown` -/
+/-! ## CD-9 `startEventCooldown` (EXC-CD-8 fade fold-in CLOSED) -/
 #print axioms AzerothSpec.Cooldown.startEventCooldown_of_none
 #print axioms AzerothSpec.Cooldown.startEventCooldown_emptyStore
 #print axioms AzerothSpec.Cooldown.startEventCooldown_of_not_permanent
 #print axioms AzerothSpec.Cooldown.startEventCooldown_conversion_category_pin
 #print axioms AzerothSpec.Cooldown.startEventCooldown_conversion_spell_pin
+#print axioms AzerothSpec.Cooldown.startEventCooldown_single_mod_spell_pin
+#print axioms AzerothSpec.Cooldown.startEventCooldown_single_mod_category_pin
+#print axioms AzerothSpec.Cooldown.startEventCooldown_single_mod_zero_spell_pin
+#print axioms AzerothSpec.Cooldown.startEventCooldown_single_mod_zero_category_pin
 
 /-! ## Login seeding -/
 #print axioms AzerothSpec.Cooldown.seedCooldowns_nil

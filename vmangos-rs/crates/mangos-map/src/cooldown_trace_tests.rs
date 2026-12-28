@@ -62,8 +62,11 @@
 //! cooldown re-arms the GCD; unflagged categories arm nothing),
 //! EXC-GCD-6 (zero-base +flat never arms), EXC-GATE-7 CLOSED by
 //! JEF-559 (on-event denies carry the golden code — 23 post-fix),
-//! EXC-CD-8 (plain double-mod vs item single-mod), EXC-CD-9 (floored
-//! recovery inserts nothing), EXC-CD-10 (no keys outside the
+//! EXC-CD-8 CLOSED (blizzlike choosing: exactly one of (rec, catRec)
+//! takes the mod on every path; the plain path used to mod both),
+//! EXC-CD-9 NARROWED (a recovery floored to 0 inserts no SPELL entry;
+//! the category entry still records the raw recovery — the mod went
+//! to the floored spell side), EXC-CD-10 (no keys outside the
 //! spell/category shapes), EXC-GATE-11 CLOSED by JEF-560 (the gate is
 //! player-only + autorepeat-exempt; the creature pin now asserts `allow`).
 //! Required slice behaviors get the same treatment: triggered GCD
@@ -1640,11 +1643,12 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         }
         ctx.hit("exc-gcd-6", step);
     }
-    // EXC-CD-8: the plain path mods both recoveries (7100/8100);
+    // EXC-CD-8 CLOSED: the plain path mods exactly one recovery —
+    // the spell side here (7100), the category stays raw (8000);
     // the item path mods the spell recovery only (3100/12000).
     if step.trace == "double-mod" && step.idx == 0 {
         let spell_ok = post.2.iter().any(|e| e.1 == S8 && e.2 == 7100);
-        let cat_ok = post.2.iter().any(|e| e.1 == cat_key(9) && e.2 == 8100);
+        let cat_ok = post.2.iter().any(|e| e.1 == cat_key(9) && e.2 == 8000);
         if !spell_ok || !cat_ok {
             ctx.fail(format!("{here}: EXC-CD-8 plain: {:?}", post.2));
         }
@@ -1658,9 +1662,14 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         }
         ctx.hit("exc-cd-8", step);
     }
-    // EXC-CD-9: a recovery floored to 0 inserts nothing.
+    // EXC-CD-9 NARROWED: a recovery floored to 0 inserts no SPELL
+    // entry (saturation precedent, kept), but the category entry
+    // still records the raw recovery — the single mod went to the
+    // floored spell side (`Player.cpp:21933-21937` choosing).
     if step.trace == "cdfloor" && step.idx == 0 {
-        if !post.2.is_empty() {
+        let spell_absent = !post.2.iter().any(|e| e.1 == S8);
+        let cat_ok = post.2.iter().any(|e| e.1 == cat_key(9) && e.2 == 8000);
+        if !spell_absent || !cat_ok {
             ctx.fail(format!("{here}: EXC-CD-9: {:?}", post.2));
         }
         ctx.hit("exc-cd-9", step);
