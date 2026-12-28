@@ -422,7 +422,15 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
           -- exact (players materialize 1.0; the gate needs 133).
           let (g', store') := onCastExecuted st.gcd s.caster s.now st.store
             s.triggered s.isPlayer info t.gcdMods 1 t.cdMods s.item rows
-          ("allow", ⟨g', store'⟩)
+          -- EXC-CD-5: the plain path re-arms the GCD from the
+          -- recorded spell recovery (the item path has no re-arm
+          -- on either side; named residual in `rearmAfterPlain`).
+          let g'' :=
+            match s.item with
+            | none => rearmAfterPlain g' st.store s.now s.caster s.isPlayer
+                info t.cdMods none
+            | some _ => g'
+          ("allow", ⟨g'', store'⟩)
   | .start =>
       let rows := match s.item with | some e => itemRows e | none => []
       -- As above: no staged by-aura casts, `false` is exact.
@@ -435,14 +443,21 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
       let rows := match s.item with | some e => itemRows e | none => []
       let (g', store') := onCastFinished st.gcd s.now st.store s.caster
         s.isPlayer info t.cdMods s.item rows
-      ("na", ⟨g', store'⟩)
+      let g'' :=
+        match s.item with
+        | none => rearmAfterPlain g' st.store s.now s.caster s.isPlayer
+            info t.cdMods none
+        | some _ => g'
+      ("na", ⟨g'', store'⟩)
   | .interrupt =>
       let g' := resetGcd st.gcd s.caster s.triggered info
       ("na", ⟨g', st.store⟩)
   | .proc =>
       let store' := addCooldowns st.store s.now s.caster s.isPlayer info
         t.cdMods (some s.forced)
-      ("na", { st with store := store' })
+      let g' := rearmAfterPlain st.gcd st.store s.now s.caster s.isPlayer
+        info t.cdMods (some s.forced)
+      ("na", ⟨g', store'⟩)
   | .fade =>
       let heldRows :=
         match lookup st.store s.caster s.spellId with
@@ -452,6 +467,10 @@ def runStep (t : TraceDef) (st : TraceState) (s : StepDef) :
         info t.cdMods heldRows
       ("na", { st with store := store' })
   | .equip =>
+      -- Named residual: the Rust forced adds inside the equip fold
+      -- would re-arm a globally-flagged category, but no golden
+      -- equip spell carries a category, so the fold is GCD-silent
+      -- here (see `rearmAfterPlain`).
       let entry := match s.equip with | some e => e | none => 0
       let store' := applyEquipCooldown st.store s.now s.caster s.isPlayer
         (equipFlags entry) (equipRows entry) spellOfId t.cdMods

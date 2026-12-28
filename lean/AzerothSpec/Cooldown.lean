@@ -311,19 +311,32 @@ def gcdHasteApplies (isPlayer : Bool) (spell : SpellCooldownInfo)
     && spell.attributes &&& attrUsesRangedSlot == 0
     && spell.attributes &&& attrIsAbility == 0
 
-/-- GCD-2 + GCD-3: the GCD duration for one cast —
+/-- Map-update subtraction (`Player.cpp:21856-21860`): packets are
+handled on map update, so `Player::AddGCD` pre-deducts the
+`MapUpdateInterval` (default 100, `World.cpp:573`; Rust has no
+equivalent knob and pins the oracle default, `cast.rs`). The
+category re-arm below emplaces raw `recTime` with no subtraction. -/
+def mapUpdateInterval : Nat := 100
+
+/-- GCD-2 + GCD-3 + GCD-4: the GCD duration for one cast —
 `start_recovery_time` through the GLOBAL_COOLDOWN (21) mod with
 the `0` floor (Rust `cast.rs` GCD arm), then EXC-GCD-3 CLOSED:
 the haste-scale plus `[1000, 1500]` clamp
-(`Player.cpp:21842-21851`). `haste` is the 1.12.1
-`GetFloatValue(UNIT_MOD_CAST_SPEED)` pin
+(`Player.cpp:21842-21851`), then EXC-GCD-4 CLOSED: the
+map-update subtraction, player-only, min 1 (`Player.cpp:21856-
+21860`; creatures ride `SpellCaster::AddGCD` with no subtraction,
+and a duration modded to zero stays zero through the C++ `< 1`
+early return, preserving the EXC-GCD-6 agreement). `haste` is the
+1.12.1 `GetFloatValue(UNIT_MOD_CAST_SPEED)` pin
 (`UpdateFields_1_12_1.h:90`, float). -/
 def gcdDuration (isPlayer : Bool) (spell : SpellCooldownInfo)
     (gcdMods : SpellModSums) (haste : Rat) : Nat :=
   let modded := moddedDuration isPlayer spell gcdMods spell.startRecoveryTime
-  if gcdHasteApplies isPlayer spell modded then
-    Nat.min gcdHasteBase (Nat.max gcdHasteMin (truncToNat ((modded : Rat) * haste)))
-  else modded
+  let hasted :=
+    if gcdHasteApplies isPlayer spell modded then
+      Nat.min gcdHasteBase (Nat.max gcdHasteMin (truncToNat ((modded : Rat) * haste)))
+    else modded
+  if isPlayer && hasted > 0 then Nat.max 1 (hasted - mapUpdateInterval) else hasted
 
 /-- Per-category GCD store: C++ `GCDMap` (`Objects/SpellCaster.h:437`,
 `SpellCaster.cpp:2111-2118`) keyed by `StartRecoveryCategory`.
@@ -361,17 +374,16 @@ CLOSED not-a-bug: both sides return pre-record — `SpellCaster.cpp`
 `:2111-2115`, `Player.cpp` `:21853-21854` — so zero-time never
 arms, even with nonzero category). Otherwise emplace by category:
 preserve an ACTIVE same-category expiry (C++ `emplace`
-no-overwrite, the GCD-4 latent leg), overwrite when
+no-overwrite, pinned by the GCD-4 latent pin), overwrite when
 expired-or-absent (swept observable). A duration modded to `0`
 still inserts `now` when absent, which the strict gate reads as
 ready. EXC-GCD-1 (execution-time arming) stays CLOSED: both sides
 arm at start, exactly once per cast.
-Duration is `gcdDuration` with haste (EXC-GCD-3 CLOSED); the
-tick-subtraction leg stays open (EXC-GCD-4: no `:21856-21860`
-subtraction is applied here).
-* EXC-CD-5: C++ category cooldowns flagged global re-arm the GCD
-  (`Player.cpp:21974-21984`); nothing in Rust does, and no add
-  definition below touches the GCD store. -/
+Duration is `gcdDuration` with haste (EXC-GCD-3 CLOSED) minus the
+map-update tick (EXC-GCD-4 CLOSED).
+* EXC-CD-5 CLOSED: C++ category cooldowns flagged global re-arm
+  the GCD (`Player.cpp:21974-21981`); the re-arm below
+  (`armGcdCategory`, folded after each plain add) matches it. -/
 def armGcd (g : GcdStore) (caster now : Nat) (triggered isPlayer : Bool)
     (spell : SpellCooldownInfo) (gcdMods : SpellModSums) (haste : Rat) : GcdStore :=
   if triggered || spell.startRecoveryTime = 0 then g
@@ -380,6 +392,36 @@ def armGcd (g : GcdStore) (caster now : Nat) (triggered isPlayer : Bool)
     let expiry := now + gcdDuration isPlayer spell gcdMods haste
     ((caster, spell.startRecoveryCategory, expiry) ::
       g.filter fun p => !(p.1 == caster && p.2.1 == spell.startRecoveryCategory))
+
+/-- `SCF_COOLDOWN_IS_GLOBAL` (`SpellDefines.h:1235`): the category
+flag routing a category cooldown back into the GCD
+(`Player.cpp:21979`). -/
+def scfCooldownIsGlobal : Nat := 0x2
+
+/-- Category flags (`SpellCategory.dbc` col 2; Rust loads no
+category store): the first-hand 1.12.1 read finds 166 rows with
+exactly one flagged — category 351 (Shoot 1485/5019/19881, all
+zero-recovery). Unknown categories read `0`, matching the C++
+missed-lookup path (no entry, no arm). -/
+def spellCategoryFlags (category : Nat) : Nat :=
+  if category == 351 then scfCooldownIsGlobal else 0
+
+/-- EXC-CD-5 CLOSED (JEF-558): the category-cooldown GCD re-arm
+(`Player::AddCooldown` tail, `Player.cpp:21974-21981`):
+`spellCategory && recTime` emplaces the GLOBAL GCD at
+`recTime + now` — no haste, no clamp, no map-update subtraction.
+`recTime` is the recorded post-mod spell recovery (`0` when the
+add recorded no spell entry). The emplace preserves an ACTIVE
+133 expiry, mirroring `armGcd`. -/
+def armGcdCategory (g : GcdStore) (caster now : Nat) (isPlayer : Bool)
+    (category recTime : Nat) : GcdStore :=
+  if isPlayer && category ≠ 0 && recTime ≠ 0
+      && spellCategoryFlags category &&& scfCooldownIsGlobal ≠ 0 then
+    if getGcdCat g caster spellcategoryGlobal > now then g
+    else ((caster, spellcategoryGlobal, now + recTime) ::
+      g.filter fun p => !(p.1 == caster && p.2.1 == spellcategoryGlobal))
+  else g
+
 
 /-- GCD reset on interrupting a preparing cast (Rust `cancel_cast`;
 C++ `Spell::cancel()` in `SPELL_STATE_PREPARING`, `Spell.cpp:3632`,
@@ -649,6 +691,27 @@ def addCooldowns (s : Store) (now caster : Nat) (isPlayer : Bool)
         { expiryMs := now + categoryRecovery, itemId := 0,
           permanent := permanent, category := 0, spellId := spell.id }
     else s2
+
+/-- The re-arm folded after a plain add (mirrors the Rust arm inside
+`add_cooldowns`, `cooldown.rs`): skipped exactly when the add is
+skipped (passive, unexpired guard, on-event permanent path), else
+`armGcdCategory` with the add's post-mod spell recovery. Takes the
+PRE-add store (the guard reads pre-add state), matching the Gen
+fold and the Rust in-add placement. Forced adds are never
+permanent, matching `addCooldowns`. The item path has no re-arm on
+either side (named residual: C++ shares the tail; the item half
+rides the CD-8/CD-10 follow-ups). -/
+def rearmAfterPlain (g : GcdStore) (s : Store) (now caster : Nat)
+    (isPlayer : Bool) (spell : SpellCooldownInfo)
+    (cooldownMods : SpellModSums) (forced : Option Nat) : GcdStore :=
+  if forced.isNone && isPassive spell then g
+  else if unexpiredGuardBlocks s now caster spell.id then g
+  else if forced.isNone && cooldownOnEvent spell then g
+  else
+    let base := match forced with | some f => f | none => spell.recoveryTime
+    let spellRec :=
+      if base > 0 then moddedDuration isPlayer spell cooldownMods base else 0
+    armGcdCategory g caster now isPlayer spell.category spellRec
 
 /-- The item add (Rust `add_cooldowns_item`, `cooldown.rs:309-390`).
 Same passive gate (always on: this path has no forced variant) and

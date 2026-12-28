@@ -65,6 +65,12 @@ const SPELLCATEGORY_GLOBAL: u32 = 133;
 /// `SPELL_ATTR_IS_ABILITY` (`SpellDefines.h:781`): hastes never
 /// (`Player.cpp:21842`).
 const SPELL_ATTR_IS_ABILITY: u32 = 0x0000_0010;
+/// `MapUpdateInterval` (`World.cpp:573`): the map-update tick the
+/// GCD arm subtracts (`Player.cpp:21856-21860`), default 100
+/// (min 50). Rust has no equivalent knob (`MapConfig` carries
+/// only the distinct `UpdatePlayersDiff`, `map.rs:217-218`), so
+/// the oracle default is pinned here.
+const MAP_UPDATE_INTERVAL_MS: u32 = 100;
 
 /// `CREATE_ITEM` gate denial (`Spell::CheckItems`,
 /// `Spell.cpp:7378-7388`): a non-player target fails loud
@@ -727,10 +733,11 @@ impl Map {
         // Faithful `AddGCD` port (`SpellCaster::AddGCD`
         // `SpellCaster.cpp:2111-2118` emplaces keyed by
         // `StartRecoveryCategory`; EXC-GCD-2 CLOSED): preserve an
-        // ACTIVE same-category expiry (C++ `emplace` no-overwrite,
-        // the GCD-4 latent leg), overwrite when expired-or-absent
-        // (swept observable). Legacy scalar tracks the map max for
-        // golden observability + holdout reads.
+        // ACTIVE same-category expiry (C++ `emplace` no-overwrite;
+        // pinned by the GCD-4 latent pin in gate_trace_tests),
+        // overwrite when expired-or-absent (swept observable).
+        // Legacy scalar tracks the map max for golden
+        // observability + holdout reads.
         if !options.triggered && spell.start_recovery_time > 0 {
             #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
             let modded = self
@@ -775,6 +782,18 @@ impl Map {
                 {
                     gcd = ((gcd as f32 * haste) as u32).clamp(1000, 1500);
                 }
+            }
+            // EXC-GCD-4 CLOSED (JEF-558): `Player::AddGCD` subtracts
+            // the map update interval, min 1 (`Player.cpp:21856-21860`;
+            // packets are handled on map update, so the interval is
+            // pre-deducted). Creatures ride `SpellCaster::AddGCD`
+            // with no subtraction (`SpellCaster.cpp:2111-2118`). A
+            // duration modded to zero skips the subtraction and
+            // records `now` exactly as before (the `< 1` early
+            // return's observable outcome; EXC-GCD-6 agreement
+            // preserved).
+            if caster.is_player() && gcd >= 1 {
+                gcd = gcd.saturating_sub(MAP_UPDATE_INTERVAL_MS).max(1);
             }
             let until = self.now_ms + gcd;
             let gcd_cat = spell.start_recovery_category;

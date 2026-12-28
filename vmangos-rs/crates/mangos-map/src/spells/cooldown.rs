@@ -3,6 +3,34 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// `SPELLCATEGORY_GLOBAL` (`SpellDefines.h:1153`): the GCD category
+/// the CD-5 re-arm emplaces (`Player.cpp:21981`).
+const SPELLCATEGORY_GLOBAL: u32 = 133;
+
+/// `SCF_COOLDOWN_IS_GLOBAL` (`SpellDefines.h:1235`): the category
+/// flag routing a category cooldown back into the GCD
+/// (`Player.cpp:21979`).
+const SCF_COOLDOWN_IS_GLOBAL: u32 = 0x2;
+
+/// Category flags (`SpellCategory.dbc` col 2; Rust loads no
+/// category store): first-hand 1.12.1 read — 166 rows, exactly
+/// one flagged (category 351: Shoot 1485/5019/19881, all
+/// zero-recovery). Unknown categories read 0 (C++ misses the
+/// lookup the same way: no entry, no arm).
+fn spell_category_flags(category: u32) -> u32 {
+    if category == 351 {
+        SCF_COOLDOWN_IS_GLOBAL
+    } else {
+        0
+    }
+}
+
+/// Whether a category cooldown re-arms the GCD (EXC-CD-5,
+/// `Player.cpp:21975-21981`).
+fn spell_category_is_global(category: u32) -> bool {
+    spell_category_flags(category) & SCF_COOLDOWN_IS_GLOBAL != 0
+}
+
 impl Map {
     pub(crate) fn spell_rng(&mut self) -> &mut dyn mangos_spells::SpellRng {
         &mut self.rng
@@ -331,6 +359,7 @@ impl Map {
                 },
             );
         }
+        let mut spell_recovery = 0;
         if base_recovery > 0 {
             let recovery = self.modded_cooldown(caster, spell, base_recovery, Some(applied_mods));
             if recovery > 0 {
@@ -344,6 +373,7 @@ impl Map {
                         spell_id: spell.id,
                     },
                 );
+                spell_recovery = recovery;
             }
         }
         if spell.category != 0 && spell.category_recovery_time > 0 {
@@ -364,6 +394,34 @@ impl Map {
                         spell_id: spell.id,
                     },
                 );
+            }
+        }
+        // EXC-CD-5 CLOSED (JEF-558): category cooldowns flagged
+        // global re-arm the GCD (the `Player::AddCooldown` tail,
+        // `Player.cpp:21974-21981`): `spellCategory && recTime`
+        // emplaces the GLOBAL GCD at `recTime + now` — no haste,
+        // no clamp, no map-update subtraction. On-event holds
+        // skip (C++ returns before the tail for permanent adds);
+        // the item-path tail rides the CD-8/CD-10 follow-ups
+        // (named residual). The emplace preserves an ACTIVE 133
+        // expiry and tracks the legacy scalar max, mirroring the
+        // start-GCD arm.
+        if !permanent
+            && caster.is_player()
+            && spell.category != 0
+            && spell_category_is_global(spell.category)
+            && spell_recovery > 0
+        {
+            let until = now + spell_recovery;
+            if let Some(u) = self.unit_base_mut(caster) {
+                let exp = match u.gcd_map.get(&SPELLCATEGORY_GLOBAL) {
+                    Some(active) if *active > now => *active,
+                    _ => {
+                        u.gcd_map.insert(SPELLCATEGORY_GLOBAL, until);
+                        until
+                    }
+                };
+                u.gcd_until_ms = u.gcd_until_ms.max(exp);
             }
         }
     }

@@ -22,11 +22,13 @@ statements needs that scope bound, which CD4 traces enforce.
 
 Named exceptions stay named, never silently closed. Where Rust and
 the C++ oracle diverge, the theorems pin the modeled (Rust) side
-only and say so: `addCooldowns_plain_cat_double_mod_pin` (EXC-CD-8),
-and `moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-4 and
-EXC-CD-5/10 describe behavior with no Rust counterpart to pin
-(the tick-subtraction leg for 557-GCD4 remains recorded at its
-model definition); EXC-GCD-3 is CLOSED by 557-GCD3 (haste-scale
+only and say so: `addCooldowns_plain_category_double_mod_pin` (EXC-CD-8),
+and `moddedDuration_floor_zero_pin` (EXC-CD-9). EXC-GCD-4 is
+CLOSED by JEF-558 GCD-4 (map-update subtraction, `gcdDuration_*`
+pins below); EXC-CD-5 is CLOSED by JEF-558 CD-5
+(`armGcdCategory_*` + `rearmAfterPlain_*` pins below); EXC-CD-10
+describes behavior with no Rust counterpart to pin.
+EXC-GCD-3 is CLOSED by 557-GCD3 (haste-scale
 plus [1000, 1500] clamp, pinned by the `gcdDuration_haste_*` and
 `gcdHasteApplies_*` theorems below). EXC-GCD-1 is closed (W2b):
 both sides arm the GCD at cast start, pinned by the
@@ -113,6 +115,19 @@ def passiveSpell : SpellCooldownInfo where
   categoryRecoveryTime := 0
   startRecoveryCategory := 0
   startRecoveryTime := 0
+
+/-- Fixture: plainSpell recast as category 351 (the sole
+`SCF_COOLDOWN_IS_GLOBAL` category in 1.12.1), for the CD-5
+re-arm pins. -/
+def flaggedSpell : SpellCooldownInfo where
+  id := 101
+  category := 351
+  attributes := 0
+  attributesEx3 := 0
+  recoveryTime := 2000
+  categoryRecoveryTime := 3000
+  startRecoveryCategory := 0
+  startRecoveryTime := 1500
 
 /-! ## Recorded constants -/
 
@@ -501,43 +516,92 @@ theorem gcdHasteApplies_modded_pin :
     gcdHasteApplies true globalSpell 900 = false := by
   decide
 
-/-- EXC-GCD-3 CLOSED (haste 0.5): 1500 scales to 750, clamped to
-the 1000 floor. -/
+/-- EXC-GCD-3 CLOSED (haste 0.5) + EXC-GCD-4 CLOSED (tick):
+1500 scales to 750, clamped to the 1000 floor, minus the 100 ms
+map-update tick. -/
 theorem gcdDuration_haste_half_pin :
-    gcdDuration true globalSpell ⟨0, 0⟩ (1/2) = 1000 := by
+    gcdDuration true globalSpell ⟨0, 0⟩ (1/2) = 900 := by
   norm_num [gcdDuration, gcdHasteApplies, moddedDuration, globalSpell,
     spellModApply, truncToNat, ratFloor, ignoresCasterMods,
     attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
     gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
-    attrIsAbility]
+    attrIsAbility, mapUpdateInterval]
 
-/-- EXC-GCD-3 CLOSED (haste 2.0): 1500 scales to 3000, clamped to
-the 1500 ceiling. -/
+/-- EXC-GCD-3 CLOSED (haste 2.0) + EXC-GCD-4 CLOSED (tick):
+1500 scales to 3000, clamped to the 1500 ceiling, minus the
+100 ms tick. -/
 theorem gcdDuration_haste_double_pin :
-    gcdDuration true globalSpell ⟨0, 0⟩ 2 = 1500 := by
+    gcdDuration true globalSpell ⟨0, 0⟩ 2 = 1400 := by
   norm_num [gcdDuration, gcdHasteApplies, moddedDuration, globalSpell,
     spellModApply, truncToNat, ratFloor, ignoresCasterMods,
     attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
     gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
-    attrIsAbility]
+    attrIsAbility, mapUpdateInterval]
 
-/-- EXC-GCD-3 CLOSED (haste 1.0): 1500 stays 1500. -/
+/-- EXC-GCD-3 CLOSED (haste 1.0) + EXC-GCD-4 CLOSED (tick):
+1500 stays 1500 through haste, minus the 100 ms tick. -/
 theorem gcdDuration_haste_one_pin :
-    gcdDuration true globalSpell ⟨0, 0⟩ 1 = 1500 := by
+    gcdDuration true globalSpell ⟨0, 0⟩ 1 = 1400 := by
   norm_num [gcdDuration, gcdHasteApplies, moddedDuration, globalSpell,
     spellModApply, truncToNat, ratFloor, ignoresCasterMods,
     attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
     gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
-    attrIsAbility]
+    attrIsAbility, mapUpdateInterval]
 
-/-- EXC-GCD-3 CLOSED (non-global ignores haste): a startcat-1
-1500-base spell stays 1500 at haste 0.5 (the `gcd-mod` golden
-shape, which mods to 900 instead, is unaffected by this arm). -/
+/-- EXC-GCD-3 CLOSED (non-global ignores haste) + EXC-GCD-4
+CLOSED (tick): a startcat-1 1500-base spell ignores haste and
+records 1400 (the `gcd-mod` golden shape mods to 900 instead,
+800 after the tick; haste-independence is unaffected by the
+subtraction). -/
 theorem gcdDuration_nonglobal_ignores_haste_pin :
-    gcdDuration true plainSpell ⟨0, 0⟩ (1/2) = 1500 := by
+    gcdDuration true plainSpell ⟨0, 0⟩ (1/2) = 1400 := by
   norm_num [gcdDuration, gcdHasteApplies, moddedDuration, plainSpell,
     spellModApply, truncToNat, ratFloor, ignoresCasterMods,
-    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase]
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    mapUpdateInterval]
+
+/-- The map-update tick is the oracle `MapUpdateInterval` default
+(`World.cpp:573`). -/
+theorem mapUpdateInterval_eq : mapUpdateInterval = 100 := rfl
+
+/-- EXC-GCD-4 CLOSED (player subtraction): a plain 1500-base
+player GCD records 1400. -/
+theorem gcdDuration_player_subtracts_pin :
+    gcdDuration true plainSpell ⟨0, 0⟩ 1 = 1400 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, plainSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    mapUpdateInterval]
+
+/-- EXC-GCD-4 CLOSED (creatures exempt): the same spell on a
+non-player records the full 1500 (`SpellCaster::AddGCD` has no
+subtraction). -/
+theorem gcdDuration_creature_no_subtract_pin :
+    gcdDuration false plainSpell ⟨0, 0⟩ 1 = 1500 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, plainSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    mapUpdateInterval]
+
+/-- EXC-GCD-4 CLOSED (zero stays zero): a duration modded to zero
+skips the subtraction (the C++ `< 1` early return,
+`Player.cpp:21853-21854`), preserving the EXC-GCD-6 agreement. -/
+theorem gcdDuration_zero_stays_zero_pin :
+    gcdDuration true plainSpell ⟨-1500, 0⟩ 1 = 0 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, plainSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    mapUpdateInterval]
+
+/-- EXC-GCD-4 CLOSED (floor at 1): a 50 ms player duration bottoms
+out at 1, never zero or negative (`Player.cpp:21859-21860`). -/
+theorem gcdDuration_min_one_pin :
+    gcdDuration true { plainSpell with startRecoveryTime := 50 } ⟨0, 0⟩ 1
+      = 1 := by
+  norm_num [gcdDuration, gcdHasteApplies, moddedDuration, plainSpell,
+    spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
+    mapUpdateInterval]
 
 /-! ## GCD-1/GCD-3 arming: `armGcd` per-category emplace -/
 
@@ -572,9 +636,9 @@ theorem armGcd_armed_absent (g : GcdStore) (c now : Nat) (ip : Bool)
   simp [armGcd, h, hnot]
   simp [getGcdCat]
 
-/-- Emplace preservation (C++ `emplace` no-overwrite, GCD-4 latent
-leg): with an ACTIVE same-category entry, the arm keeps the old
-expiry, never overwriting down (or up). -/
+/-- Emplace preservation (C++ `emplace` no-overwrite, pinned by
+the GCD-4 latent pin): with an ACTIVE same-category entry, the
+arm keeps the old expiry, never overwriting down (or up). -/
 theorem armGcd_preserve_active (g : GcdStore) (c now : Nat) (ip : Bool)
     (sp : SpellCooldownInfo) (mods : SpellModSums) (haste : Rat)
     (h : sp.startRecoveryTime ≠ 0)
@@ -633,9 +697,10 @@ theorem gcdActiveCat_armGcd_of_zero (g : GcdStore) (c now : Nat)
   rw [gcdActiveCat, gcdActive, armGcd_armed_absent g c now ip sp mods haste hs ha, h]
   simp
 
-/-- Emplace, not overwrite, pin (CLOSED GCD-2, GCD-4 latent): an
-ACTIVE category at 10000 is preserved by a fresh cast that would
-otherwise arm `100 + 1500 = 1600` (never shrunk; old scalar
+/-- Emplace, not overwrite, pin (CLOSED GCD-2; emplace preserved
+by the GCD-4 latent pin): an ACTIVE category at 10000 is
+preserved by a fresh cast that would otherwise arm
+`100 + 1400 = 1500` (never shrunk; old scalar
 `armGcd_shrink_pin` falsified by the map). -/
 theorem armGcd_preserve_pin :
     getGcdCat (armGcd [(0, 0, 10000)] 0 100 false false holdSpell ⟨0, 0⟩ 1) 0 0 = 10000 := by
@@ -659,16 +724,125 @@ theorem armGcd_different_category_pin :
     plainSpell, truncToNat, ratFloor, ignoresCasterMods,
     attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase]
 
-/-- EXC-GCD-3 CLOSED (arm with haste): arming a global 1500-base
-spell at haste 0.5 inserts `now + 1000` (the clamped floor). -/
+/-- EXC-GCD-3 CLOSED (arm with haste) + EXC-GCD-4 CLOSED
+(tick): arming a global 1500-base spell at haste 0.5 inserts
+`now + 900` (the clamped floor minus the map-update tick). -/
 theorem armGcd_haste_half_pin :
     getGcdCat (armGcd [] 0 2000 false true globalSpell ⟨0, 0⟩ (1/2)) 0 133
-      = 3000 := by
+      = 2900 := by
   norm_num [armGcd, getGcdCat, gcdDuration, gcdHasteApplies, moddedDuration,
     globalSpell, spellModApply, truncToNat, ratFloor, ignoresCasterMods,
     attrEx3IgnoreCasterModifiers, spellcategoryGlobal, gcdHasteBase,
     gcdHasteMin, dmgClassMelee, dmgClassRanged, attrUsesRangedSlot,
-    attrIsAbility]
+    attrIsAbility, mapUpdateInterval]
+
+/-- The category flag constant (`SpellDefines.h:1235`). -/
+theorem scfCooldownIsGlobal_eq : scfCooldownIsGlobal = 0x2 := rfl
+
+/-- Exactly one 1.12.1 category carries the flag: 351 (first-hand
+`SpellCategory.dbc` read: 166 rows, one flagged). -/
+theorem spellCategoryFlags_351_pin :
+    spellCategoryFlags 351 = scfCooldownIsGlobal := by decide
+
+/-- Ordinary categories (e.g. 7) carry no flag: the C++ lookup
+misses and no arm fires. -/
+theorem spellCategoryFlags_other_pin :
+    spellCategoryFlags 7 = 0 := by decide
+
+/-- EXC-CD-5 CLOSED (flagged arm): a flagged category with a
+recorded spell recovery emplaces the GLOBAL GCD — raw `recTime`
+(`5000 + 2000`), never minus the map-update tick. -/
+theorem armGcdCategory_flagged_arms_pin :
+    getGcdCat (armGcdCategory [] 0 5000 true 351 2000) 0 133 = 7000 := by
+  decide
+
+/-- EXC-CD-5 CLOSED (unflagged skip): an unflagged category
+records nothing. -/
+theorem armGcdCategory_unflagged_skips_pin :
+    armGcdCategory [] 0 5000 true 7 2000 = [] := by
+  decide
+
+/-- EXC-CD-5 CLOSED (player-only): the re-arm is a `Player`
+tail — a non-player records nothing, matching
+`SpellCaster::AddGCD` (no tail there). -/
+theorem armGcdCategory_creature_skips_pin :
+    armGcdCategory [] 0 5000 false 351 2000 = [] := by
+  decide
+
+/-- EXC-CD-5 CLOSED (needs a recorded recovery): zero `recTime`
+(the add recorded no spell entry) records nothing. -/
+theorem armGcdCategory_zero_rec_skips_pin :
+    armGcdCategory [] 0 5000 true 351 0 = [] := by
+  decide
+
+/-- EXC-CD-5 CLOSED (emplace preserves): an ACTIVE 133 expiry is
+kept, never overwritten down by the category re-arm. -/
+theorem armGcdCategory_preserves_active_pin :
+    armGcdCategory [(0, 133, 9000)] 0 5000 true 351 2000
+      = [(0, 133, 9000)] := by
+  decide
+
+/-- EXC-CD-5 CLOSED (emplace inserts when expired): an expired
+133 entry is replaced by `now + recTime`. -/
+theorem armGcdCategory_overwrites_expired_pin :
+    getGcdCat (armGcdCategory [(0, 133, 4000)] 0 5000 true 351 2000) 0 133
+      = 7000 := by
+  decide
+
+/-- EXC-CD-5 CLOSED (no floor on this path): a 50 ms recorded
+recovery arms `now + 50` exactly — the GCD-4 min-1 floor is an
+`AddGCD`-only rule and never applies to the category re-arm. -/
+theorem armGcdCategory_no_subtraction_pin :
+    getGcdCat (armGcdCategory [] 0 5000 true 351 50) 0 133 = 5050 := by
+  decide
+
+/-- EXC-CD-5 CLOSED (plain-path fold): a flagged category with a
+recorded spell recovery re-arms 133 through the add fold
+(`2000` recorded, `0 + 2000`). -/
+theorem rearmAfterPlain_flagged_arms_pin :
+    getGcdCat (rearmAfterPlain [] emptyStore 0 0 true flaggedSpell
+      ⟨0, 0⟩ none) 0 133 = 2000 := by
+  norm_num [rearmAfterPlain, armGcdCategory, spellCategoryFlags,
+    scfCooldownIsGlobal, spellcategoryGlobal, getGcdCat,
+    unexpiredGuardBlocks, isPassive, cooldownOnEvent, lookup, emptyStore,
+    moddedDuration, spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    flaggedSpell, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-5 CLOSED (plain-path fold, unflagged): an unflagged
+category leaves the GCD store untouched. -/
+theorem rearmAfterPlain_unflagged_no_arm_pin :
+    rearmAfterPlain [] emptyStore 0 0 true plainSpell ⟨0, 0⟩ none = [] := by
+  norm_num [rearmAfterPlain, armGcdCategory, spellCategoryFlags,
+    scfCooldownIsGlobal, spellcategoryGlobal, getGcdCat,
+    unexpiredGuardBlocks, isPassive, cooldownOnEvent, lookup, emptyStore,
+    moddedDuration, spellModApply, truncToNat, ratFloor, ignoresCasterMods,
+    plainSpell, attrPassive, attrCooldownOnEvent,
+    attrEx3IgnoreCasterModifiers]
+
+/-- EXC-CD-5 CLOSED (plain-path fold, passive): a passive add
+records nothing and re-arms nothing. -/
+theorem rearmAfterPlain_passive_skips_pin :
+    rearmAfterPlain [] emptyStore 0 0 true passiveSpell ⟨0, 0⟩ none
+      = [] := by
+  norm_num [rearmAfterPlain, isPassive, passiveSpell, attrPassive]
+
+/-- EXC-CD-5 CLOSED (plain-path fold, on-event): an unforced
+cooldown-on-event add takes the permanent hold path (C++ returns
+before the tail), so no re-arm fires. -/
+theorem rearmAfterPlain_permanent_skips_pin :
+    rearmAfterPlain [] emptyStore 0 0 true holdSpell ⟨0, 0⟩ none = [] := by
+  norm_num [rearmAfterPlain, isPassive, unexpiredGuardBlocks,
+    cooldownOnEvent, lookup, emptyStore, holdSpell, attrPassive,
+    attrCooldownOnEvent]
+
+/-- EXC-CD-5 CLOSED (plain-path fold, guard): a blocked add
+re-arms nothing — the store (and the GCD) stays untouched. -/
+theorem rearmAfterPlain_guard_blocks_pin :
+    rearmAfterPlain [] (insert emptyStore 0 101 ⟨5000, 0, false, 7, 101⟩)
+      0 0 true flaggedSpell ⟨0, 0⟩ none = [] := by
+  norm_num [rearmAfterPlain, unexpiredGuardBlocks, isPassive, lookup,
+    insert, emptyStore, flaggedSpell, attrPassive]
 
 /-- Per-category activity pins: same category active blocks,
 different category does not (the CLOSED GCD-2 shape). -/

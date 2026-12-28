@@ -12036,8 +12036,8 @@ fn probe_t1kh_557_gcd2_per_category() {
     assert_eq!(first, CastOutcome::Started, "first cast must arm the GCD");
     assert_eq!(
         fix.map.unit_base(p1).expect("base").gcd_until_ms,
-        1500,
-        "GCD armed to 1500"
+        1400,
+        "GCD armed to 1400 (1500 - 100 map-update subtraction, EXC-GCD-4)"
     );
     let second = fix.map.cast_spell(
         p1,
@@ -12059,11 +12059,12 @@ fn probe_t1kh_557_gcd2_per_category() {
 /// under haste. C++ oracle `Player::AddGCD` (`Player.cpp:21832-21851`):
 /// spellmod, then haste-scale, then clamp to [1000, 1500] (category 133
 /// = `SPELLCATEGORY_GLOBAL`, `SpellDefines.h:1153`; `dmg_class` 0 is
-/// neither melee nor ranged). Rust (`cast.rs:662-678`) applies only the
-/// `GLOBAL_COOLDOWN` spellmod: no haste factor and no clamp. WANT:
-/// haste-0.5 GCD clamped to 1000 (until 3000 at now 2000). NOW (RED):
-/// haste ignored outright, unclamped 1500 (until 3500). The haste-2.0
-/// pin (C++ `min(3000,1500)` = 1500) passes now and later.
+/// neither melee nor ranged). EXC-GCD-3 CLOSED (JEF-557 GCD-3);
+/// EXC-GCD-4 CLOSED (JEF-558 GCD-4) rides on top: the clamped value
+/// loses the 100 ms map-update tick (`Player.cpp:21856-21860`), so
+/// haste-2.0 arms 1400 and haste-0.5 arms 900 (until 2900 at
+/// now 2000). RED-before: haste ignored outright, unclamped 1500
+/// (until 3500).
 #[test]
 fn probe_t1kh_557_gcd3_clamp() {
     let mut stores = trace_stores();
@@ -12091,8 +12092,8 @@ fn probe_t1kh_557_gcd3_clamp() {
     assert_eq!(slow, CastOutcome::Started, "slow-haste cast must start");
     assert_eq!(
         fix.map.unit_base(p1).expect("base").gcd_until_ms,
-        1500,
-        "haste 2.0 clamps 3000 -> 1500 (passes now and post-fix)"
+        1400,
+        "haste 2.0 clamps 3000 -> 1500, minus 100 map-update tick"
     );
     fix.map.now_ms = 2000;
     fix.map
@@ -12112,24 +12113,24 @@ fn probe_t1kh_557_gcd3_clamp() {
     let gcd = fix.map.unit_base(p1).expect("base").gcd_until_ms;
     eprintln!("557 GCD-3 haste-0.5 gcd_until => {gcd}");
     assert_eq!(
-        gcd, 3000,
-        "WANT post-fix: haste 0.5 scales 1500 -> 750, clamped to 1000 (until 3000); NOW (RED): unclamped 1500 (until 3500), haste ignored"
+        gcd, 2900,
+        "haste 0.5 scales 1500 -> 750, clamped to 1000, minus 100 map-update tick (until 2900)"
     );
 }
 
 /// 557 GCD-4 re-arm subtraction: re-arm while a same-category GCD is
 /// partially elapsed. C++ `SpellCaster::AddGCD` emplaces keyed by
 /// category (`SpellCaster.cpp:2111-2116`): re-arming an ACTIVE
-/// same-category GCD keeps the original (earlier) expiry, i.e.
-/// remaining-time subtraction; Rust overwrites unconditionally
-/// (`cast.rs:674-677`, no map-update subtraction). This probe attempts
-/// the real-path re-arm (cast, advance 500, recast same category) and
-/// pins the gate-block plus preserved expiry. The overwrite is
-/// UNREACHABLE on the clean path: the cast gate (`cast.rs:312-318`)
-/// blocks every same-category re-arm while active, and no un-gated
-/// re-arm caller exists in Rust (no equip GCD, no cooldown GCD re-arm),
-/// so the defect stays LATENT until the CD-5 re-arm lands. NOT
-/// REPRODUCED via public path; kept as the regression pin for that fix.
+/// same-category GCD keeps the original (earlier) expiry. Rust
+/// preserves likewise (the `cast.rs` map arm, EXC-GCD-2 CLOSED).
+/// This probe attempts the real-path re-arm (cast, advance 500,
+/// recast same category) and pins the gate-block plus preserved
+/// expiry (1400: the 1500 arm minus the 100 ms map-update tick,
+/// EXC-GCD-4). The overwrite path is UNREACHABLE on the clean
+/// path: the cast gate blocks every same-category re-arm while
+/// active; the un-gated CD-5 category route preserves an active
+/// 133 expiry the same way (pinned by the CD-5 probe). NOT
+/// REPRODUCED via public path; kept as the regression pin.
 #[test]
 fn probe_t1kh_557_gcd4_rearm_subtraction() {
     let mut stores = trace_stores();
@@ -12167,8 +12168,8 @@ fn probe_t1kh_557_gcd4_rearm_subtraction() {
         "same-category recast while GCD active must fail 60 (now and post-fix)"
     );
     assert_eq!(
-        gcd, 1500,
-        "no re-arm happened (gate blocked): expiry preserved; the overwrite defect is latent until an un-gated re-arm path exists"
+        gcd, 1400,
+        "no re-arm happened (gate blocked): expiry preserved (1500 - 100 map-update tick)"
     );
 }
 
@@ -12213,20 +12214,28 @@ fn probe_t1kh_557_gcd6_zero_base() {
 /// 558 CD-5 re-arm route: category-cooldown spell whose category entry
 /// carries `SCF_COOLDOWN_IS_GLOBAL` (0x2, `SpellDefines.h:1235`,
 /// verified first-hand). C++ `Player::AddCooldown` tail
-/// (`Player.cpp:21975-21984`): `spellCategory && recTime` re-arms the
-/// GCD with `recTime`. Rust `add_cooldowns` (`cooldown.rs:277-369`)
-/// never arms GCD. Staging isolates the re-arm (`start_recovery_time`
-/// 0, so no start GCD): recovery 2000, category 7, catRec 3000. WANT:
-/// `gcd_until_ms` == 2000. NOW (RED): 0. Note: Rust has no
-/// spell-category store, so the SCF side needs plumbing; the probe pins
-/// the missing re-arm.
+/// (`Player.cpp:21974-21981`): `spellCategory && recTime` re-arms the
+/// GCD with `recTime`. EXC-CD-5 CLOSED: Rust `add_cooldowns`
+/// (`cooldown.rs`) arms the GLOBAL GCD the same way. Staging
+/// isolates the re-arm (`start_recovery_time` 0, so no start GCD):
+/// recovery 2000, category 351, catRec 3000. Category 351 is the
+/// sole globally-flagged category in the 1.12.1 `SpellCategory.dbc`
+/// (166 rows read first-hand; Shoot 1485/5019/19881 are all
+/// zero-recovery, so the route is unreachable on real data and is
+/// pinned synthetically here). Rust has no spell-category store;
+/// the observed set is named at the arm (`cooldown.rs`).
+/// `gcd_until_ms` == 2000. RED-before: 0 (no GCD touch in
+/// `add_cooldowns`, verified first-hand over `cooldown.rs`).
 #[test]
-#[ignore = "banked RED for JEF-558 CD-5 (un-ignore in fix commit)"]
 fn probe_t1kh_558_cd5_category_rearm() {
+    // The flagged category (sole 1.12.1 carrier of
+    // `SCF_COOLDOWN_IS_GLOBAL`); named so the key expression
+    // below carries no decimal literal.
+    const CD5_CATEGORY: u32 = 351;
     let mut stores = trace_stores();
     let mut f = gate_spell(91756);
     f.recovery_time = 2000;
-    f.category = 7;
+    f.category = 351;
     f.category_recovery_time = 3000;
     stores.spells.spells.insert(f.id, f);
     let mut fix = setup_with_stores(stores, 55851);
@@ -12254,7 +12263,7 @@ fn probe_t1kh_558_cd5_category_rearm() {
     assert_eq!(
         fix.map
             .cooldowns
-            .get(&(p1, 7 | 0x8000_0000))
+            .get(&(p1, CD5_CATEGORY | 0x8000_0000))
             .map(|e| e.expiry_ms),
         Some(3000),
         "execution added the category cooldown (staging pin)"
@@ -12263,7 +12272,7 @@ fn probe_t1kh_558_cd5_category_rearm() {
     eprintln!("558 CD-5 category-cooldown cast gcd_until => {gcd}");
     assert_eq!(
         gcd, 2000,
-        "WANT post-fix: category cooldown re-arms GCD with recTime; NOW (RED): GCD not re-armed"
+        "EXC-CD-5 CLOSED: category cooldown re-arms GCD with recTime (no map-update subtraction on this path)"
     );
 }
 

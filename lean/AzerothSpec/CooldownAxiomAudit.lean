@@ -20,6 +20,7 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.u32Span_eq
 #print axioms AzerothSpec.Cooldown.categoryKeyTag_eq
 #print axioms AzerothSpec.Cooldown.timedEntry_fields
+#print axioms AzerothSpec.Cooldown.mapUpdateInterval_eq
 
 /-! ## Store algebra -/
 #print axioms AzerothSpec.Cooldown.lookup_emptyStore
@@ -78,6 +79,10 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.gcdDuration_haste_double_pin
 #print axioms AzerothSpec.Cooldown.gcdDuration_haste_one_pin
 #print axioms AzerothSpec.Cooldown.gcdDuration_nonglobal_ignores_haste_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_player_subtracts_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_creature_no_subtract_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_zero_stays_zero_pin
+#print axioms AzerothSpec.Cooldown.gcdDuration_min_one_pin
 
 /-! ## GCD-1/GCD-3 `armGcd` per-category (EXC-GCD-2 CLOSED, EXC-GCD-6 CLOSED) -/
 #print axioms AzerothSpec.Cooldown.armGcd_of_triggered
@@ -94,6 +99,23 @@ prints the full audit on every build.
 #print axioms AzerothSpec.Cooldown.armGcd_haste_half_pin
 #print axioms AzerothSpec.Cooldown.gcdActiveCat_same_active_pin
 #print axioms AzerothSpec.Cooldown.gcdActiveCat_different_inactive_pin
+
+/-! ## EXC-CD-5 `armGcdCategory` + `rearmAfterPlain` (JEF-558 CD-5 CLOSED) -/
+#print axioms AzerothSpec.Cooldown.scfCooldownIsGlobal_eq
+#print axioms AzerothSpec.Cooldown.spellCategoryFlags_351_pin
+#print axioms AzerothSpec.Cooldown.spellCategoryFlags_other_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_flagged_arms_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_unflagged_skips_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_creature_skips_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_zero_rec_skips_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_preserves_active_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_overwrites_expired_pin
+#print axioms AzerothSpec.Cooldown.armGcdCategory_no_subtraction_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterPlain_flagged_arms_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterPlain_unflagged_no_arm_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterPlain_passive_skips_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterPlain_permanent_skips_pin
+#print axioms AzerothSpec.Cooldown.rearmAfterPlain_guard_blocks_pin
 
 /-! ## CD-2 `hasCooldown` -/
 #print axioms AzerothSpec.Cooldown.hasCooldown_emptyStore

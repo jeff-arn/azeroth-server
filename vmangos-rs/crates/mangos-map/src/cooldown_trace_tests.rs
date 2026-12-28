@@ -53,13 +53,15 @@
 //! asserted non-empty at the end; the Lean model matches the Rust
 //! side of every EXC, so these pin behavior, not divergence):
 //! EXC-GCD-1 is CLOSED (W2b): the GCD arms at cast start, pinned by
-//! `gcd-start-arm` (unmodded allows stamp start-`now` + base),
+//! `gcd-start-arm` (unmodded allows stamp start-`now` + base − tick),
 //! `gcd-window-deny`, `gcd-finish-split`, and `gcd-interrupt-reset`.
-//! EXC-GCD-2 (shared counter across start categories), EXC-GCD-3 (no haste clamp),
-//! EXC-GCD-4 (absolute `until`, deny changes nothing), EXC-CD-5
-//! (category cooldown arms no GCD), EXC-GCD-6 (zero-base +flat never
-//! arms), EXC-GATE-7 CLOSED by JEF-559 (on-event denies carry
-//! the golden code — 23 post-fix),
+//! EXC-GCD-2 (shared counter across start categories), EXC-GCD-3 CLOSED
+//! (haste-scale plus [1000, 1500] clamp, start stamp minus the tick),
+//! EXC-GCD-4 CLOSED (map-update tick: the armed `until` is base - 100;
+//! deny changes nothing), EXC-CD-5 CLOSED (a flagged category
+//! cooldown re-arms the GCD; unflagged categories arm nothing),
+//! EXC-GCD-6 (zero-base +flat never arms), EXC-GATE-7 CLOSED by
+//! JEF-559 (on-event denies carry the golden code — 23 post-fix),
 //! EXC-CD-8 (plain double-mod vs item single-mod), EXC-CD-9 (floored
 //! recovery inserts nothing), EXC-CD-10 (no keys outside the
 //! spell/category shapes), EXC-GATE-11 CLOSED by JEF-560 (the gate is
@@ -1428,9 +1430,11 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                 }
                 ctx.hit("triggered-gcd-skip", step);
             }
-            // GCD start-time arm (EXC-GCD-1 closed): unmodded allows
-            // stamp start-`now` + base, for full `cast` steps (start
-            // == execution) and `start` steps alike.
+            // GCD start-time arm (EXC-GCD-1 closed, EXC-GCD-4 CLOSED):
+            // unmodded allows stamp start-`now` + base − the 100 ms
+            // map-update tick (floored at 1, mirroring `gcdDuration`),
+            // for full `cast` steps (start == execution) and `start`
+            // steps alike.
             if step.gate == "allow"
                 && !step.triggered
                 && step.fields[7] > 0
@@ -1438,7 +1442,7 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
                 && step.gcd_pct == 0
             {
                 let post_gcd = fix.map.unit_base(guid).map_or(u32::MAX, |u| u.gcd_until_ms);
-                if post_gcd != step.now + step.fields[7] {
+                if post_gcd != step.now + step.fields[7].saturating_sub(100).max(1) {
                     ctx.fail(format!(
                         "{here}: gcd-start-arm: gcd {post_gcd} != start {} + {}",
                         step.now, step.fields[7]
@@ -1608,14 +1612,17 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         }
         ctx.hit("exc-gcd-2", step);
     }
-    // EXC-GCD-3: no haste clamp (1500 - 600 = 900, not 1000).
+    // EXC-GCD-3 + EXC-GCD-4: no haste clamp (1500 - 600 = 900),
+    // minus the 100 ms map-update tick.
     if step.trace == "gcd-mod" && step.idx == 0 {
-        if post_gcd != 900 {
+        if post_gcd != 800 {
             ctx.fail(format!("{here}: EXC-GCD-3: gcd {post_gcd}"));
         }
         ctx.hit("exc-gcd-3", step);
     }
-    // EXC-CD-5: a category cooldown arms no GCD.
+    // EXC-CD-5 CLOSED: an unflagged (or zero-recovery) category
+    // cooldown arms no GCD (the flagged re-arm is pinned by the
+    // CD-5 probe in gate_trace_tests).
     if step.trace == "cat-boundary" && step.idx == 0 {
         let has_cat = post.2.iter().any(|e| e.1 == cat_key(38));
         if !has_cat || post_gcd != 0 {
@@ -1690,9 +1697,10 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         ctx.hit("guard-no-refresh", step);
     }
     // Timed start (EXC-GCD-1 closed): the start stamps start-`now`
-    // + base with an empty store — nothing executed yet.
+    // + base minus the 100 ms tick, with an empty store — nothing
+    // executed yet.
     if step.trace == "gcd-timed-start" && step.idx == 0 {
-        if post_gcd != 1500 || !post.2.is_empty() {
+        if post_gcd != 1400 || !post.2.is_empty() {
             ctx.fail(format!(
                 "{here}: gcd-timed-start arm: gcd {post_gcd}, store {:?}",
                 post.2
@@ -1705,7 +1713,7 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
     if step.trace == "gcd-timed-start" && step.idx == 1 {
         let spell_ok = post.2.iter().any(|e| e.1 == S13 && e.2 == 8500);
         let cat_ok = post.2.iter().any(|e| e.1 == cat_key(7) && e.2 == 20500);
-        if post_gcd != 1500 || !spell_ok || !cat_ok {
+        if post_gcd != 1400 || !spell_ok || !cat_ok {
             ctx.fail(format!(
                 "{here}: gcd-finish-split: gcd {post_gcd}, store {:?}",
                 post.2
@@ -1714,11 +1722,11 @@ fn check_pins(ctx: &mut Ctx, step: &Step, pre: &MachineState, post: &MachineStat
         ctx.hit("gcd-finish-split", step);
     }
     // The in-window deny reads the START stamp through the modeled
-    // gate (EXC-GCD-2 CLOSED: same-category window; stamp 2500 denies
+    // gate (EXC-GCD-2 CLOSED: same-category window; stamp 2400 denies
     // at 1500; the window runs from start; different-category idx2
     // allows, pinned by the gate).
     if step.trace == "gcd-timed-start" && step.idx == 3 {
-        if step.gate != "deny:60" || post_gcd != 2500 {
+        if step.gate != "deny:60" || post_gcd != 2400 {
             ctx.fail(format!(
                 "{here}: gcd-window-deny: gate {} gcd {post_gcd}",
                 step.gate
@@ -1962,13 +1970,13 @@ fn gcd_arms_at_cast_start_not_execution() {
     assert!(fix.map.casts.contains_key(&caster));
     assert!(fix.map.cooldowns.is_empty());
     let gcd = fix.map.unit_base(caster).expect("caster base").gcd_until_ms;
-    assert_eq!(gcd, 1500, "gcd stamps start time, not finish time");
+    assert_eq!(gcd, 1400, "gcd stamps start time, not finish time");
     // Finish the 500 ms cast: cooldowns stamp finish now, gcd untouched.
     fix.map.now_ms = 500;
     fix.map.update_casts(500);
     assert!(!fix.map.casts.contains_key(&caster));
     let gcd = fix.map.unit_base(caster).expect("caster base").gcd_until_ms;
-    assert_eq!(gcd, 1500, "execution must not re-arm the gcd");
+    assert_eq!(gcd, 1400, "execution must not re-arm the gcd");
     let spell_cd = fix
         .map
         .cooldowns
@@ -2017,7 +2025,7 @@ fn gcd_resets_when_preparing_cast_interrupted() {
     assert_eq!(outcome, CastOutcome::Started);
     assert_eq!(
         fix.map.unit_base(caster).expect("caster base").gcd_until_ms,
-        1500
+        1400
     );
     fix.map.now_ms = 250;
     fix.map.cancel_cast(caster, true);
