@@ -286,9 +286,12 @@ impl Map {
         // holder never blocks, and a GO original
         // caster exempts the cast (`:3480`). Triggered
         // casts skip the gate, as in the oracle
-        // (`!m_IsTriggeredSpell`). The autorepeat,
-        // melee, and delayed exclusions are vacuous:
-        // no such slot or state exists in Rust.
+        // (`!m_IsTriggeredSpell`). The autorepeat and
+        // delayed exclusions are vacuous: no such slot
+        // or state exists in Rust. The melee exclusion
+        // holds structurally: the next-swing slot lives
+        // in `melee_spells`, never in `casts`, so this
+        // gate still reads non-melee only (JEF-474).
         if !options.triggered
             && self.casts.get(&caster).is_some_and(|held| !held.channeled)
             && !original_caster.is_some_and(ObjectGuid::is_game_object)
@@ -820,6 +823,21 @@ impl Map {
             } else {
                 self.pending_triggered.push((caster, cast));
             }
+            return CastOutcome::Started;
+        }
+        // Next-swing queue (`Spell::GetCurrentContainer`,
+        // `Spell.cpp:7676-7679` → `CURRENT_MELEE_SPELL`;
+        // JEF-474 slice A): a non-triggered next-swing
+        // cast queues into the per-unit melee slot and
+        // returns `Started` with no execution — power
+        // was checked above and is taken at fire time
+        // (`TakePower` in `Spell::cast`, `:3819`), and
+        // the GCD was already armed at successful start.
+        // Re-queueing replaces the occupant
+        // (`SetCurrentCastedSpell` interrupts the old
+        // slot content).
+        if spell.attributes & (SPELL_ATTR_ON_NEXT_SWING | SPELL_ATTR_ON_NEXT_SWING_NO_DAMAGE) != 0 {
+            self.melee_spells.insert(caster, cast);
             return CastOutcome::Started;
         }
         self.casts.insert(caster, cast);
@@ -2315,8 +2333,11 @@ impl Map {
     /// `with_delayed` is a no-op (there is no delayed
     /// spell state in this subset — delayed hits are
     /// a separate hit list, also not
-    /// slot-interrupted); there is no autorepeat or
-    /// melee slot (hunter auto-shot lives elsewhere);
+    /// slot-interrupted); there is no autorepeat slot
+    /// (hunter auto-shot lives elsewhere). The melee
+    /// (next-swing) slot in `melee_spells` is untouched
+    /// here, like the oracle's non-melee-only interrupt
+    /// (JEF-474);
     /// channeled casts close via `end_channel` with no
     /// failed-other send (consistent with the existing
     /// channel convention); a preparing cast's GCD is

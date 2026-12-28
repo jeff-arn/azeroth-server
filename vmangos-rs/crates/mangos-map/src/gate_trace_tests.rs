@@ -3454,9 +3454,20 @@ fn check_step(ctx: &mut Ctx, fix: &mut Fixture, step: &Step) {
             }
         }
     }
+    // Next-swing allows queue without executing (`GetCurrentContainer`,
+    // `Spell.cpp:7676-7679` → `CURRENT_MELEE_SPELL`; JEF-474): the
+    // queue-time cast emits no cast-result — the success close rides
+    // the fire-time `cast()`. The golden verdict stays `allow`; only
+    // this packet pin is exempt for next-swing rows.
+    let next_swing = fix
+        .map
+        .stores
+        .spells
+        .get(step.req_id)
+        .is_some_and(|spell| spell.attributes & (0x0000_0400 | 0x0000_0004) != 0);
     let expect_packet = caster.is_player()
         && want != "unknown"
-        && (want != "allow" || (step.caster.alive && !step.opts.triggered));
+        && (want != "allow" || (step.caster.alive && !step.opts.triggered && !next_swing));
     if expect_packet {
         if results.len() != 1 {
             ctx.fail(format!("{tag}: {} cast-result packets", results.len()));
@@ -12951,11 +12962,12 @@ fn probe_tmr_477_spellmod_charges() {
 /// non-extra swing with white-damage suppression; off-hand and
 /// extra-attack swings leave it queued; death cancels it. Staging:
 /// custom 91971 (`attributes` 0x400 `ON_NEXT_SWING`, combat range)
-/// cast at p2. WANT: victim health unchanged immediately (queued, no
-/// instant execution), still unchanged after caster death. NOW (RED):
-/// executes immediately at cast time.
+/// cast at p2. Legs: queue (hp unchanged, no instant execution),
+/// (b) off-hand leaves queued (no GO, slot occupied), (c) extra
+/// leaves queued, (a) main-hand fires (hp drops, one GO, no white
+/// swing, slot empty), (d) re-queue then death cancels (slot
+/// empty, hp unchanged).
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-474 staged RED; adopted by its fixer."]
 fn probe_tmr_474_next_swing() {
     use mangos_spells::defines::effect;
     let mut stores = trace_stores();
@@ -12986,13 +12998,128 @@ fn probe_tmr_474_next_swing() {
         hp_after, 500,
         "WANT post-fix: next-swing spell queues without instant execution; NOW (RED): executes immediately"
     );
+    // Leg (b): an off-hand swing leaves the queued spell queued.
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .has_offhand_weapon = true;
+    fix.map.attack_start(p1, p2);
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(2.0, 0.0, 10.0, orient(true)));
+    let _ = fix.map.drain_events();
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [2000, 0];
+    fix.map.update_melee_attacking(p1);
+    let ops_b: Vec<u16> = fix
+        .map
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::map::MapEvent::Packet { packet, .. } => Some(packet.opcode()),
+            _ => None,
+        })
+        .collect();
+    let go_b = ops_b.iter().filter(|o| **o == op::SMSG_SPELL_GO).count();
+    eprintln!("474 off-hand swing SPELL_GO count => {go_b}");
+    assert_eq!(
+        go_b, 0,
+        "WANT: off-hand swing leaves the queued spell queued"
+    );
+    assert!(
+        fix.map.melee_spells.contains_key(&p1),
+        "WANT: slot still occupied after off-hand swing"
+    );
+    // Leg (c): an extra-attack drain swing leaves it queued too.
+    fix.map.queue_extra_attack(p1, 1);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 2000];
+    fix.map.update_melee_attacking(p1);
+    let ops_c: Vec<u16> = fix
+        .map
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::map::MapEvent::Packet { packet, .. } => Some(packet.opcode()),
+            _ => None,
+        })
+        .collect();
+    let go_c = ops_c.iter().filter(|o| **o == op::SMSG_SPELL_GO).count();
+    eprintln!("474 extra swing SPELL_GO count => {go_c}");
+    assert_eq!(go_c, 0, "WANT: extra swing leaves the queued spell queued");
+    assert!(
+        fix.map.melee_spells.contains_key(&p1),
+        "WANT: slot still occupied after extra swing"
+    );
+    // Leg (a): the next main-hand non-extra swing fires the queued
+    // spell and suppresses the white swing.
+    let hp_before_fire = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 2000];
+    fix.map.update_melee_attacking(p1);
+    let hp_fired = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
+    eprintln!("474 victim hp after fire swing => {hp_fired} (was {hp_before_fire})");
+    // Broadcast fans one GO out per recipient (both duelists see
+    // it), so distinct bodies — not raw packets — count the send.
+    let pkts_a: Vec<(u16, Vec<u8>)> = fix
+        .map
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            crate::map::MapEvent::Packet { packet, .. } => {
+                Some((packet.opcode(), packet.body().to_vec()))
+            }
+            _ => None,
+        })
+        .filter(|(opcode, _)| {
+            *opcode == op::SMSG_SPELL_GO || *opcode == op::SMSG_ATTACKERSTATEUPDATE
+        })
+        .collect();
+    let go_bodies: std::collections::HashSet<Vec<u8>> = pkts_a
+        .iter()
+        .filter(|(opcode, _)| *opcode == op::SMSG_SPELL_GO)
+        .map(|(_, body)| body.clone())
+        .collect();
+    let white_a = pkts_a
+        .iter()
+        .filter(|(opcode, _)| *opcode == op::SMSG_ATTACKERSTATEUPDATE)
+        .count();
+    eprintln!(
+        "474 fire swing: distinct GOs={} WHITE packets={white_a}",
+        go_bodies.len()
+    );
+    assert!(
+        hp_fired < hp_before_fire,
+        "WANT: queued spell fires on the main-hand swing"
+    );
+    assert_eq!(
+        go_bodies.len(),
+        1,
+        "WANT: fire swing sends exactly one SPELL_GO"
+    );
+    assert_eq!(white_a, 0, "WANT: fired spell suppresses the white swing");
+    assert!(
+        !fix.map.melee_spells.contains_key(&p1),
+        "WANT: slot empty after firing"
+    );
+    // Leg (d): re-queue, then death cancels the occupied slot.
+    let outcome_re = fix
+        .map
+        .cast_spell(p1, 91971, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("474 re-queue cast => {outcome_re:?}");
+    let hp_queued = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
+    eprintln!("474 victim hp after re-queue => {hp_queued}");
+    assert_eq!(
+        hp_queued, hp_fired,
+        "WANT: re-queue does not execute immediately"
+    );
     set_unit_life(&mut fix.map, p1, false, 60, 0, 100, 0, false).expect("caster dead");
     fix.map.tick(100, 100, 0);
     let hp_dead = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
     eprintln!("474 victim hp after caster death => {hp_dead}");
     assert_eq!(
-        hp_dead, 500,
+        hp_dead, hp_queued,
         "WANT post-fix: death cancels the queued next-swing spell; NOW (RED): fires anyway"
+    );
+    assert!(
+        !fix.map.melee_spells.contains_key(&p1),
+        "WANT: death clears the melee slot"
     );
 }
 

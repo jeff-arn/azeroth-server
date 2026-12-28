@@ -847,6 +847,14 @@ pub struct Map {
     pub(crate) ai: HashMap<ObjectGuid, crate::ai::CreatureAi>,
     /// In-progress casts by caster (the current scope).
     pub(crate) casts: HashMap<ObjectGuid, crate::spells::ActiveCast>,
+    /// Queued next-swing spells by caster (`CURRENT_MELEE_SPELL`,
+    /// `SpellCaster.h:85`; JEF-474 slice A): a non-triggered
+    /// next-swing cast queues here instead of executing, fires on
+    /// the next main-hand non-extra swing, and clears on
+    /// attack-stop/death. Lives outside `casts` so a queued
+    /// spell never blocks swings or normal casts (the oracle's
+    /// `IsNonMeleeSpellCasted` exclusion).
+    pub(crate) melee_spells: HashMap<ObjectGuid, crate::spells::ActiveCast>,
     /// Item instance guids currently offered in a trade window
     /// (`Item::IsInTrade`, `Item.h:77`): the cast-item gate
     /// fails `ITEM_GONE` for these (`Spell.cpp:7183`).
@@ -1056,6 +1064,7 @@ impl Map {
             navhost: crate::motion::NavHost::new(map_id, None),
             ai: HashMap::new(),
             casts: HashMap::new(),
+            melee_spells: HashMap::new(),
             in_trade_items: HashSet::new(),
             next_original_caster: None,
             pending_triggered: Vec::new(),
@@ -1452,7 +1461,10 @@ impl Map {
         // a cast still preparing/channeling at logout
         // must not outlive it (a stale entry would read
         // SPELL_IN_PROGRESS on the next login forever).
+        // A queued next-swing spell dies with it too
+        // (the slot clears with the caster, JEF-474).
         self.casts.remove(&guid);
+        self.melee_spells.remove(&guid);
         // `OnPlayerLeave` fires while the
         // player is still bound to the map.
         self.instance_on_player_leave(guid);

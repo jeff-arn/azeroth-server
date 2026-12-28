@@ -2158,8 +2158,8 @@ impl Map {
     /// swing, so the queued count alone schedules the drain
     /// (JEF-494). Off-hand and extra-attack swings never queue
     /// or drain here (the `:2164` `!extra` arm); the
-    /// next-swing melee-spell slot (`:2168-2174`) stays
-    /// JEF-474's, untouched.
+    /// next-swing melee-spell slot (`:2168-2174`) fires in
+    /// the main-hand non-extra arm (JEF-474).
     pub fn queue_extra_attack(&mut self, attacker: ObjectGuid, count: u32) {
         if let Some(u) = self.unit_base_mut(attacker) {
             u.extra_attacks = u.extra_attacks.saturating_add(count);
@@ -2169,6 +2169,13 @@ impl Map {
     /// Melee attack stop + `SMSG_ATTACKSTOP` (packed
     /// guids + trailing 0).
     pub fn attack_stop(&mut self, attacker: ObjectGuid) {
+        // Next-swing cancel (`AttackStop` →
+        // `InterruptSpell(CURRENT_MELEE_SPELL)`,
+        // `Unit.cpp:4797`; JEF-474): the slot clears
+        // even with no victim, like the oracle — so
+        // death (`kill_unit`, the dead swing arm) and
+        // evade always drop a queued spell.
+        self.melee_spells.remove(&attacker);
         let victim = self
             .unit_base_mut(attacker)
             .and_then(|u| u.melee_victim.take());
@@ -3010,10 +3017,19 @@ impl Map {
     /// swings on its own timer (`Unit.cpp:395-428`
     /// independent hands; JEF-321).
     pub(crate) fn update_melee_attacking(&mut self, attacker: ObjectGuid) {
+        // A dead attacker stops even with no victim
+        // (the slot must clear: `SetDeathState` →
+        // `CombatStop` → `AttackStop`, `Unit.cpp:7421+4797`;
+        // JEF-474). Victimless `attack_stop` is otherwise
+        // a no-op, so live behavior is unchanged.
+        if !self.unit_is_alive(attacker) {
+            self.attack_stop(attacker);
+            return;
+        }
         let Some(victim) = self.unit_base_mut(attacker).and_then(|u| u.melee_victim) else {
             return;
         };
-        if !self.unit_is_alive(attacker) || !self.unit_is_alive(victim) {
+        if !self.unit_is_alive(victim) {
             self.attack_stop(attacker);
             return;
         }
@@ -3070,7 +3086,8 @@ impl Map {
         // swing follows). Off-hand and extra-attack swings
         // never drain the queue (the `:2164` `!extra` arm —
         // the 474 (b)(c) mirror); the next-swing melee-spell
-        // slot (`:2168-2174`) stays JEF-474's, untouched.
+        // slot (`:2168-2174`, JEF-474) fires only in the
+        // main-hand non-extra arm below.
         // Deviation noted in READY: C++ drains with no
         // timer-readiness gate, so a queue set while the main
         // timer runs still fires that tick; Rust waits for the
@@ -3115,7 +3132,9 @@ impl Map {
             if let Some(u) = self.unit_base_mut(attacker) {
                 u.attack_timers[0] = swing_ms;
             }
-            self.melee_swing(attacker, victim, false);
+            if !self.fire_queued_melee_spell(attacker, victim) {
+                self.melee_swing(attacker, victim, false);
+            }
         }
         // Off-hand swing (`Unit.cpp:419-427`): same
         // victim and reach check, off-hand timer and
@@ -3142,6 +3161,23 @@ impl Map {
                 u.attack_timers[1] = off_ms;
             }
             self.melee_swing(attacker, victim, true);
+        }
+    }
+
+    /// Next-swing fire attempt (`Unit::AttackerStateUpdate`,
+    /// `Unit.cpp:2168-2175`; JEF-474 slice A): the main-hand
+    /// NON-extra swing fires the queued melee spell,
+    /// retargeted at the swing victim, and a fired spell
+    /// suppresses the white swing. Off-hand and extra swings
+    /// never reach this call site, so the slot survives them
+    /// (legs b/c). Returns whether a spell fired.
+    fn fire_queued_melee_spell(&mut self, attacker: ObjectGuid, victim: ObjectGuid) -> bool {
+        if let Some(mut queued) = self.melee_spells.remove(&attacker) {
+            queued.target = CastTarget::Unit(victim);
+            self.execute_cast(attacker, queued);
+            true
+        } else {
+            false
         }
     }
 
