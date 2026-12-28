@@ -3423,6 +3423,49 @@ impl Map {
                     self.reward_rage(attacker, (clean as f32 * 0.75) as u32, true);
                 }
                 self.raise_melee_procs(attacker, victim, proc_ex::PARRY, 0, offhand);
+                // Parry hasten (`Unit.cpp:1604-1638`, JEF-493): the
+                // victim's nearer swing timer hastens by 40% of its
+                // interval, floored at 20% remaining. Off-hand when
+                // armed and strictly nearer, else main-hand.
+                #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                {
+                    let (base_remaining, off_remaining) = self
+                        .unit_base(victim)
+                        .map_or((0, 0), |u| (u.attack_timers[0], u.attack_timers[1]));
+                    let use_offhand =
+                        self.have_offhand_weapon(victim) && off_remaining < base_remaining;
+                    if use_offhand {
+                        let base_interval = self.offhand_swing_time_ms(victim) as f32;
+                        let percent20 = base_interval * 0.20;
+                        let percent60 = 3.0 * percent20;
+                        let remaining = off_remaining as f32;
+                        if remaining > percent20 && remaining <= percent60 {
+                            if let Some(u) = self.unit_base_mut(victim) {
+                                u.attack_timers[1] = percent20 as u32;
+                            }
+                        } else if remaining > percent60 {
+                            let hastened = (remaining - 2.0 * percent20).max(0.0);
+                            if let Some(u) = self.unit_base_mut(victim) {
+                                u.attack_timers[1] = hastened as u32;
+                            }
+                        }
+                    } else {
+                        let base_interval = self.swing_time_ms(victim) as f32;
+                        let percent20 = base_interval * 0.20;
+                        let percent60 = 3.0 * percent20;
+                        let remaining = base_remaining as f32;
+                        if remaining > percent20 && remaining <= percent60 {
+                            if let Some(u) = self.unit_base_mut(victim) {
+                                u.attack_timers[0] = percent20 as u32;
+                            }
+                        } else if remaining > percent60 {
+                            let hastened = (remaining - 2.0 * percent20).max(0.0);
+                            if let Some(u) = self.unit_base_mut(victim) {
+                                u.attack_timers[0] = hastened as u32;
+                            }
+                        }
+                    }
+                }
                 let rows = self.zero_swing_rows(attacker, offhand);
                 self.send_attacker_state(
                     attacker,

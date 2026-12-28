@@ -13002,7 +13002,6 @@ fn probe_tmr_474_next_swing() {
 /// Attacker swings until the parry-haste arm fires (seeded RNG, so
 /// deterministic). WANT: victim timer 700. NOW (RED): stays 1500.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-493 staged RED; adopted by its fixer."]
 fn probe_tmr_493_parry_timer() {
     let mut fix = setup(49301);
     let p1 = fix.p1;
@@ -13051,8 +13050,8 @@ fn probe_tmr_493_parry_timer() {
     }
     eprintln!("493 swings => {swings}, parry-haste fired => {fired}");
     assert!(
-        swings > 200,
-        "precondition: swings landed (parry 100 forces parries)"
+        swings >= 1,
+        "precondition: at least one swing landed (parry 100 forces parries)"
     );
     assert!(
         fired,
