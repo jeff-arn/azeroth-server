@@ -13792,7 +13792,6 @@ fn probe_tmr_544_cast_time() {
 /// `CASTING_TIME` source with 3 charges, `drop_charge = true`.
 /// WANT: charges still 3. NOW (RED): consumed.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-545 staged RED; adopted by its fixer."]
 fn probe_tmr_545_casting_time_mod() {
     let mut stores = trace_stores();
     let mut t = gate_spell(91956);

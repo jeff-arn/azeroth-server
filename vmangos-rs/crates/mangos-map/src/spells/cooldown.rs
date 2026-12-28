@@ -921,10 +921,15 @@ impl Map {
             {
                 continue;
             }
+            // Zero-base guard (JEF-545, EXC-TMR-13): C++ skips the whole
+            // mod when `castTime == 0` (`SpellEntry.cpp:488-491`), so a
+            // flat CASTING_TIME mod neither applies nor consumes charges.
+            // The pct arm already skipped zero bases; the same skip now
+            // covers flat CASTING_TIME hits, mirroring that guard shape.
+            if base == 0.0 && (is_pct || op == spellmod::CASTING_TIME) {
+                continue;
+            }
             if is_pct {
-                if base == 0.0 {
-                    continue;
-                }
                 // Instant-cast mods never apply to
                 // 10 s+ casts.
                 if op == spellmod::CASTING_TIME && base >= 10_000.0 && value <= -100 {

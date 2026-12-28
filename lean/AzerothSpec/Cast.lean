@@ -114,10 +114,11 @@ def dbcCastTime (castTime castTimePerLevel rank baseLevel minCastTime :
 
 /-- CS-1 (modded half): the CASTING_TIME-modded cast time with
 the `.max(0.0) as u32` tail (Rust `cast.rs:706-717`). The modded
-value arrives post-scan as exact `Rat`. EXC-TMR-13 (kept): the
-mod runs — and in Rust drops charges — even when the raw cast
-time is `0`; C++ skips the mod on a zero base so charges survive
-(`SpellEntry.cpp:488-491`; JEF-545 owns the charge half). Script
+value arrives post-scan as exact `Rat`. EXC-TMR-13 CLOSED
+(JEF-545): flat CASTING_TIME mods skip on a zero raw cast time —
+in Rust the scan drops neither value nor charges (`cooldown.rs`
+zero-base guard), matching C++ which skips the mod on a zero base
+(`SpellEntry.cpp:488-491`) so charges survive. Script
 start hooks may still rewrite the value afterwards
 (`cast.rs:761`); that rewrite is a caller-side input here. -/
 def moddedCastTime (modded : Rat) : Nat :=
