@@ -236,6 +236,77 @@ log_of() { mktemp -t lean-gate-"$1"-XXXXXX.log; }
 fail() { echo "GATE FAIL ($1): $2"; echo "--- log tail ($3):"; tail -30 "$3"; exit 1; }
 pass() { echo "GATE PASS ($1): $2"; }
 
+# In the `all` path the oracle is built once up front (run_all) and
+# LEAN_GATE_PREBUILT=1 tells each DRT leg to skip its own rebuild; a
+# single-leg invocation still builds exactly as before. Failure
+# semantics are unchanged: a broken oracle build fails the gate, at
+# the hoist instead of inside the first DRT leg.
+build_oracle() {
+    if [ -n "${LEAN_GATE_PREBUILT:-}" ]; then return 0; fi
+    (cd "$LEAN_DIR" && lake build oracle >"$1" 2>&1)
+}
+
+# Run leg functions concurrently (bounded by $1; override the bound
+# with LEAN_GATE_JOBS), then replay each leg's captured output in the
+# order given so the transcript matches a sequential run. fail()
+# inside a leg exits only its subshell; statuses are collected and
+# the gate exits 1 if any leg failed. Pooled legs share no writable
+# state: logs and fresh emissions are per-leg mktemp files, goldens
+# are only read, and cargo serializes any residual compilation on
+# its target lock. Each function receives its leg tag as $1 (the DRT
+# legs ignore it; run_audit uses it as the seam tag).
+run_pool() {
+    local maxjobs="$1"; shift
+    local dir; dir="$(mktemp -d -t lean-gate-pool-XXXXXX)"
+    local legs=() pids=() spec leg fn p running i rc failed=0
+    for spec in "$@"; do
+        leg="${spec%%:*}"; fn="${spec#*:}"
+        while :; do
+            running=0
+            for p in ${pids[@]+"${pids[@]}"}; do
+                if kill -0 "$p" 2>/dev/null; then running=$((running + 1)); fi
+            done
+            if [ "$running" -lt "$maxjobs" ]; then break; fi
+            sleep 1
+        done
+        ( "$fn" "$leg" ) >"$dir/$leg.out" 2>&1 &
+        legs+=("$leg"); pids+=("$!")
+    done
+    i=0
+    while [ "$i" -lt "${#legs[@]}" ]; do
+        rc=0
+        wait "${pids[$i]}" || rc=$?
+        echo "$rc" >"$dir/${legs[$i]}.rc"
+        i=$((i + 1))
+    done
+    for leg in "${legs[@]}"; do
+        cat "$dir/$leg.out"
+        if [ "$(cat "$dir/$leg.rc")" -ne 0 ]; then failed=1; fi
+    done
+    rm -rf "$dir"
+    if [ "$failed" -ne 0 ]; then exit 1; fi
+}
+
+# Full gate: leg1 and leg2 stay sequential (leg2's warning pin reads
+# its own build log), then one hoisted oracle build feeds the pooled
+# DRT legs. The checks are exactly the sequential ones.
+run_all() {
+    leg1_sorry_grep
+    leg2_axiom_audit
+    local warmlog; warmlog="$(log_of oracle-build)"
+    (cd "$LEAN_DIR" && lake build oracle >"$warmlog" 2>&1) \
+        || fail leg3 "'lake build oracle' failed" "$warmlog"
+    LEAN_GATE_PREBUILT=1
+    run_pool "${LEAN_GATE_JOBS:-4}" \
+        leg3:leg3_oracle_drt leg4:leg4_trace_drt \
+        leg5:leg5_timer_trace_drt leg6:leg6_combat_trace_drt \
+        leg7:leg7_aura_stack_trace_drt leg8:leg8_loot_trace_drt \
+        leg9:leg9_srp_vector_drt leg10:leg10_opcode_table_drt \
+        leg11:leg11_threat_trace_drt leg12:leg12_gate_trace_drt \
+        leg13:leg13_honor_vector_drt leg14:leg14_coeff_vector_drt \
+        leg15:leg15_derived_vector_drt leg16:leg16_regen_mixed_drt
+}
+
 leg1_sorry_grep() {
     local log; log="$(log_of leg1)"
     # Project .lean files only; prune the vendored .lake tree.
@@ -341,6 +412,62 @@ audit_one() {
     echo "leg2 ($tag): $audited/$thms audited, axioms clean"
 }
 
+# Dispatcher for the pooled leg2 audits: replicates each seam's
+# audit_one call with per-tag result/log files under $AUDIT_DIR (set
+# by leg2_axiom_audit). The tag log is seeded with the leg2 build log
+# so a failure tail keeps the same warning-pin context as the
+# sequential run.
+run_audit() {
+    local tag="$1"
+    local r="$AUDIT_DIR/$tag.results" l="$AUDIT_DIR/$tag.log"
+    cp "$AUDIT_SEED" "$l"
+    : >"$r"
+    case "$tag" in
+        Xp) audit_one Xp AzerothSpec/XpAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/XpTheorems.lean:AzerothSpec.Xp ;;
+        Cooldown) audit_one Cooldown AzerothSpec/CooldownAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/CooldownTheorems.lean:AzerothSpec.Cooldown ;;
+        Timer) audit_one Timer AzerothSpec/TimerAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/Timer.lean:AzerothSpec.Timer \
+                AzerothSpec/TimerTheorems.lean:AzerothSpec.Timer \
+                AzerothSpec/SwingTheorems.lean:AzerothSpec.Swing \
+                AzerothSpec/CastTheorems.lean:AzerothSpec.Cast \
+                AzerothSpec/AuraTheorems.lean:AzerothSpec.Aura ;;
+        Combat) audit_one Combat AzerothSpec/CombatAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/CombatTheorems.lean:AzerothSpec.Combat ;;
+        AuraStack) audit_one AuraStack AzerothSpec/AuraStackAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/StackGateTheorems.lean:AzerothSpec.StackGate \
+                AzerothSpec/RemovalFunnelTheorems.lean:AzerothSpec.RemovalFunnel ;;
+        Loot) audit_one Loot AzerothSpec/LootAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/LootTheorems.lean:AzerothSpec.Loot ;;
+        Srp) audit_one Srp AzerothSpec/SrpAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/SrpTheorems.lean:AzerothSpec.Srp ;;
+        Opcode) audit_one Opcode AzerothSpec/OpcodeAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/OpcodeTheorems.lean:AzerothSpec.Opcode ;;
+        Threat) audit_one Threat AzerothSpec/ThreatAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/ThreatTheorems.lean:AzerothSpec.Threat ;;
+        ExecuteGate) audit_one ExecuteGate AzerothSpec/ExecuteGateAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/ExecuteGateTheorems.lean:AzerothSpec.ExecuteGate ;;
+        Gate) audit_one Gate AzerothSpec/GateAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/GateTheorems.lean:AzerothSpec.Gate ;;
+        Honor) audit_one Honor AzerothSpec/HonorAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/HonorTheorems.lean:AzerothSpec.Honor ;;
+        Coeff) audit_one Coeff AzerothSpec/CoeffAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/CoeffTheorems.lean:AzerothSpec.Coeff ;;
+        Derived) audit_one Derived AzerothSpec/DerivedAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/DerivedTheorems.lean:AzerothSpec.Derived ;;
+        Regen) audit_one Regen AzerothSpec/RegenAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/RegenTheorems.lean:AzerothSpec.Regen ;;
+        Equip) audit_one Equip AzerothSpec/EquipAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/EquipTheorems.lean:AzerothSpec.Equip ;;
+        Anticheat) audit_one Anticheat AzerothSpec/AnticheatAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/AnticheatTheorems.lean:AzerothSpec.Anticheat ;;
+        Aggro) audit_one Aggro AzerothSpec/AggroAxiomAudit.lean "$r" "$l" \
+                AzerothSpec/AggroTheorems.lean:AzerothSpec.Aggro ;;
+        *) fail leg2 "unknown audit tag: $tag" "$l" ;;
+    esac
+}
+
 leg2_axiom_audit() {
     local log results; log="$(log_of leg2-build)"; results="$(log_of leg2-results)"
     (cd "$LEAN_DIR" && lake build >"$log" 2>&1) \
@@ -367,47 +494,19 @@ leg2_axiom_audit() {
     [ "$unmatched" -eq 0 ] || fail leg2 "warning pin mismatch" "$log"
 
     # --- per-model audits (each fail-closed; see audit_one) ---
-    audit_one Xp AzerothSpec/XpAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/XpTheorems.lean:AzerothSpec.Xp
-    audit_one Cooldown AzerothSpec/CooldownAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/CooldownTheorems.lean:AzerothSpec.Cooldown
-    audit_one Timer AzerothSpec/TimerAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/Timer.lean:AzerothSpec.Timer \
-        AzerothSpec/TimerTheorems.lean:AzerothSpec.Timer \
-        AzerothSpec/SwingTheorems.lean:AzerothSpec.Swing \
-        AzerothSpec/CastTheorems.lean:AzerothSpec.Cast \
-        AzerothSpec/AuraTheorems.lean:AzerothSpec.Aura
-    audit_one Combat AzerothSpec/CombatAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/CombatTheorems.lean:AzerothSpec.Combat
-    audit_one AuraStack AzerothSpec/AuraStackAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/StackGateTheorems.lean:AzerothSpec.StackGate \
-        AzerothSpec/RemovalFunnelTheorems.lean:AzerothSpec.RemovalFunnel
-    audit_one Loot AzerothSpec/LootAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/LootTheorems.lean:AzerothSpec.Loot
-    audit_one Srp AzerothSpec/SrpAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/SrpTheorems.lean:AzerothSpec.Srp
-    audit_one Opcode AzerothSpec/OpcodeAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/OpcodeTheorems.lean:AzerothSpec.Opcode
-    audit_one Threat AzerothSpec/ThreatAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/ThreatTheorems.lean:AzerothSpec.Threat
-    audit_one ExecuteGate AzerothSpec/ExecuteGateAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/ExecuteGateTheorems.lean:AzerothSpec.ExecuteGate
-    audit_one Gate AzerothSpec/GateAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/GateTheorems.lean:AzerothSpec.Gate
-    audit_one Honor AzerothSpec/HonorAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/HonorTheorems.lean:AzerothSpec.Honor
-    audit_one Coeff AzerothSpec/CoeffAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/CoeffTheorems.lean:AzerothSpec.Coeff
-    audit_one Derived AzerothSpec/DerivedAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/DerivedTheorems.lean:AzerothSpec.Derived
-    audit_one Regen AzerothSpec/RegenAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/RegenTheorems.lean:AzerothSpec.Regen
-    audit_one Equip AzerothSpec/EquipAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/EquipTheorems.lean:AzerothSpec.Equip
-    audit_one Anticheat AzerothSpec/AnticheatAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/AnticheatTheorems.lean:AzerothSpec.Anticheat
-    audit_one Aggro AzerothSpec/AggroAxiomAudit.lean "$results" "$log" \
-        AzerothSpec/AggroTheorems.lean:AzerothSpec.Aggro
+    # The 18 audits are independent `lake env lean` elaborations, so
+    # they run concurrently (run_audit replicates each call with
+    # per-tag files); results are concatenated in the fixed seam
+    # order below, keeping the summary deterministic.
+    AUDIT_DIR="$(mktemp -d -t lean-gate-audit-XXXXXX)"
+    AUDIT_SEED="$log"
+    local audit_tags=(Xp Cooldown Timer Combat AuraStack Loot Srp Opcode \
+        Threat ExecuteGate Gate Honor Coeff Derived Regen Equip Anticheat Aggro)
+    local specs=() t
+    for t in "${audit_tags[@]}"; do specs+=("$t:run_audit"); done
+    run_pool "${LEAN_GATE_JOBS:-4}" "${specs[@]}"
+    for t in "${audit_tags[@]}"; do cat "$AUDIT_DIR/$t.results" >>"$results"; done
+    rm -rf "$AUDIT_DIR"
     local summary
     summary="$(tr '\n' ';' <"$results")"
     pass leg2 "$summary axioms ⊆ {propext, Classical.choice, Quot.sound}"
@@ -415,7 +514,7 @@ leg2_axiom_audit() {
 
 leg3_oracle_drt() {
     local log; log="$(log_of leg3)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg3 "'lake build oracle' failed" "$log"
     (cd "$ROOT/vmangos-rs" && AZEROTH_ORACLE_REQUIRED=1 cargo test --locked -p mangos-map --test xp_lean_oracle >>"$log" 2>&1) \
         || fail leg3 "oracle DRT failed" "$log"
@@ -426,7 +525,7 @@ leg3_oracle_drt() {
 
 leg4_trace_drt() {
     local log; log="$(log_of leg4)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg4 "'lake build oracle' failed" "$log"
     # Oracle trace mode byte-stability vs the checked-in goldens (the Rust
     # test re-checks this exe-over-pipes; this step pins trace mode directly).
@@ -447,7 +546,7 @@ leg4_trace_drt() {
 
 leg5_timer_trace_drt() {
     local log; log="$(log_of leg5)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg5 "'lake build oracle' failed" "$log"
     # Oracle timer-trace mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -469,7 +568,7 @@ leg5_timer_trace_drt() {
 
 leg6_combat_trace_drt() {
     local log; log="$(log_of leg6)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg6 "'lake build oracle' failed" "$log"
     # Oracle combat mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -491,7 +590,7 @@ leg6_combat_trace_drt() {
 
 leg7_aura_stack_trace_drt() {
     local log; log="$(log_of leg7)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg7 "'lake build oracle' failed" "$log"
     # Oracle aura-stack mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -513,7 +612,7 @@ leg7_aura_stack_trace_drt() {
 
 leg8_loot_trace_drt() {
     local log; log="$(log_of leg8)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg8 "'lake build oracle' failed" "$log"
     # Oracle loot mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -535,7 +634,7 @@ leg8_loot_trace_drt() {
 
 leg9_srp_vector_drt() {
     local log; log="$(log_of leg9)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg9 "'lake build oracle' failed" "$log"
     # Oracle srp mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -559,7 +658,7 @@ leg9_srp_vector_drt() {
 
 leg10_opcode_table_drt() {
     local log; log="$(log_of leg10)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg10 "'lake build oracle' failed" "$log"
     # Oracle opcode mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -581,7 +680,7 @@ leg10_opcode_table_drt() {
 
 leg11_threat_trace_drt() {
     local log; log="$(log_of leg11)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg11 "'lake build oracle' failed" "$log"
     # Oracle threat mode byte-stability vs the checked-in goldens (the
     # Rust tests re-check this exe-over-pipes; this step pins the mode
@@ -605,7 +704,7 @@ leg11_threat_trace_drt() {
 
 leg12_gate_trace_drt() {
     local log; log="$(log_of leg12)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg12 "'lake build oracle' failed" "$log"
     # Oracle gate mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -627,7 +726,7 @@ leg12_gate_trace_drt() {
 
 leg13_honor_vector_drt() {
     local log; log="$(log_of leg13)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg13 "'lake build oracle' failed" "$log"
     # Oracle honor mode byte-stability vs the checked-in goldens (the
     # Rust tests re-check this exe-over-pipes; this step pins the mode
@@ -651,7 +750,7 @@ leg13_honor_vector_drt() {
 
 leg14_coeff_vector_drt() {
     local log; log="$(log_of leg14)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg14 "'lake build oracle' failed" "$log"
     # Oracle coeff mode byte-stability vs the checked-in goldens (the
     # Rust tests re-check this exe-over-pipes; this step pins the mode
@@ -675,7 +774,7 @@ leg14_coeff_vector_drt() {
 
 leg15_derived_vector_drt() {
     local log; log="$(log_of leg15)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg15 "'lake build oracle' failed" "$log"
     # Oracle derived mode byte-stability vs the checked-in goldens (the
     # Rust tests re-check this exe-over-pipes; this step pins the mode
@@ -699,7 +798,7 @@ leg15_derived_vector_drt() {
 
 leg16_regen_mixed_drt() {
     local log; log="$(log_of leg16)"
-    (cd "$LEAN_DIR" && lake build oracle >"$log" 2>&1) \
+    build_oracle "$log" \
         || fail leg16 "'lake build oracle' failed" "$log"
     # Oracle regen mode byte-stability vs the checked-in goldens (the
     # Rust test re-checks this exe-over-pipes; this step pins the mode
@@ -736,6 +835,6 @@ case "${1:-all}" in
     leg14) leg14_coeff_vector_drt ;;
     leg15) leg15_derived_vector_drt ;;
     leg16) leg16_regen_mixed_drt ;;
-    all) leg1_sorry_grep; leg2_axiom_audit; leg3_oracle_drt; leg4_trace_drt; leg5_timer_trace_drt; leg6_combat_trace_drt; leg7_aura_stack_trace_drt; leg8_loot_trace_drt; leg9_srp_vector_drt; leg10_opcode_table_drt; leg11_threat_trace_drt; leg12_gate_trace_drt; leg13_honor_vector_drt; leg14_coeff_vector_drt; leg15_derived_vector_drt; leg16_regen_mixed_drt ;;
+    all) run_all ;;
     *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|leg16|all]" >&2; exit 2 ;;
 esac

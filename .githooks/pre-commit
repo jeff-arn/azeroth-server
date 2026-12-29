@@ -9,6 +9,8 @@
 #   1. gitleaks scan of staged changes (always; hard-fails if missing)
 #   2. Rust, when staged paths can affect vmangos-rs compilation/tests:
 #      cargo fmt --check, clippy -D warnings, cargo test --locked
+#      --workspace --lib --tests --bins (doctests are the long serial
+#      rustdoc tail; vmangos-rs/ci.sh in GitHub CI still runs them)
 #   3. Python, when staged paths can affect the Python services/scripts:
 #      Ruff lint + format check on staged files, pytest unit suite
 #   4. Legacy C++, when staged vmangos/src C/C++ files exist:
@@ -351,7 +353,7 @@ if [ "$RUST_RELEVANT" -eq 1 ]; then
     fi
 
     echo "pre-commit: running Rust unit tests..."
-    if ! (cd vmangos-rs && "$CARGO_BIN" test --locked --workspace); then
+    if ! (cd vmangos-rs && "$CARGO_BIN" test --locked --workspace --lib --tests --bins); then
         fail "Rust unit tests failed. Fix the failures above, then re-stage."
     fi
 fi
