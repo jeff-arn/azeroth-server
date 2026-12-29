@@ -132,7 +132,7 @@ impl Map {
     /// levels never scale time). Downranked casts keep this
     /// full rank (the oracle reads the caster, never the
     /// chain), so no chain lookup happens here.
-    fn cast_time_rank(&self, caster: ObjectGuid, spell: &SpellEntry) -> u32 {
+    pub(crate) fn cast_time_rank(&self, caster: ObjectGuid, spell: &SpellEntry) -> u32 {
         if !caster.is_creature_or_pet() {
             return 0;
         }

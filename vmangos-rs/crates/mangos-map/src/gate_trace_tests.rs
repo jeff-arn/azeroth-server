@@ -12772,16 +12772,43 @@ fn probe_t1kh_562_control_nonweapon() {
     );
 }
 
-// ===== TIMER-SWEEP RED-before legs (coordinator-triaged). Each asserts
-// FIXED behavior; RED pre-fix. Append-only; no existing line touched. =====
+// ===== JEF-472 edge-send legs (fixer-owned hunk). Each stages the
+// smallest repeatable path through the real product code and asserts
+// the exact wire bytes of one missing send (opcode + recipient +
+// body), so each is RED pre-fix (no such packet queued). The T1-banked
+// `probe_tmr_472_eventstart` (309 on a fresh cast) was dropped at
+// landing: oracle-false expectation (no entry → no send,
+// `Player.cpp:21903-21915`); replace-path 309 is covered by the
+// recast/fade legs below.
+// =====
 
-/// JEF-472: the 309 (`SMSG_COOLDOWN_EVENT`) packet queue gains 309 on
-/// event-start. Staging: live 91059 (rec 8000) non-triggered cast.
-/// WANT: a 309 packet queued. NOW (RED): nothing queued.
+/// JEF-472 helper: drain only the cooldown-edge packets (309/308/176),
+/// keeping `(opcode, recipient, body)` for wire-byte asserts.
+fn cooldown_edge_packets(fix: &mut Fixture) -> Vec<(u16, ObjectGuid, Vec<u8>)> {
+    let mut out = Vec::new();
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { to, packet } = event {
+            let opcode = packet.opcode();
+            if opcode == op::SMSG_COOLDOWN_EVENT
+                || opcode == op::SMSG_SPELL_COOLDOWN
+                || opcode == op::SMSG_ITEM_COOLDOWN
+            {
+                out.push((opcode, to, packet.body().to_vec()));
+            }
+        }
+    }
+    out
+}
+
+/// JEF-472 309 edge, plain replace path: recasting after expiry erases
+/// the expired entry and re-adds (`Player.cpp:21899-21915` erase +
+/// `haveToSendEvent`), so the re-add emits `SMSG_COOLDOWN_EVENT`
+/// (`:21949-21971`). Staging: live 91059 (rec 8000) non-triggered cast
+/// at 0, `now` past expiry, cast again. WANT post-fix: one spell-309
+/// `[91059 LE][p1 guid LE]` to p1. NOW (RED): nothing queued.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-472 staged RED; adopted by its fixer."]
-fn probe_tmr_472_eventstart() {
-    let mut fix = setup(47201);
+fn probe_t1kh_472_recast_309() {
+    let mut fix = setup(47211);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
@@ -12792,17 +12819,251 @@ fn probe_tmr_472_eventstart() {
     teach_only(&mut fix, p1, 91059);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
     let _ = fix.map.drain_events();
-    let outcome = fix
+    let first = fix
         .map
         .cast_spell(p1, 91059, CastTarget::Unit(p2), CastOptions::default());
-    eprintln!("472 event-start cast => {outcome:?}");
-    let has_309 = fix.map.drain_events().into_iter().any(|e| {
-        matches!(&e, crate::map::MapEvent::Packet { packet, .. } if packet.opcode() == op::SMSG_COOLDOWN_EVENT)
-    });
-    eprintln!("472 309-present => {has_309}");
+    assert_eq!(
+        first,
+        CastOutcome::Started,
+        "first cast plants the 8000 entry (staging pin)"
+    );
+    fix.map.now_ms = 8001;
+    let _ = fix.map.drain_events();
+    let second = fix
+        .map
+        .cast_spell(p1, 91059, CastTarget::Unit(p2), CastOptions::default());
+    assert_eq!(
+        second,
+        CastOutcome::Started,
+        "recast past expiry must start (staging pin)"
+    );
+    let edges = cooldown_edge_packets(&mut fix);
+    eprintln!("472 recast edges => {edges:02x?}");
+    let mut want = 91059u32.to_le_bytes().to_vec();
+    want.extend_from_slice(&p1.raw().to_le_bytes());
+    assert_eq!(
+        edges,
+        vec![(op::SMSG_COOLDOWN_EVENT, p1, want)],
+        "WANT post-fix: recast-after-expiry queues one spell-309; NOW (RED): nothing queued"
+    );
+}
+
+/// JEF-472 309 edge, fade conversion path: the aura-fade re-add
+/// (`SpellAuras.cpp:6752-6758` via `Player::AddCooldown`) replaces the
+/// permanent on-event hold, so it emits `SMSG_COOLDOWN_EVENT`
+/// (`Player.cpp:21949-21971`). Staging: custom on-event 91944 (91059
+/// clone + `COOLDOWN_ON_EVENT`) cast at 0 plants the permanent hold,
+/// then the real removal funnel (`remove_aura_at` over a fabricated
+/// holder) converts it. WANT post-fix: one spell-309 `[91944 LE][p1
+/// guid LE]` to p1 (category 0, so no holder-309 arm). NOW (RED):
+/// nothing queued.
+#[test]
+fn probe_t1kh_472_fade_309() {
+    let mut stores = trace_stores();
+    let mut row = stores.spells.spells[&91059].clone();
+    row.id = 91944;
+    // `SPELL_ATTR_COOLDOWN_ON_EVENT` (cooldown_trace_tests.rs:130).
+    row.attributes |= 0x0200_0000;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 47212);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91944);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix
+        .map
+        .cast_spell(p1, 91944, CastTarget::Unit(p2), CastOptions::default());
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "on-event cast plants the permanent hold (staging pin)"
+    );
+    let entry = fix.stores.spells.get(91944).cloned().expect("91944 row");
     assert!(
-        has_309,
-        "WANT post-fix: event-start queues 309; NOW (RED): nothing queued"
+        fix.map.has_cooldown(p1, &entry, None),
+        "permanent hold must read active (staging pin)"
+    );
+    let idx = fix.map.unit_base(p1).map_or(usize::MAX, |u| u.auras.len());
+    let holder = AuraHolder::new(91944, p1, 60, -1, true, false);
+    fix.map
+        .unit_base_mut(p1)
+        .expect("caster base")
+        .auras
+        .push(holder);
+    let _ = fix.map.drain_events();
+    fix.map.remove_aura_at(p1, idx);
+    let edges = cooldown_edge_packets(&mut fix);
+    eprintln!("472 fade edges => {edges:02x?}");
+    let mut want = 91944u32.to_le_bytes().to_vec();
+    want.extend_from_slice(&p1.raw().to_le_bytes());
+    assert_eq!(
+        edges,
+        vec![(op::SMSG_COOLDOWN_EVENT, p1, want)],
+        "WANT post-fix: fade conversion queues one spell-309; NOW (RED): nothing queued"
+    );
+}
+
+/// JEF-472 176 edge: equipping an on-use item seeds the 30 s lockout
+/// AND sends `SMSG_ITEM_COOLDOWN` (`Player.cpp:19024-19050`, send at
+/// `:19045-19048`, unconditional after the per-row add). Staging:
+/// out-of-combat trinket equip (keeps the 308 switch arm and the 561
+/// swing reset out of the picture) with one on-use 91059 row. WANT
+/// post-fix: one 176 `[item guid LE][91059 LE]` to p1 alongside the
+/// live 30 s entry. NOW (RED): lockout seeds, nothing queued.
+#[test]
+fn probe_t1kh_472_equip_176() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos};
+    let mut stores = trace_stores();
+    let mut spells = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    spells[0] = ItemSpell {
+        spell_id: 91059,
+        trigger: 0,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91783,
+        class: 4,
+        subclass: 0,
+        inventory_type: 12,
+        allowable_class: 0xffff_ffff,
+        allowable_race: 0xffff_ffff,
+        stackable: 1,
+        flags: 0,
+        spells,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 47213);
+    let p1 = fix.p1;
+    fix.map.now_ms = 0;
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_class(&mut fix, p1, 8);
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7161, 91783, INVENTORY_SLOT_ITEM_START));
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    let entry = fix.stores.spells.get(91059).cloned().expect("91059 row");
+    assert!(
+        fix.map.has_cooldown(p1, &entry, None),
+        "equip must seed the 30 s lockout (staging pin)"
+    );
+    let edges = cooldown_edge_packets(&mut fix);
+    eprintln!("472 equip edges => {edges:02x?}");
+    let mut want = gat16_item_guid(7161).raw().to_le_bytes().to_vec();
+    want.extend_from_slice(&91059u32.to_le_bytes());
+    assert_eq!(
+        edges,
+        vec![(op::SMSG_ITEM_COOLDOWN, p1, want)],
+        "WANT post-fix: on-use equip queues one 176; NOW (RED): nothing queued"
+    );
+}
+
+/// JEF-472 308 edge, weapon-switch path: the in-combat swap restarts
+/// the throttle (`apply_weapon_throttle`, `Player.cpp:10286-10307`)
+/// and the oracle arms the switch spell's GCD with the client flag
+/// (`AddGCD(*spellProto, 0, true)`, `:10307`), whose send half is
+/// `SendSpellCooldown(spell, 0, player)` (`Player.cpp:20743-20750`).
+/// The GCD arm itself stays a named residual (no first-hand category
+/// in-tree); this leg pins only the send. Staging: combat mage, 2H
+/// sword, timer clear (mirrors the 561 mainhand leg). WANT post-fix:
+/// timer 1500 + one 308 `[p1 guid LE][6119 LE][0]` to p1. NOW (RED):
+/// timer restarts, nothing queued.
+#[test]
+fn probe_t1kh_472_switch_308() {
+    use crate::inventory::{BAG_MAIN, INVENTORY_SLOT_ITEM_START, InvPos, SLOT_MAIN_HAND};
+    let mut stores = trace_stores();
+    stores
+        .item_prototypes
+        .insert_for_tests(t1kh_weapon(91784, 8, 17, 2000));
+    let mut fix = setup_with_stores(stores, 47214);
+    t1kh_stage_combat(&mut fix);
+    let p1 = fix.p1;
+    set_class(&mut fix, p1, 8);
+    t1kh_skill(&mut fix, 55);
+    fix.map
+        .player_mut(p1)
+        .expect("caster")
+        .deferred
+        .inventory
+        .push(t1kh_bag_row(7162, 91784, INVENTORY_SLOT_ITEM_START));
+    let _ = fix.map.drain_events();
+    fix.map
+        .auto_equip_item(p1, InvPos::new(BAG_MAIN, INVENTORY_SLOT_ITEM_START));
+    assert_eq!(
+        t1kh_slot_occupant(&fix, SLOT_MAIN_HAND),
+        Some(7162),
+        "weapon landed in mainhand (staging pin)"
+    );
+    assert_eq!(
+        fix.map
+            .players
+            .get(&p1)
+            .expect("player")
+            .player
+            .weapon_change_timer_ms,
+        1500,
+        "throttle restarts on in-combat swap (staging pin)"
+    );
+    let edges = cooldown_edge_packets(&mut fix);
+    eprintln!("472 switch edges => {edges:02x?}");
+    let mut want = p1.raw().to_le_bytes().to_vec();
+    want.extend_from_slice(&6119u32.to_le_bytes());
+    want.extend_from_slice(&0u32.to_le_bytes());
+    assert_eq!(
+        edges,
+        vec![(op::SMSG_SPELL_COOLDOWN, p1, want)],
+        "WANT post-fix: weapon swap queues one switch-308; NOW (RED): nothing queued"
+    );
+}
+
+/// JEF-472 308 edge, mind-control path: a player-charmed non-pet
+/// creature casting an instant zero-recovery spell takes the forced
+/// 10 s cooldown AND the 308 to its charmer (`Creature::AddCooldown`,
+/// `Creature.cpp:3147-3154`, target = the creature). Normal creature
+/// cooldowns stay silent. Staging: CHARMEDBY = p1 on hum (not a pet),
+/// direct production-path `add_cooldowns` with zero-recovery 91017.
+/// WANT post-fix: live 10 s entry on hum + one 308 `[hum guid
+/// LE][91017 LE][10000]` to p1. NOW (RED): no entry, nothing queued.
+#[test]
+fn probe_t1kh_472_charm_308() {
+    let mut fix = setup(47215);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    assert!(!fix.map.is_pet(hum), "hum is not a pet (staging pin)");
+    fix.map
+        .unit_base_mut(hum)
+        .expect("creature base")
+        .values()
+        .set_guid(offsets::UNIT_FIELD_CHARMEDBY, p1);
+    let entry = fix.stores.spells.get(91017).cloned().expect("91017 row");
+    let _ = fix.map.drain_events();
+    fix.map.add_cooldowns(hum, &entry, &mut Vec::new(), None);
+    let live = fix.map.has_cooldown(hum, &entry, None);
+    eprintln!("472 charm store-live => {live}");
+    assert!(
+        live,
+        "WANT post-fix: charm arm seeds the forced 10 s entry; NOW (RED): no entry"
+    );
+    let edges = cooldown_edge_packets(&mut fix);
+    eprintln!("472 charm edges => {edges:02x?}");
+    let mut want = hum.raw().to_le_bytes().to_vec();
+    want.extend_from_slice(&91017u32.to_le_bytes());
+    want.extend_from_slice(&10_000u32.to_le_bytes());
+    assert_eq!(
+        edges,
+        vec![(op::SMSG_SPELL_COOLDOWN, p1, want)],
+        "WANT post-fix: charmed instant queues one charm-308 to the charmer; NOW (RED): nothing queued"
     );
 }
 

@@ -266,6 +266,146 @@ impl Map {
         self.send_to_player(caster, packet);
     }
 
+    /// Cooldown-event sends (`Player::AddCooldown` have-to-send-event
+    /// tail, `Player.cpp:21949-21971`): replacing an existing entry
+    /// with a timed add emits `SMSG_COOLDOWN_EVENT` for the spell, and
+    /// first for the category's current owner when the spell carries
+    /// `COOLDOWN_ON_EVENT` on a nonzero picked category owned by a
+    /// different spell (the client tracks category cooldowns by the
+    /// original spell id). Body: `u32 spell + u64 caster guid`
+    /// (12 bytes, raw guid per the `(4 + 8)` size hint). Player-only:
+    /// `Creature::AddCooldown` never sends (its only send is the
+    /// mind-control 308 below).
+    pub(crate) fn send_cooldown_event(
+        &mut self,
+        caster: ObjectGuid,
+        spell_id: u32,
+        category: u32,
+        on_event: bool,
+    ) {
+        if !caster.is_player() {
+            return;
+        }
+        if on_event
+            && category != 0
+            && let Some(owner) = self
+                .cooldowns
+                .get(&(caster, category | 0x8000_0000))
+                .map(|entry| entry.spell_id)
+            && owner != spell_id
+        {
+            let mut holder = PacketWriter::new();
+            holder.write_u32_le(owner);
+            holder.write_u64_le(caster.raw());
+            self.send_to_player(
+                caster,
+                WorldPacket::with_body(op::SMSG_COOLDOWN_EVENT, holder.into_vec()),
+            );
+        }
+        let mut payload = PacketWriter::new();
+        payload.write_u32_le(spell_id);
+        payload.write_u64_le(caster.raw());
+        self.send_to_player(
+            caster,
+            WorldPacket::with_body(op::SMSG_COOLDOWN_EVENT, payload.into_vec()),
+        );
+    }
+
+    /// Shared edge-send gate for the plain and item adds: the 309
+    /// replace path (`Player.cpp:21949-21971`) plus the 308 charm
+    /// arm (`Creature.cpp:3147-3154`), kept out of line for the
+    /// gate. Creature 309 replaces stay silent via the player-only
+    /// send gate.
+    fn send_edge_events(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        category: u32,
+        permanent: bool,
+        replaced: Option<bool>,
+        recorded: bool,
+    ) {
+        if !permanent
+            && let Some(was_permanent) = replaced
+            && (recorded || was_permanent)
+        {
+            self.send_cooldown_event(
+                caster,
+                spell.id,
+                category,
+                spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0,
+            );
+        }
+        self.maybe_apply_charm_cooldown(caster, spell, recorded);
+    }
+
+    /// Mind-control 308 arm for the plain add (`Creature::AddCooldown`,
+    /// `Creature.cpp:3147-3154`): a player-charmed non-pet creature
+    /// casting an instant spell with zero spell and category recovery
+    /// takes a forced 10 s cooldown AND the 308 to its charmer (target
+    /// = the creature). Normal creature cooldowns stay silent. The
+    /// oracle ignores the permanent flag on this path, so a zero-write
+    /// add is the only store trigger. The instant check mirrors
+    /// `GetCastTime` with a null spell (`SpellEntry.cpp:454-509`).
+    fn maybe_apply_charm_cooldown(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        recorded: bool,
+    ) {
+        if recorded
+            || caster.is_player()
+            || !self.unit_base(caster).is_some_and(|u| {
+                u.world
+                    .object
+                    .values()
+                    .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+                    .is_player()
+            })
+            || self.is_pet(caster)
+            || {
+                let base = spell.cast_time_ms_for_rank(
+                    &self.stores.spells.tables,
+                    self.cast_time_rank(caster, spell),
+                );
+                let ranged = spell.attributes & SPELL_ATTR_USES_RANGED_SLOT != 0;
+                let row_present = self
+                    .stores
+                    .spells
+                    .tables
+                    .cast_times
+                    .contains_key(&spell.casting_time_index);
+                base.saturating_add(u32::from(ranged && row_present) * 500) != 0
+            }
+        {
+            return;
+        }
+        self.cooldowns.insert(
+            (caster, spell.id),
+            CooldownEntry {
+                expiry_ms: self.now_ms + 10_000,
+                item_id: 0,
+                permanent: false,
+                category: 0,
+                spell_id: spell.id,
+            },
+        );
+        let charmer = self.unit_base(caster).map_or(ObjectGuid::EMPTY, |u| {
+            u.world
+                .object
+                .values()
+                .get_guid(offsets::UNIT_FIELD_CHARMEDBY)
+        });
+        let mut payload = PacketWriter::new();
+        payload.write_u64_le(caster.raw());
+        payload.write_u32_le(spell.id);
+        payload.write_u32_le(10_000);
+        self.send_to_player(
+            charmer,
+            WorldPacket::with_body(op::SMSG_SPELL_COOLDOWN, payload.into_vec()),
+        );
+    }
+
     /// Item-spell row for one spell on an item
     /// prototype.
     fn item_spell_row(
@@ -380,6 +520,8 @@ impl Map {
         // category) is left untouched — a triggered
         // recast executes but does not refresh its own
         // running cooldown.
+        // JEF-472: pre-guard replace witness for the edge sends.
+        let replaced = self.cooldowns.get(&(caster, spell.id)).map(|e| e.permanent);
         let now = self.now_ms;
         if let Some(entry) = self.cooldowns.get(&(caster, spell.id)).copied()
             && !entry.permanent
@@ -423,6 +565,8 @@ impl Map {
         // (rec, catRec) — `rec` when nonzero, else the
         // category time when present.
         let mut spell_recovery = 0;
+        // JEF-472: timed-write witness for the edge sends.
+        let mut recorded = false;
         if base_recovery > 0 {
             let recovery = self.modded_cooldown(caster, spell, base_recovery, Some(applied_mods));
             if recovery > 0 {
@@ -436,6 +580,7 @@ impl Map {
                         spell_id: spell.id,
                     },
                 );
+                recorded = true;
                 spell_recovery = recovery;
             }
             if spell.category != 0 && spell.category_recovery_time > 0 {
@@ -451,6 +596,7 @@ impl Map {
                             spell_id: spell.id,
                         },
                     );
+                    recorded = true;
                 }
             }
         } else if spell.category != 0 && spell.category_recovery_time > 0 {
@@ -471,18 +617,35 @@ impl Map {
                         spell_id: spell.id,
                     },
                 );
+                recorded = true;
             }
         }
-        // EXC-CD-5 CLOSED (JEF-558): category cooldowns flagged
-        // global re-arm the GCD (the `Player::AddCooldown` tail,
-        // `Player.cpp:21974-21981`): `spellCategory && recTime`
-        // emplaces the GLOBAL GCD at `recTime + now` — no haste,
-        // no clamp, no map-update subtraction. On-event holds
-        // skip (C++ returns before the tail for permanent adds);
-        // the item-path tail rides the CD-8/CD-10 follow-ups
-        // (named residual). The emplace preserves an ACTIVE 133
-        // expiry and tracks the legacy scalar max, mirroring the
-        // start-GCD arm.
+        // JEF-472 edge sends (309 replace + 308 charm).
+        self.send_edge_events(caster, spell, spell.category, permanent, replaced, recorded);
+        // EXC-CD-5 tail lives in `rearm_global_gcd` (kept out of
+        // line: `add_cooldowns` sits at the gate limit).
+        self.rearm_global_gcd(caster, spell, permanent, spell_recovery, now);
+    }
+
+    /// EXC-CD-5 CLOSED (JEF-558): category cooldowns flagged
+    /// global re-arm the GCD (the `Player::AddCooldown` tail,
+    /// `Player.cpp:21974-21981`): `spellCategory && recTime`
+    /// emplaces the GLOBAL GCD at `recTime + now` — no haste,
+    /// no clamp, no map-update subtraction. On-event holds
+    /// skip (C++ returns before the tail for permanent adds);
+    /// the item-path tail rides the CD-8/CD-10 follow-ups
+    /// (named residual). The emplace preserves an ACTIVE 133
+    /// expiry and tracks the legacy scalar max, mirroring the
+    /// start-GCD arm. Verbatim move out of `add_cooldowns`
+    /// (gate limit); behavior unchanged.
+    fn rearm_global_gcd(
+        &mut self,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+        permanent: bool,
+        spell_recovery: u32,
+        now: u32,
+    ) {
         if !permanent
             && caster.is_player()
             && spell.category != 0
@@ -522,6 +685,9 @@ impl Map {
         if spell.attributes & ATTR_PASSIVE != 0 {
             return;
         }
+        // JEF-472 edge-send arm: capture the replaced entry before
+        // the guard, like the plain path.
+        let replaced = self.cooldowns.get(&(caster, spell.id)).map(|e| e.permanent);
         let now = self.now_ms;
         if let Some(entry) = self.cooldowns.get(&(caster, spell.id)).copied()
             && !entry.permanent
@@ -576,6 +742,9 @@ impl Map {
                 },
             );
         }
+        // JEF-472: `recorded` feeds the 309 send (same oracle tail
+        // as the plain path).
+        let mut recorded = false;
         if rec > 0 {
             self.cooldowns.insert(
                 (caster, spell.id),
@@ -587,6 +756,7 @@ impl Map {
                     spell_id: spell.id,
                 },
             );
+            recorded = true;
         }
         if category != 0 && cat_rec > 0 {
             self.cooldowns.insert(
@@ -599,7 +769,11 @@ impl Map {
                     spell_id: spell.id,
                 },
             );
+            recorded = true;
         }
+        // JEF-472 edge sends (picked durations): same gate as the
+        // plain path.
+        self.send_edge_events(caster, spell, category, permanent, replaced, recorded);
         // EXC-CD-5 item tail LANDS here (JEF-558 CD-10 landing): the
         // shared `Player::AddCooldown` tail (`Player.cpp:21974-21981`)
         // runs for item casts too — same gate as the plain path over
@@ -710,6 +884,18 @@ impl Map {
                 );
             }
         }
+        // JEF-472 309 edge sends: the conversion always replaces a
+        // permanent hold (`haveToSendEvent` + `wasPermanent`), so the
+        // oracle sends unconditionally here
+        // (`Player.cpp:21949-21971`), even when both re-picked
+        // durations are zero. The holder lookup runs post-add, as in
+        // C++.
+        self.send_cooldown_event(
+            caster,
+            spell.id,
+            category,
+            spell.attributes & ATTR_COOLDOWN_ON_EVENT != 0,
+        );
     }
 
     /// Seed loaded cooldown rows at login

@@ -1331,8 +1331,9 @@ impl Map {
     /// C++ `EquipItem` call sites (`Player.cpp:10319`, `:10342`).
     /// Login loads seed nothing: they never pass through here
     /// (C++ `QuickEquipItem` has no cooldown call). The
-    /// `SMSG_ITEM_COOLDOWN` send (`Player.cpp:19045-19048`) stays
-    /// out of scope (JEF-472).
+    /// `SMSG_ITEM_COOLDOWN` send (`Player.cpp:19045-19048`) lands
+    /// here (JEF-472): one packet per known on-use row, right after
+    /// its 30 s add, with the equipped item's guid.
     /// Weapon-swap swing reset (`Player::_ApplyItemBonuses`,
     /// `Player.cpp:7075-7093`): equipping an item with nonzero `Delay`
     /// to a melee weapon slot while in combat restarts that hand's
@@ -1390,12 +1391,22 @@ impl Map {
     /// `equip_apply`, matching the C++ `EquipItem` call sites.
     /// Residual (GCD half): the oracle also arms the switch
     /// spell's GCD here (`AddGCD(*spellProto, 0, true)`,
-    /// `Player.cpp:10304`). Rust skips it: the switch spells'
+    /// `Player.cpp:10304`). Rust skips the arm: the switch spells'
     /// `StartRecoveryCategory` has no first-hand source in-tree
     /// (DBC-extracted data is gitignored), and `inventory.rs`
     /// owns no GCD arm path, so any category plumbed in would
     /// be a guess against the Tier-1 bodies. Post-swap casts
     /// therefore stay allowed for one throttle window.
+    /// Send half (JEF-472): the same `AddGCD` call emits
+    /// `SMSG_SPELL_COOLDOWN` for the switch spell with cooldown 0
+    /// to the player (`SendSpellCooldown`, `Player.cpp:20743-20750`;
+    /// switch spell ids 6119 1.5 s / 6123 rogue 1.0 s,
+    /// `SharedDefines.h:1188-1189`). That send lands here, after the
+    /// timer restart, mirroring the oracle order. Boundary vs JEF-561:
+    /// the swap-reset arm (`apply_weapon_swap_reset`, called at the
+    /// same 6 sites) owns the swing timers and emits nothing; this
+    /// arm owns the throttle timer and the 308 event and writes no
+    /// timers beyond the restart — disjoint state, no double-send.
     pub(crate) fn apply_weapon_throttle(&mut self, guid: ObjectGuid, proto: &ItemPrototype) {
         let Some(entry) = self.players.get(&guid) else {
             return;
@@ -1414,6 +1425,14 @@ impl Map {
         if let Some(entry) = self.players.get_mut(&guid) {
             entry.player.weapon_change_timer_ms = restart;
         }
+        let switch_spell = if rogue { 6123 } else { 6119 };
+        let mut payload = PacketWriter::new();
+        payload.write_u64_le(guid.raw());
+        payload.write_u32_le(switch_spell);
+        payload.write_u32_le(0);
+        let mut packet = WorldPacket::new(opcode_id::SMSG_SPELL_COOLDOWN);
+        packet.take_writer(payload);
+        self.events.push(MapEvent::Packet { to: guid, packet });
     }
 
     /// Weapon-change throttle tick (`Player::Update`,
@@ -1435,7 +1454,12 @@ impl Map {
         }
     }
 
-    pub(crate) fn apply_equip_cooldown(&mut self, guid: ObjectGuid, proto: &ItemPrototype) {
+    pub(crate) fn apply_equip_cooldown(
+        &mut self,
+        guid: ObjectGuid,
+        item: ObjectGuid,
+        proto: &ItemPrototype,
+    ) {
         if proto.flags & ITEM_FLAG_NO_EQUIP_COOLDOWN != 0 {
             return;
         }
@@ -1448,6 +1472,18 @@ impl Map {
                 continue;
             };
             self.add_cooldowns(guid, &spell, &mut Vec::new(), Some(30_000));
+            // JEF-472 176 edge send (`Player::ApplyEquipCooldown`,
+            // `Player.cpp:19045-19048`): the item-cooldown packet
+            // follows every per-row add unconditionally — even when
+            // the add guard-hits — for every known on-use row.
+            // Body: `u64 item guid + u32 spell` (12 bytes, raw guid
+            // per the `12`-byte size hint).
+            let mut payload = PacketWriter::new();
+            payload.write_u64_le(item.raw());
+            payload.write_u32_le(row.spell_id);
+            let mut packet = WorldPacket::new(opcode_id::SMSG_ITEM_COOLDOWN);
+            packet.take_writer(payload);
+            self.events.push(MapEvent::Packet { to: guid, packet });
         }
     }
 
@@ -2352,7 +2388,11 @@ impl Map {
                             e_dest,
                             &src_proto,
                         );
-                        self.apply_equip_cooldown(guid, &src_proto);
+                        self.apply_equip_cooldown(
+                            guid,
+                            item_guid(src_row.item.item_guid),
+                            &src_proto,
+                        );
                         self.apply_weapon_swap_reset(guid, e_dest, &src_proto);
                         self.apply_weapon_throttle(guid, &src_proto);
                         self.auto_unequip_offhand(guid);
@@ -2461,7 +2501,11 @@ impl Map {
                             e_dest,
                             &src_proto,
                         );
-                        self.apply_equip_cooldown(guid, &src_proto);
+                        self.apply_equip_cooldown(
+                            guid,
+                            item_guid(src_row.item.item_guid),
+                            &src_proto,
+                        );
                         self.apply_weapon_swap_reset(guid, e_dest, &src_proto);
                         self.apply_weapon_throttle(guid, &src_proto);
                         self.auto_unequip_offhand(guid);
@@ -2618,7 +2662,7 @@ impl Map {
                         let g = owned.item.item_guid;
                         entry.player.deferred.inventory.push(owned);
                         Self::equip_apply(&mut entry.player.deferred.inventory, g, *e, proto);
-                        this.apply_equip_cooldown(guid, proto);
+                        this.apply_equip_cooldown(guid, item_guid(g), proto);
                         this.apply_weapon_swap_reset(guid, *e, proto);
                         this.apply_weapon_throttle(guid, proto);
                     }
@@ -2683,7 +2727,7 @@ impl Map {
                 dest,
                 &src_proto,
             );
-            self.apply_equip_cooldown(guid, &src_proto);
+            self.apply_equip_cooldown(guid, item_guid(src_row.item.item_guid), &src_proto);
             self.apply_weapon_swap_reset(guid, dest, &src_proto);
             self.apply_weapon_throttle(guid, &src_proto);
             self.auto_unequip_offhand(guid);
@@ -2805,7 +2849,7 @@ impl Map {
                 dest,
                 &src_proto,
             );
-            self.apply_equip_cooldown(guid, &src_proto);
+            self.apply_equip_cooldown(guid, item_guid(src_row.item.item_guid), &src_proto);
             self.apply_weapon_swap_reset(guid, dest, &src_proto);
             self.apply_weapon_throttle(guid, &src_proto);
         }
@@ -2820,7 +2864,7 @@ impl Map {
                     e,
                     &dst_proto,
                 );
-                self.apply_equip_cooldown(guid, &dst_proto);
+                self.apply_equip_cooldown(guid, item_guid(dst_row.item.item_guid), &dst_proto);
                 self.apply_weapon_swap_reset(guid, e, &dst_proto);
                 self.apply_weapon_throttle(guid, &dst_proto);
             }
