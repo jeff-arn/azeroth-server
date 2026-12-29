@@ -3,7 +3,7 @@ GCD + cooldown timing counters — Lean 4 model (CD seam, slice CD2).
 
 Pins: each definition is pinned in its doc comment to the Rust source
 and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs GCD-1..GCD-5, CD-1..CD-9, DBC-1..DBC-2).
+`agent-docs/spec-mapping.md`, reqs GCD-1..GCD-5, CD-1..CD-9, DBC-1..DBC-2).
 This file models the RUST behavior branch-for-branch. Where Rust and
 C++ diverge, the divergence stays a named exception (EXC-GCD-2..6,
 EXC-CD-5/8/9/10, EXC-GATE-7/11) recorded at the exact definition it
@@ -127,7 +127,7 @@ def categoryKeyTag : Nat := 0x8000_0000
 GCD/cooldown gate produces (pin GCD-5). -/
 def failedNotReady : Nat := 60
 
-/-- EXC-GATE-7 (CLOSED by JEF-559, `docs/spec-mapping.md`):
+/-- EXC-GATE-7 (CLOSED by JEF-559, `agent-docs/spec-mapping.md`):
 C++ returns `SPELL_FAILED_DONT_REPORT` for aura-triggered or
 cooldown-on-event spells failing the GCD/CD gate
 (`vmangos/src/game/Spells/Spell.cpp:5485`, :5502), and so does

@@ -13,7 +13,7 @@ from `AzerothSpec.Xp` exactly as both implementations reuse it
 (Rust imports `xp::base_gain_level_factor`; C++ calls
 `XP::BaseGainLevelFactor`).
 
-Pins: `docs/spec-mapping.md` (P-HON-1/2/4). VMaNGOS C++ is
+Pins: `agent-docs/spec-mapping.md` (P-HON-1/2/4). VMaNGOS C++ is
 Tier 1 truth; definitions model the RUST behavior
 branch-for-branch and divergences stay named exceptions.
 

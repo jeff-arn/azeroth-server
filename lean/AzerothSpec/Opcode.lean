@@ -4,7 +4,7 @@ slice JEF-376).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs P-OPC-1..P-OPC-10). This file models
+`agent-docs/spec-mapping.md`, reqs P-OPC-1..P-OPC-10). This file models
 the RUST behavior branch-for-branch. Where Rust and C++ diverge,
 the divergence stays named at the exact definition it touches:
 EXC-OPC-1..EXC-OPC-4 (silent-drop arms; the first three are

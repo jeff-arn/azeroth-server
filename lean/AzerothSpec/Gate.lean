@@ -4,7 +4,7 @@ slice JEF-401).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth;
-see `docs/spec-mapping.md`, reqs P-GAT-1..P-GAT-21, inventory
+see `agent-docs/spec-mapping.md`, reqs P-GAT-1..P-GAT-21, inventory
 JEF-400). This file models the RUST behavior branch-for-branch:
 one ordered verdict pipeline (`checkCast`) over caster, spell
 entry, target, options, `now`, and the cooldown store. Where

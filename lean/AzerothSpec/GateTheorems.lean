@@ -6,7 +6,7 @@ import AzerothSpec.CooldownTheorems
 Spell cast gating precedence theorems (gating seam JEF-330,
 slice JEF-402) — proven properties of the model in
 `AzerothSpec.Gate` (reqs P-GAT-1..P-GAT-21,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

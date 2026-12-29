@@ -3,7 +3,7 @@ Loot generation — Lean 4 model (loot seam JEF-326, slice JEF-351).
 
 Pure template/group/reference/money expansion over
 `AzerothSpec.LootCore` shapes: pins P-LOT-5 (money) and
-P-LOT-6 (template/group/ref) in `docs/spec-mapping.md`.
+P-LOT-6 (template/group/ref) in `agent-docs/spec-mapping.md`.
 Every random draw is explicit. `Draws` carries the two Rust
 streams (`chance100` percents and `urand` result values) and
 each definition consumes draws in exactly Rust's order,

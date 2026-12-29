@@ -61,7 +61,7 @@ cooldowns stamped at finish, reset on interrupt, and (JEF-475) the
 equip on-use lockout: 30 s expiry boundary, the `0x80` flag skip,
 the empty/non-on-use/unknown skips, multi-row seeding, and the
 untouched guard on re-equip. Each named EXC-*
-divergence (see `docs/spec-mapping.md`) has at least one pinning
+divergence (see `agent-docs/spec-mapping.md`) has at least one pinning
 step asserting the modeled Rust side; the Rust test records a hit
 per EXC and fails on an empty list. Time stays far below `u32Span`
 on every step (the `Nat`-time idealization's scope bound); wrap

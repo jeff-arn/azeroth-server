@@ -1,7 +1,7 @@
 /-
 Shared countdown-timer core — Lean 4 model (timers seam, slice W3-s2).
 
-The timer inventory (JEF-316, `docs/spec-mapping.md` timers seam)
+The timer inventory (JEF-316, `agent-docs/spec-mapping.md` timers seam)
 found one countdown discipline under three family machines, so the
 shared arithmetic lives here once: decrement-by-diff, clamp shapes,
 fire predicates, the periodic anti-drift rearm, the per-second drain

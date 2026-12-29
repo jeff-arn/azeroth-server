@@ -6,7 +6,7 @@ creature, who the loot recipient is, who may see the corpse
 as lootable, which permission a window opens with, and
 whether a concrete slot item is allowed for a concrete
 player. Pins P-LOT-1, P-LOT-2, P-LOT-4, P-LOT-8, P-LOT-29,
-P-LOT-30, P-LOT-32, P-LOT-33 in `docs/spec-mapping.md` (the body-fill
+P-LOT-30, P-LOT-32, P-LOT-33 in `agent-docs/spec-mapping.md` (the body-fill
 half of P-LOT-3 lives in `LootWindow`; its looter resolution
 is here).
 

@@ -33,7 +33,7 @@ What does **not** relax in development phase: secret hygiene, and the 1.12.1 cli
 ## Tracking and coordination
 
 - Work is tracked in **Linear** (`JEF-` issues, `P-JEF-` projects), not GitHub issues. Commits stay tracker-agnostic — no Linear IDs in messages (see `.agents/rules/commits.md`); the parent links the work when updating the tracker.
-- Child/sub agents never commit, push, amend, or write to Linear. They report diffs; the coordinating parent reviews, batches commits, and updates the tracker.
+- Child/sub agents never commit, push, amend, or write to Linear. They report diffs; the coordinating parent reviews, batches commits, and updates the tracker. One scoped exception: the parent's standing project-manager lane writes plain-language tracker summaries and non-terminal status mirrors under parent-assigned scope; verdicts (Done flips, new issues) stay with the parent.
 - One writer per working tree at a time. Parallel agents on one checkout corrupt it — serialize writers, parallelize only read-only work or use separate worktrees.
 
 ## Hard requirements
@@ -116,7 +116,7 @@ Pinned tool versions in CI (`.github/workflows/ci.yml`): Rust from `vmangos-rs/r
 A change is done when:
 
 - Rust changes: `vmangos-rs/ci.sh` passes (fmt, clippy `-D warnings`, build, tests)
-- Lean verification changes (`lean/`, `docs/spec-mapping.md`, oracle-linked Rust tests): `lean/ci.sh` passes all four legs (sorry-grep, axiom audit, XP oracle DRT, cooldown trace DRT)
+- Lean verification changes (`lean/`, `agent-docs/spec-mapping.md`, oracle-linked Rust tests): `lean/ci.sh` passes all four legs (sorry-grep, axiom audit, XP oracle DRT, cooldown trace DRT)
 - Python changes: `ruff check`, `ruff format --check`, and `pytest -q -m "not integration"` pass
 - Schema changes: base SQL (or migration file) and the `mangos-db` census agree; DB rebuilt/reset where needed
 - Dashboard API changes: `docs/ARCHITECTURE.md` endpoint table and `dashboard/tests/test_api_shapes.py` updated in the same change

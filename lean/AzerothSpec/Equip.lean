@@ -4,7 +4,7 @@ Offhand equip gating — Lean 4 model (parity slice JEF-563).
 Pins: the gate below is pinned in its doc comment to the Rust
 arm (`Map::can_equip_item`, `vmangos-rs/crates/mangos-map/src/inventory.rs`)
 and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, offhand equip gating P-EQP-1). This file
+`agent-docs/spec-mapping.md`, offhand equip gating P-EQP-1). This file
 models the RUST offhand arms branch-for-branch over caller-side
 facts: the destination slot is already the offhand (slot 16),
 dual-wield is known spell 674, and two-hand use is the

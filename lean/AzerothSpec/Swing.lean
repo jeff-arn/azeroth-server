@@ -3,7 +3,7 @@ Swing timers — Lean 4 model (timers seam, slice W3-s2).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs SW-1..SW-4). This file models the
+`agent-docs/spec-mapping.md`, reqs SW-1..SW-4). This file models the
 RUST behavior branch-for-branch. Where Rust and C++ diverge, the
 divergence stays a named exception (EXC-TMR-1..8) recorded at the
 exact definition it touches. Family theorems are slice W3-s3; the
@@ -46,7 +46,7 @@ positive (Rust literal `2000` at `ai.rs:2790` and :2855) — C++
 `BASE_ATTACK_TIME` (`Objects/UnitDefines.h:73`). -/
 def defaultAttackTimeMs : Nat := 2000
 
-/-- EXC-TMR-2 record (named exception, `docs/spec-mapping.md`):
+/-- EXC-TMR-2 record (named exception, `agent-docs/spec-mapping.md`):
 C++ keeps main- and off-hand swings at least
 `ATTACK_DISPLAY_DELAY` (200 ms, `Objects/UnitDefines.h:62`) apart
 by pushing the other timer up on every swing (`Unit.cpp:410-415`,

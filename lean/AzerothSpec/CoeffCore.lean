@@ -13,7 +13,7 @@ the custom-coefficient dispatch) and
 `AzerothSpec.ProcChance` (proc chance ladders) import this
 file.
 
-Pins: `docs/spec-mapping.md` (P-COE-1..14 here, plus the
+Pins: `agent-docs/spec-mapping.md` (P-COE-1..14 here, plus the
 P-COE-26/27/28 atoms). VMaNGOS C++ is Tier 1 truth;
 definitions model the RUST behavior branch-for-branch, and
 divergences stay named exceptions at the exact definitions

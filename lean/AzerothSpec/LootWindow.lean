@@ -8,7 +8,7 @@ The state machine around an open loot window: view plans
 and dependent fills (P-LOT-3, P-LOT-7, P-LOT-23, P-LOT-24);
 slot resolution and takes (P-LOT-11, P-LOT-12, P-LOT-13);
 releases (P-LOT-14, P-LOT-26, P-LOT-31); money (P-LOT-15);
-and master give (P-LOT-22), in `docs/spec-mapping.md`.
+and master give (P-LOT-22), in `agent-docs/spec-mapping.md`.
 
 Conventions follow the seam: permissions come from
 `LootRights`, generation from `LootGen`, rolls from

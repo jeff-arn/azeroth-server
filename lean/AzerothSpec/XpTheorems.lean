@@ -3,7 +3,7 @@ import AzerothSpec.Xp
 
 /-!
 T1 XP theorems (Phase 0, slice 4) — proven properties of the model in
-`AzerothSpec.Xp` (reqs XP-1..XP-7, `docs/spec-mapping.md`).
+`AzerothSpec.Xp` (reqs XP-1..XP-7, `agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result assumes
 anything about Rust or C++ code: fidelity of the model to `xp.rs` is
@@ -27,7 +27,7 @@ theorems pin it. `creatureXpGain_baseline_equal_level` pins the
 non-pet value; `creatureXpGain_pet_*` pins the pet-victim values,
 including the elite+pet composed behavior whose C++ divergence
 (rank-only elite vs `IsElite` false for pets) stays named in
-`docs/spec-mapping.md` as a residual, out of W2a scope.
+`agent-docs/spec-mapping.md` as a residual, out of W2a scope.
 
 Proof methods are decidable/Nat automation (`decide`, `omega`,
 `split_ifs`) plus `norm_num`/`linarith` for the `Rat` arithmetic that
@@ -449,7 +449,7 @@ theorem truncToNat_zero : truncToNat 0 = 0 := by
 
 /-- Ties-to-even pins: exact halves round to the even neighbor, on
 both signs. These pin the shared Rust `round_ties_even` / C++
-`nearbyint` semantic that `docs/spec-mapping.md` records as an assumed
+`nearbyint` semantic that `agent-docs/spec-mapping.md` records as an assumed
 equivalence (slice 5 confirms it against golden vectors). -/
 theorem roundTiesEven_ties :
     roundTiesEven (1 / 2 : Rat) = 0 ∧ roundTiesEven (3 / 2 : Rat) = 2 ∧
@@ -571,7 +571,7 @@ theorem creatureXpGain_pet_baseline :
 by `2` then `0.75` to the exact tie `142.5`, which rounds half-to-even
 to 142. This pins the COMPOSED behavior (rank-only elite scaling
 times `0.75`); C++ `IsElite` is false for pets, and that residual
-divergence is named in `docs/spec-mapping.md`, not closed here. -/
+divergence is named in `agent-docs/spec-mapping.md`, not closed here. -/
 theorem creatureXpGain_pet_elite_tie :
     creatureXpGain 10 10 ⟨1, 1, 0, 1, 1⟩ false false true ⟨1, 1⟩
       = 142 := by

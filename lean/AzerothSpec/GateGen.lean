@@ -58,7 +58,7 @@ boundary pairs the model pins exactly (GCD/cooldown expiry-1
 DENIED / expiry ALLOWED through the full pipeline, reactive
 deadline strictness, the 19%/20% health split, skill-requirement
 splits, power cost-1 fail / cost pass, the downrank level+10 walk).
-Each named EXC-GAT-* divergence (see `docs/spec-mapping.md`) has at
+Each named EXC-GAT-* divergence (see `agent-docs/spec-mapping.md`) has at
 least one pinning step asserting the modeled Rust side; the Rust
 test records a hit per EXC and fails on an empty list.
 Deliberately NOT stepped here (no callable arrangement; see the

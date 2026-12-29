@@ -28,7 +28,7 @@ this shape; keep the three in sync):
   composition, `reconnectGuard`, the proof-step orchestration, the
   reconnect challenge packet, the wrong-password `build > 6005` arm,
   the `forcedRandomValue` VALUE math) carry no vectors here; their
-  `docs/spec-mapping.md` DRT cells say so honestly (the CBT-18
+  `agent-docs/spec-mapping.md` DRT cells say so honestly (the CBT-18
   precedent), and every unit they call IS diffed.
 * `session`/`proof` vectors also echo the `u`/`S` intermediates the
   Rust side keeps private: `K`/`M1`/`M2` agreement validates those

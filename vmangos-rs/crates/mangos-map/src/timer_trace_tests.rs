@@ -71,7 +71,7 @@
 //! term needs chain data), -13 (charge drop on zero-base),
 //! -16 (field-reset visibility), -17 (duration read point),
 //! -22/-27 (combo state), -23 (heartbeat absence), -24-over-strip
-//! are code pins only, noted in `docs/spec-mapping.md`. Of the two
+//! are code pins only, noted in `agent-docs/spec-mapping.md`. Of the two
 //! W3-s2 parity candidates, JEF-321 is closed (off-hand swings
 //! independently, proven by PIN-321) and JEF-322 is closed
 //! (unlimited-range channels drain and decrement, proven by

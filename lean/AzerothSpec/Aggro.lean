@@ -5,7 +5,7 @@ Pins: the def below is pinned in its doc comment to the
 Rust arm (`Map::attack_distance`,
 `vmangos-rs/crates/mangos-map/src/ai.rs`) and to the C++
 parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, creature aggro range P-AGG-1).
+`agent-docs/spec-mapping.md`, creature aggro range P-AGG-1).
 This file models the RUST fixed arms branch-for-branch
 over caller-side facts: the detection range is already
 the template read and the level difference is already

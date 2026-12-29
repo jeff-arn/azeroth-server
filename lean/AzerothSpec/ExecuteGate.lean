@@ -5,7 +5,7 @@ JEF-564).
 Pins: each predicate is pinned in its doc comment to the Rust
 arm (`vmangos-rs/crates/mangos-map/src/spells/effects.rs`) and
 to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, combat U1 execute-time pins). This file
+`agent-docs/spec-mapping.md`, combat U1 execute-time pins). This file
 models the RUST arms branch-for-branch: one gate predicate per
 gated effect arm over caller-side liveness facts. The effect
 value still computes above every gate (C++ `Spell.cpp:5419`

@@ -6,7 +6,7 @@ The need/greed vote machine over `LootCore.LootState`:
 roll start and voter selection (P-LOT-16), the single-voter
 forced win (P-LOT-17), resolution with explicit `1..100`
 dice (P-LOT-18), voting (P-LOT-19), timeouts (P-LOT-20),
-and start-roll resends (P-LOT-21) in `docs/spec-mapping.md`.
+and start-roll resends (P-LOT-21) in `agent-docs/spec-mapping.md`.
 
 Every die is an explicit input, consumed in ascending
 voter-low order (the stored vote order) and only for the

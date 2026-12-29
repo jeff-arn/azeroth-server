@@ -327,7 +327,7 @@ elite-dungeon `178.125 → 178`, above-level `85.5 → 86`, half-xpm
 cases with the flag set). The elite+pet vectors pin the COMPOSED
 behavior — rank-only elite scaling times `0.75` — which still
 diverges from C++ `IsElite` (false for pets, Creature.h:197-204);
-that residual is named in `docs/spec-mapping.md`, not closed here. -/
+that residual is named in `agent-docs/spec-mapping.md`, not closed here. -/
 def xp6Pet : List Xp6Case :=
   [⟨10, 10, 1, 0, 0, f1_0, f1_0, false, false, true, f1_0, f1_0⟩,
     ⟨10, 10, 1, 1, 0, f1_0, f1_0, false, false, true, f1_0, f1_0⟩,

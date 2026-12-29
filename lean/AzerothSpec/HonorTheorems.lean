@@ -10,7 +10,7 @@ Honor theorems (honor seam JEF-331, slice JEF-420) — proven
 properties of the model in `AzerothSpec.HonorCore`,
 `AzerothSpec.RankBands`, `AzerothSpec.HonorGain`, and
 `AzerothSpec.WeeklyScores` (reqs P-HON-1..P-HON-9 and
-P-HON-16..P-HON-22, `docs/spec-mapping.md`).
+P-HON-16..P-HON-22, `agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

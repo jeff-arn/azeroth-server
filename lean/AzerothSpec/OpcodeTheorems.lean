@@ -5,7 +5,7 @@ import AzerothSpec.Opcode
 Opcode dispatch totality theorems (opcode seam JEF-328,
 slice JEF-377) — proven properties of the model in
 `AzerothSpec.Opcode` (reqs P-OPC-1..P-OPC-10,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

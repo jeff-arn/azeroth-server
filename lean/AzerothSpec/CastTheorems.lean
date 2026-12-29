@@ -5,7 +5,7 @@ import AzerothSpec.TimerTheorems
 /-!
 Cast timer theorems (timers seam, slice W3-s3) — proven properties
 of the model in `AzerothSpec.Cast` (reqs CS-1..CS-11,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result assumes
 anything about Rust or C++ code: fidelity of the model is

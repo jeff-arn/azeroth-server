@@ -3,7 +3,7 @@ T1 XP formulas — Lean 4 model (Phase 0, slice 3).
 
 Pins: each definition is pinned in its doc comment to the Rust source in
 `vmangos-rs/crates/mangos-map/src/xp.rs` and to the C++ parity oracle
-(VMaNGOS is Tier 1 truth; see `docs/spec-mapping.md`, reqs XP-1..XP-7).
+(VMaNGOS is Tier 1 truth; see `agent-docs/spec-mapping.md`, reqs XP-1..XP-7).
 Definitions are total functions over `Nat` (Rust `u32`), `Int` (signed level
 differences), and `Rat` (Rust/C++ `f32` factors and multipliers).
 
@@ -26,7 +26,7 @@ Explicitly OUT of this model:
 * `OnBaseGainCalculation` script hooks: no hook point is modeled; the
   formulas are the un-hooked C++/Rust computation.
 * `reward_quest_xp` (Rust xp.rs:1097) is a `GiveXP` call site, not a
-  formula; it stays out of T1 scope (`docs/spec-mapping.md`).
+  formula; it stays out of T1 scope (`agent-docs/spec-mapping.md`).
 * Former EXC-1 (closed by W2a, JEF-314): the victim-IsPet `0.75`
   factor (Formulas.h:165-166) was unapplied while Rust had no
   counterpart; it is now threaded as `victimIsPet` and applied here.
@@ -89,7 +89,7 @@ def ratFloor (q : Rat) : Int :=
 /-- Round half to even: Rust `f32::round_ties_even` (xp.rs:162-164) and
 C++ `std::nearbyint` under the default rounding mode (Formulas.h:172).
 The equivalence of the two is a named assumption in
-`docs/spec-mapping.md`; this is the single definition both are modeled
+`agent-docs/spec-mapping.md`; this is the single definition both are modeled
 by. -/
 def roundTiesEven (q : Rat) : Int :=
   let f := ratFloor q
@@ -188,7 +188,7 @@ def isElite (info : CreatureInfo) : Bool :=
   info.rank != rankNormal && info.rank != rankRare
 
 /-- Former EXC-1 factor (named exception, closed by W2a, JEF-314;
-history in `docs/spec-mapping.md`): C++ `Gain` multiplies by `0.75`
+history in `agent-docs/spec-mapping.md`): C++ `Gain` multiplies by `0.75`
 when the victim is a pet (`vmangos/src/game/Formulas.h:165-166`).
 Rust `creature_xp_gain` now threads `victim_is_pet`, and
 `creatureXpGain` below applies this factor for pet victims. The
@@ -214,12 +214,12 @@ player-gainer behavior, branch-for-branch:
   (`Map::is_pet` at every call site).
 
 Named gaps against the C++ oracle, all inherited from Rust (see
-`docs/spec-mapping.md`); none is silently resolved here:
+`agent-docs/spec-mapping.md`); none is silently resolved here:
 
 * C++ `IsElite` is false for pets (Creature.h:197-204) while the
   elite step here is rank-only, so an elite-rank pet victim earns the
   elite scaling times `0.75` (composed behavior, pinned in goldens;
-  residual named in `docs/spec-mapping.md`, out of W2a scope).
+  residual named in `agent-docs/spec-mapping.md`, out of W2a scope).
 * The `UNIT_STATE_NO_KILL_REWARD` early-out (Formulas.h:126-127) has no
   Rust state and no argument here.
 * The damage-origin modifier (Formulas.h:169) is hardcoded `1` in Rust

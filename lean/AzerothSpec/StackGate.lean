@@ -3,7 +3,7 @@ Aura stacking gate — Lean 4 model (aura seam JEF-325, slice JEF-346).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs P-AUR-1..P-AUR-10 plus the
+`agent-docs/spec-mapping.md`, reqs P-AUR-1..P-AUR-10 plus the
 classification row P-AUR-15 and the slot row P-AUR-14). This file
 models the RUST behavior branch-for-branch. Where Rust and C++
 diverge, the divergence stays a named exception

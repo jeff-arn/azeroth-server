@@ -5,7 +5,7 @@ import AzerothSpec.Equip
 Offhand equip-gating theorems (parity slice JEF-563)
 — proven properties of the model in
 `AzerothSpec.Equip` (offhand equip gating P-EQP-1,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

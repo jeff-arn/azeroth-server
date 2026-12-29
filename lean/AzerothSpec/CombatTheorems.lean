@@ -4,7 +4,7 @@ import AzerothSpec.Combat
 /-!
 Combat chance theorems (JEF-324, slice 3) — proven properties of the
 model in `AzerothSpec.Combat` (reqs CBT-1..CBT-19,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result assumes
 anything about Rust or C++ code: fidelity of the model to the Rust

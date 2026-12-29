@@ -11,7 +11,7 @@ Derived-stats theorems (derived-stats seam JEF-333, slice
 JEF-445) — proven properties of the model in
 `AzerothSpec.DerivedCore`, `AzerothSpec.PlayerStats`,
 `AzerothSpec.CreatureStats`, and `AzerothSpec.Mitigation`
-(reqs P-DRV-1..P-DRV-27, `docs/spec-mapping.md`).
+(reqs P-DRV-1..P-DRV-27, `agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

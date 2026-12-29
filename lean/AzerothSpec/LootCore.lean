@@ -3,7 +3,7 @@ Loot shared shapes — Lean 4 model (loot seam JEF-326, slice JEF-351).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs P-LOT-1..P-LOT-32). The loot seam
+`agent-docs/spec-mapping.md`, reqs P-LOT-1..P-LOT-32). The loot seam
 models the RUST behavior branch-for-branch. Where Rust and C++
 diverge, the divergence stays a named exception
 (EXC-LOT-1..EXC-LOT-17) recorded at the exact definition it
@@ -44,7 +44,7 @@ Idealizations, uniform across the seam:
   the `u32` counter; the model uses one id space, so raw and
   counter coincide. High-guid kind tests (`is_player`,
   `is_creature`, pet/summon lookup) arrive as `Bool`/table
-  inputs from the extraction layer (U3 in `docs/spec-mapping.md`).
+  inputs from the extraction layer (U3 in `agent-docs/spec-mapping.md`).
 * Item ids, counts, qualities, gold, and times (`now_ms`,
   unix seconds) are unbounded `Nat` (Rust `u8`/`u32`/`u64`):
   no wraparound. Count bookkeeping keeps Rust's saturating

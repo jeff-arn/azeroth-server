@@ -5,7 +5,7 @@ import AzerothSpec.TimerTheorems
 /-!
 Aura timer theorems (timers seam, slice W3-s3) — proven properties
 of the model in `AzerothSpec.Aura` (reqs AU-1..AU-6 plus the holder
-half of CS-9, `docs/spec-mapping.md`).
+half of CS-9, `agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result assumes
 anything about Rust or C++ code: fidelity of the model is

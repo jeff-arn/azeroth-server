@@ -79,7 +79,7 @@ fixture covers the no-top-fill arm (`FX[14] = top CP`). The Rust tests
 own the audited branch inventories with source line pins.
 
 Stateful/out-of-vector scope (honest NOT-diffed, named in
-`docs/spec-mapping.md`, never smoothed): the `honorableKillPoints`
+`agent-docs/spec-mapping.md`, never smoothed): the `honorableKillPoints`
 wrapper presence arms (need a live Map), `totalKillsToday`/`honorAdd`/
 `honorTotals`/`honorUpdate` (need Player state), `pvpCredit` field bytes
 (need a live Map + packet decode), and the weekly SQL/HashMap loops

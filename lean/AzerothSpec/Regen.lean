@@ -9,7 +9,7 @@ the five-second rule, and the players-gate cadence) plus
 the out-of-combat creature stub, in the seven sections
 `SpiritTables` / `ManaUpdate` / `HealthApply` /
 `PowerApply` / `Gates` / `TickSteps` / `CreatureStub`.
-Pins: `docs/spec-mapping.md` (P-REG-1..25, C-REG-1..6).
+Pins: `agent-docs/spec-mapping.md` (P-REG-1..25, C-REG-1..6).
 VMaNGOS C++ is Tier 1 truth; definitions model the RUST
 behavior branch-for-branch, and every divergence stays a
 named exception (EXC-REG-1..11) at the exact definition

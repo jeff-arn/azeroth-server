@@ -5,7 +5,7 @@ import AzerothSpec.Aggro
 Creature aggro-range theorems (parity slice JEF-570)
 — proven properties of the model in
 `AzerothSpec.Aggro` (creature aggro range P-AGG-1,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

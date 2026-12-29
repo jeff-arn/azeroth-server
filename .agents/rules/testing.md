@@ -26,7 +26,7 @@ lean/ci.sh   # leg1 sorry-grep, leg2 axiom audit, leg3 XP oracle DRT, leg4 coold
 ```
 
 - GitHub runs this same script as the `lean` job in `.github/workflows/ci.yml` — no path filter, no manual-only mode — so every PR and main push proves the checked-in gate. The job pins Lean from `lean/lean-toolchain`, materializes Mathlib from `lean/lake-manifest.json` (never `lake update`, which would float transitive pins), fetches Reservoir oleans via `lake cache get`, and installs the Rust toolchain plus native build deps for legs 3-4.
-- The pre-commit hook runs the same script when staged paths touch `lean/`, `docs/spec-mapping.md`, the oracle-linked Rust tests (`xp_lean_oracle`, `cooldown_trace`), or CI/hook config (`.github/workflows/`, `.githooks/`).
+- The pre-commit hook runs the same script when staged paths touch `lean/`, the oracle-linked Rust tests (`xp_lean_oracle`, `cooldown_trace`), or CI/hook config (`.github/workflows/`, `.githooks/`). (`agent-docs/spec-mapping.md` is gitignored agent working state and never staged.)
 - Leg 1 greps project `.lean` for `sorry`/`admit`/`native_decide`/`axiom` via `find`, so files a later slice adds are covered with no list to update. Leg 2 fails closed on the axiom allowlist (`propext`, `Classical.choice`, `Quot.sound` only) and on residual-warning pins. Legs 3-4 run the Rust differential tests in required-oracle mode (`AZEROTH_ORACLE_REQUIRED=1`).
 
 ### Python services & scripts

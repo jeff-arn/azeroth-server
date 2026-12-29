@@ -14,7 +14,7 @@ output (EXC-HON-12 HCR float formatting), and the
 marker/boot scheduling (P-HON-23) stay out; rows and character
 facts arrive as extraction inputs (Combat layering).
 
-Pins: `docs/spec-mapping.md` (P-HON-16..22). VMaNGOS C++ is
+Pins: `agent-docs/spec-mapping.md` (P-HON-16..22). VMaNGOS C++ is
 Tier 1 truth; definitions model the RUST behavior
 branch-for-branch and divergences stay named exceptions.
 

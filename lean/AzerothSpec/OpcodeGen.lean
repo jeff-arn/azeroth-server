@@ -44,7 +44,7 @@ exactly this shape; keep the two in sync):
 Coverage and classification only, as in the model: handler
 behavior stays OUT. Families with no callable Rust unit carry
 no vectors here (the SRP/CBT-18 precedent, named in
-`docs/spec-mapping.md`): the socket route (inline async in
+`agent-docs/spec-mapping.md`): the socket route (inline async in
 `socket.rs`; the two opcode constants ARE diffed via
 `consts`), the drain composition (inline in `tick.rs`; every
 called unit IS diffed), the flood kick bit (private const +

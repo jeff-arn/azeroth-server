@@ -18,7 +18,7 @@ power, spawn bases, the 30% rule) and lives in
 `AzerothSpec.CreatureStats`; mitigation is a separate
 capped consumer stage in `AzerothSpec.Mitigation`.
 
-Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27).
+Pins: `agent-docs/spec-mapping.md` (reqs P-DRV-1..27).
 VMaNGOS C++ is Tier 1 truth; definitions model the RUST
 behavior branch-for-branch, and divergences stay named
 exceptions (EXC-DRV-1..32) at the exact definitions they

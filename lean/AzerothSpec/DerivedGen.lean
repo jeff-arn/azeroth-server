@@ -35,7 +35,7 @@ sync):
 * No other JSON shapes appear: objects, strings, integers, and
   booleans only. Strings need no escaping.
 
-What each family pins (see also `docs/spec-mapping.md` P-DRV-22..27
+What each family pins (see also `agent-docs/spec-mapping.md` P-DRV-22..27
 DRT cells):
 
 * `armor_reduced`: `Mitigation.armorReducedDamage` vs the public
@@ -99,7 +99,7 @@ averages incl. amplification. The Rust tests own the audited
 branch inventories with source line pins.
 
 Stateful/out-of-vector scope (honest NOT-diffed, named in
-`docs/spec-mapping.md`, never smoothed): the melee armor site
+`agent-docs/spec-mapping.md`, never smoothed): the melee armor site
 (`ai.rs:2832-2866`, live Map + range roll + dither), the spell
 armor site (inline at `damage.rs:1191`, live Map), the
 reconstitution divisor/amounts and Execute gate (live map + rng,

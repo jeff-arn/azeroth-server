@@ -3,7 +3,7 @@ Cast timers — Lean 4 model (timers seam, slice W3-s2).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs CS-1..CS-11, revalidated post-W2b).
+`agent-docs/spec-mapping.md`, reqs CS-1..CS-11, revalidated post-W2b).
 This file models the RUST behavior branch-for-branch. Where Rust
 and C++ diverge, the divergence stays a named exception
 (EXC-TMR-9..17) recorded at the exact definition it touches.

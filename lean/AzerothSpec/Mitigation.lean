@@ -15,7 +15,7 @@ mitigation has NO C++ function; Tier-1 truth is the
 table + roll + chance), and the level-cap inventory.
 Pins: P-DRV-22..27.
 
-Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27;
+Pins: `agent-docs/spec-mapping.md` (reqs P-DRV-1..27;
 CBT-8/9/10 stay pinned in the combat seam and are
 reused here, never re-pinned). VMaNGOS C++ is Tier 1
 truth; definitions model the RUST behavior

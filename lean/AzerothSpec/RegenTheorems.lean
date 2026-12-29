@@ -6,7 +6,7 @@ import AzerothSpec.TimerTheorems
 Regeneration theorems (regen seam JEF-334, slice
 JEF-460) — proven properties of the model in
 `AzerothSpec.Regen` (reqs P-REG-1..P-REG-25 and
-C-REG-1..C-REG-6, `docs/spec-mapping.md`), reusing the
+C-REG-1..C-REG-6, `agent-docs/spec-mapping.md`), reusing the
 shared countdown results of `AzerothSpec.TimerTheorems`
 by reference, never re-proving them.
 

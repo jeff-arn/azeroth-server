@@ -14,7 +14,7 @@ these combines (crit, armor, absorb, dither) stays out
 (JEF-425 scope notes), as do the melee Done arms and the
 attack-power multiplier (melee seam, not spellpower).
 
-Pins: `docs/spec-mapping.md` (P-COE-15..25, P-COE-35).
+Pins: `agent-docs/spec-mapping.md` (P-COE-15..25, P-COE-35).
 VMaNGOS C++ is Tier 1 truth; definitions model the RUST
 behavior branch-for-branch, and divergences stay named
 exceptions at the exact definitions they touch.

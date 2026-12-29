@@ -43,7 +43,7 @@
 //! P-OPC-2). The `silent-unexpected` pin must stay unhit: any new
 //! silent arm fails the suite. Deliberately NOT diffed here (no
 //! callable Rust unit; see the DRT cells in
-//! `docs/spec-mapping.md`): the socket route (inline async; its
+//! `agent-docs/spec-mapping.md`): the socket route (inline async; its
 //! opcode constants ARE diffed), the drain composition (every
 //! called unit IS diffed), the flood kick bit, and the EXC-OPC-4
 //! skip (unreachable, proven zero in `OpcodeTheorems`).

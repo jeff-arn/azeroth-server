@@ -13,7 +13,7 @@ and `AzerothSpec.Mitigation` (P-DRV-22..27 plus the
 expectation operator over the CBT-9 table) import this
 file. Pins here: P-DRV-1..5.
 
-Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27). VMaNGOS
+Pins: `agent-docs/spec-mapping.md` (reqs P-DRV-1..27). VMaNGOS
 C++ is Tier 1 truth; definitions model the RUST behavior
 branch-for-branch, and divergences stay named exceptions
 (EXC-DRV-1..32) at the exact definitions they touch.

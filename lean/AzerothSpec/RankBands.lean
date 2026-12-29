@@ -10,7 +10,7 @@ P-HON-9 `Update` field assembly and the P-HON-7 map-half
 composition, which live here because they are where rank info
 meets the core CP totals (the core file stays rank-free).
 
-Pins: `docs/spec-mapping.md` (P-HON-5/6/7/9/21). VMaNGOS C++ is
+Pins: `agent-docs/spec-mapping.md` (P-HON-5/6/7/9/21). VMaNGOS C++ is
 Tier 1 truth; definitions model the RUST behavior
 branch-for-branch and divergences stay named exceptions.
 

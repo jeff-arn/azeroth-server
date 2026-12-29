@@ -111,7 +111,7 @@ is_rig_lua_relevant() {
 
 is_lean_relevant() {
     case "$1" in
-        lean/*|docs/spec-mapping.md|\
+        lean/*|\
         *xp_lean_oracle*|*cooldown_trace*|\
         .github/workflows/*|.githooks/*)
             return 0

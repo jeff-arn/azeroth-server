@@ -18,7 +18,7 @@ formula, maxima grow from spawn bases with create
 deltas, and weapon damage scales by the 30% factor
 instead of `AP/14 * speed`.
 
-Pins: `docs/spec-mapping.md` (reqs P-DRV-1..27).
+Pins: `agent-docs/spec-mapping.md` (reqs P-DRV-1..27).
 VMaNGOS C++ is Tier 1 truth; definitions model the RUST
 behavior branch-for-branch, and divergences stay named
 exceptions (EXC-DRV-1..32) at the exact definitions they

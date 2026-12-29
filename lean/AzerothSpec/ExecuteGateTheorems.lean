@@ -5,7 +5,7 @@ import AzerothSpec.ExecuteGate
 Execute-time per-arm dead-gate theorems (parity slice JEF-564)
 — proven properties of the model in
 `AzerothSpec.ExecuteGate` (combat U1 execute-time pins,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

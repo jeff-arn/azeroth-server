@@ -4,7 +4,7 @@ import AzerothSpec.Cooldown
 /-!
 CD cooldown/GCD theorems (CD seam, slice CD3) — proven properties of
 the model in `AzerothSpec.Cooldown` (reqs GCD-1..GCD-5, CD-1..CD-9,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result assumes
 anything about Rust or C++ code: fidelity of the model to

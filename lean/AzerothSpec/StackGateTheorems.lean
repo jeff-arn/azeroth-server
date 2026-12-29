@@ -6,7 +6,7 @@ import AzerothSpec.AuraTheorems
 Aura stacking gate theorems (aura seam JEF-325, slice JEF-347) —
 proven properties of the model in `AzerothSpec.StackGate`
 (reqs P-AUR-1..P-AUR-10, P-AUR-14, P-AUR-15 in
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the model

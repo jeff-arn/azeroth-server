@@ -5,7 +5,7 @@ Pins: the defs below are pinned in their doc comments to
 the Rust arm (`Map::push_unreachable_if_flying`,
 `vmangos-rs/crates/mangos-map/src/motion.rs`) and to the
 C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, PvE fly-hack arm P-ACH-1). This
+`agent-docs/spec-mapping.md`, PvE fly-hack arm P-ACH-1). This
 file models the RUST `:240`-shape check over caller-side
 facts: the target is already a player, the transport
 gate already passed, and the spline destination z is

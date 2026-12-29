@@ -19,7 +19,7 @@ fix; the effective Rust outcome today is that these
 chances are never computed. This modeling choice is
 flagged for coordinator adjudication.
 
-Pins: `docs/spec-mapping.md` (P-COE-28..34 here).
+Pins: `agent-docs/spec-mapping.md` (P-COE-28..34 here).
 Definitions model the RUST behavior branch-for-branch
 where Rust has one.
 

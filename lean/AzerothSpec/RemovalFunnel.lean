@@ -4,7 +4,7 @@ JEF-346).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth;
-see `docs/spec-mapping.md`, reqs P-AUR-11..P-AUR-13, P-AUR-16,
+see `agent-docs/spec-mapping.md`, reqs P-AUR-11..P-AUR-13, P-AUR-16,
 and the CD-9 cooldown coupling). This file models the RUST
 behavior branch-for-branch. Where Rust and C++ diverge, the
 divergence stays a named exception (EXC-AUR-19..22, 24..26 in

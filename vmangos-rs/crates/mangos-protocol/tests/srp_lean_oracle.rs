@@ -48,7 +48,7 @@
 //!
 //! Deliberately NOT diffed here (no callable Rust unit; the logic is
 //! inline in `mangos-auth` socket handlers, and this slice does not
-//! refactor production — see the DRT cells in `docs/spec-mapping.md`):
+//! refactor production — see the DRT cells in `agent-docs/spec-mapping.md`):
 //! `dbGate` composition (P-SRP-23; its `bn_from_hex` halves are diffed),
 //! `reconnectGuard` (P-SRP-18 guards; `verify_reconnect_proof` is diffed,
 //! including compute-through-zero vectors), the proof-step orchestration

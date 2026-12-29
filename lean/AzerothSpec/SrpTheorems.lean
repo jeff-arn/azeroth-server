@@ -4,7 +4,7 @@ import AzerothSpec.Srp
 /-!
 SRP6 logon handshake theorems (SRP seam JEF-327, slice JEF-365) —
 proven properties of the model in `AzerothSpec.Srp` (reqs
-P-SRP-1..P-SRP-23, `docs/spec-mapping.md`).
+P-SRP-1..P-SRP-23, `agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. SHA-1 stays an
 oracle input: hash-consuming theorems quantify over every

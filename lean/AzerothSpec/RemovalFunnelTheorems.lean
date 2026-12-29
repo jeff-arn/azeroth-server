@@ -6,7 +6,7 @@ import AzerothSpec.StackGateTheorems
 Aura removal funnel theorems (aura seam JEF-325, slice JEF-347) —
 proven properties of the model in `AzerothSpec.RemovalFunnel`
 (reqs P-AUR-11..P-AUR-13, P-AUR-16, and the CD-9 coupling in
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the model

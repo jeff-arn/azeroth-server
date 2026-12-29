@@ -95,7 +95,7 @@ pair mirror) diff within the measured relative bound the Rust
 test owns. Spirit words stay below 2^24 so the `u32 as f32`
 read is exact.
 
-Honestly fenced, never smoothed (see also `docs/spec-mapping.md`
+Honestly fenced, never smoothed (see also `agent-docs/spec-mapping.md`
 REG DRT cells): the mana-pair intermediates diff against a
 test-side `f64` mirror fed by the LIVE f32 base/multiplier (the
 pair composition is inline in `regenerate_power`, no Rust fn —

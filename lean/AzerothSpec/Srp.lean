@@ -3,7 +3,7 @@ SRP6 logon handshake — Lean 4 model (SRP seam JEF-327, slice JEF-364).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs P-SRP-1..P-SRP-23). This file models
+`agent-docs/spec-mapping.md`, reqs P-SRP-1..P-SRP-23). This file models
 the RUST behavior branch-for-branch. Where Rust and C++ diverge,
 the divergence stays a named exception (EXC-SRP-1..EXC-SRP-6)
 recorded at the exact definition it touches; nothing is smoothed

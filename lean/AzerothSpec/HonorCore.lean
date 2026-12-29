@@ -10,7 +10,7 @@ CP-record and PvP-credit field values); the families are
 call-site shape and stays OUT of the model as trace-DRT input;
 P-HON-23 (boot/marker), P-HON-25 (CP persistence), and P-HON-26
 (login refresh call) stay out as scheduling/persistence/call-site
-pins. Pins are in `docs/spec-mapping.md` (reqs P-HON-1..26);
+pins. Pins are in `agent-docs/spec-mapping.md` (reqs P-HON-1..26);
 VMaNGOS C++ is Tier 1 truth. This file models the RUST behavior
 branch-for-branch; every Rust/C++ divergence stays a named
 exception (EXC-HON-1..20) at the exact definition it touches.

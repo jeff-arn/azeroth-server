@@ -3,7 +3,7 @@ Aura timers — Lean 4 model (timers seam, slice W3-s2).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth; see
-`docs/spec-mapping.md`, reqs AU-1..AU-6 plus the holder half of
+`agent-docs/spec-mapping.md`, reqs AU-1..AU-6 plus the holder half of
 CS-9). This file models the RUST behavior branch-for-branch.
 Where Rust and C++ diverge, the divergence stays a named
 exception (EXC-TMR-18..27) recorded at the exact definition it
@@ -106,7 +106,7 @@ trace fidelity; the model receives post-mod durations. -/
 def spellmodDuration : Nat := 1
 
 /-- EXC-TMR-26 record (named exception,
-`docs/spec-mapping.md`): C++ leaves the periodic timer at `0`
+`agent-docs/spec-mapping.md`): C++ leaves the periodic timer at `0`
 for these totem/trap passive spells, so the first tick lands
 immediately on the next update (`SpellAuras.cpp:7920-7939`).
 Rust has no such list — every periodic effect starts at a full
@@ -272,7 +272,7 @@ holder's own max duration and touches nothing else (Rust
 `spells/aura.rs:2452-2454`). The reapply's freshly computed
 duration is discarded — base points, stacks, and charges are
 likewise not recomputed on this path. EXC-TMR-21 (kept, named
-in `docs/spec-mapping.md`): periodic timers and tick counts
+in `agent-docs/spec-mapping.md`): periodic timers and tick counts
 carry over the refresh unchanged, so a refreshed periodic aura
 keeps its tick phase instead of restarting at a full period.
 C++ `RefreshHolder` writes the same duration field

@@ -4,7 +4,7 @@ slice JEF-384).
 
 Pins: each definition is pinned in its doc comment to the Rust
 source and to the C++ parity oracle (VMaNGOS is Tier 1 truth;
-see `docs/spec-mapping.md`, reqs P-THR-1..P-THR-27). This file
+see `agent-docs/spec-mapping.md`, reqs P-THR-1..P-THR-27). This file
 models the RUST behavior branch-for-branch: the `mangos-threat`
 crate state machine first, then its live `mangos-map` wiring
 where a pin covers one. Where Rust and C++ diverge, the

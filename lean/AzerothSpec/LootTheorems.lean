@@ -10,7 +10,7 @@ Loot theorems (loot seam JEF-326, slice JEF-352) — proven
 properties of the model in `AzerothSpec.LootCore`,
 `AzerothSpec.LootGen`, `AzerothSpec.LootRights`,
 `AzerothSpec.LootRolls`, and `AzerothSpec.LootWindow`
-(reqs P-LOT-1..P-LOT-32, `docs/spec-mapping.md`).
+(reqs P-LOT-1..P-LOT-32, `agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the model

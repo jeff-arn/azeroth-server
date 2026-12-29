@@ -9,7 +9,7 @@ Spell coefficient theorems (coeff seam JEF-332, slice
 JEF-427) — proven properties of the model in
 `AzerothSpec.CoeffCore`, `AzerothSpec.BonusCombine`, and
 `AzerothSpec.ProcChance` (reqs P-COE-1..P-COE-35,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the

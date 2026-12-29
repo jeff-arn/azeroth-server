@@ -5,7 +5,7 @@ import AzerothSpec.Anticheat
 PvE fly-hack arm theorems (parity slice JEF-566)
 — proven properties of the model in
 `AzerothSpec.Anticheat` (PvE fly-hack arm P-ACH-1,
-`docs/spec-mapping.md`).
+`agent-docs/spec-mapping.md`).
 
 Every theorem here is about the Lean model only. No result
 assumes anything about Rust or C++ code: fidelity of the
