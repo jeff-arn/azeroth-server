@@ -12837,7 +12837,6 @@ fn probe_tmr_473_triggered_motion() {
 /// `gcd_until_ms` reset, triggered cast at the corpse not started.
 /// NOW (RED): slot persists / GCD stays armed / corpse cast executes.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-476 staged RED; adopted by its fixer."]
 fn probe_tmr_476_kill_preparing() {
     let mut fix = setup(47601);
     let p1 = fix.p1;
@@ -12847,11 +12846,19 @@ fn probe_tmr_476_kill_preparing() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);
-    teach_only(&mut fix, p1, 91001);
+    teach_only(&mut fix, p1, 91061);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
-    fix.map.casts.insert(p1, fabricated_cast(91001, p1));
-    fix.map.unit_base_mut(p1).expect("base").gcd_until_ms = 1500;
-    set_unit_life(&mut fix.map, p1, false, 60, 0, 100, 0, false).expect("caster dead");
+    // Faithful GCD-arming: 91061 carries a real GCD base
+    // (`start_recovery_time` 1500, category 1), armed in both
+    // the per-category map and the legacy scalar the way
+    // `cast_spell` arms them at start.
+    fix.map.casts.insert(p1, fabricated_cast(91061, p1));
+    let base = fix.map.unit_base_mut(p1).expect("base");
+    base.gcd_map.insert(1, 1500);
+    base.gcd_until_ms = 1500;
+    // Kill through the real kill path (the bug: the kill path
+    // left the PREPARING slot + armed GCD behind).
+    fix.map.kill_unit(p1, Some(p2));
     fix.map.tick(100, 100, 0);
     let slot_gone = !fix.map.casts.contains_key(&p1);
     let gcd = fix.map.unit_base(p1).map_or(9999, |u| u.gcd_until_ms);
@@ -12864,9 +12871,12 @@ fn probe_tmr_476_kill_preparing() {
         gcd, 0,
         "WANT post-fix: kill resets GCD; NOW (RED): stays armed"
     );
+    // Unit-targeted shape: bare 91001 carries no effects, so it
+    // routes caster-mode and can never discriminate the alive
+    // gate; 91004 (explicit `UNIT_ENEMY` effect) does.
     let outcome = fix.map.cast_spell(
         p2,
-        91001,
+        91004,
         CastTarget::Unit(p1),
         CastOptions {
             triggered: true,

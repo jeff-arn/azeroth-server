@@ -1956,6 +1956,17 @@ impl Map {
             // 15/10/5% bits stay unmodeled).
             u.set_healthless_20_flag(false);
         }
+        // Death interrupts the victim's own non-melee cast
+        // (`Unit::SetDeathState`, `Unit.cpp:7424-7430` →
+        // `InterruptNonMeleeSpells(false)`): a PREPARING
+        // cancel resets that spell's GCD category
+        // (`Spell::cancel`, `Spell.cpp:3632` via `ResetGCD`
+        // `SpellCaster.cpp:2273-2283`, mirrored in
+        // `cancel_cast`). Channeling casts keep the
+        // dedicated quiet-close arm below.
+        if self.casts.get(&victim).is_some_and(|c| !c.channeling) {
+            self.interrupt_non_melee_spells(victim, false, 0);
+        }
         if is_creature {
             // Death-state set arms the corpse decay timer
             // and promotes to `CORPSE` in the same call
