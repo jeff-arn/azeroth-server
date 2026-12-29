@@ -202,29 +202,34 @@ def newEffectState (auraType : Nat) (amount miscValue : Int)
     periodicTicks := 0 }
 
 /-- Holder duration normalization at apply (Rust
-`spells/aura.rs:2433-2446`): raw `0` becomes permanent `-1`,
-a negative raw (the DBC `-1`) stays, and a positive raw takes
-the DURATION-modded value — with a modded result at or below
-zero suppressing the whole application (`none`). `rawDuration`
-is `duration_ms` (DBC column 0 absolute value, `-1` preserved,
-missing row `0`; `entry.rs:286-292`), `moddedDuration` its
-post-mod value (`cooldown.rs:712-727`, which itself returns the
-raw value untouched at or below zero).
+`spells/aura.rs:4963-4986`): a zero raw stays `0` on a
+non-permanent spell (and is swept on its next update, AU-4),
+while a permanent zero (max duration `-1` or the
+passive-visual shape) becomes `-1`. A negative raw (the DBC
+`-1`) stays, and a positive raw takes the DURATION-modded
+value — with a modded result at or below zero suppressing the
+whole application (`none`). `rawDuration` is `duration_ms`
+(DBC column 0 absolute value, `-1` preserved, missing row `0`;
+`entry.rs:290-313`), `moddedDuration` its post-mod value
+(`cooldown.rs:712-727`, which itself returns the raw value
+untouched at or below zero). Permanent shapes reach this
+function as a `-1` raw (the apply gate maps them before the
+call), so the zero arm here is exactly the non-permanent
+case.
 
 Named divergences kept from C++ `CalculateDuration` + holder
 construction (`SpellEntry.cpp:720-750`, `SpellAuras.cpp:6501`,
-:6531-6543`): EXC-TMR-19 (raw `0` gives a permanent holder here;
-C++ keeps duration `0` non-permanent — permanence needs max
-duration `-1` or the passive-visual shape — and its sweep
-expires a zero duration at once), EXC-TMR-22 (no combo-point
-scaling toward max duration; Rust never reads the max column on
-this path), EXC-TMR-25 (a duration modded to zero or below
-suppresses the apply entirely; C++ clamps the modded value at
-`0` and still creates the holder), EXC-TMR-20 (no sub-200 ms to
-300 ms display clamp; C++ rewrites both duration fields to
-`300`). -/
+:6531-6543`): EXC-TMR-19 CLOSED (JEF-497a: permanence only on
+max `-1` or passive-visual; a non-permanent zero stays `0`
+and the sweep expires it, matching the oracle), EXC-TMR-22
+(no combo-point scaling toward max duration; Rust never reads
+the max column on this path), EXC-TMR-25 (a duration modded to
+zero or below suppresses the apply entirely; C++ clamps the
+modded value at `0` and still creates the holder), EXC-TMR-20
+(no sub-200 ms to 300 ms display clamp; C++ rewrites both
+duration fields to `300`). -/
 def initialDuration (rawDuration moddedDuration : Int) : Option Int :=
-  if rawDuration = 0 then some (-1)
+  if rawDuration = 0 then some 0
   else if rawDuration < 0 then some rawDuration
   else if moddedDuration ≤ 0 then none
   else some moddedDuration
@@ -388,7 +393,8 @@ structure UnitStep where
 deriving DecidableEq
 
 /-- AU-4: one unit's holder pass with expiry sweep (Rust
-`update_auras` inner loop + sweep, `spells/aura.rs:2856-2905`).
+`update_auras` inner loop + sweep, `spells/aura.rs:5560-5668`,
+zero arm `sweep_zero_duration_holders:5671-5705`).
 
 * A dead unit is skipped whole: no decrements, no ticks, no
   expiry (EXC-TMR-24 freeze half — durations sit frozen on the
@@ -423,10 +429,16 @@ def updateUnitAuras (target : Nat) (alive : Bool)
     let stepped := (enumerate holders).map (fun pair =>
       (pair.1, tickHolder target pair.2 diff))
     let ticks := stepped.flatMap (fun p => p.2.2.1)
+    -- A non-permanent zero-duration holder is swept on its next
+    -- update even though its countdown never ran (Rust
+    -- `sweep_zero_duration_holders`, `spells/aura.rs:5671-5705`;
+    -- C++ `Objects/Unit.cpp:2929-2932`).
+    -- Permanent is exactly `durationMs = -1` here, so every `0`
+    -- holder is non-permanent. Its tick still fired above.
     let expired := stepped.filterMap (fun p =>
-      if p.2.2.2 then some p.1 else none)
+      if p.2.2.2 || p.2.1.durationMs == 0 then some p.1 else none)
     let kept := stepped.filterMap (fun p =>
-      if p.2.2.2 then none else some p.2.1)
+      if p.2.2.2 || p.2.1.durationMs == 0 then none else some p.2.1)
     { holders := kept, ticks := ticks, removalOrder := expired.reverse }
 
 /-- Persistent-area orphan pre-pass (Rust `update_auras` head,

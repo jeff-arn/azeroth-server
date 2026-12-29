@@ -13269,9 +13269,8 @@ fn probe_tmr_496_swing_range() {
 /// JEF-497a: applying a zero-duration non-passive aura is swept the
 /// same tick. Staging: custom 91970 (`duration_index` row 0ms)
 /// applied via `apply_spell_aura`, then one tick. WANT: no holder
-/// remains. NOW (RED): permanent holder.
+/// remains (oracle: non-permanent 0 swept, `Unit.cpp:2929-2932`).
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-497a staged RED; adopted by its fixer."]
 fn probe_tmr_497a_zero_duration() {
     use mangos_spells::defines::effect;
     let mut stores = trace_stores();

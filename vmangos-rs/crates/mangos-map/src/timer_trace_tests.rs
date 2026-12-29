@@ -3061,10 +3061,23 @@ fn replay_aura(steps: &[AuraStep], hits: &mut Hits, seed: u64) -> Result<(), Str
                 if post.iter().any(|h| h.spell == tick.spell) {
                     golden_fired.insert((tick.spell, tick.effect_index));
                 } else if !heal_pin {
-                    return Err(step_tag(
-                        step.id,
-                        "expired-holder tick outside heal-pin traces",
-                    ));
+                    // JEF-497a ruling: a holder swept by the
+                    // zero-duration sweep was present pre-tick at
+                    // duration 0 and still fires its due tick first
+                    // (C++ aura updates inside `UpdateHolder(time)`
+                    // run before the `Objects/Unit.cpp:2929-2932`
+                    // remove-expired pass — the AU-4 ticks-before-sweep
+                    // shape this harness comment already names).
+                    // Permit exactly that shape; every other
+                    // expired-holder tick outside heal-pin traces
+                    // still fails.
+                    let zero_swept = pre.iter().any(|h| h.spell == tick.spell && h.duration == 0);
+                    if !zero_swept {
+                        return Err(step_tag(
+                            step.id,
+                            "expired-holder tick outside heal-pin traces",
+                        ));
+                    }
                 }
                 // Payload content pins against the post holder state,
                 // or the PRE state for an expired holder (AU-4
@@ -3109,6 +3122,16 @@ fn replay_aura(steps: &[AuraStep], hits: &mut Hits, seed: u64) -> Result<(), Str
                 }
                 let dur = pre_holder.duration;
                 if dur > 0 && i64::from(dur) <= i64::from(step.diff) {
+                    expired_obs.push(idx as u32);
+                } else if dur == 0 {
+                    // JEF-497a ruling companion to the tick gate
+                    // above: a zero-duration holder missing post-tick
+                    // was swept by the zero-duration sweep — an
+                    // expire removal in oracle terms
+                    // (`Objects/Unit.cpp:2929-2932`), not an orphan
+                    // removal — so it lands in the expired set like
+                    // the golden. Fail-closed: any golden that
+                    // orphans a zero holder still mismatches loudly.
                     expired_obs.push(idx as u32);
                 } else {
                     orphan_obs.push(idx as u32);

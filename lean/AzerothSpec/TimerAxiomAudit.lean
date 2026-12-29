@@ -344,6 +344,7 @@ audit on every build.
 #print axioms AzerothSpec.Aura.updateUnitAuras_removal_back_to_front_pin
 #print axioms AzerothSpec.Aura.updateUnitAuras_ticks_before_sweep_pin
 #print axioms AzerothSpec.Aura.updateUnitAuras_survivors_pin
+#print axioms AzerothSpec.Aura.updateUnitAuras_zero_swept
 #print axioms AzerothSpec.Aura.orphanSweep_nil
 #print axioms AzerothSpec.Aura.orphanSweep_pins
 #print axioms AzerothSpec.Aura.sweepOrder_perm

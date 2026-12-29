@@ -1961,6 +1961,7 @@ mod holder_script_state_tests {
             SpellEntry {
                 id: GDR_PERIODIC,
                 script_name: "spell_gdr_periodic".to_string(),
+                duration_index: 1,
                 base_level: 1,
                 effects: [
                     aura_effect(aura_type::PERIODIC_DAMAGE, 200, 1000),
@@ -2006,6 +2007,17 @@ mod holder_script_state_tests {
                     SpellEffectData::default(),
                 ],
                 ..Default::default()
+            },
+        );
+        // GDR periodic stand-in duration (JEF-497a: a zero-duration
+        // non-passive aura is swept on its next update, so the
+        // accumulation fixture needs a real positive row).
+        stores.spells.tables.durations.insert(
+            1,
+            mangos_spells::entry::DurationEntry {
+                duration: 10000,
+                duration_per_level: 0,
+                max_duration: 10000,
             },
         );
         stores

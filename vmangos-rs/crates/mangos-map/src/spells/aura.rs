@@ -4961,10 +4961,25 @@ impl Map {
         from_item: bool,
     ) {
         let raw_duration = spell.calculate_duration_ms(&self.stores.spells.tables);
-        // 0 and -1 are the permanent shapes; only
-        // positive durations take the spellmod.
+        // Permanence (C++ `SpellAuraHolder` ctor,
+        // `SpellAuras.cpp:6531-6535`): permanent ONLY on max
+        // duration -1 or the passive-visual shape
+        // (`duration_index == 0 || spell_visual == 0`).
+        // A zero raw on any other spell stays 0 and is
+        // swept on its next update (EXC-TMR-19 CLOSED);
+        // only positive durations take the spellmod.
+        let max_duration = spell.max_duration_ms(&self.stores.spells.tables);
+        let passive = Self::aura_holder_is_passive(spell);
+        let permanent = max_duration == -1
+            || (passive && (spell.duration_index == 0 || spell.spell_visual == 0));
         let duration = match raw_duration.cmp(&0) {
-            std::cmp::Ordering::Equal => -1,
+            std::cmp::Ordering::Equal => {
+                if permanent {
+                    -1
+                } else {
+                    0
+                }
+            }
             std::cmp::Ordering::Less => raw_duration,
             std::cmp::Ordering::Greater => {
                 let modded = self.modded_duration_ms(caster, spell, applied_mods.as_deref_mut());
@@ -5634,11 +5649,56 @@ impl Map {
                 }
             }
         }
+        self.sweep_zero_duration_holders(&targets, &mut expired);
         self.process_periodic_ticks(ticks);
         // Remove expired holders back-to-front per unit.
         expired.sort_by_key(|&(_, index)| std::cmp::Reverse(index));
         for (target, index) in expired {
             self.remove_aura_at_mode(target, index, AuraRemoveMode::Expire);
+        }
+    }
+
+    /// Zero-duration sweep (C++ `Unit::_UpdateSpells` expired
+    /// pass, `Objects/Unit.cpp:2929-2932`): a non-permanent
+    /// holder sitting at duration 0 is swept on its next update
+    /// even though no decrement ran for it. Permanence reuses
+    /// the apply gate (max -1 or passive-visual); unknown
+    /// spells fail open (kept) so direct-install fixtures
+    /// without a store row survive. Dead units stay frozen
+    /// (EXC-TMR-24). Holders the decrement arm already expired
+    /// are skipped (pushing them again would remove their
+    /// neighbour twice).
+    fn sweep_zero_duration_holders(
+        &mut self,
+        targets: &[ObjectGuid],
+        expired: &mut Vec<(ObjectGuid, usize)>,
+    ) {
+        for target in targets {
+            let Some(unit) = self.unit_base(*target) else {
+                continue;
+            };
+            if !unit.is_alive() {
+                continue;
+            }
+            for (index, holder) in unit.auras.iter().enumerate() {
+                if holder.duration_ms != 0 {
+                    continue;
+                }
+                if expired.contains(&(*target, index)) {
+                    continue;
+                }
+                let permanent = match self.stores.spells.get(holder.spell_id) {
+                    None => true,
+                    Some(spell) => {
+                        spell.max_duration_ms(&self.stores.spells.tables) == -1
+                            || (Self::aura_holder_is_passive(spell)
+                                && (spell.duration_index == 0 || spell.spell_visual == 0))
+                    }
+                };
+                if !permanent {
+                    expired.push((*target, index));
+                }
+            }
         }
     }
 

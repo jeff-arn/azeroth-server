@@ -14,11 +14,12 @@ assumptions in this file. The audit for every theorem below lives
 in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
 
 Named exceptions `EXC-TMR-18..27` stay named at their model
-definitions and are never closed here. Where a theorem pins one —
-a refreshed holder keeping its periodic phase (EXC-TMR-21), a
-zero raw duration becoming permanent (EXC-TMR-19), a suppressed
+definitions; EXC-TMR-19 is CLOSED here (JEF-497a) while the rest
+are never closed here. Where a theorem pins one — a refreshed
+holder keeping its periodic phase (EXC-TMR-21), a suppressed
 application (EXC-TMR-25) — it asserts the modeled Rust side only
-and says so.
+and says so; the zero-duration pins below assert the closed
+oracle-matching behavior.
 -/
 namespace AzerothSpec.Aura
 
@@ -207,10 +208,12 @@ theorem newEffectState_timer_eq_period (t : Nat) (amt misc : Int)
 
 /-! ## Duration normalization and holder construction -/
 
-/-- EXC-TMR-19 pin: a zero raw duration becomes permanent `-1` on
-the modeled Rust side. -/
+/-- EXC-TMR-19 CLOSED pin (JEF-497a): a zero raw duration stays
+`0` on the modeled Rust side (permanence needs max `-1` or the
+passive-visual shape, mapped before this function); the sweep
+expires it on its next update. -/
 theorem initialDuration_zero_raw (m : Int) :
-    initialDuration 0 m = some (-1) := by
+    initialDuration 0 m = some 0 := by
   simp [initialDuration]
 
 /-- A negative raw duration is kept as-is. -/
@@ -682,6 +685,23 @@ theorem updateUnitAuras_survivors_pin :
     (updateUnitAuras 7 true
       [expiringHolder, { expiringHolder with durationMs := 500 }]
       100).removalOrder = [0] := by
+  decide
+
+/-- EXC-TMR-19 CLOSED pin (JEF-497a): a non-permanent
+zero-duration holder is swept on its next update, and its
+due tick still fires first (tick-before-sweep for the zero
+case, matching the Rust `update_auras` zero arm and C++
+`Objects/Unit.cpp:2929-2932`). -/
+theorem updateUnitAuras_zero_swept :
+    (updateUnitAuras 7 true
+      [{ expiringHolder with durationMs := 0, maxDurationMs := 0 }]
+      100).holders = [] ∧
+    (updateUnitAuras 7 true
+      [{ expiringHolder with durationMs := 0, maxDurationMs := 0 }]
+      100).removalOrder = [0] ∧
+    (updateUnitAuras 7 true
+      [{ expiringHolder with durationMs := 0, maxDurationMs := 0 }]
+      100).ticks.length = 1 := by
   decide
 
 /-- The orphan pre-pass on the empty list. -/
