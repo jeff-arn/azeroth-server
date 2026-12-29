@@ -14197,9 +14197,9 @@ fn probe_tmr_542_switch_offhand() {
 /// JEF-543a: victim in reach but behind the attacker arc — no swing,
 /// both ready timers pushed out. Staging: victim 2yd behind attacker
 /// (attacker faces +x, victim at -x). WANT: no swing, timers > 0.
-/// NOW (RED): swings.
+/// Adopted at landing (47ef7b2f7): GREEN — gate suppresses, timers
+/// pushed to [100,0] (was RED pre-gate: swung).
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-543a staged RED; adopted by its fixer."]
 fn probe_tmr_543a_behind_arc() {
     let mut fix = setup(54301);
     let p1 = fix.p1;
