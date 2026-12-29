@@ -357,6 +357,9 @@ full audit on every build.
 #print axioms AzerothSpec.Gate.gateReagents_focus_far_pin
 #print axioms AzerothSpec.Gate.gateReagents_focus_despawned_pin
 #print axioms AzerothSpec.Gate.gateReagents_focus_wrong_type_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_radii_allow_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_radii_boundary_allow_pin
+#print axioms AzerothSpec.Gate.gateReagents_focus_radii_boundary_deny_pin
 #print axioms AzerothSpec.Gate.createItemDeny_cases
 #print axioms AzerothSpec.Gate.gateReagents_create_full_pin
 #print axioms AzerothSpec.Gate.gateReagents_create_space_pin

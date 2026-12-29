@@ -3415,7 +3415,17 @@ theorem gateReagents_focus_present_pin :
       { fxSpell with requiresSpellFocus := 1 }
       (.unit 2) fxVictim
       fxOpts
-      = none := by decide
+      = none := by
+  norm_num [gateReagents, hasBit, attrPassiveBit, attrPassive,
+    consumableDeny, gateItemArms, equippedItemDeny, equippedFitExists,
+    itemClassWeapon, itemClassArmor, dmgClassRanged,
+    attrEx2AutoRepeat, attrEx3RequiresOffhandWeapon,
+    focusDeny, gateReagentTail, ignoreItemRequirements,
+    createItemDeny, effectAt, zeroEffect, effectCreateItem,
+    enchantDeny, hasEffect, effectEnchantItem, effectEnchantItemTemporary,
+    disenchantDeny, effectDisenchant,
+    ammoDeny, effectWeaponDamage, effectWeaponDamageNoschool,
+    failedRequiresSpellFocus, fxCaster, fxSpell, fxVictim, fxOpts]
 
 /-- GAT-16c pin: a different focus id does not satisfy
 the arm. -/
@@ -3441,7 +3451,17 @@ theorem gateReagents_focus_far_pin :
       { fxSpell with requiresSpellFocus := 1 }
       (.unit 2) fxVictim
       fxOpts
-      = some failedRequiresSpellFocus := by decide
+      = some failedRequiresSpellFocus := by
+  norm_num [gateReagents, hasBit, attrPassiveBit, attrPassive,
+    consumableDeny, gateItemArms, equippedItemDeny, equippedFitExists,
+    itemClassWeapon, itemClassArmor, dmgClassRanged,
+    attrEx2AutoRepeat, attrEx3RequiresOffhandWeapon,
+    focusDeny, gateReagentTail, ignoreItemRequirements,
+    createItemDeny, effectAt, zeroEffect, effectCreateItem,
+    enchantDeny, hasEffect, effectEnchantItem, effectEnchantItemTemporary,
+    disenchantDeny, effectDisenchant,
+    ammoDeny, effectWeaponDamage, effectWeaponDamageNoschool,
+    failedRequiresSpellFocus, fxCaster, fxSpell, fxVictim, fxOpts]
 
 /-- GAT-16c pin: a despawned matching GO does not satisfy
 the arm. -/
@@ -3468,6 +3488,82 @@ theorem gateReagents_focus_wrong_type_pin :
       (.unit 2) fxVictim
       fxOpts
       = some failedRequiresSpellFocus := by decide
+
+/-- GAT-16c pin (JEF-582 arm 2): a GO past the GO's own
+`dist` but inside the radii-widened band passes — center
+distance 110 clears 100 + 10 + 10. RED vs the old
+center-only check. -/
+theorem gateReagents_focus_radii_allow_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 100, dist := 110,
+             casterRadius := 10, goRadius := 10,
+             spawned := true, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = none := by
+  norm_num [gateReagents, hasBit, attrPassiveBit, attrPassive,
+    consumableDeny, gateItemArms, equippedItemDeny, equippedFitExists,
+    itemClassWeapon, itemClassArmor, dmgClassRanged,
+    attrEx2AutoRepeat, attrEx3RequiresOffhandWeapon,
+    focusDeny, gateReagentTail, ignoreItemRequirements,
+    createItemDeny, effectAt, zeroEffect, effectCreateItem,
+    enchantDeny, hasEffect, effectEnchantItem, effectEnchantItemTemporary,
+    disenchantDeny, effectDisenchant,
+    ammoDeny, effectWeaponDamage, effectWeaponDamageNoschool,
+    failedRequiresSpellFocus, fxCaster, fxSpell, fxVictim, fxOpts]
+
+/-- GAT-16c pin (JEF-582 arm 2): just inside the
+radii-sum boundary passes — 119 clears 100 + 10 + 10.
+RED vs the old center-only check. -/
+theorem gateReagents_focus_radii_boundary_allow_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 100, dist := 119,
+             casterRadius := 10, goRadius := 10,
+             spawned := true, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = none := by
+  norm_num [gateReagents, hasBit, attrPassiveBit, attrPassive,
+    consumableDeny, gateItemArms, equippedItemDeny, equippedFitExists,
+    itemClassWeapon, itemClassArmor, dmgClassRanged,
+    attrEx2AutoRepeat, attrEx3RequiresOffhandWeapon,
+    focusDeny, gateReagentTail, ignoreItemRequirements,
+    createItemDeny, effectAt, zeroEffect, effectCreateItem,
+    enchantDeny, hasEffect, effectEnchantItem, effectEnchantItemTemporary,
+    disenchantDeny, effectDisenchant,
+    ammoDeny, effectWeaponDamage, effectWeaponDamageNoschool,
+    failedRequiresSpellFocus, fxCaster, fxSpell, fxVictim, fxOpts]
+
+/-- GAT-16c pin (JEF-582 arm 2): the radii-sum boundary
+is strict — center distance exactly 100 + 10 + 10 fails.
+Green on both the old and the new check. -/
+theorem gateReagents_focus_radii_boundary_deny_pin :
+    gateReagents []
+      { fxCaster with
+        focusGos :=
+          [{ focusId := 1, maxDist := 100, dist := 120,
+             casterRadius := 10, goRadius := 10,
+             spawned := true, isFocusType := true }] }
+      { fxSpell with requiresSpellFocus := 1 }
+      (.unit 2) fxVictim
+      fxOpts
+      = some failedRequiresSpellFocus := by
+  norm_num [gateReagents, hasBit, attrPassiveBit, attrPassive,
+    consumableDeny, gateItemArms, equippedItemDeny, equippedFitExists,
+    itemClassWeapon, itemClassArmor, dmgClassRanged,
+    attrEx2AutoRepeat, attrEx3RequiresOffhandWeapon,
+    focusDeny, gateReagentTail, ignoreItemRequirements,
+    createItemDeny, effectAt, zeroEffect, effectCreateItem,
+    enchantDeny, hasEffect, effectEnchantItem, effectEnchantItemTemporary,
+    disenchantDeny, effectDisenchant,
+    ammoDeny, effectWeaponDamage, effectWeaponDamageNoschool,
+    failedRequiresSpellFocus, fxCaster, fxSpell, fxVictim, fxOpts]
 
 /-- Create-item spell fixture: slot-0 create effect,
 unit-caster A, non-caster B, staged created entry. -/

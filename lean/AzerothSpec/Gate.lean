@@ -1029,13 +1029,17 @@ deriving Repr, DecidableEq
 /-- One staged spell-focus gameobject fact (Rust
 `GameObject` + `GameObjectInfo`, data0 = focus id, data1 =
 range). `maxDist` is the GO's own `dist` (data1);
-`dist` is the staged 3D caster→GO center distance; both
+`dist` is the staged 3D caster→GO center distance; all
 exact `Rat` (the `f32`-as-`Rat` convention; binary rounding
-is not modeled). The sub-2yd bounding-radii sum the C++
-adds to the threshold (`DEFAULT_WORLD_OBJECT_SIZE`,
-`ObjectDefines.h:42`, plus the caster's) is unmodeled
-(named residual): it sits below every staged margin, and
-no golden stages the arm. -/
+is not modeled). `casterRadius` is the staged caster
+`GetObjectBoundingRadius`; `goRadius` is the staged GO
+bounding radius (`DEFAULT_WORLD_OBJECT_SIZE`,
+`ObjectDefines.h:42` — `GameObject` does not override it,
+`GameObject.cpp:2201`). The oracle adds both to the
+threshold (`IsWithinDistInMap` defaults, `Object.h:600`,
+via `GetSizeFactorForDistance`, `Object.cpp:1494-1496`).
+No golden stages the arm, so golden inputs never read
+these fields. -/
 structure FocusGo where
   /-- `spellFocus.focusId` (data0). -/
   focusId : Nat := 0
@@ -1043,6 +1047,11 @@ structure FocusGo where
   maxDist : Rat := 0
   /-- Staged 3D caster→GO center distance. -/
   dist : Rat := 0
+  /-- Staged caster `GetObjectBoundingRadius`. -/
+  casterRadius : Rat := 0
+  /-- Staged GO `GetObjectBoundingRadius`
+  (`DEFAULT_WORLD_OBJECT_SIZE`). -/
+  goRadius : Rat := 0
   /-- `isSpawned`. -/
   spawned : Bool := false
   /-- GO type is `GAMEOBJECT_TYPE_SPELL_FOCUS` (8). -/
@@ -2372,16 +2381,21 @@ def gateItemArms (s : SpellInfo) (target : CastTarget)
 spawned spell-focus GO with the same focus id is in range
 (`GameObjectFocusCheck`, `GridNotifiers.h:675-700`:
 type `SPELL_FOCUS`, `isSpawned`, focus-id match, within
-the GO's own `dist` — strict `<`, `IsWithinDistInMap`
-defaults, is3D). Zero focus skips silently (the `if` is
-false). Runs after the item arms and before the
-triggered-master skip, as in the oracle (only the reagent
-half honors `IgnoreItemRequirements`). -/
+the GO's own `dist` — 3D center distance plus both
+bounding radii (the caster's plus
+`DEFAULT_WORLD_OBJECT_SIZE`, `ObjectDefines.h:42`;
+`GameObject` does not override
+`GetObjectBoundingRadius`, `GameObject.cpp:2201`) —
+strict `<` (`IsWithinDistInMap` defaults, is3D).
+Zero focus skips silently (the `if` is false). Runs after
+the item arms and before the triggered-master skip, as in
+the oracle (only the reagent half honors
+`IgnoreItemRequirements`). -/
 def focusDeny (s : SpellInfo) (caster : CasterInfo) : Option Nat :=
   if s.requiresSpellFocus == 0 then none
   else if caster.focusGos.any fun g =>
       g.spawned && g.isFocusType && g.focusId == s.requiresSpellFocus
-        && g.dist < g.maxDist then none
+        && g.dist < g.maxDist + g.casterRadius + g.goRadius then none
   else some failedRequiresSpellFocus
 
 /-- CREATE_ITEM arm (`Spell::CheckItems`,
