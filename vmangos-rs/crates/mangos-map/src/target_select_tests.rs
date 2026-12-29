@@ -2055,6 +2055,34 @@ fn probe_409_25res_corpse_no_gate() {
         "resurrect to a 35yd corpse must start (no gate); RED pre-fix: Failed-89"
     );
 }
+
+/// JEF-409 leg 25-skin-A: skinning at flat 35yd (max 5) fails 89 on
+/// BOTH sides — CHARACTERIZATION pin, not a discriminator (ruling:
+/// under fix shape (b) the effect-level check still denies). The skin
+/// arm is range-first (`cast.rs:468-471`), so the victim needs no
+/// skinnable staging. GREEN pre-fix by design; guards the fix.
+#[test]
+fn probe_409_25skina_flat35_fails() {
+    let mut fix = setup_with_stores(range409_stores(), 4097, (35.0, 0.0, 10.0), (0.0, 0.0, 10.0));
+    let outcome = fix.map.cast_spell(
+        fix.player,
+        8613,
+        crate::spells::CastTarget::Unit(fix.monster),
+        crate::spells::CastOptions {
+            skip_known: true,
+            ..Default::default()
+        },
+    );
+    eprintln!("409 25-skin-A: flat 35yd max5 => {outcome:?}");
+    assert_eq!(
+        outcome,
+        crate::spells::CastOutcome::Failed(
+            mangos_spells::defines::cast_result::FAILED_OUT_OF_RANGE
+        ),
+        "characterization: flat-35yd skin fails 89 pre-fix AND post-fix (shape b)"
+    );
+}
+
 /// JEF-409 pin 25-skin-B: skinning same-XY Dz=50 fails `OUT_OF_RANGE`
 /// (89). Shape (b): the 3D combat distance (50 >> 5) denies.
 /// GREEN post-fix (RED pre-fix: Started — 2D dist reads 0, then a
