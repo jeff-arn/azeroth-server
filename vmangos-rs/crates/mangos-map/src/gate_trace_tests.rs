@@ -9768,6 +9768,85 @@ fn probe_410_gat16a_cast_item_reagent_bump_keeps_count() {
     );
 }
 
+/// JEF-582 ARM 1 take-side reagent bump: cast-item entry equals the reagent
+/// with negative proto charges must consume the bumped count on take
+/// (`Spell.cpp:5275-5294` `TakeReagents` mirrors the `:7327-7342` gate bump,
+/// then nulls the cast item so `TakeCastItem` is skipped). Staging: spell
+/// 91812 reagents 91803 x2, proto 91803 charges -1, inventory total 4 split
+/// across two destroyable rows (cast guid 6003 count 1 slot 23 charges
+/// `"1 0 0 0 0 "` so `abs<2`, plus stock guid 6004 count 3 slot 24) so the
+/// destroy walk removes the cast row before any cast-item take could run.
+/// Gate needs 3 (2->3 bump), passes with 4; take must destroy 3 leaving 1.
+/// Unit assertion on count, outcome Started in both. RED pre-fix: `Started`
+/// with take to 2 (unbumped destroy 2, cast row gone so no extra take).
+#[test]
+fn probe_582a_take_side_reagent_bump_consumes_bumped_count() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91812);
+    row.reagents[0] = 91803;
+    row.reagent_counts[0] = 2;
+    row.effects[0] = fx1(2, 6, 0);
+    stores.spells.spells.insert(row.id, row);
+    let mut spells = [ItemSpell::default(); MAX_ITEM_PROTO_SPELLS];
+    spells[0] = ItemSpell {
+        spell_id: 91812,
+        charges: -1,
+        ..Default::default()
+    };
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91803,
+        spells,
+        ..Default::default()
+    });
+    let mut fix = setup_with_stores(stores, 58201);
+    let p1 = fix.p1;
+    let hum = fix.hum;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, hum);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, hum, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91812);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(6003, 91803, 1, 23, "1 0 0 0 0 "));
+    inv.push(gat16_row(6004, 91803, 3, 24, "1 0 0 0 0 "));
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91812,
+        CastTarget::Unit(hum),
+        CastOptions {
+            cast_item: Some(CastItemCtx {
+                item_guid: 6003,
+                item_entry: 91803,
+            }),
+            ..Default::default()
+        },
+    );
+    eprintln!("582a take-side reagent-bump => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "gate passes with 4>=3 (bumped 2->3); RED pre-fix: still Started"
+    );
+    let left = fix
+        .map
+        .player(p1)
+        .expect("caster player")
+        .quest_item_count(91803);
+    assert_eq!(
+        left, 1,
+        "take must consume bumped count (4-3=1); RED pre-fix: Started with left 2"
+    );
+}
+
 /// JEF-410 GAT-16b: heal-effect consumable at full HP must fail
 /// `ALREADY_AT_FULL_HEALTH` (1, first-hand `SpellDefines.h:353` at 1.12.1) —
 /// C++ consumable loop (`Spell.cpp:7215-7227`). Staging: spell 91813

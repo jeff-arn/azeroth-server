@@ -3775,23 +3775,59 @@ impl Map {
         target_mask == 0 || (i32::from_ne_bytes(mask.to_ne_bytes()) & target_mask) != 0
     }
 
-    /// Take reagents: destroy the reagent counts from
-    /// the player caster's inventory; the actor
-    /// persists the row changes from the emitted
-    /// event.
-    fn take_reagents(&mut self, caster: ObjectGuid, spell: &SpellEntry, cast: &ActiveCast) {
+    /// Take reagents (`Spell::TakeReagents`, `Spell.cpp:5275-5294`):
+    /// destroy the reagent counts from the player caster's inventory;
+    /// the actor persists the row changes from the emitted event. When
+    /// the cast item is also a reagent, consume the gate-time bumped
+    /// count (`:7327-7342` mirror: nearly-spent negative-charge slot
+    /// bumps by one) and null the cast item so `TakeCastItem` is
+    /// skipped, as in the oracle.
+    fn take_reagents(&mut self, caster: ObjectGuid, spell: &SpellEntry, cast: &mut ActiveCast) {
         if !caster.is_player()
             || self.ignore_item_requirements(cast.triggered, cast.triggered_by_spell)
         {
             return;
         }
+        let mut remaining_cast_item = cast.cast_item;
         let mut changes: Vec<(u32, u32)> = Vec::new();
         for (i, reagent) in spell.reagents.iter().enumerate() {
             if *reagent <= 0 || spell.reagent_counts[i] == 0 {
                 continue;
             }
+            let mut required = spell.reagent_counts[i];
+            if let Some(ci) = remaining_cast_item
+                && ci.item_entry == *reagent as u32
+                && let Some(proto) = self.stores.item_prototypes.get(*reagent as u32)
+                && proto.item_id == *reagent as u32
+            {
+                let cast_slot_reads: Vec<i32> = self.player(caster).map_or(Vec::new(), |player| {
+                    player
+                        .deferred
+                        .inventory
+                        .iter()
+                        .find(|row| row.item.item_guid == ci.item_guid)
+                        .map_or(Vec::new(), |row| {
+                            row.item
+                                .charges
+                                .split_whitespace()
+                                .map(|token| token.parse().unwrap_or(0))
+                                .collect()
+                        })
+                });
+                for (slot, spell_row) in proto.spells.iter().enumerate() {
+                    if spell_row.charges < 0
+                        && cast_slot_reads.get(slot).copied().unwrap_or(0).abs() < 2
+                        && required > 1
+                    {
+                        required += 1;
+                        break;
+                    }
+                }
+                remaining_cast_item = None;
+                cast.cast_item = None;
+            }
             if let Some(player) = self.player_mut(caster) {
-                changes.extend(player.destroy_item_count(*reagent as u32, spell.reagent_counts[i]));
+                changes.extend(player.destroy_item_count(*reagent as u32, required));
             }
         }
         if !changes.is_empty() {
@@ -4049,7 +4085,7 @@ impl Map {
         }
         // Take reagents (before handle-effects so a
         // crafted item can land in the freed slot).
-        self.take_reagents(caster, &spell, &cast);
+        self.take_reagents(caster, &spell, &mut cast);
         // Take ammo after reagents (oracle order).
         self.take_ammo(caster, &spell);
         // Script on-cast hook (after power/reagents).
