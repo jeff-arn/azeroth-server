@@ -13147,6 +13147,62 @@ fn probe_tmr_474_next_swing() {
     );
 }
 
+/// JEF-585 fix 1 (SWEEP LEFTOVERS): creature despawn clears the
+/// next-swing slot. Staging: custom 91971 (`attributes` 0x400
+/// `ON_NEXT_SWING`, combat range) cast by summoned creature `beast`
+/// at p2. WANT: queues without instant execution (slot occupied),
+/// then `despawn_creature_now` empties the slot. NOW (RED): the slot
+/// stays occupied after despawn (stale entry keyed by a gone guid;
+/// a same-guid respawn would inherit it).
+#[test]
+fn probe_tmr_585_despawn_clears_melee_slot() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91971);
+    row.attributes = 0x0000_0400;
+    row.range_index = RANGE_COMBAT;
+    let fx = fx1(effect::WEAPON_DAMAGE, 25, 0);
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 58501);
+    let beast = fix.beast;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, beast, p2);
+    set_unit_life(&mut fix.map, beast, true, 60, 500, 500, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 60, 500, 500, 0, false).expect("victim life");
+    set_pools(&mut fix.map, beast, 0, 100, 100, 100, 100).expect("pools");
+    let _ = fix.map.drain_events();
+    let outcome = fix
+        .map
+        .cast_spell(beast, 91971, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("585 next-swing cast => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "precondition: creature next-swing cast queues"
+    );
+    let hp_after = fix.map.unit_value_u32(p2, offsets::UNIT_FIELD_HEALTH);
+    eprintln!("585 victim hp after cast => {hp_after}");
+    assert_eq!(
+        hp_after, 500,
+        "WANT: next-swing spell queues without instant execution; NOW (RED): executes immediately"
+    );
+    assert!(
+        fix.map.melee_spells.contains_key(&beast),
+        "precondition: slot occupied after queue"
+    );
+    fix.map.despawn_creature_now(beast, u32::MAX);
+    eprintln!(
+        "585 slot after despawn => {}",
+        fix.map.melee_spells.contains_key(&beast)
+    );
+    assert!(
+        !fix.map.melee_spells.contains_key(&beast),
+        "WANT post-fix: despawn clears the next-swing slot; NOW (RED): stale slot survives despawn"
+    );
+}
+
 /// JEF-493: parry with victim main timer 1500/2000 base expects 700
 /// post-fix. Staging: player victim with `PLAYER_PARRY_PERCENTAGE`
 /// 100 (every non-miss/dodge swing parries), main timer 1500.

@@ -3492,6 +3492,11 @@ impl Map {
         self.escorts.remove(&guid);
         self.clear_loot_for_creature(guid);
         self.casts.remove(&guid);
+        // A queued next-swing spell dies with the
+        // creature too (the slot is per-object memory
+        // in the oracle, dropped at destruction;
+        // same pattern as the logout clear, JEF-585).
+        self.melee_spells.remove(&guid);
         self.hidden_objects.remove(&guid);
         if let Some(state) = self.summons.remove(&guid)
             && state.summoner.is_creature()
