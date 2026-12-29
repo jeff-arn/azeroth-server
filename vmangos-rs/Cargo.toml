@@ -30,6 +30,14 @@ cast_possible_truncation = "allow"
 cast_sign_loss = "allow"
 cast_lossless = "allow"
 
+[profile.dev]
+# Dev/test builds only need file:line in panic backtraces. Full variable
+# debuginfo makes every test-binary link (and macOS dsym handling) slow
+# and bloats target/; release below is unaffected. Override per-run with
+# CARGO_PROFILE_DEV_DEBUG=true when attaching a debugger.
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
 [profile.release]
 # Production binaries are built off-box (see docs section 9/13); keep the
 # release profile portable (no target-cpu=native equivalent of the C++
