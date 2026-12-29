@@ -308,6 +308,13 @@ audit on every build.
 #print axioms AzerothSpec.Aura.initialDuration_neg_raw
 #print axioms AzerothSpec.Aura.initialDuration_suppressed
 #print axioms AzerothSpec.Aura.initialDuration_modded
+#print axioms AzerothSpec.Aura.comboScaledDuration_of_zero_combo
+#print axioms AzerothSpec.Aura.comboScaledDuration_of_equal
+#print axioms AzerothSpec.Aura.comboScaledDuration_of_neg_raw
+#print axioms AzerothSpec.Aura.comboScaledDuration_of_full_combo
+#print axioms AzerothSpec.Aura.comboScaledDuration_probe_497b
+#print axioms AzerothSpec.Aura.comboScaledDuration_probe_mid
+#print axioms AzerothSpec.Aura.comboScaledDuration_clamp_to_zero
 #print axioms AzerothSpec.Aura.newHolder_of_none
 #print axioms AzerothSpec.Aura.newHolder_of_all_none
 #print axioms AzerothSpec.Aura.newHolder_of_some

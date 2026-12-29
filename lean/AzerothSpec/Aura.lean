@@ -208,31 +208,49 @@ while a permanent zero (max duration `-1` or the
 passive-visual shape) becomes `-1`. A negative raw (the DBC
 `-1`) stays, and a positive raw takes the DURATION-modded
 value — with a modded result at or below zero suppressing the
-whole application (`none`). `rawDuration` is `duration_ms`
-(DBC column 0 absolute value, `-1` preserved, missing row `0`;
-`entry.rs:290-313`), `moddedDuration` its post-mod value
-(`cooldown.rs:712-727`, which itself returns the raw value
-untouched at or below zero). Permanent shapes reach this
-function as a `-1` raw (the apply gate maps them before the
-call), so the zero arm here is exactly the non-permanent
-case.
+whole application (`none`). `rawDuration` is the post-scaling
+base (`comboScaledDuration` over `duration_ms`, DBC column 0
+absolute value, `-1` preserved, missing row `0`;
+`entry.rs:290-313` — identity at 0 combo), `moddedDuration`
+its post-mod value (`cooldown.rs:712-727`, which itself
+returns the raw value untouched at or below zero).
+Permanent shapes reach this function as a `-1` raw (the
+apply gate maps them before the call), so the zero arm here
+is exactly the non-permanent case.
 
 Named divergences kept from C++ `CalculateDuration` + holder
 construction (`SpellEntry.cpp:720-750`, `SpellAuras.cpp:6501`,
 :6531-6543`): EXC-TMR-19 CLOSED (JEF-497a: permanence only on
 max `-1` or passive-visual; a non-permanent zero stays `0`
 and the sweep expires it, matching the oracle), EXC-TMR-22
-(no combo-point scaling toward max duration; Rust never reads
-the max column on this path), EXC-TMR-25 (a duration modded to
-zero or below suppresses the apply entirely; C++ clamps the
-modded value at `0` and still creates the holder), EXC-TMR-20
-(no sub-200 ms to 300 ms display clamp; C++ rewrites both
-duration fields to `300`). -/
+CLOSED (JEF-497 arm 2: combo-point scaling toward max via
+`comboScaledDuration`, matching the oracle; the negative
+clamp is modeled, the `i32::MAX` saturation is not),
+EXC-TMR-25 (a duration modded to zero or below suppresses
+the apply entirely; C++ clamps the modded value at `0` and
+still creates the holder), EXC-TMR-20 (no sub-200 ms to
+300 ms display clamp; C++ rewrites both duration fields to
+`300`). -/
 def initialDuration (rawDuration moddedDuration : Int) : Option Int :=
   if rawDuration = 0 then some 0
   else if rawDuration < 0 then some rawDuration
   else if moddedDuration ≤ 0 then none
   else some moddedDuration
+
+/-- Combo-point duration scaling toward max (Rust
+`entry.rs:combo_scaled_duration_ms`, C++
+`SpellEntry.cpp:724-730`, clamp `:741-742`): a player-held
+combo count scales a non-permanent base toward max —
+`raw + (max - raw) * combo / 5` in integer math. Skipped on
+negative raws (pinned passthrough, `-1` included), on equal
+rows, and at 0 combo (identity). A scaling that lands below
+`0` clamps to `0`; the Rust upper saturation at `i32::MAX`
+is unmodeled (unreachable in traces). Callers feed the
+scaled base as `initialDuration`'s raw arm. -/
+def comboScaledDuration (raw maxDur combo : Int) : Int :=
+  if raw = -1 ∨ raw < 0 then raw
+  else if raw = maxDur ∨ combo = 0 then raw
+  else max 0 (raw + (maxDur - raw) * combo / 5)
 
 /-- One aura application, timer-relevant fields of Rust
 `AuraHolder` (`mangos-entities/src/aura.rs:85-116`). Slot,

@@ -1040,8 +1040,14 @@ def auraInit : AuraFold := ⟨[], true⟩
 /-- One real-apply fold step: normalize first (suppression returns
 before refresh), then refresh-or-append. Caster is always P0. -/
 def auraApply (st : AuraFold) (fx : AuraFixture) : AuraFold :=
-  let modded := leanModded fx.rawDuration fx.durFlat fx.durPct
-  match initialDuration fx.rawDuration modded with
+  -- EXC-TMR-22 CLOSED (JEF-497 arm 2): the fixture base runs
+  -- through combo scaling before the spellmod, matching the
+  -- Rust apply order. Fixtures model combo-free casts
+  -- (`combo = 0`) and carry no max column, so the raw doubles
+  -- as max — identity for every golden row.
+  let scaled := comboScaledDuration fx.rawDuration fx.rawDuration 0
+  let modded := leanModded scaled fx.durFlat fx.durPct
+  match initialDuration scaled modded with
   | none => st
   | some d =>
     let hs := st.holders.map Prod.fst

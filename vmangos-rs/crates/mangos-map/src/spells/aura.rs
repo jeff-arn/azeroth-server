@@ -4960,7 +4960,16 @@ impl Map {
         triggered: bool,
         from_item: bool,
     ) {
-        let raw_duration = spell.calculate_duration_ms(&self.stores.spells.tables);
+        // EXC-TMR-22 (JEF-497 arm 2): combo-point duration scaling
+        // toward max (C++ `SpellEntry::CalculateDuration`,
+        // `SpellEntry.cpp:724-730`; the negative clamp `:741-742`
+        // lives in the helper, and the post-spellmod `<= 0`
+        // suppression stays EXC-TMR-25). Non-player casters and
+        // combo-free casts read 0 points (identity), so arm-1
+        // (EXC-TMR-19) behavior and every combo-free golden row
+        // are untouched.
+        let base_duration =
+            spell.combo_scaled_duration_ms(&self.stores.spells.tables, self.combo_points(caster));
         // Permanence (C++ `SpellAuraHolder` ctor,
         // `SpellAuras.cpp:6531-6535`): permanent ONLY on max
         // duration -1 or the passive-visual shape
@@ -4972,7 +4981,7 @@ impl Map {
         let passive = Self::aura_holder_is_passive(spell);
         let permanent = max_duration == -1
             || (passive && (spell.duration_index == 0 || spell.spell_visual == 0));
-        let duration = match raw_duration.cmp(&0) {
+        let duration = match base_duration.cmp(&0) {
             std::cmp::Ordering::Equal => {
                 if permanent {
                     -1
@@ -4980,9 +4989,21 @@ impl Map {
                     0
                 }
             }
-            std::cmp::Ordering::Less => raw_duration,
+            std::cmp::Ordering::Less => base_duration,
             std::cmp::Ordering::Greater => {
-                let modded = self.modded_duration_ms(caster, spell, applied_mods.as_deref_mut());
+                // Spellmod on the combo-scaled base (oracle order:
+                // scale, then `ApplySpellMod`): `modded_duration_ms`
+                // (cooldown.rs) reads the unscaled row and is out
+                // of arm-2 scope, so the call is inlined here.
+                #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+                let modded = self.apply_spell_mod(
+                    caster,
+                    spell,
+                    spellmod::DURATION,
+                    base_duration as f32,
+                    true,
+                    applied_mods.as_deref_mut(),
+                ) as i32;
                 if modded <= 0 {
                     return;
                 }

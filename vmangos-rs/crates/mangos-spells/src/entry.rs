@@ -312,6 +312,31 @@ impl SpellEntry {
         self.duration_ms(tables)
     }
 
+    /// Combo-point duration scaling toward max duration
+    /// (`SpellEntry::CalculateDuration`, `SpellEntry.cpp:724-730`,
+    /// clamp `:741-742`): a player-held combo count scales a
+    /// non-permanent duration toward max —
+    /// `raw + (max - raw) * combo / 5` in integer math. Skipped
+    /// on negative raws (which keep the pinned passthrough,
+    /// `-1` included), on equal rows, and at 0 combo points
+    /// (identity, so combo-free behavior is untouched). A
+    /// scaling that lands below 0 clamps to 0; the upper end
+    /// saturates at `i32::MAX` (unreachable in traces).
+    #[must_use]
+    pub fn combo_scaled_duration_ms(&self, tables: &SpellDbcTables, combo_points: u8) -> i32 {
+        let raw = self.calculate_duration_ms(tables);
+        if raw < 0 {
+            return raw;
+        }
+        let max = self.max_duration_ms(tables);
+        if raw == max || combo_points == 0 {
+            return raw;
+        }
+        let scaled =
+            i64::from(raw) + (i64::from(max) - i64::from(raw)) * i64::from(combo_points) / 5;
+        i32::try_from(scaled.clamp(0, i64::from(i32::MAX))).unwrap_or(i32::MAX)
+    }
+
     /// Cast time subset: DBC row + per-level with rank 0 (no
     /// caster data — instant rows dominate the candidates),
     /// min-cast-time clamp, no cast-speed modifiers. This is the

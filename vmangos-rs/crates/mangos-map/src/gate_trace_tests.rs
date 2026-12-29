@@ -13309,11 +13309,12 @@ fn probe_tmr_497a_zero_duration() {
 
 /// JEF-497b: a 5-combo finisher duration is scaled by combo points.
 /// Staging: 5 combo points on p2 + custom finisher 91969
-/// (`attributes_ex` `0x0010_0000`, 12s duration row). WANT: the applied
-/// holder duration reflects 5-combo scaling (i.e. differs from the
-/// unscaled 12s base). NOW (RED): unscaled base.
+/// (`attributes_ex` `0x0010_0000`, 12s base / 20s max row — the
+/// oracle scales only when `duration != maxduration`, so an
+/// equal row cannot discriminate in either engine). WANT: the
+/// applied holder duration reflects 5-combo scaling (i.e.
+/// differs from the unscaled 12s base). NOW (RED): unscaled base.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-497b staged RED; adopted by its fixer."]
 fn probe_tmr_497b_combo_duration() {
     use mangos_spells::defines::effect;
     let mut stores = trace_stores();
@@ -13329,7 +13330,7 @@ fn probe_tmr_497b_combo_duration() {
         mangos_spells::entry::DurationEntry {
             duration: 12000,
             duration_per_level: 0,
-            max_duration: 12000,
+            max_duration: 20000,
         },
     );
     let mut fix = setup_with_stores(stores, 49702);

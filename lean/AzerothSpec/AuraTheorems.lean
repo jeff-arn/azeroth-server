@@ -241,6 +241,62 @@ theorem initialDuration_modded {r m : Int} (hr : 0 < r) (hm : 0 < m) :
   have hnm : ¬ m ≤ 0 := by omega
   simp [hne, hnl, hnm]
 
+/-! ## Combo-point duration scaling (`comboScaledDuration`) -/
+
+/-- EXC-TMR-22 pin (JEF-497 arm 2): 0 combo points is identity. -/
+theorem comboScaledDuration_of_zero_combo (r m : Int) :
+    comboScaledDuration r m 0 = r := by
+  unfold comboScaledDuration
+  by_cases h1 : r = -1 ∨ r < 0
+  · simp [h1]
+  · simp [h1]
+
+/-- EXC-TMR-22 pin: an equal row never scales. -/
+theorem comboScaledDuration_of_equal (r m c : Int) (h : r = m) :
+    comboScaledDuration r m c = r := by
+  unfold comboScaledDuration
+  by_cases h1 : r = -1 ∨ r < 0
+  · simp [h1]
+  · have h2 : r = m ∨ c = 0 := Or.inl h
+    simp [h1, h2]
+
+/-- EXC-TMR-22 pin: a negative raw keeps the pinned passthrough
+(`-1` included, since `-1 < 0`). -/
+theorem comboScaledDuration_of_neg_raw {r m c : Int} (h : r < 0) :
+    comboScaledDuration r m c = r := by
+  unfold comboScaledDuration
+  have h1 : r = -1 ∨ r < 0 := Or.inr h
+  simp [h1]
+
+/-- EXC-TMR-22 pin: a full 5-combo reaches max duration. -/
+theorem comboScaledDuration_of_full_combo {r m : Int} (hr : 0 ≤ r)
+    (hm : 0 ≤ m) (hne : r ≠ m) :
+    comboScaledDuration r m 5 = m := by
+  unfold comboScaledDuration
+  have h1 : ¬ (r = -1 ∨ r < 0) := by
+    rintro (ha | hb) <;> omega
+  have h2 : ¬ (r = m ∨ (5 : Int) = 0) := by simp [hne]
+  simp only [h1, h2, ite_false]
+  have h3 : (m - r) * 5 / 5 = m - r := by omega
+  have h5 : r + (m - r) = m := by omega
+  rw [h3, h5]
+  exact max_eq_right hm
+
+/-- EXC-TMR-22 pin: the staged 497b shape (12s base, 20s max,
+5 combo) applies at exactly 20s. -/
+theorem comboScaledDuration_probe_497b :
+    comboScaledDuration 12000 20000 5 = 20000 := by decide
+
+/-- EXC-TMR-22 pin: a mid-combo scales linearly (2 of 5 of the
+8s gap applies at 15.2s). -/
+theorem comboScaledDuration_probe_mid :
+    comboScaledDuration 12000 20000 2 = 15200 := by decide
+
+/-- EXC-TMR-22 pin: scaling that lands below zero clamps to
+zero (the `:741-742` clamp). -/
+theorem comboScaledDuration_clamp_to_zero :
+    comboScaledDuration 12000 0 5 = 0 := by decide
+
 /-- A suppressed duration builds no holder. -/
 theorem newHolder_of_none (sid caster : Nat)
     (effs : List (Option EffectState)) :

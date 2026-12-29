@@ -11,7 +11,8 @@
 # extension — slice JEF-429 gate; derived seam
 # extension — slice JEF-447 gate; regen seam
 # extension — slice JEF-462 gate; timer zero-duration
-# permanence closure — slice T3, JEF-497 arm 1).
+# permanence closure — slice T3, JEF-497 arm 1; combo-duration
+# scaling — slice T3, JEF-497 arm 2).
 #
 # Sixteen legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
@@ -60,7 +61,7 @@
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
 #         `AzerothSpec/CooldownAxiomAudit.lean`, 201 theorems;
-#         `AzerothSpec/TimerAxiomAudit.lean`, 345 theorems over five
+#         `AzerothSpec/TimerAxiomAudit.lean`, 352 theorems over five
 #         theorems files and four namespaces;
 #         `AzerothSpec/CombatAxiomAudit.lean`, 218 theorems;
 #         `AzerothSpec/AuraStackAxiomAudit.lean`, 325 theorems over
