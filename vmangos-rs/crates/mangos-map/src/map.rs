@@ -2710,7 +2710,9 @@ impl Map {
         // Moving interrupts a timed cast
         // (`CheckAllowedToMove` subset — no
         // cast-while-moving attributes in the slice).
-        if self.casts.contains_key(&guid)
+        // Triggered casts are exempt (oracle
+        // `Spell.cpp:4152` `!m_IsTriggeredSpell`).
+        if self.casts.get(&guid).is_some_and(|cast| !cast.triggered)
             && info
                 .flags
                 .has(mangos_movement::movement_info::MovementFlags::MASK_MOVING)

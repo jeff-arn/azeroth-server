@@ -12807,8 +12807,9 @@ fn probe_tmr_472_eventstart() {
 }
 
 /// JEF-473: a slotted TRIGGERED cast survives movement-flagged motion.
-/// Staging: fabricated triggered slot + teleport (motion). WANT: the
-/// slot survives. NOW (RED): cancelled.
+/// Staging: fabricated triggered slot + flagged motion (`MASK_MOVING`
+/// via `apply_movement`). WANT: the slot survives. NOW (RED):
+/// cancelled.
 #[test]
 fn probe_tmr_473_triggered_motion() {
     let mut fix = setup(47301);
@@ -12821,8 +12822,21 @@ fn probe_tmr_473_triggered_motion() {
     let mut cast = fabricated_cast(91001, p1);
     cast.triggered = true;
     fix.map.casts.insert(p1, cast);
+    // Flagged-motion path (not teleport: `relocate_unit` never
+    // touches the cast slot, so it cannot discriminate the
+    // any-cancel gate in `apply_movement_impl`).
+    let mut info = fix
+        .map
+        .unit_base(p1)
+        .expect("caster base")
+        .world
+        .movement_info;
+    info.flags
+        .add(mangos_movement::movement_info::MovementFlags::FORWARD);
+    info.pos = mangos_movement::movement_info::Position::new(1.0, 0.0, 10.0, orient(false));
+    let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
     fix.map
-        .teleport_unit_within_map(p1, Position::new(1.0, 0.0, 10.0, orient(false)));
+        .apply_movement(p1, op::MSG_MOVE_START_FORWARD, info, &respawns);
     let survives = fix.map.casts.contains_key(&p1);
     eprintln!("473 triggered slot survives motion => {survives}");
     assert!(
