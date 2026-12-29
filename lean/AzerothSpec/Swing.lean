@@ -252,10 +252,18 @@ structure MeleeInputs where
   (`ai.rs:2811-2818`). -/
   meleeBlocked : Bool
   /-- Victim in melee reach, distance only (`can_reach_melee`,
-  `motion.rs:2862-2864`; EXC-TMR-7: no facing test anywhere on
-  this path — C++ rejects out-of-arc swings with
-  `ATTACK_RESULT_BAD_FACING`, `Unit.cpp:369-373`). -/
+  `motion.rs:2862-2864`; the reach arm of `CanAutoAttackTarget`,
+  `Unit.cpp:366-367`). -/
   canReach : Bool
+  /-- Swing facing gate (`CanAutoAttackTarget` BAD_FACING arm,
+  `Unit.cpp:369-373`; JEF-543 arm 1, EXC-TMR-7): beyond 1.4yd 2D
+  center distance the victim must lie inside the attacker's
+  2*PI/3 front arc. Rust `swing_has_bad_facing`
+  (`ai.rs`, `has_in_arc` + 1.4 center threshold, missing
+  positions fail open). The golden traces stage every in-reach
+  victim 3.0yd behind the attacker, so the generator feeds this
+  as `s.reach` (see `TimerGen.swingRunStep`). -/
+  badFacing : Bool
   /-- Dual-wielding (`have_offhand_weapon`, `ai.rs:2773-2777`:
   players with an equipped off-hand only; EXC-TMR-8: creature
   off-hand swings are dead — C++ creatures resolve virtual
@@ -305,9 +313,17 @@ exactly as Rust:
 * Victim out of reach with at least one ready hand: no swing,
   each ready timer pushed out to `delayAutoAttacksMs` (JEF-496:
   Rust `ai.rs:3024-3047`, C++ `DelayAutoAttacks`,
-  `Unit.cpp:378-386`, called at :433). EXC-TMR-6 narrowed: the
-  facing (`:440`) and cant-attack (`:447`) push-out arms stay
-  unmodeled — Rust has no facing gate (EXC-TMR-7).
+  `Unit.cpp:378-386`, called at :433).
+* Victim unfaced with at least one ready hand: no swing, each
+  ready timer pushed out to `delayAutoAttacksMs` (JEF-543 arm 1:
+  Rust `swing_has_bad_facing` gate, C++ BAD_FACING arm `:438-444`
+  which likewise calls `DelayAutoAttacks`; the player
+  `SendAttackSwingBadFacingAttack` toast (`:441-442`) has no Rust
+  sender and stays a named residual — the reach arm sets the same
+  precedent with no toast either).
+  EXC-TMR-6 narrowed: only the cant-attack (`:447`) push-out arm
+  stays unmodeled. EXC-TMR-7 CLOSED for suppression (the gate
+  above); the toast send is the named residual.
 * Otherwise each ready hand swings, with same-tick separation
   (JEF-542, `Unit.cpp:408-427`): a swinging hand first pushes
   the other nearly-ready (< 200) timer out to the 200 ms display
@@ -351,6 +367,11 @@ def updateMelee (s : SwingTimers) (inp : MeleeInputs) : MeleeOutcome :=
   else if inp.meleeBlocked then meleeIdle s
   else if !mainReady s && !(inp.haveOffhand && offReady s) then meleeIdle s
   else if !inp.canReach then
+    { meleeIdle s with timers :=
+        { main := if mainReady s then delayAutoAttacksMs else s.main
+          off := if inp.haveOffhand && offReady s then delayAutoAttacksMs
+            else s.off } }
+  else if inp.badFacing then
     { meleeIdle s with timers :=
         { main := if mainReady s then delayAutoAttacksMs else s.main
           off := if inp.haveOffhand && offReady s then delayAutoAttacksMs

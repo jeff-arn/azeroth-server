@@ -40,6 +40,7 @@ def readyInputs : MeleeInputs where
   castOccupied := false
   meleeBlocked := false
   canReach := true
+  badFacing := false
   haveOffhand := true
   mainField := 2000
   offField := 1500
@@ -352,7 +353,8 @@ theorem updateMelee_of_meleeBlocked {s : SwingTimers}
 ready main timer is pushed out to `delayAutoAttacksMs` (JEF-496:
 `DelayAutoAttacks`, `Unit.cpp:378-386`, called at :433; the
 batching interval is unmodeled, 100 ms floor). EXC-TMR-6 narrowed:
-facing (`:440`) and cant-attack (`:447`) arms stay unmodeled. -/
+only the cant-attack (`:447`) arm stays unmodeled; the facing
+(`:440`) arm is modeled below (JEF-543 arm 1). -/
 theorem updateMelee_of_not_canReach {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
@@ -383,6 +385,43 @@ theorem updateMelee_of_not_canReach_off {s : SwingTimers}
     simp [offReady, Timer.readyNat, ho]
   simp [updateMelee, hv, ha, hva, hc, hb, hr, hof, hor, meleeIdle]
 
+/-- Unfaced with a ready main timer: no swing, and the ready main
+timer is pushed out to `delayAutoAttacksMs` (JEF-543 arm 1:
+BAD_FACING arm, `Unit.cpp:438-444`, same `DelayAutoAttacks`
+push-out as the reach arm; EXC-TMR-7 CLOSED for suppression).
+The reach arm fires first: this pin takes a reachable victim. -/
+theorem updateMelee_of_badFacing {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hbf : inp.badFacing = true)
+    (hm : s.main = 0) :
+    (updateMelee s inp).timers.main = delayAutoAttacksMs ∧
+      (updateMelee s inp).mainSwung = false ∧
+      (updateMelee s inp).offSwung = false ∧
+      (updateMelee s inp).stopped = false := by
+  have hmr : mainReady s = true := by
+    simp [mainReady, Timer.readyNat, hm]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hmr, meleeIdle]
+
+/-- Unfaced with a ready off-hand (dual-wielding): no swing, and
+the ready off timer is pushed out to `delayAutoAttacksMs`
+(JEF-543 arm 1, same oracle arms as the main-hand pin). -/
+theorem updateMelee_of_badFacing_off {s : SwingTimers}
+    {inp : MeleeInputs} (hv : inp.hasVictim = true)
+    (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
+    (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
+    (hre : inp.canReach = true) (hbf : inp.badFacing = true)
+    (hof : inp.haveOffhand = true)
+    (ho : s.off = 0) :
+    (updateMelee s inp).timers.off = delayAutoAttacksMs ∧
+      (updateMelee s inp).mainSwung = false ∧
+      (updateMelee s inp).offSwung = false ∧
+      (updateMelee s inp).stopped = false := by
+  have hor : offReady s = true := by
+    simp [offReady, Timer.readyNat, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hof, hor, meleeIdle]
+
 /-- JEF-321 (closed): the off-hand swings on its own while the
 main hand is on cooldown — with the main timer unready, an
 off-hand weapon present, the off-hand timer at zero, and the
@@ -394,7 +433,8 @@ theorem updateMelee_offhand_independent {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
+    (hre : inp.canReach = true) (hbf : inp.badFacing = false)
+    (hof : inp.haveOffhand = true)
     (hm : s.main ≠ 0) (ho : s.off = 0) :
     (updateMelee s inp).offSwung = true ∧
       (updateMelee s inp).mainSwung = false ∧
@@ -406,8 +446,8 @@ theorem updateMelee_offhand_independent {s : SwingTimers}
   have hor : offReady s = true := by
     simp [offReady, Timer.readyNat, ho]
   by_cases hlt : s.main < 200 <;>
-    simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor, hlt,
-      ho]
+    simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hof, hmr, hor,
+      hlt, ho]
 
 /-- Both hands unready: idle, timers untouched (the C++
 `Unit.cpp:395-396` early-out shape). Reach is irrelevant here:
@@ -448,14 +488,15 @@ theorem updateMelee_main_swing {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (hm : s.main = 0) :
+    (hre : inp.canReach = true) (hbf : inp.badFacing = false)
+    (hm : s.main = 0) :
     (updateMelee s inp).mainSwung = true ∧
       (updateMelee s inp).timers.main = swingTimeMs inp.mainField ∧
       (updateMelee s inp).stopped = false := by
   have hmr : mainReady s = true := by
     simp [mainReady, Timer.readyNat, hm]
   cases hofh : inp.haveOffhand <;> cases hor : offReady s <;>
-    simp [updateMelee, hv, ha, hva, hc, hb, hre, hmr, hofh, hor]
+    simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hmr, hofh, hor]
 
 /-- Both-ready with an off-hand equipped: the main hand swings
 and resets, and the ready off-hand is pushed to the 200 ms
@@ -466,7 +507,8 @@ theorem updateMelee_both_separate {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
+    (hre : inp.canReach = true) (hbf : inp.badFacing = false)
+    (hof : inp.haveOffhand = true)
     (hm : s.main = 0) (ho : s.off = 0) :
     (updateMelee s inp).mainSwung = true ∧
       (updateMelee s inp).offSwung = false ∧
@@ -476,7 +518,7 @@ theorem updateMelee_both_separate {s : SwingTimers}
     simp [mainReady, Timer.readyNat, hm]
   have hor : offReady s = true := by
     simp [offReady, Timer.readyNat, ho]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor, ho]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hof, hmr, hor, ho]
 
 /-- Without an off-hand weapon the off timer is never reset by a
 main swing and never reports. -/
@@ -484,13 +526,14 @@ theorem updateMelee_no_offhand {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (hof : inp.haveOffhand = false)
+    (hre : inp.canReach = true) (hbf : inp.badFacing = false)
+    (hof : inp.haveOffhand = false)
     (hm : s.main = 0) :
     (updateMelee s inp).offSwung = false ∧
       (updateMelee s inp).timers.off = s.off := by
   have hmr : mainReady s = true := by
     simp [mainReady, Timer.readyNat, hm]
-  simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr]
+  simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hof, hmr]
 
 /-- An unready off timer likewise stays untouched on a main
 swing. -/
@@ -498,7 +541,8 @@ theorem updateMelee_off_not_ready {s : SwingTimers}
     {inp : MeleeInputs} (hv : inp.hasVictim = true)
     (ha : inp.attackerAlive = true) (hva : inp.victimAlive = true)
     (hc : inp.castOccupied = false) (hb : inp.meleeBlocked = false)
-    (hre : inp.canReach = true) (hof : inp.haveOffhand = true)
+    (hre : inp.canReach = true) (hbf : inp.badFacing = false)
+    (hof : inp.haveOffhand = true)
     (hm : s.main = 0) (ho : s.off ≠ 0) :
     (updateMelee s inp).offSwung = false ∧
       (updateMelee s inp).timers.off =
@@ -508,8 +552,8 @@ theorem updateMelee_off_not_ready {s : SwingTimers}
   have hor : offReady s = false := by
     simp [offReady, Timer.readyNat, ho]
   by_cases hlt : s.off < 200 <;>
-    simp [updateMelee, hv, ha, hva, hc, hb, hre, hof, hmr, hor, hlt,
-      ho]
+    simp [updateMelee, hv, ha, hva, hc, hb, hre, hbf, hof, hmr, hor,
+      hlt, ho]
 
 /-! ## Full AI tick (`updateAiStep`): scheduling exactness -/
 
@@ -524,7 +568,7 @@ theorem updateAiStep_exact_schedule (s : SwingTimers) :
     (updateAiStep s s.main readyInputs).mainSwung = true := by
   have hm0 : (tickTimers s s.main).main = 0 := Timer.tickNat_self _
   have h := updateMelee_main_swing (s := tickTimers s s.main)
-    (inp := readyInputs) rfl rfl rfl rfl rfl rfl hm0
+    (inp := readyInputs) rfl rfl rfl rfl rfl rfl rfl hm0
   exact h.1
 
 /-- One millisecond short end to end: the main hand does not

@@ -164,6 +164,8 @@ audit on every build.
 #print axioms AzerothSpec.Swing.updateMelee_of_meleeBlocked
 #print axioms AzerothSpec.Swing.updateMelee_of_not_canReach
 #print axioms AzerothSpec.Swing.updateMelee_of_not_canReach_off
+#print axioms AzerothSpec.Swing.updateMelee_of_badFacing
+#print axioms AzerothSpec.Swing.updateMelee_of_badFacing_off
 #print axioms AzerothSpec.Swing.updateMelee_offhand_independent
 #print axioms AzerothSpec.Swing.updateMelee_of_both_unready
 #print axioms AzerothSpec.Swing.updateMelee_of_unarmed_off_ready

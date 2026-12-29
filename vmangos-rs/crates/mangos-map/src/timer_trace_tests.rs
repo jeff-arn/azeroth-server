@@ -58,7 +58,8 @@
 //! ranged-field rescale), -2 CLOSED by JEF-542 (separation: main
 //! swings, ready off-hand pushed to 200), -5 (entry
 //! keeps main, delays offhand), -6 (ready timer stays 0 out of range),
-//! -7 (every swing lands with the victim behind the attacker),
+//! -7 CLOSED by JEF-543 (facing gate; legacy rows stage behind and
+//! suppress, faced twins stage ahead and swing),
 //! -9/-10 (cast time equals the DBC row, unscaled), -11 (triggered
 //! keeps its cast time on the pending list), -14 (ranged haste does
 //! not move cast time), -15 (shorten reaches exactly target-then-
@@ -112,7 +113,7 @@ use crate::spells::{CastOptions, CastOutcome, CastTarget};
 use crate::stores::WorldStores;
 
 /// Expected golden-step count. Bump together with the generator.
-const EXPECTED_STEPS: u32 = 155;
+const EXPECTED_STEPS: u32 = 161;
 
 /// Caster level in the fixture (matches `MaterializeInputs` level 60
 /// and the Lean `casterLevel := 60`).
@@ -1568,7 +1569,11 @@ fn swing_timer_init(trace: &str) -> (u32, u32) {
 #[allow(clippy::too_many_lines)]
 fn replay_swing(steps: &[SwingStep], hits: &mut Hits, seed: u64) -> Result<(), String> {
     let trace = steps[0].trace.clone();
-    let mut fix = setup(false, true, true, seed);
+    // Proposal A routing (JEF-543): legacy traces stage the victim
+    // behind the attacker (unfaced); `*-faced` traces stage it ahead
+    // (faced). The `setup` helper itself is untouched.
+    let victim_behind = !trace.ends_with("-faced");
+    let mut fix = setup(false, true, victim_behind, seed);
     let p0 = fix.guids[0];
     let p1 = fix.guids[1];
     let p2 = fix.extra.ok_or("swing setup missing extra victim")?;
@@ -1627,10 +1632,15 @@ fn replay_swing(steps: &[SwingStep], hits: &mut Hits, seed: u64) -> Result<(), S
             .map
             .unit_position(p0)
             .ok_or_else(|| step_tag(step.id, "attacker unpositioned"))?;
-        // Reach setup: behind the attacker (in reach) or far away.
+        // Reach setup: behind the attacker (in reach, unfaced) or
+        // ahead of it (in reach, faced twins) or far away.
         let pos = mangos_movement::movement_info::Position::new(
             if step.reach {
-                base.x - 3.0
+                if victim_behind {
+                    base.x - 3.0
+                } else {
+                    base.x + 3.0
+                }
             } else {
                 base.x + 100.0
             },
@@ -1742,32 +1752,23 @@ fn replay_swing(steps: &[SwingStep], hits: &mut Hits, seed: u64) -> Result<(), S
         if off_obs != step.off_swung {
             return Err(step_tag(step.id, "offSwung mismatch"));
         }
-        // Pins.
+        // Pins. EXC-TMR-7 retired by JEF-543 (facing gate landed;
+        // the swung-step behind-victim check and its pin go away
+        // with the exception — suppression goldens + the 543a probe
+        // pin the gate now). TMR-3/TMR-4 schedule-purity hits stay,
+        // now fed by the faced twins' swings.
         if step.main_swung || step.off_swung {
             hit(hits, "EXC-TMR-3", &trace, step.idx);
             hit(hits, "EXC-TMR-4", &trace, step.idx);
-            // EXC-TMR-7: the victim stands behind the attacker
-            // (smaller x) — verified positionally at every swing.
-            let ap = fix
-                .map
-                .unit_position(p0)
-                .ok_or_else(|| step_tag(step.id, "attacker unpositioned at swing"))?;
-            let vp = fix
-                .map
-                .unit_position(p1)
-                .ok_or_else(|| step_tag(step.id, "victim unpositioned at swing"))?;
-            if vp.x >= ap.x {
-                return Err(step_tag(
-                    step.id,
-                    "EXC-TMR-7 setup broken: victim not behind",
-                ));
-            }
-            hit(hits, "EXC-TMR-7", &trace, step.idx);
         }
         // EXC-TMR-2 was pinned here (both-ready same-tick double
         // swing); JEF-542 closes it — the push-out plus re-check
         // make same-tick double swing impossible, so no pin fires.
-        if trace == "swing-offhand" && step.idx == 1 {
+        // JEF-321 rekeyed to the faced twin (Proposal A): the legacy
+        // swing-offhand trace now suppresses (unfaced), so the
+        // independence shape lives on swing-offhand-faced idx1 with
+        // the same (500, 1500) off-only expectation.
+        if trace == "swing-offhand-faced" && step.idx == 1 {
             // JEF-321 (closed): off-hand swings alone while the
             // main hand is on cooldown.
             if post_timers != (500, 1500) || step.main_swung || !step.off_swung {
@@ -3203,7 +3204,11 @@ fn replay_aura(steps: &[AuraStep], hits: &mut Hits, seed: u64) -> Result<(), Str
 // Phase replay.
 
 fn replay_phase(steps: &[PhaseStep], hits: &mut Hits, seed: u64) -> Result<(), String> {
-    let mut fix = setup(false, false, true, seed);
+    // Phase-surprise ruling (JEF-543): stage the victim at the
+    // caster's spot (distance 0, inside the 1.4yd no-facing-check
+    // bubble) so the slot-empty swing step keeps its golden swing —
+    // mirroring the offhand one-arg fix. p1 is swing-victim only.
+    let mut fix = setup(false, false, false, seed);
     let p0 = fix.guids[0];
     let p1 = fix.guids[1];
     fix.map.attack_start(p0, p1);
@@ -3501,7 +3506,6 @@ fn timer_trace_drt() {
         "EXC-TMR-4",
         "EXC-TMR-5",
         "EXC-TMR-6",
-        "EXC-TMR-7",
         "EXC-TMR-9",
         "EXC-TMR-10",
         "EXC-TMR-11",
@@ -3530,7 +3534,10 @@ fn timer_trace_drt() {
 /// `:408-428` each hand then swings on its own).
 #[test]
 fn offhand_swings_while_main_on_cooldown() {
-    let mut fix = setup(false, false, true, 321);
+    // JEF-543 Proposal A: stage the victim at the caster's spot
+    // (distance 0, inside the 1.4yd no-facing-check bubble) so the
+    // independence shape survives the facing gate.
+    let mut fix = setup(false, false, false, 321);
     let atk = fix.guids[0];
     let victim = fix.guids[1];
     fix.map

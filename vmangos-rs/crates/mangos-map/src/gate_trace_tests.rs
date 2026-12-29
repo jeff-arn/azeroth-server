@@ -15230,3 +15230,68 @@ fn probe_tmr_494_extra_attack() {
         "WANT post-fix: queue resets after the pair drain"
     );
 }
+
+/// JEF-543 arm 1 (EXC-TMR-7): a swing attempt at an unfaced victim
+/// with ready timers is denied/suppressed. Staging: duel park
+/// (attacker (0,0,10) facing +x toward victim (5,0,10)), timers
+/// [0,0], no off-hand. Faced control must swing once; turned away
+/// (attacker o=PI, same positions, 2D distance 5.0 > 1.4 with the
+/// victim outside the 2*PI/3 front arc, `Unit.cpp:369-373`) must
+/// not swing and must push the ready timer out (`DelayAutoAttacks`,
+/// `:378-386` + `BAD_FACING` arm `:438-444`), mirroring the JEF-496
+/// reach arm. WANT post-fix: 0 swings, timer >= 100. NOW (RED):
+/// swings land regardless of facing.
+#[test]
+fn probe_543a_facing_gate() {
+    let mut fix = setup(54301);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("attacker life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    fix.map.attack_start(p1, p2);
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 0];
+    let _ = fix.map.drain_events();
+    // Faced control: attacker faces +x toward the victim.
+    // Broadcast fans one packet out per recipient, so count the
+    // attacker-directed packet only (494 precedent).
+    fix.map.update_melee_attacking(p1);
+    let faced_swings = fix
+        .map
+        .drain_events()
+        .iter()
+        .filter(|e| {
+            matches!(&e, crate::map::MapEvent::Packet { to: dest, packet }
+                if *dest == p1 && packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+        })
+        .count();
+    eprintln!("543a faced swings => {faced_swings}");
+    assert_eq!(faced_swings, 1, "precondition: faced in-reach swing lands");
+    // Unfaced: same positions, attacker turned to PI (away).
+    fix.map
+        .teleport_unit_within_map(p1, Position::new(0.0, 0.0, 10.0, orient(true)));
+    fix.map
+        .teleport_unit_within_map(p2, Position::new(5.0, 0.0, 10.0, orient(true)));
+    fix.map.unit_base_mut(p1).expect("base").attack_timers = [0, 0];
+    let _ = fix.map.drain_events();
+    fix.map.update_melee_attacking(p1);
+    let events = fix.map.drain_events();
+    let swings = events
+        .iter()
+        .filter(|e| {
+            matches!(&e, crate::map::MapEvent::Packet { to: dest, packet }
+                if *dest == p1 && packet.opcode() == op::SMSG_ATTACKERSTATEUPDATE)
+        })
+        .count();
+    let timers = fix.map.unit_base(p1).expect("base").attack_timers;
+    eprintln!("543a unfaced swings => {swings}, timers => {timers:?}");
+    assert_eq!(
+        swings, 0,
+        "WANT post-fix: unfaced swing suppressed (Unit.cpp:369-373 BAD_FACING); NOW (RED): swings land regardless of facing"
+    );
+    assert!(
+        timers[0] >= 100,
+        "WANT post-fix: unfaced swing pushes timers to >=100 (DelayAutoAttacks :378-386); got {timers:?}"
+    );
+}

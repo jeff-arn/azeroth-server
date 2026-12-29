@@ -104,6 +104,12 @@ structure SwingTrace where
   initOff : Nat
   initVictim : Bool
   steps : List SwingStep
+  /-- JEF-543 Proposal A: faced twin of an unfaced trace. The Rust
+  replay stages in-reach victims behind the attacker by default
+  (unfaced); a faced trace stages them ahead instead, so its
+  ready-hand ticks swing. Defaults false (legacy unfaced
+  staging). -/
+  faced : Bool := false
 
 def f2000 : F32Input := ⟨1157234688, "2000.0"⟩
 def f1500 : F32Input := ⟨1153138688, "1500.0"⟩
@@ -125,6 +131,14 @@ def swingTraces : List SwingTrace :=
   , { name := "swing-offhand", mainField := f2000, offField := f1500,
       haveOffhand := true, initMain := 0, initOff := 0,
       initVictim := true,
+      steps := [swTick 0, swTick 1500, swTick 500] }
+  , { name := "swing-basic-faced", mainField := f2000, offField := f2000,
+      haveOffhand := false, initMain := 0, initOff := 0,
+      initVictim := true, faced := true,
+      steps := [swTick 0, swTick 1999, swTick 1] }
+  , { name := "swing-offhand-faced", mainField := f2000, offField := f1500,
+      haveOffhand := true, initMain := 0, initOff := 0,
+      initVictim := true, faced := true,
       steps := [swTick 0, swTick 1500, swTick 500] }
   , { name := "swing-trunc", mainField := f1999_5, offField := f0_0,
       haveOffhand := true, initMain := 0, initOff := 0,
@@ -187,10 +201,19 @@ def swingRunStep (t : SwingTrace) (st : SwingState) (s : SwingStep) :
     let victimAlive := if s.killVictim then false else st.victimAlive
     let attackerAlive :=
       if s.killAttacker then false else st.attackerAlive
+    -- Facing mirror (JEF-543 arm 1 + Proposal A): the Rust replay
+    -- stages every in-reach victim 3.0yd behind the attacker
+    -- (`timer_trace_tests` `replay_swing`: `base.x - 3.0`, attacker
+    -- facing +x), i.e. outside the 2*PI/3 front arc beyond 1.4yd —
+    -- unfaced — except `*-faced` traces, staged ahead (faced).
+    -- Out-of-reach rows never reach the facing check (the reach arm
+    -- fires first). No new step shape: the flag derives from the
+    -- reach bit and the trace name.
     let inp : MeleeInputs :=
       { hasVictim := st.hasVictim, attackerAlive := attackerAlive,
         victimAlive := victimAlive, castOccupied := s.occupied,
         meleeBlocked := false, canReach := s.reach,
+        badFacing := s.reach && !t.faced,
         haveOffhand := t.haveOffhand,
         mainField := f32ToRat t.mainField.bits,
         offField := f32ToRat t.offField.bits }
@@ -1170,7 +1193,7 @@ def phaseRunStep (st : PhaseFold) (s : PhaseStep) : PhaseOut :=
   let inp : MeleeInputs :=
     { hasVictim := true, attackerAlive := true, victimAlive := true,
       castOccupied := st.slot.isSome, meleeBlocked := false,
-      canReach := true, haveOffhand := false,
+      canReach := true, badFacing := false, haveOffhand := false,
       mainField := 2000, offField := 2000 }
   let swing := updateAiStep st.timers s.diff inp
   let (slot', holders') := match st.slot with

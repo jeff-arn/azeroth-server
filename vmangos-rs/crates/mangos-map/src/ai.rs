@@ -3025,6 +3025,29 @@ impl Map {
         }
     }
 
+    /// `DelayAutoAttacks` push-out (`Unit.cpp:378-386`): each ready
+    /// hand's timer goes to the 100 ms floor. Shared by the
+    /// `NOT_IN_RANGE` arm (JEF-496) and the `BAD_FACING` arm (JEF-543
+    /// arm 1); the spell-batching interval is unmodeled (instant
+    /// casts apply synchronously), so this is the floor itself.
+    fn delay_ready_swing_timers(
+        &mut self,
+        attacker: ObjectGuid,
+        main_ready: bool,
+        off_ready: bool,
+    ) {
+        if main_ready {
+            if let Some(u) = self.unit_base_mut(attacker) {
+                u.attack_timers[0] = 100;
+            }
+        }
+        if off_ready {
+            if let Some(u) = self.unit_base_mut(attacker) {
+                u.attack_timers[1] = 100;
+            }
+        }
+    }
+
     /// Ranged attack interval: the ranged attack-time field
     /// (`UNIT_FIELD_RANGEDATTACKTIME`, `Unit.h:421` + `Unit.cpp:501`
     /// net to the field word on reset; JEF-492 Opt-3 base value).
@@ -3047,6 +3070,25 @@ impl Map {
     pub fn is_ranged_attack_ready(&self, attacker: ObjectGuid) -> bool {
         self.unit_base(attacker)
             .is_some_and(|u| u.ranged_attack_timer == 0)
+    }
+
+    /// Swing facing check (`CanAutoAttackTarget` `BAD_FACING` arm,
+    /// `Unit.cpp:369-373`, EXC-TMR-7 arm 1, JEF-543): beyond 1.4yd
+    /// 2D center distance the victim must lie inside the attacker's
+    /// 2*PI/3 front arc, else the swing is denied. Center positions
+    /// only (no radii, `SizeFactor::None`) + `has_in_arc`, mirroring
+    /// `is_facing_target` with the swing arc (cast facing uses PI).
+    /// Missing positions fail open (no gate); the reach arm already
+    /// refused positionless pairs via `can_reach_melee`.
+    fn swing_has_bad_facing(&self, attacker: ObjectGuid, victim: ObjectGuid) -> bool {
+        let (Some(apos), Some(vpos)) = (self.unit_position(attacker), self.unit_position(victim))
+        else {
+            return false;
+        };
+        if crate::visibility::dist2d(apos, vpos) <= 1.4 {
+            return false;
+        }
+        !self.has_in_arc(attacker, victim, 2.0 * std::f32::consts::PI / 3.0)
     }
 
     /// Ranged timer reset (`Unit::ResetAttackTimer(RANGED_ATTACK)`,
@@ -3109,19 +3151,24 @@ impl Map {
             // each ready timer out instead of retrying at 0. The
             // spell-batching interval is unmodeled (instant casts
             // apply synchronously, `spells.rs`), so this is the
-            // 100 ms floor. Facing / cant-attack arms (`:440` /
-            // `:447`) stay unmodeled (EXC-TMR-6 narrowed,
-            // EXC-TMR-7 open).
-            if main_ready {
-                if let Some(u) = self.unit_base_mut(attacker) {
-                    u.attack_timers[0] = 100;
-                }
-            }
-            if off_ready {
-                if let Some(u) = self.unit_base_mut(attacker) {
-                    u.attack_timers[1] = 100;
-                }
-            }
+            // 100 ms floor. The cant-attack arm (`:447`) stays
+            // unmodeled (EXC-TMR-6 narrowed); the facing arm
+            // (`:440`) is modeled below (EXC-TMR-7 arm 1).
+            self.delay_ready_swing_timers(attacker, main_ready, off_ready);
+            return;
+        }
+        // Facing gate (`CanAutoAttackTarget` BAD_FACING arm,
+        // `Unit.cpp:369-373` + `:438-444`, EXC-TMR-7 arm 1,
+        // JEF-543): a swing attempt at an unfaced victim pushes
+        // each ready timer out via `DelayAutoAttacks`
+        // (`:378-386`) and suppresses the swing this tick —
+        // before the extra-attack drain and before the queued
+        // next-swing fire (`AttackerStateUpdate` runs only on
+        // the OK arm, so the fire path needs no separate gate;
+        // the extra queue and melee-spell slot survive the tick).
+        // Arm 2 (creature offhand, EXC-TMR-8) stays untouched.
+        if self.swing_has_bad_facing(attacker, victim) {
+            self.delay_ready_swing_timers(attacker, main_ready, off_ready);
             return;
         }
         // Extra-attack drain (`Unit.cpp:284-301`, JEF-494): a
