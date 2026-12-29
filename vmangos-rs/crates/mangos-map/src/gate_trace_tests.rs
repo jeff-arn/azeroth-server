@@ -14287,41 +14287,70 @@ fn probe_tmr_549a_modded_duration() {
 }
 
 /// JEF-549b: totem/trap passive timer-0 exception — a passive
-/// timer-0 aura on a totem/trap creature applies. Staging: passive
-/// (0x40) zero-duration custom aura applied to a beast stand-in via
-/// direct holder install + tick. WANT: holder present (exception
-/// holds). NOW (RED): missing (swept like a normal zero-duration).
+/// timer-0 aura on a totem creature applies via the real totem path.
+/// Staging: custom passive (0x40) zero-duration totem spell 91960 on
+/// totem template 91709, summoned by custom 91973 `SUMMON_TOTEM_SLOT1`
+/// from p1; the summon auto-casts the passive on the totem
+/// (triggered), then one tick. WANT: holder present on the totem
+/// (exception holds). NOW (RED): missing (swept like a normal
+/// zero-duration).
 #[test]
 fn probe_tmr_549b_totem_passive() {
-    let mut fix = setup(54902);
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91960);
+    row.attributes |= 0x0000_0040;
+    row.duration_index = 91701;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91701,
+        mangos_spells::entry::DurationEntry {
+            duration: 0,
+            duration_per_level: 0,
+            max_duration: 0,
+        },
+    );
+    let mut summon = gate_spell(91973);
+    let mut sfx = fx1(effect::SUMMON_TOTEM_SLOT1, 6, 0);
+    sfx.misc_value = 91709;
+    summon.effects[0] = sfx;
+    stores.spells.spells.insert(summon.id, summon);
+    let mut tot_info = CreatureInfo {
+        entry: 91709,
+        creature_type: CREATURE_TYPE_BEAST,
+        display_id: [100, 0, 0, 0],
+        display_probability: [100, 0, 0, 0],
+        display_total_probability: 100,
+        ..Default::default()
+    };
+    tot_info.spells[0] = 91960;
+    let mut templates: Vec<CreatureInfo> = stores
+        .creature_templates
+        .iter()
+        .map(|(_, info)| info.clone())
+        .collect();
+    templates.push(tot_info);
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(templates);
+    let mut fix = setup_with_stores(stores, 54902);
     let p1 = fix.p1;
-    let beast = fix.beast;
+    let p2 = fix.p2;
     fix.map.now_ms = 0;
-    park_duel(&mut fix, p1, beast);
+    park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
-    set_unit_life(&mut fix.map, beast, true, 10, 100, 100, 0, false).expect("victim life");
-    let mut holder = AuraHolder::new(91960, p1, 60, 0, true, false);
-    holder.effects[0] = Some(AuraEffectState {
-        aura_type: aura_type::PERIODIC_HEAL,
-        amount: 10,
-        base_points: 0,
-        period_ms: 3000,
-        periodic_timer: 3000,
-        periodic_ticks: 0,
-        misc_value: 0,
-        mod_charges: 0,
-    });
-    fix.map
-        .unit_base_mut(beast)
-        .expect("base")
-        .auras
-        .push(holder);
+    let summon_entry = fix.stores.spells.get(91973).cloned().expect("91973 row");
+    fix.map.summon_totem_effect(p1, 60, &summon_entry, 0, None);
+    let totem = fix.map.unit_base(p1).expect("caster base").totem_slots[0];
+    assert!(!totem.is_empty(), "precondition: totem summoned");
+    set_unit_life(&mut fix.map, totem, true, 10, 100, 100, 0, false).expect("totem life");
     fix.map.tick(100, 100, 0);
-    let held = fix.map.aura_holders(beast).len();
-    eprintln!("549b totem/trap passive holders after tick => {held}");
+    let held = fix.map.aura_holders(totem).len();
+    eprintln!("549b totem passive holders after tick => {held}");
     assert_eq!(
         held, 1,
-        "WANT post-fix: totem/trap passive timer-0 exception holds; NOW (RED): missing"
+        "WANT post-fix: totem passive timer-0 exception holds on the real totem path; NOW (RED): missing"
     );
 }
 
