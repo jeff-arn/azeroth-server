@@ -13203,6 +13203,64 @@ fn probe_tmr_585_despawn_clears_melee_slot() {
     );
 }
 
+/// JEF-584 fix 2 (SWEEP LEFTOVERS): the dual-wield +19% white-miss
+/// penalty is suppressed while a next-swing spell is queued
+/// (`Unit::MeleeMissChanceCalc`, `Unit.cpp:2633`
+/// `if (!isNormal && !m_currentSpells[CURRENT_MELEE_SPELL])`; the
+/// `isNormal` arm is vacuous in Rust — casting units never swing,
+/// `ai.rs` early-returns on `casts`). Staging: dual-wield p1 vs p2,
+/// custom 91971 (`attributes` 0x400 `ON_NEXT_SWING`, combat range).
+/// WANT: off-hand `melee_miss_chance` 19 lower while queued than
+/// unqueued. NOW (RED): identical — the fire path adds +19 whenever
+/// `have_offhand_weapon`, ignoring the slot.
+#[test]
+fn probe_tmr_584_dw_penalty_queued_exempt() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91971);
+    row.attributes = 0x0000_0400;
+    row.range_index = RANGE_COMBAT;
+    let fx = fx1(effect::WEAPON_DAMAGE, 25, 0);
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    let mut fix = setup_with_stores(stores, 58401);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 60, 500, 500, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91971);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    fix.map
+        .player_mut(p1)
+        .expect("caster player")
+        .has_offhand_weapon = true;
+    let _ = fix.map.drain_events();
+    let miss_free = fix.map.melee_miss_chance(p1, p2, true);
+    eprintln!("584 off-hand miss unqueued => {miss_free}");
+    let outcome = fix
+        .map
+        .cast_spell(p1, 91971, CastTarget::Unit(p2), CastOptions::default());
+    eprintln!("584 next-swing cast => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "precondition: next-swing cast queues"
+    );
+    assert!(
+        fix.map.melee_spells.contains_key(&p1),
+        "precondition: slot occupied after queue"
+    );
+    let miss_queued = fix.map.melee_miss_chance(p1, p2, true);
+    eprintln!("584 off-hand miss queued => {miss_queued}");
+    assert!(
+        (miss_free - miss_queued - 19.0).abs() < 0.001,
+        "WANT post-fix: queued off-hand miss 19 lower (DW penalty suppressed while next-swing queued, Unit.cpp:2633); NOW (RED): penalty identical queued vs unqueued (free={miss_free}, queued={miss_queued})"
+    );
+}
+
 /// JEF-493: parry with victim main timer 1500/2000 base expects 700
 /// post-fix. Staging: player victim with `PLAYER_PARRY_PERCENTAGE`
 /// 100 (every non-miss/dodge swing parries), main timer 1500.

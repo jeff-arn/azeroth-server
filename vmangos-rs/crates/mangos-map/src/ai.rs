@@ -2777,9 +2777,12 @@ impl Map {
 
     /// Melee miss chance at maxed weapon/defense
     /// skills (no skill system yet). Dual-wield white
-    /// swings carry the +19% penalty (`Unit.cpp:2613`);
-    /// the no-penalty-while-casting arm is vacuous here
-    /// (casting units never swing).
+    /// swings carry the +19% penalty (`Unit.cpp:2613`),
+    /// suppressed while a next-swing spell is queued
+    /// (`Unit.cpp:2633`
+    /// `!m_currentSpells[CURRENT_MELEE_SPELL]`; JEF-584);
+    /// the no-penalty-while-casting (`isNormal`) arm is
+    /// vacuous here (casting units never swing).
     /// Attacker `MOD_HIT_CHANCE` (weapon-fit for the
     /// swinging hand, `Unit.cpp:2653`) with the deep-red
     /// first-1%-ignored rule, then the victim
@@ -2800,7 +2803,11 @@ impl Map {
         } else {
             5.0 - skill_diff as f32 * 0.1
         };
-        if self.have_offhand_weapon(attacker) {
+        // Dual-wield penalty exemption while a next-swing
+        // spell is queued (`Unit.cpp:2633`; JEF-584): the
+        // `melee_spells` slot mirrors
+        // `m_currentSpells[CURRENT_MELEE_SPELL]`.
+        if self.have_offhand_weapon(attacker) && !self.melee_spells.contains_key(&attacker) {
             miss += 19.0;
         }
         let victim_level = self.unit_level(victim);
