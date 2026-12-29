@@ -13361,6 +13361,10 @@ fn probe_tmr_497b_combo_duration() {
 /// periodic phase. Staging: custom 91968 `HoT` (3s period) applied,
 /// one tick, re-applied, then check `periodic_ticks` reset to 0 and
 /// the timer back at full period. NOW (RED): stale phase continues.
+/// Restage (verify, 549b precedent): explicit amplitude 3000
+/// (real-HoT shape) + 4000ms pre-tick so one tick elapses; the
+/// banked amplitude-0 staging never builds a periodic holder and
+/// passes vacuously.
 #[test]
 fn probe_tmr_498_periodic_refresh() {
     use mangos_spells::defines::effect;
@@ -13370,6 +13374,7 @@ fn probe_tmr_498_periodic_refresh() {
     let mut fx = fx1(effect::APPLY_AURA, 6, 0);
     fx.apply_aura_name = aura_type::PERIODIC_HEAL;
     fx.base_points = 10;
+    fx.amplitude = 3000;
     row.effects[0] = fx;
     stores.spells.spells.insert(row.id, row);
     stores.spells.tables.durations.insert(
@@ -13390,12 +13395,22 @@ fn probe_tmr_498_periodic_refresh() {
     let entry = fix.stores.spells.get(91968).cloned().expect("91968 row");
     fix.map
         .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
-    fix.map.tick(1000, 1000, 0);
+    fix.map.tick(4000, 4000, 0);
     let mid_ticks = fix
         .map
         .aura_holders(p2)
         .first()
         .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks));
+    let mid_phase = fix.map.aura_holders(p2).first().and_then(|h| {
+        h.effects[0]
+            .as_ref()
+            .map(|e| (e.period_ms, e.periodic_timer))
+    });
+    assert_eq!(
+        mid_ticks,
+        Some(1),
+        "precondition: one tick elapsed before refresh (real periodic path)"
+    );
     fix.map
         .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
     let holders = fix.map.aura_holders(p2);
@@ -13403,7 +13418,12 @@ fn probe_tmr_498_periodic_refresh() {
     let ticks = holders[0].effects[0]
         .as_ref()
         .map_or(999, |e| e.periodic_ticks);
-    eprintln!("498 mid_ticks => {mid_ticks:?}, post-refresh ticks => {ticks}");
+    let post_phase = holders[0].effects[0]
+        .as_ref()
+        .map(|e| (e.period_ms, e.periodic_timer));
+    eprintln!(
+        "498 mid_ticks => {mid_ticks:?} mid_phase => {mid_phase:?}, post-refresh ticks => {ticks} post_phase => {post_phase:?}"
+    );
     assert_eq!(
         ticks, 0,
         "WANT post-fix: refresh restarts the periodic phase; NOW (RED): stale phase"

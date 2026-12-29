@@ -14,12 +14,12 @@ assumptions in this file. The audit for every theorem below lives
 in `AzerothSpec.TimerAxiomAudit` (`#print axioms`).
 
 Named exceptions `EXC-TMR-18..27` stay named at their model
-definitions; EXC-TMR-19 is CLOSED here (JEF-497a) while the rest
-are never closed here. Where a theorem pins one — a refreshed
-holder keeping its periodic phase (EXC-TMR-21), a suppressed
-application (EXC-TMR-25) — it asserts the modeled Rust side only
-and says so; the zero-duration pins below assert the closed
-oracle-matching behavior.
+definitions; EXC-TMR-19 is CLOSED here (JEF-497a) and EXC-TMR-21
+is CLOSED here (JEF-498) while the rest are never closed here.
+Where a theorem pins one — a suppressed application
+(EXC-TMR-25) — it asserts the modeled Rust side only and says
+so; the refresh-phase pin below and the zero-duration pins
+assert the closed oracle-matching behavior.
 -/
 namespace AzerothSpec.Aura
 
@@ -328,19 +328,32 @@ theorem newHolder_of_some {sid caster : Nat} {d : Int}
 theorem refreshHolder_duration (h : Holder) :
     (refreshHolder h).durationMs = h.maxDurationMs := rfl
 
-/-- EXC-TMR-21 pin: refresh touches nothing else — effects (and
-with them every periodic timer and tick count) carry over
-unchanged, so a refreshed periodic aura keeps its tick phase. -/
+/-- EXC-TMR-21 CLOSED (JEF-498): refresh restarts the periodic
+phase — every held effect restarts with zero ticks and a
+full-period timer, keeping type/amount/misc/period; max
+duration and spell identity ride along unchanged. -/
 theorem refreshHolder_effects (h : Holder) :
-    (refreshHolder h).effects = h.effects ∧
+    (refreshHolder h).effects = h.effects.map (Option.map refreshEffect) ∧
       (refreshHolder h).maxDurationMs = h.maxDurationMs ∧
       (refreshHolder h).spellId = h.spellId := ⟨rfl, rfl, rfl⟩
 
-/-- Refreshing twice is refreshing once. -/
+/-- Refreshing twice is refreshing once (the restart is a fixed
+point: ticks already zero, timer already full). -/
 theorem refreshHolder_idem (h : Holder) :
     refreshHolder (refreshHolder h) = refreshHolder h := by
-  cases h
-  rfl
+  obtain ⟨spellId, caster, durationMs, maxDurationMs, effects⟩ := h
+  simp only [refreshHolder]
+  congr 1
+  induction effects with
+  | nil => rfl
+  | cons hd tl ih =>
+    cases hd with
+    | none =>
+      simp only [List.map_cons, Option.map_none, ih]
+    | some e =>
+      have he : refreshEffect (refreshEffect e) = refreshEffect e := by
+        cases e; rfl
+      simp only [List.map_cons, Option.map_some, he, ih]
 
 /-- From below the max, refresh never shortens a holder. -/
 theorem refreshHolder_ge_of_le {h : Holder}

@@ -4854,8 +4854,11 @@ impl Map {
     /// family — Flamestrike's periodic damage rides on the
     /// persistent effect itself — or `NONE` name).
     /// Periods, charges, and slots stay with the
-    /// construction path: refresh keeps the held ones
-    /// (timers EXC-TMR-21, stacks/charges EXC-AUR-1/2).
+    /// construction path: refresh keeps the held period
+    /// but restarts the phase (ticks zeroed, timer back at
+    /// a full period per `Aura::Refresh` `:313` + `:316`;
+    /// EXC-TMR-21 CLOSED JEF-498) and keeps stacks/charges
+    /// (EXC-AUR-1/2).
     fn fresh_aura_amounts(
         &mut self,
         spell: &SpellEntry,
@@ -5123,11 +5126,14 @@ impl Map {
             // held presence is fixed — only held effects
             // refresh, and only where the reapply builds
             // one too (`:310-312`) — and slot, stack,
-            // periods, timers, and script state ride along
+            // periods, and script state ride along
             // (stacking spells dose above and
             // charged-only rebuild below, so only plain
-            // reapplies reach here; timers the
-            // EXC-TMR-21 remainder).
+            // reapplies reach here). Timers restart per
+            // `Aura::Refresh` `:313` (`m_periodicTick = 0`)
+            // + `:316` (`CalculatePeriodic` retimes to a
+            // full period) before the amount reapply below
+            // (EXC-TMR-21 CLOSED JEF-498).
             // Charged-only spells never reach here: the
             // branch above strips the pair so the reapply
             // rebuilds fresh (EXC-AUR-2 charges half
@@ -5193,11 +5199,25 @@ impl Map {
                     holder.max_duration_ms = duration;
                     for (i, slot_state) in holder.effects.iter_mut().enumerate() {
                         if let Some(eff_state) = slot_state
-                            && let Some(fresh) = fresh_amounts[i]
-                            && !suppressed[i]
+                            && fresh_amounts[i].is_some()
                         {
-                            eff_state.amount = fresh;
-                            eff_state.base_points = fresh;
+                            // Periodic restart (`Aura::Refresh`
+                            // `:313` + `:316`): ticks zeroed,
+                            // timer back at a full period.
+                            // Suppressed exclusives still
+                            // restart (`:319` gates only the
+                            // amount half below).
+                            eff_state.periodic_ticks = 0;
+                            #[allow(clippy::cast_possible_wrap)]
+                            {
+                                eff_state.periodic_timer = eff_state.period_ms as i32;
+                            }
+                            if let Some(fresh) = fresh_amounts[i]
+                                && !suppressed[i]
+                            {
+                                eff_state.amount = fresh;
+                                eff_state.base_points = fresh;
+                            }
                         }
                     }
                     holder.slot

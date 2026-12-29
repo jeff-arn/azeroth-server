@@ -13,7 +13,8 @@
 # extension — slice JEF-462 gate; timer zero-duration
 # permanence closure — slice T3, JEF-497 arm 1; combo-duration
 # scaling — slice T3, JEF-497 arm 2; death-aura handling —
-# slice T3, JEF-499).
+# slice T3, JEF-499; periodic-refresh restart —
+# slice T3, JEF-498).
 #
 # Sixteen legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with

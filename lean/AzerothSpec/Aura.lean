@@ -291,17 +291,23 @@ def newHolder (spellId caster : Nat) (duration : Option Int)
           maxDurationMs := d, effects := effects } : Holder)
 
 /-- AU-5: refresh restores the remaining duration to the
-holder's own max duration and touches nothing else (Rust
-`spells/aura.rs:2452-2454`). The reapply's freshly computed
-duration is discarded — base points, stacks, and charges are
-likewise not recomputed on this path. EXC-TMR-21 (kept, named
-in `agent-docs/spec-mapping.md`): periodic timers and tick counts
-carry over the refresh unchanged, so a refreshed periodic aura
-keeps its tick phase instead of restarting at a full period.
+holder's own max duration and restarts the periodic phase
+(Rust `spells/aura.rs` refresh arm, C++ `Aura::Refresh`
+`SpellAuras.cpp:308-360`: `:313` zeroes `m_periodicTick`
+and `:316` `CalculatePeriodic` retimes to a full period).
+Each held effect keeps its aura type, amount, misc, and
+period; ticks restart at zero and the timer at a full period.
+EXC-TMR-21 CLOSED (JEF-498, named in
+`agent-docs/spec-mapping.md`): a refreshed periodic aura
+restarts at a full period, matching the oracle.
 C++ `RefreshHolder` writes the same duration field
-(`SpellAuras.cpp:7223-7227`). -/
+(`SpellAuras.cpp:7223-7227`); the periodic restart is the
+`Aura::Refresh` half (`:308-360`). -/
+def refreshEffect (e : EffectState) : EffectState :=
+  { e with periodicTicks := 0, periodicTimer := (e.periodMs : Int) }
+
 def refreshHolder (h : Holder) : Holder :=
-  { h with durationMs := h.maxDurationMs }
+  { h with durationMs := h.maxDurationMs, effects := h.effects.map (Option.map refreshEffect) }
 
 /-- AU-5 routing: a reapply refreshes the FIRST holder matching
 (spell, caster) on the unit (Rust `iter_mut().find`,
