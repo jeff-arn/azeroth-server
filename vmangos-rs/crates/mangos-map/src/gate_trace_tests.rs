@@ -13922,11 +13922,27 @@ fn probe_tmr_546_ranged_haste() {
 }
 
 /// JEF-547a: channel pushback is single-target + creates no dynobj.
-/// Staging: channeled cast on p2. WANT: no dynobject created.
-/// NOW (RED): absent (no pushback / stray dynobj).
+/// Restaged (Phase 1): REAL channeled cast via `cast_spell` (custom
+/// 91971: `attributes_ex` 0x4 channeled per `SpellDefines.h:819` + 3s
+/// duration row), then tick. WANT: channel survives, no dynobject.
+/// NOTE: no pushback stimulus is stageable in the gate harness, so
+/// this asserts survival only.
 #[test]
 fn probe_tmr_547a_channel_pushback() {
-    let mut fix = setup(54701);
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91971);
+    row.attributes_ex = 0x4;
+    row.duration_index = 91771;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91771,
+        mangos_spells::entry::DurationEntry {
+            duration: 3000,
+            duration_per_level: 0,
+            max_duration: 3000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 54701);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
@@ -13934,12 +13950,22 @@ fn probe_tmr_547a_channel_pushback() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     set_class(&mut fix, p1, 8);
-    teach_only(&mut fix, p1, 91001);
+    teach_only(&mut fix, p1, 91971);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
-    let mut cast = fabricated_cast(91001, p1);
-    cast.channeled = true;
-    cast.channeling = true;
-    fix.map.casts.insert(p1, cast);
+    let outcome = fix.map.cast_spell(
+        p1,
+        91971,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("547a real-cast outcome => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "WANT restage: real channeled cast starts; NOW: gated"
+    );
     fix.map.tick(100, 100, 0);
     let dyn_count = fix.map.aura_holders(p2).len();
     let still_channeled = fix.map.casts.get(&p1).is_some_and(|c| c.channeling);
@@ -13955,7 +13981,6 @@ fn probe_tmr_547a_channel_pushback() {
 /// WANT: the slot no longer reports channeling right after the
 /// interrupt. NOW (RED): not reset.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-547b staged RED; adopted by its fixer."]
 fn probe_tmr_547b_channel_reset() {
     let mut fix = setup(54702);
     let p1 = fix.p1;
@@ -13968,42 +13993,122 @@ fn probe_tmr_547b_channel_reset() {
     cast.channeled = true;
     cast.channeling = true;
     fix.map.casts.insert(p1, cast);
-    set_unit_life(&mut fix.map, p1, false, 60, 0, 100, 0, false).expect("caster dead");
+    // Pin the immediate field reset too (EXC-TMR-16 letter):
+    // preset the channel fields nonzero BEFORE the kill so the
+    // post-kill zeros discriminate the kill_unit quiet-close arm.
+    if let Some(u) = fix.map.unit_base_mut(p1) {
+        let values = u.values();
+        values.set_u64(offsets::UNIT_FIELD_CHANNEL_OBJECT, 0xABCD);
+        values.set_u32(offsets::UNIT_CHANNEL_SPELL, 91001);
+    }
+    // Faithful death path: kill_unit (not set_unit_life) so the
+    // kill-path interrupt arms run; the 476 arm skips channeling
+    // slots, so the channeling quiet-close arm must fire here.
+    fix.map.kill_unit(p1, Some(p2));
     fix.map.tick(100, 100, 0);
+    let slot_gone = !fix.map.casts.contains_key(&p1);
     let channeling = fix.map.casts.get(&p1).is_some_and(|c| c.channeling);
+    let chan_obj = fix.map.unit_base_mut(p1).map_or(u64::MAX, |u| {
+        u.values().get_u64(offsets::UNIT_FIELD_CHANNEL_OBJECT)
+    });
+    let chan_spell = fix.map.unit_base_mut(p1).map_or(u32::MAX, |u| {
+        u.values().get_u32(offsets::UNIT_CHANNEL_SPELL)
+    });
     eprintln!("547b channeling after interrupt => {channeling}");
     assert!(
         !channeling,
         "WANT post-fix: immediate channel-field reset (Spell.cpp:5038-5042); NOW (RED): not reset"
     );
+    assert!(
+        slot_gone,
+        "WANT post-fix: kill removes the channeling slot (quiet close); NOW (RED): persists"
+    );
+    assert_eq!(
+        chan_obj, 0,
+        "WANT: immediate channel-object reset on kill (EXC-TMR-16 letter)"
+    );
+    assert_eq!(
+        chan_spell, 0,
+        "WANT: immediate channel-spell reset on kill (EXC-TMR-16 letter)"
+    );
 }
 
 /// JEF-547c: channel duration is read at execute, not at prepare, per
-/// `Spell.cpp:5093`. Staging: fabricated channeled cast with total 5000.
-/// WANT: after a tick the remaining reflects execute-time read
-/// (remaining < total and channeling). NOW (RED): prepare-time read
-/// (remaining pinned at total).
+/// `Spell.cpp:5093`. Restaged (Phase 1): REAL channeled cast via
+/// `cast_spell` with differing prepare/execute times (custom 91972:
+/// 1s cast time + 3s duration, channeled per `SpellDefines.h:819`).
+/// WANT: after prepare, remaining == 3000 (execute-time duration,
+/// not the 1s prepare cast time); after a 1s channel tick,
+/// remaining < total and still channeling.
 #[test]
 fn probe_tmr_547c_channel_duration() {
-    let mut fix = setup(54703);
+    use mangos_spells::entry::CastTimeEntry;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91972);
+    row.attributes_ex = 0x4;
+    row.casting_time_index = 91772;
+    row.duration_index = 91773;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.cast_times.insert(
+        91772,
+        CastTimeEntry {
+            cast_time: 1000,
+            cast_time_per_level: 0,
+            min_cast_time: 0,
+        },
+    );
+    stores.spells.tables.durations.insert(
+        91773,
+        mangos_spells::entry::DurationEntry {
+            duration: 3000,
+            duration_per_level: 0,
+            max_duration: 3000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 54703);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
     park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
-    let mut cast = fabricated_cast(91001, p1);
-    cast.channeled = true;
-    cast.channeling = true;
-    cast.total_ms = 5000;
-    cast.remaining_ms = 5000;
-    fix.map.casts.insert(p1, cast);
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91972);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let outcome = fix.map.cast_spell(
+        p1,
+        91972,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("547c real-cast outcome => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "WANT restage: real channeled cast starts; NOW: gated"
+    );
     fix.map.tick(1000, 1000, 0);
-    let remaining = fix.map.casts.get(&p1).map_or(-999, |c| c.remaining_ms);
-    eprintln!("547c remaining after 1s => {remaining}");
-    assert!(
-        remaining < 5000,
+    let slot = fix.map.casts.get(&p1);
+    let remaining = slot.map_or(-999, |c| c.remaining_ms);
+    let total = slot.map_or(0, |c| c.total_ms);
+    let channeling = slot.is_some_and(|c| c.channeling);
+    eprintln!("547c after prepare => remaining {remaining} total {total} channeling {channeling}");
+    assert_eq!(
+        remaining, 3000,
         "WANT post-fix: channel duration read at execute (Spell.cpp:5093); NOW (RED): prepare-time read"
+    );
+    fix.map.tick(1000, 1000, 0);
+    let (remaining2, channeling2) = fix
+        .map
+        .casts
+        .get(&p1)
+        .map_or((-999, false), |c| (c.remaining_ms, c.channeling));
+    eprintln!("547c after 1s channel => remaining {remaining2} channeling {channeling2}");
+    assert!(
+        remaining2 < 3000 && channeling2,
+        "WANT post-fix: channel ticks down from execute-time duration; NOW (RED): stuck"
     );
 }
 
