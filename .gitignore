@@ -44,9 +44,13 @@ docs/*
 !docs/BOT_LEVELING_DESIGN.md
 !docs/DEPLOY.md
 !docs/RUST_MIGRATION_ARCHITECTURE.md
-!docs/spec-mapping.md
 !docs/open-vanilla-hook/
 !docs/open-vanilla-hook/**
+
+# ============ Agent working docs (T2 closeout, owner ruling) ============
+# Coordinator/observer/digest state leaves source control; the files live
+# in agent-docs/ (see AGENTS.md). Do not re-track them.
+agent-docs/
 
 # ============ Addon zip uploads ============
 dashboard/static/addons/*.zip
