@@ -688,13 +688,19 @@ theorem tickHolder_expires_and_ticks_pin :
 
 /-! ## AU-4 sweep (`updateUnitAuras`, `orphanSweep`, `sweepOrder`) -/
 
-/-- EXC-TMR-24 freeze half, pinned: a dead unit's holders sit
-untouched — no decrements, no ticks, no expiry. -/
-theorem updateUnitAuras_dead (tgt : Nat) (hs : List Holder)
-    (d : Nat) :
-    updateUnitAuras tgt false hs d =
-      { holders := hs, ticks := [], removalOrder := [] } := by
-  simp [updateUnitAuras]
+/-- JEF-499b corpse-tick half, pinned: on a dead unit a
+periodic effect still steps (timer advances, the due tick
+collects) while the holder duration sits frozen and nothing is
+removed. The frozen duration is the kept EXC-TMR-24
+remainder. -/
+theorem updateUnitAuras_dead :
+    (updateUnitAuras 7 false [expiringHolder] 100).ticks.length = 1 ∧
+    (updateUnitAuras 7 false [expiringHolder] 100).removalOrder = [] ∧
+    (updateUnitAuras 7 false [expiringHolder] 100).holders =
+      [{ expiringHolder with
+          effects := [some { periodicEffect with
+            periodicTimer := 100, periodicTicks := 1 }] }] := by
+  decide
 
 /-- No holders, no ticks, no removals. -/
 theorem updateUnitAuras_nil (tgt : Nat) (d : Nat) :
@@ -818,15 +824,40 @@ theorem updateAuras_nil (d : Nat) :
     updateAuras [] d = { perUnit := [], ticks := [], removals := [] } := by
   simp [updateAuras, sweepOrder]
 
-/-- A single dead unit passes through whole with no ticks or
-removals. -/
-theorem updateAuras_dead_unit (tgt : Nat) (hs : List Holder)
-    (d : Nat) :
-    (updateAuras [(tgt, false, hs)] d).ticks = [] ∧
-      (updateAuras [(tgt, false, hs)] d).removals = [] ∧
-      (updateAuras [(tgt, false, hs)] d).perUnit =
-        [(tgt, { holders := hs, ticks := [], removalOrder := [] })] := by
-  simp [updateAuras, updateUnitAuras, sweepOrder]
+/-- Fixture: a holder carrying no effect (nothing to step on
+the corpse arm). -/
+def idleHolder : Holder :=
+  { expiringHolder with effects := [(none : Option EffectState)] }
+
+/-- A single dead unit carrying no periodic effect passes
+through whole with no ticks or removals (JEF-499b corpse arm:
+nothing steps; durations frozen). -/
+theorem updateAuras_dead_unit :
+    (updateAuras [(7, false, [idleHolder])] 100).ticks = [] ∧
+      (updateAuras [(7, false, [idleHolder])] 100).removals = [] ∧
+      (updateAuras [(7, false, [idleHolder])] 100).perUnit =
+        [(7, UnitStep.mk [idleHolder] [] [])] := by
+  -- `decide` evaluates the tick/holder projections, but the kernel
+  -- cannot reduce `mergeSort` inside a `removals = []` decision,
+  -- so that arm goes through the `sweepOrder` simp lemmas
+  -- (`sweepOrder_pins` precedent).
+  refine ⟨?_, ?_, ?_⟩
+  · decide
+  · simp [updateAuras, updateUnitAuras, tickCorpseHolder, sweepOrder,
+      List.mergeSort_nil]
+  · decide
+
+/-- JEF-499b corpse-tick half at map level: a dead unit's due
+tick collects globally with no removals. -/
+theorem updateAuras_dead_unit_ticks :
+    (updateAuras [(7, false, [expiringHolder])] 100).ticks.length = 1 ∧
+    (updateAuras [(7, false, [expiringHolder])] 100).removals = [] := by
+  -- Same split as `updateAuras_dead_unit`: `decide` for the tick
+  -- count, simp lemmas for the `mergeSort` arm.
+  refine ⟨?_, ?_⟩
+  · decide
+  · simp [updateAuras, updateUnitAuras, tickCorpseHolder, sweepOrder,
+      List.mergeSort_nil]
 
 /-- Global removal count: sorting interleaves but the total number
 of removals is exactly the sum over units. -/

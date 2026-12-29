@@ -3959,6 +3959,34 @@ impl Map {
         }
     }
 
+    /// Death-strip mirror (C++
+    /// `Unit::RemoveAllAurasOnDeath`,
+    /// `Objects/Unit.cpp:4180-4193`): every holder goes except
+    /// passive and death-persistent ones (JEF-499a). Unknown spell
+    /// rows fail closed (stripped): C++ always holds the proto,
+    /// so a missing row is a harness artifact that can be
+    /// neither passive nor persistent.
+    pub(crate) fn remove_all_auras_on_death(&mut self, victim: ObjectGuid) {
+        let mut index = self.unit_base(victim).map_or(0, |u| u.auras.len());
+        while index > 0 {
+            index -= 1;
+            let spare = self
+                .unit_base(victim)
+                .and_then(|u| u.auras.get(index))
+                .is_some_and(|holder| {
+                    self.stores
+                        .spells
+                        .get(holder.spell_id)
+                        .is_some_and(|spell| {
+                            Self::aura_holder_is_passive(spell) || spell.is_death_persistent_spell()
+                        })
+                });
+            if !spare {
+                self.remove_aura_at(victim, index);
+            }
+        }
+    }
+
     /// Scripted set-stack-amount (C++
     /// `SpellAuraHolder::SetStackAmount`,
     /// `SpellAuras.cpp:6812-6850`, via
@@ -5630,9 +5658,12 @@ impl Map {
             let Some(unit) = self.unit_base_mut(*target) else {
                 continue;
             };
-            if !unit.is_alive() {
-                continue;
-            }
+            // Corpse ticks (C++ `Aura::Update`, which carries no
+            // alive gate; JEF-499b): a dead holder still advances
+            // its periodic timers and reports ticks. Duration
+            // countdown, expiry, and the zero sweep below stay
+            // frozen on the corpse (kept EXC-TMR-24 remainder).
+            let alive = unit.is_alive();
             for (index, holder) in unit.auras.iter_mut().enumerate() {
                 for (eff_index, eff) in holder.effects.iter_mut().enumerate() {
                     let Some(state) = eff else { continue };
@@ -5662,7 +5693,7 @@ impl Map {
                         });
                     }
                 }
-                if holder.duration_ms > 0 {
+                if alive && holder.duration_ms > 0 {
                     holder.duration_ms -= i32::try_from(diff_ms).unwrap_or(i32::MAX);
                     if holder.duration_ms <= 0 {
                         expired.push((*target, index));

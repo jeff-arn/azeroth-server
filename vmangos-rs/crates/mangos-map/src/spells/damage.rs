@@ -2085,7 +2085,10 @@ impl Map {
         for ai in self.ai.values_mut() {
             ai.threat.remove_reference(victim);
         }
-        self.remove_all_auras(victim);
+        // Death spares passive + death-persistent holders (C++
+        // `Unit::RemoveAllAurasOnDeath`, `Objects/Unit.cpp:4180`;
+        // JEF-499a) instead of stripping everything.
+        self.remove_all_auras_on_death(victim);
         self.stop_moving(victim);
         if let Some(mut master) = self.motion.remove(&victim) {
             master.clear(self, victim);

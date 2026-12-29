@@ -13460,8 +13460,11 @@ fn probe_tmr_499a_death_persistent() {
 /// JEF-499b: corpse periodic holders keep ticking. Staging: `HoT` held
 /// on p2, p2 killed, one tick. WANT: `periodic_ticks` advances past
 /// the pre-kill count. NOW (RED): frozen.
+/// Restage (fixer, ruling-authorized, 549b precedent): explicit
+/// amplitude 3000 (real-HoT shape — what load normalization
+/// guarantees). The banked amplitude-0 staging never builds a
+/// periodic holder at all, so it cannot discriminate the corpse arm.
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-499b staged RED; adopted by its fixer."]
 fn probe_tmr_499b_corpse_tick() {
     use mangos_spells::defines::effect;
     let mut stores = trace_stores();
@@ -13470,6 +13473,7 @@ fn probe_tmr_499b_corpse_tick() {
     let mut fx = fx1(effect::APPLY_AURA, 6, 0);
     fx.apply_aura_name = aura_type::PERIODIC_HEAL;
     fx.base_points = 10;
+    fx.amplitude = 3000;
     row.effects[0] = fx;
     stores.spells.spells.insert(row.id, row);
     stores.spells.tables.durations.insert(
@@ -13508,6 +13512,87 @@ fn probe_tmr_499b_corpse_tick() {
     assert!(
         after.is_some_and(|t| t > before),
         "WANT post-fix: corpse periodic holders tick; NOW (RED): frozen"
+    );
+}
+
+/// JEF-499a kill-path (fixer-staged per triage directive): the real
+/// kill path spares death-persistent holders. Staging: passive-bit
+/// `HoT` (91967), EX3 death-persistent-bit `HoT` (91974), and a plain
+/// `HoT` control (91966) all held on p2, then p2 killed via
+/// `kill_unit`. The staged `set_unit_life` probe cannot discriminate
+/// (that bypass never enters the strip).
+/// WANT: both spared holders survive, the control is stripped.
+/// NOW (RED): all removed.
+#[test]
+fn probe_tmr_499a_kill_path() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    // Passive-bit HoT: spared arm 1 (C++ spares passive).
+    let mut passive = gate_spell(91967);
+    passive.duration_index = 91704;
+    passive.attributes |= 0x0000_0040;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    passive.effects[0] = fx;
+    stores.spells.spells.insert(passive.id, passive);
+    // EX3 death-persistent-bit HoT: spared arm 2
+    // (`SpellEntry.h:891-897`, `SPELL_ATTR_EX3_ALLOW_AURA_WHILE_DEAD`).
+    let mut persist = gate_spell(91974);
+    persist.duration_index = 91704;
+    persist.attributes_ex3 |= 0x0010_0000;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    persist.effects[0] = fx;
+    stores.spells.spells.insert(persist.id, persist);
+    // Plain HoT control: stripped.
+    let mut plain = gate_spell(91966);
+    plain.duration_index = 91704;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    plain.effects[0] = fx;
+    stores.spells.spells.insert(plain.id, plain);
+    stores.spells.tables.durations.insert(
+        91704,
+        mangos_spells::entry::DurationEntry {
+            duration: 15000,
+            duration_per_level: 0,
+            max_duration: 15000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49903);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    for id in [91967, 91974, 91966] {
+        let entry = fix.stores.spells.get(id).cloned().expect("hot row");
+        fix.map
+            .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    }
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        3,
+        "precondition: all three holders applied"
+    );
+    fix.map.kill_unit(p2, Some(p1));
+    fix.map.tick(100, 100, 0);
+    let mut ids: Vec<u32> = fix
+        .map
+        .aura_holders(p2)
+        .iter()
+        .map(|h| h.spell_id)
+        .collect();
+    ids.sort_unstable();
+    eprintln!("499a kill-path survivors => {ids:?}");
+    assert_eq!(
+        ids,
+        vec![91967, 91974],
+        "WANT post-fix: death-persistent holders survive kill, control stripped; NOW (RED): all removed"
     );
 }
 

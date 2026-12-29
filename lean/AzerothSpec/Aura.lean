@@ -410,15 +410,34 @@ structure UnitStep where
   removalOrder : List Nat
 deriving DecidableEq
 
+/-- AU-4 corpse arm (Rust `update_auras` dead path): the
+periodic-only step — every present effect ticks via `tickEffect`,
+durations untouched, no expiry, no removals. -/
+def tickCorpseHolder (target : Nat) (h : Holder) (diff : Nat) :
+    Holder × List PeriodicTick :=
+  let stepped := (enumerate h.effects).map (fun pair =>
+    match pair.2 with
+    | none => (none, none)
+    | some e =>
+      let r := tickEffect target h pair.1 e diff
+      (some r.1, r.2))
+  ({ h with effects := stepped.map Prod.fst },
+    stepped.filterMap Prod.snd)
+
 /-- AU-4: one unit's holder pass with expiry sweep (Rust
 `update_auras` inner loop + sweep, `spells/aura.rs:5560-5668`,
 zero arm `sweep_zero_duration_holders:5671-5705`).
 
-* A dead unit is skipped whole: no decrements, no ticks, no
-  expiry (EXC-TMR-24 freeze half — durations sit frozen on the
-  corpse; the over-strip half, which holders death removes at
-  all against C++ death-persistent spells, lives in death
-  handling outside this update).
+* A dead unit's holders still step their periodic effects
+  (JEF-499b corpse arm, C++ `Aura::Update`, which carries no
+  alive gate): timers advance and due ticks collect, exactly as
+  `tickEffect` steps them alive. Duration countdown, expiry,
+  and the zero sweep stay frozen on the corpse — the kept
+  EXC-TMR-24 freeze remainder. Death removal itself lives
+  outside this update: the kill path strips every holder except
+  passive and death-persistent ones (JEF-499a, C++
+  `Unit::RemoveAllAurasOnDeath`), which is why corpses can
+  carry ticking holders at all.
 * Otherwise every holder steps in order (`tickHolder`), ticks
   collect across the whole pass, and expired holders are swept
   only after tick application (`process_periodic_ticks` runs
@@ -442,7 +461,11 @@ fire in ascending order there and descending order here.
 `removalOrder` exists so traces can pin the modeled order. -/
 def updateUnitAuras (target : Nat) (alive : Bool)
     (holders : List Holder) (diff : Nat) : UnitStep :=
-  if !alive then { holders := holders, ticks := [], removalOrder := [] }
+  if !alive then
+    let stepped := holders.map (fun h => tickCorpseHolder target h diff)
+    { holders := stepped.map Prod.fst,
+      ticks := stepped.flatMap Prod.snd,
+      removalOrder := [] }
   else
     let stepped := (enumerate holders).map (fun pair =>
       (pair.1, tickHolder target pair.2 diff))

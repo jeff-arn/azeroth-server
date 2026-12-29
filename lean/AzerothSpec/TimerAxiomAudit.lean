@@ -361,6 +361,7 @@ audit on every build.
 #print axioms AzerothSpec.Aura.sweepOrder_pins
 #print axioms AzerothSpec.Aura.updateAuras_nil
 #print axioms AzerothSpec.Aura.updateAuras_dead_unit
+#print axioms AzerothSpec.Aura.updateAuras_dead_unit_ticks
 #print axioms AzerothSpec.Aura.updateAuras_removals_length
 #print axioms AzerothSpec.Aura.updateAuras_two_units_pin
 #print axioms AzerothSpec.Aura.mapTickPhaseOrder_eq
