@@ -3867,6 +3867,32 @@ impl Map {
             if let Some(unit) = self.unit_base_mut(victim) {
                 Self::write_aura_slot(unit, &holder, true);
             }
+            // EXC-TMR-27 (JEF-550): expire-mode retain-combo-points
+            // cleanup (`Aura::HandleAuraRetainComboPoints`,
+            // `SpellAuras.cpp:5530-5546` — Real + player target +
+            // `AURA_REMOVE_BY_EXPIRE` + combo target set => subtract
+            // the holder's own 148 amount, partial never a full
+            // clear; every Rust removal is Real (C++ `Real=false`
+            // only covers the bulk stat-suspend
+            // `Unit::_RemoveAllAuraMods/_ApplyAllAuraMods` with no
+            // Rust counterpart). No generic HoT-expiry clear exists.
+            // 148 has no Rust aura id yet (`combo.rs:20`), so the
+            // gate is written with the literal.
+            if mode == AuraRemoveMode::Expire {
+                let retain: i32 = holder
+                    .effects
+                    .iter()
+                    .flatten()
+                    .filter(|e| e.aura_type == 148)
+                    .map(|e| e.amount)
+                    .sum();
+                if retain != 0 {
+                    let target = self.combo_target(victim);
+                    if !target.is_empty() && self.unit_base(target).is_some() {
+                        self.add_combo_points(victim, target, -retain);
+                    }
+                }
+            }
         }
         if let Some((removed_caster, removed_spell_id, removed_state)) = removed_holder {
             self.aura_script_on_after_apply(

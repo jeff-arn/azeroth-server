@@ -455,8 +455,10 @@ zero arm `sweep_zero_duration_holders:5671-5705`).
   between collection and removal in Rust; here ticks are
   returned for the caller to apply at that point). Removal is
   back-to-front by holder index with remove-mode Expire.
-  EXC-TMR-27 (kept): nothing on the Expire path performs the
-  combo-point cleanup C++ expiry removal carries.
+  EXC-TMR-27 (kept, Rust-landed JEF-550): Lean models no
+  combo-point cleanup on the Expire path; Rust
+  `remove_aura_at_mode` now subtracts the 148 holder amount on
+  Expire (`SpellAuras.cpp:5530-5546`). Lean stays unmodeled.
 * EXC-TMR-18 (kept): holders of channeled spells tick in this
   general pass like any other — Rust holder state has no
   channeled marker. C++ skips channeled holders here

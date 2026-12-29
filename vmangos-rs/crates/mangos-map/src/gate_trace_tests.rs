@@ -14616,19 +14616,26 @@ fn probe_tmr_549b_totem_passive() {
     );
 }
 
-/// JEF-550: expire-mode combo-point removal — when the holder
-/// expires, combo points clear. Staging: 5 combo points + short
-/// `HoT`, tick past expiry. WANT: combo points 0. NOW (RED): never
-/// runs (points stay 5).
+/// JEF-550: expire-mode retain-combo-points removal — ONLY aura 148
+/// (`Aura::HandleAuraRetainComboPoints`, `SpellAuras.cpp:5530-5546`)
+/// subtracts its own amount when the holder expires by time
+/// (`AURA_REMOVE_BY_EXPIRE`), Real + player target + combo target
+/// set. The banked HoT-full-clear premise was oracle-false and is
+/// rejected: no generic HoT-expiry clear exists (C++ clears combo
+/// points only on death/duel/finish paths). Staging: 5 combo points
+/// plus a short 148 holder (amount 2) on the combo holder, tick past
+/// expiry — WANT combo points 5-2=3 (partial, never a full clear);
+/// NOW (RED) it never runs (points stay 5).
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-550 staged RED; adopted by its fixer."]
 fn probe_tmr_550_expire_combo() {
     use mangos_spells::defines::effect;
     let mut stores = trace_stores();
     let mut row = gate_spell(91959);
     row.duration_index = 91707;
     let mut fx = fx1(effect::APPLY_AURA, 6, 0);
-    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    // 148 = retain-combo-points (no Rust aura id yet; `combo.rs:20`
+    // records the removal gate written with the literal).
+    fx.apply_aura_name = 148;
     row.effects[0] = fx;
     stores.spells.spells.insert(row.id, row);
     stores.spells.tables.durations.insert(
@@ -14650,15 +14657,20 @@ fn probe_tmr_550_expire_combo() {
     assert_eq!(fix.map.combo_points(p1), 5, "precondition: 5 combo points");
     let entry = fix.stores.spells.get(91959).cloned().expect("91959 row");
     fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+        .apply_spell_aura(p1, &entry, p1, None, [Some(2), None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(p1).len(),
+        1,
+        "precondition: 148 holder applied"
+    );
     fix.map.tick(2000, 2000, 0);
-    let held = fix.map.aura_holders(p2).len();
+    let held = fix.map.aura_holders(p1).len();
     let points = fix.map.combo_points(p1);
     eprintln!("550 holders after expiry => {held}, combo points => {points}");
     assert_eq!(held, 0, "precondition: holder expired");
     assert_eq!(
-        points, 0,
-        "WANT post-fix: expire-mode combo-point removal runs; NOW (RED): never runs"
+        points, 3,
+        "WANT post-fix: expire-mode 148 removal subtracts its own amount (5-2); NOW (RED): never runs"
     );
 }
 
