@@ -208,12 +208,13 @@ theorem newEffectState_timer_eq_period (t : Nat) (amt misc : Int)
 
 /-! ## Duration normalization and holder construction -/
 
-/-- EXC-TMR-19 CLOSED pin (JEF-497a): a zero raw duration stays
-`0` on the modeled Rust side (permanence needs max `-1` or the
-passive-visual shape, mapped before this function); the sweep
-expires it on its next update. -/
+/-- EXC-TMR-20 CLOSED pin (JEF-548b): a zero raw duration
+becomes `300` on the modeled Rust side (the ctor clamp fires
+after the permanence gate, which needs max `-1` or the
+passive-visual shape, mapped before this function) — the old
+JEF-497a zero-stays-`0` shape is invalidated by the clamp. -/
 theorem initialDuration_zero_raw (m : Int) :
-    initialDuration 0 m = some 0 := by
+    initialDuration 0 m = some 300 := by
   simp [initialDuration]
 
 /-- A negative raw duration is kept as-is. -/
@@ -231,15 +232,28 @@ theorem initialDuration_suppressed {r m : Int} (hr : 0 < r)
   have hnl : ¬ r < 0 := by omega
   simp [hne, hnl, hm]
 
-/-- A positive raw duration with a positive modded value applies
-at the modded value. -/
-theorem initialDuration_modded {r m : Int} (hr : 0 < r) (hm : 0 < m) :
+/-- EXC-TMR-20 CLOSED pin (JEF-548b): a positive raw duration
+with a modded value under 200 ms clamps to `300` at
+construction. -/
+theorem initialDuration_clamped {r m : Int} (hr : 0 < r) (hm : 0 < m)
+    (h200 : m < 200) : initialDuration r m = some 300 := by
+  unfold initialDuration
+  have hne : r ≠ 0 := ne_of_gt hr
+  have hnl : ¬ r < 0 := by omega
+  have hnm : ¬ m ≤ 0 := by omega
+  simp [hne, hnl, hnm, h200]
+
+/-- A positive raw duration with a modded value at or above
+200 ms applies at the modded value (below 200 ms the ctor
+clamp fires instead). -/
+theorem initialDuration_modded {r m : Int} (hr : 0 < r) (hm : 200 ≤ m) :
     initialDuration r m = some m := by
   unfold initialDuration
   have hne : r ≠ 0 := ne_of_gt hr
   have hnl : ¬ r < 0 := by omega
   have hnm : ¬ m ≤ 0 := by omega
-  simp [hne, hnl, hnm]
+  have h200 : ¬ m < 200 := by omega
+  simp [hne, hnl, hnm, h200]
 
 /-! ## Combo-point duration scaling (`comboScaledDuration`) -/
 
@@ -762,20 +776,23 @@ theorem updateUnitAuras_survivors_pin :
       100).removalOrder = [0] := by
   decide
 
-/-- EXC-TMR-19 CLOSED pin (JEF-497a): a non-permanent
-zero-duration holder is swept on its next update, and its
-due tick still fires first (tick-before-sweep for the zero
-case, matching the Rust `update_auras` zero arm and C++
-`Objects/Unit.cpp:2929-2932`). -/
+/-- EXC-TMR-19 CLOSED pin (JEF-497a, restated JEF-548b): a
+non-permanent holder diminished to duration 0 of a positive
+max is swept on its next update, and its due tick still
+fires first (tick-before-sweep for the zero case, matching
+the Rust `update_auras` zero arm and C++
+`Objects/Unit.cpp:2929-2932`). A 0/0 holder is
+unconstructible post-clamp (the 0-row builds 300/300), so
+the fixture carries the diminished modded-to-0 state. -/
 theorem updateUnitAuras_zero_swept :
     (updateUnitAuras 7 true
-      [{ expiringHolder with durationMs := 0, maxDurationMs := 0 }]
+      [{ expiringHolder with durationMs := 0 }]
       100).holders = [] ∧
     (updateUnitAuras 7 true
-      [{ expiringHolder with durationMs := 0, maxDurationMs := 0 }]
+      [{ expiringHolder with durationMs := 0 }]
       100).removalOrder = [0] ∧
     (updateUnitAuras 7 true
-      [{ expiringHolder with durationMs := 0, maxDurationMs := 0 }]
+      [{ expiringHolder with durationMs := 0 }]
       100).ticks.length = 1 := by
   decide
 

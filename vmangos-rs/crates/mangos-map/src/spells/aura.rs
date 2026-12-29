@@ -5005,9 +5005,9 @@ impl Map {
         // `SpellAuras.cpp:6531-6535`): permanent ONLY on max
         // duration -1 or the passive-visual shape
         // (`duration_index == 0 || spell_visual == 0`).
-        // A zero raw on any other spell stays 0 and is
-        // swept on its next update (EXC-TMR-19 CLOSED);
-        // only positive durations take the spellmod.
+        // A zero raw on any other spell becomes 300 via the
+        // ctor clamp below (EXC-TMR-20 CLOSED JEF-548b), never
+        // 0; only positive durations take the spellmod.
         let max_duration = spell.max_duration_ms(&self.stores.spells.tables);
         let passive = Self::aura_holder_is_passive(spell);
         let permanent = max_duration == -1
@@ -5065,6 +5065,21 @@ impl Map {
         {
             return;
         }
+
+        // Ctor clamp (C++ `SpellAuraHolder` ctor,
+        // `SpellAuras.cpp:6539-6543`, unconditional `else` arm after
+        // the permanence gate and the `:1611` dead-victim backstop,
+        // both pre-construction in C++): a non-permanent duration
+        // under 200ms — including the 0-row — becomes 300/300 at
+        // construction (EXC-TMR-20 CLOSED JEF-548b). Spellmod already
+        // ran inside the duration above (C++
+        // `SpellEntry::CalculateDuration`), and apply-time
+        // modded-to-0 still suppresses before this point (549a).
+        let duration = if !permanent && (0..200).contains(&duration) {
+            300
+        } else {
+            duration
+        };
 
         let mut refresh_index = self.unit_base(victim).and_then(|unit| {
             unit.auras
@@ -5733,13 +5748,15 @@ impl Map {
     /// Zero-duration sweep (C++ `Unit::_UpdateSpells` expired
     /// pass, `Objects/Unit.cpp:2929-2932`): a non-permanent
     /// holder sitting at duration 0 is swept on its next update
-    /// even though no decrement ran for it. Permanence reuses
-    /// the apply gate (max -1 or passive-visual); unknown
-    /// spells fail open (kept) so direct-install fixtures
-    /// without a store row survive. Dead units stay frozen
-    /// (EXC-TMR-24). Holders the decrement arm already expired
-    /// are skipped (pushing them again would remove their
-    /// neighbour twice).
+    /// even though no decrement ran for it. Post-548b the apply
+    /// path never constructs a 0-holder (0-row and sub-200 clamp
+    /// to 300/300), so live 0-holders arrive only via diminish.
+    /// Permanence reuses the apply gate (max -1 or
+    /// passive-visual); unknown spells fail open (kept) so
+    /// direct-install fixtures without a store row survive.
+    /// Dead units stay frozen (EXC-TMR-24). Holders the decrement
+    /// arm already expired are skipped (pushing them again would
+    /// remove their neighbour twice).
     fn sweep_zero_duration_holders(
         &mut self,
         targets: &[ObjectGuid],

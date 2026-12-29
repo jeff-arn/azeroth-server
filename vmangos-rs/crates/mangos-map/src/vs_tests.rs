@@ -260,12 +260,14 @@ fn vs_stores() -> WorldStores {
             ..Default::default()
         },
     );
-    // Permanent harmful aura: duration row absent, so the holder
-    // clock is -1 and the snapshot must skip it.
+    // Permanent harmful aura: real -1 duration row, so the holder
+    // clock is -1 and the snapshot must skip it (JEF-548 ruling:
+    // the old row-absent premise is false under the ctor clamp —
+    // a missing row reads 0 and now clamps to a timed 300/300).
     stores
         .spells
         .spells
-        .insert(PERM_SPELL, dot_spell(PERM_SPELL, 99, CORRUPTION_ICON));
+        .insert(PERM_SPELL, dot_spell(PERM_SPELL, 4, CORRUPTION_ICON));
     // Icon-less harmful aura: icon id absent from `SpellIcons`.
     stores
         .spells
@@ -281,6 +283,14 @@ fn vs_stores() -> WorldStores {
             },
         );
     }
+    stores.spells.tables.durations.insert(
+        4,
+        DurationEntry {
+            duration: -1,
+            duration_per_level: 0,
+            max_duration: -1,
+        },
+    );
     stores.spell_icons = mangos_world_data::spell_icons::SpellIcons::from_entries_for_tests([
         (
             SWP_ICON,

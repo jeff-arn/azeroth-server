@@ -13266,10 +13266,19 @@ fn probe_tmr_496_swing_range() {
     );
 }
 
-/// JEF-497a: applying a zero-duration non-passive aura is swept the
-/// same tick. Staging: custom 91970 (`duration_index` row 0ms)
-/// applied via `apply_spell_aura`, then one tick. WANT: no holder
-/// remains (oracle: non-permanent 0 swept, `Unit.cpp:2929-2932`).
+/// JEF-497a: a non-permanent holder sitting at duration 0 is swept
+/// on its next update (`Unit.cpp:2929-2932`). INVALIDATED + restaged
+/// (JEF-548 ruling): the banked 0-row-via-apply staging no longer
+/// reaches the sweep — the 548b ctor clamp
+/// (`SpellAuras.cpp:6539-6543`) turns a 0-row into 300/300 at
+/// construction, so a 0-row now persists (see the fresh-0-row leg
+/// below and `probe_tmr_548b_periodic_clamp`). Restage: positive-max
+/// aura (12s row) applied via `apply_spell_aura`, then diminished to
+/// the modded-to-0 state (duration 0 of positive max 12000).
+/// Apply-time modded-to-0 would suppress at the gate (549a
+/// precedent), so construction is bypassed for the diminish step —
+/// exactly as C++ diminish does (`Spell.cpp:3953`: aura diminished
+/// to duration 0 mid-life). One tick must sweep the 0-holder.
 #[test]
 fn probe_tmr_497a_zero_duration() {
     use mangos_spells::defines::effect;
@@ -13278,14 +13287,16 @@ fn probe_tmr_497a_zero_duration() {
     row.duration_index = 91701;
     let mut fx = fx1(effect::APPLY_AURA, 6, 0);
     fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    fx.amplitude = 3000;
     row.effects[0] = fx;
     stores.spells.spells.insert(row.id, row);
     stores.spells.tables.durations.insert(
         91701,
         mangos_spells::entry::DurationEntry {
-            duration: 0,
+            duration: 12000,
             duration_per_level: 0,
-            max_duration: 0,
+            max_duration: 12000,
         },
     );
     let mut fix = setup_with_stores(stores, 49701);
@@ -13298,12 +13309,74 @@ fn probe_tmr_497a_zero_duration() {
     let entry = fix.stores.spells.get(91970).cloned().expect("91970 row");
     fix.map
         .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        1,
+        "precondition: positive-max aura applied"
+    );
+    // Diminish to the modded-to-0 state (positive max survives).
+    fix.map.unit_base_mut(p2).expect("base").auras[0].duration_ms = 0;
     fix.map.tick(100, 100, 0);
     let held = fix.map.aura_holders(p2);
     eprintln!("497a holders after tick => {}", held.len());
     assert!(
         held.is_empty(),
-        "WANT post-fix: zero-duration non-passive aura swept same tick; NOW (RED): permanent holder"
+        "WANT: diminished-to-0 holder swept same tick (Unit.cpp:2929-2932); NOW (RED): persists"
+    );
+}
+
+/// JEF-497a correction record (JEF-548 ruling, bar b): a fresh 0-row
+/// apply now yields 300/300 per the ctor clamp
+/// (`SpellAuras.cpp:6539-6543`) and persists past its tick — the old
+/// 0/0-swept expectation is invalidated by the clamp, not by the
+/// sweep gate (which the diminished leg above still pins).
+#[test]
+fn probe_tmr_497a_zero_row_clamps() {
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91977);
+    row.duration_index = 91767;
+    let mut fx = fx1(effect::APPLY_AURA, 6, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    fx.amplitude = 3000;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91767,
+        mangos_spells::entry::DurationEntry {
+            duration: 0,
+            duration_per_level: 0,
+            max_duration: 0,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 49704);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    let entry = fix.stores.spells.get(91977).cloned().expect("91977 row");
+    fix.map
+        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    let (dur, max) = fix
+        .map
+        .aura_holders(p2)
+        .first()
+        .map_or((-999, -999), |h| (h.duration_ms, h.max_duration_ms));
+    eprintln!("497a fresh-0-row apply => duration {dur} max {max}");
+    assert_eq!(
+        (dur, max),
+        (300, 300),
+        "WANT post-clamp: fresh 0-row applies as 300/300 (SpellAuras.cpp:6539-6543); NOW (RED): 0/0"
+    );
+    fix.map.tick(100, 100, 0);
+    let held = fix.map.aura_holders(p2).len();
+    eprintln!("497a fresh-0-row holders after tick => {held}");
+    assert_eq!(
+        held, 1,
+        "WANT post-clamp: clamped 0-row persists (no sweep); NOW (RED): swept"
     );
 }
 
@@ -14218,80 +14291,164 @@ fn probe_tmr_547c_channel_duration() {
 }
 
 /// JEF-548a: channeled holders tick in the general pass per
-/// `Unit.cpp:2909-2936`. Staging: channeled `HoT` holder on p2 + tick.
-/// WANT: `periodic_ticks` advances. NOW (RED): skipped.
+/// `Unit.cpp:2909-2936`. Restaged: REAL channeled cast (custom 91964:
+/// `attributes_ex` 0x4 channeled + 15s duration + 3s-period `HoT`
+/// effect) via `cast_spell` on self, then 4s tick. WANT:
+/// `periodic_ticks` advances while still channeling. NOTE: the Rust
+/// channel update leaves holder ticking to `update_auras`, so this
+/// count matches either engine once per tick and cannot discriminate
+/// the C++ general-pass skip (channel-update ticks instead) —
+/// indiscriminable, verify-pin only (547 precedent), no fix.
 #[test]
 fn probe_tmr_548a_channeled_tick() {
-    let mut holder = AuraHolder::new(91964, ObjectGuid::EMPTY, 60, 15000, true, false);
-    holder.effects[0] = Some(AuraEffectState {
-        aura_type: aura_type::PERIODIC_HEAL,
-        amount: 10,
-        base_points: 0,
-        period_ms: 3000,
-        periodic_timer: 3000,
-        periodic_ticks: 0,
-        misc_value: 0,
-        mod_charges: 0,
-    });
-    let mut fix = setup(54801);
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91964);
+    row.attributes_ex = 0x4;
+    row.duration_index = 91764;
+    let mut fx = fx1(effect::APPLY_AURA, 1, 0);
+    fx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    fx.base_points = 10;
+    fx.amplitude = 3000;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.spells.tables.durations.insert(
+        91764,
+        mangos_spells::entry::DurationEntry {
+            duration: 15000,
+            duration_per_level: 0,
+            max_duration: 15000,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 54801);
     let p1 = fix.p1;
     let p2 = fix.p2;
-    holder.caster = p1;
     fix.map.now_ms = 0;
     park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
-    fix.map.unit_base_mut(p2).expect("base").auras.push(holder);
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91964);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let outcome = fix.map.cast_spell(
+        p1,
+        91964,
+        CastTarget::Unit(p1),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("548a real-cast outcome => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Started,
+        "WANT restage: real channeled cast starts; NOW: gated"
+    );
     fix.map.tick(4000, 4000, 0);
+    let still_channeled = fix.map.casts.get(&p1).is_some_and(|c| c.channeling);
     let ticks = fix
         .map
-        .aura_holders(p2)
+        .aura_holders(p1)
         .first()
         .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_ticks));
-    eprintln!("548a ticks after 4s => {ticks:?}");
+    eprintln!("548a ticks after 4s => {ticks:?}, still channeling => {still_channeled}");
+    assert!(
+        still_channeled,
+        "WANT restage: channel survives the 4s tick; NOW: channel dropped"
+    );
     assert!(
         ticks.is_some_and(|t| t >= 1),
-        "WANT post-fix: channeled holders tick in the general pass (Unit.cpp:2909-2936); NOW (RED): skipped"
+        "WANT restage: channeled holder ticks with a live channeling caster; NOW: no tick"
     );
 }
 
-/// JEF-548b: sub-200ms-to-300ms periodic clamp per
-/// `SpellAuras.cpp:6539-6543`. Staging: `HoT` holder with
-/// `periodic_timer` 150 + 100ms tick. WANT: timer clamps to 300
-/// (not 50). NOW (RED): unclamped.
+/// JEF-548b: sub-200ms-to-300ms duration clamp per the holder
+/// ctor (`SpellAuras.cpp:6539-6543`, unconditional `else` arm after
+/// the 497a permanence gate: non-permanent max < 200, INCLUDING the
+/// 0-row, yields 300/300 at construction). Restaged (ruling):
+/// duration via the REAL apply path — the banked periodic_timer-150
+/// staging tested `Aura::Update`, which carries no such clamp
+/// (C++ gives 50 there), so it could never go green. Leg 1:
+/// 150ms-max aura applies as 300/300. Leg 2 (fresh-0-row,
+/// documents the 497a correction): 0-row applies as 300/300 and
+/// persists past a tick (no sweep).
 #[test]
-#[ignore = "T1-banked (495 landing): JEF-548b staged RED; adopted by its fixer."]
 fn probe_tmr_548b_periodic_clamp() {
-    let mut fix = setup(54802);
+    use mangos_spells::defines::effect;
+    let mut stores = trace_stores();
+    let mut short = gate_spell(91975);
+    short.duration_index = 91765;
+    let mut sfx = fx1(effect::APPLY_AURA, 1, 0);
+    sfx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    sfx.base_points = 10;
+    sfx.amplitude = 3000;
+    short.effects[0] = sfx;
+    stores.spells.spells.insert(short.id, short);
+    stores.spells.tables.durations.insert(
+        91765,
+        mangos_spells::entry::DurationEntry {
+            duration: 150,
+            duration_per_level: 0,
+            max_duration: 150,
+        },
+    );
+    let mut zero = gate_spell(91976);
+    zero.duration_index = 91766;
+    let mut zfx = fx1(effect::APPLY_AURA, 1, 0);
+    zfx.apply_aura_name = aura_type::PERIODIC_HEAL;
+    zfx.base_points = 10;
+    zfx.amplitude = 3000;
+    zero.effects[0] = zfx;
+    stores.spells.spells.insert(zero.id, zero);
+    stores.spells.tables.durations.insert(
+        91766,
+        mangos_spells::entry::DurationEntry {
+            duration: 0,
+            duration_per_level: 0,
+            max_duration: 0,
+        },
+    );
+    let mut fix = setup_with_stores(stores, 54802);
     let p1 = fix.p1;
     let p2 = fix.p2;
     fix.map.now_ms = 0;
     park_duel(&mut fix, p1, p2);
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
-    let mut holder = AuraHolder::new(91963, p1, 60, 30000, true, false);
-    holder.effects[0] = Some(AuraEffectState {
-        aura_type: aura_type::PERIODIC_HEAL,
-        amount: 10,
-        base_points: 0,
-        period_ms: 3000,
-        periodic_timer: 150,
-        periodic_ticks: 0,
-        misc_value: 0,
-        mod_charges: 0,
-    });
-    fix.map.unit_base_mut(p2).expect("base").auras.push(holder);
-    fix.map.tick(100, 100, 0);
-    let timer = fix
+    let short_entry = fix.stores.spells.get(91975).cloned().expect("91975 row");
+    fix.map
+        .apply_spell_aura(p1, &short_entry, p1, None, [None, None, None], false, false);
+    let (dur, max) = fix
+        .map
+        .aura_holders(p1)
+        .first()
+        .map_or((-999, -999), |h| (h.duration_ms, h.max_duration_ms));
+    eprintln!("548b sub-200 apply => duration {dur} max {max}");
+    assert_eq!(
+        (dur, max),
+        (300, 300),
+        "WANT post-fix: sub-200ms max clamps to 300/300 at construction (SpellAuras.cpp:6539-6543); NOW (RED): unclamped"
+    );
+    let zero_entry = fix.stores.spells.get(91976).cloned().expect("91976 row");
+    fix.map
+        .apply_spell_aura(p1, &zero_entry, p2, None, [None, None, None], false, false);
+    let (zdur, zmax) = fix
         .map
         .aura_holders(p2)
         .first()
-        .and_then(|h| h.effects[0].as_ref().map(|e| e.periodic_timer));
-    eprintln!("548b timer after 100ms tick => {timer:?}");
+        .map_or((-999, -999), |h| (h.duration_ms, h.max_duration_ms));
+    eprintln!("548b fresh-0-row apply => duration {zdur} max {zmax}");
     assert_eq!(
-        timer,
-        Some(300),
-        "WANT post-fix: sub-200ms clamps to 300ms (SpellAuras.cpp:6539-6543); NOW (RED): unclamped"
+        (zdur, zmax),
+        (300, 300),
+        "WANT post-fix: 0-row applies as 300/300 (497a invalidated by the clamp); NOW (RED): 0/0"
+    );
+    fix.map.tick(100, 100, 0);
+    let held = fix.map.aura_holders(p2).len();
+    eprintln!("548b 0-row holders after tick => {held}");
+    assert_eq!(
+        held, 1,
+        "WANT post-fix: clamped 0-row persists past its tick (no sweep); NOW (RED): swept"
     );
 }
 

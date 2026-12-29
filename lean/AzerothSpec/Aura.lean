@@ -202,14 +202,15 @@ def newEffectState (auraType : Nat) (amount miscValue : Int)
     periodicTicks := 0 }
 
 /-- Holder duration normalization at apply (Rust
-`spells/aura.rs:4963-4986`): a zero raw stays `0` on a
-non-permanent spell (and is swept on its next update, AU-4),
-while a permanent zero (max duration `-1` or the
-passive-visual shape) becomes `-1`. A negative raw (the DBC
-`-1`) stays, and a positive raw takes the DURATION-modded
-value — with a modded result at or below zero suppressing the
-whole application (`none`). `rawDuration` is the post-scaling
-base (`comboScaledDuration` over `duration_ms`, DBC column 0
+`spells/aura.rs:4963-4986` plus the JEF-548b ctor clamp):
+a zero raw becomes `300` on a non-permanent spell, while a
+permanent zero (max duration `-1` or the passive-visual
+shape) becomes `-1`. A negative raw (the DBC `-1`) stays,
+and a positive raw takes the DURATION-modded value — with a
+modded result at or below zero suppressing the whole
+application (`none`), and a modded result under 200 ms
+clamped to `300`. `rawDuration` is the post-scaling base
+(`comboScaledDuration` over `duration_ms`, DBC column 0
 absolute value, `-1` preserved, missing row `0`;
 `entry.rs:290-313` — identity at 0 combo), `moddedDuration`
 its post-mod value (`cooldown.rs:712-727`, which itself
@@ -221,20 +222,24 @@ is exactly the non-permanent case.
 Named divergences kept from C++ `CalculateDuration` + holder
 construction (`SpellEntry.cpp:720-750`, `SpellAuras.cpp:6501`,
 :6531-6543`): EXC-TMR-19 CLOSED (JEF-497a: permanence only on
-max `-1` or passive-visual; a non-permanent zero stays `0`
-and the sweep expires it, matching the oracle), EXC-TMR-22
+max `-1` or passive-visual; a non-permanent zero used to stay
+`0` and the sweep expired it, matching the pre-548b oracle —
+JEF-548b invalidated that shape, see below), EXC-TMR-22
 CLOSED (JEF-497 arm 2: combo-point scaling toward max via
 `comboScaledDuration`, matching the oracle; the negative
 clamp is modeled, the `i32::MAX` saturation is not),
 EXC-TMR-25 (a duration modded to zero or below suppresses
 the apply entirely; C++ clamps the modded value at `0` and
-still creates the holder), EXC-TMR-20 (no sub-200 ms to
-300 ms display clamp; C++ rewrites both duration fields to
-`300`). -/
+still creates the holder), EXC-TMR-20 CLOSED (JEF-548b: the
+ctor `else` arm (`SpellAuras.cpp:6539-6543`) rewrites a
+non-permanent duration under 200 ms — including the 0-row —
+to 300/300 at construction; the sweep now only sees live
+holders diminished to 0 mid-life). -/
 def initialDuration (rawDuration moddedDuration : Int) : Option Int :=
-  if rawDuration = 0 then some 0
+  if rawDuration = 0 then some 300
   else if rawDuration < 0 then some rawDuration
   else if moddedDuration ≤ 0 then none
+  else if moddedDuration < 200 then some 300
   else some moddedDuration
 
 /-- Combo-point duration scaling toward max (Rust

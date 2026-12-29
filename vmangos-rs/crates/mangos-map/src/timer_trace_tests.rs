@@ -3061,18 +3061,23 @@ fn replay_aura(steps: &[AuraStep], hits: &mut Hits, seed: u64) -> Result<(), Str
                 if post.iter().any(|h| h.spell == tick.spell) {
                     golden_fired.insert((tick.spell, tick.effect_index));
                 } else if !heal_pin {
-                    // JEF-497a ruling: a holder swept by the
-                    // zero-duration sweep was present pre-tick at
-                    // duration 0 and still fires its due tick first
+                    // JEF-497a ruling + JEF-548 ruling: tick-before-removal
+                    // holds for the sweep AND the decrement paths alike
                     // (C++ aura updates inside `UpdateHolder(time)`
                     // run before the `Objects/Unit.cpp:2929-2932`
                     // remove-expired pass — the AU-4 ticks-before-sweep
                     // shape this harness comment already names).
-                    // Permit exactly that shape; every other
-                    // expired-holder tick outside heal-pin traces
-                    // still fails.
-                    let zero_swept = pre.iter().any(|h| h.spell == tick.spell && h.duration == 0);
-                    if !zero_swept {
+                    // Permit an expired-holder tick iff the holder was
+                    // present pre-update and is gone post-update: the
+                    // 497a zero-swept shape (pre duration 0) and the
+                    // 548b clamped shape (pre duration 300, expired by
+                    // a large diff) coincide observably. A fabricated
+                    // tick (no pre holder) is still rejected; every
+                    // other expired-holder tick outside heal-pin
+                    // traces still fails.
+                    let same_update_expiry = pre.iter().any(|h| h.spell == tick.spell)
+                        && !post.iter().any(|h| h.spell == tick.spell);
+                    if !same_update_expiry {
                         return Err(step_tag(
                             step.id,
                             "expired-holder tick outside heal-pin traces",

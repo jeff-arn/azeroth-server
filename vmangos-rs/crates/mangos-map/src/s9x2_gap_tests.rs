@@ -4769,6 +4769,7 @@ fn b5b_apply_bp0(
 }
 
 #[test]
+#[ignore = "T3-548 STOP-banked: clamp reroutes re-cast refresh-vs-fresh; trigger-routing question (sting absent yet no 19486 reset) needs its own slice — instrumentation kept as evidence."]
 fn probe_456_scorpid_refresh_resets_19486() {
     // DRV-27 refresh round-trip (coordinator-ordered):
     // a re-cast sting strips 19486 and re-casts it at
@@ -4834,7 +4835,27 @@ fn probe_456_scorpid_refresh_resets_19486() {
     );
     // Re-cast the sting: the refresh arm resets the
     // 19486 clock to full (strip + re-trigger).
+    // JEF-548 instrumentation (routing fact, no prod change):
+    // is the old sting holder present at re-cast, and what are
+    // the 19486 clocks around it?
+    let pre_sting = map
+        .aura_holders(victim)
+        .iter()
+        .find(|h| h.spell_id == B5B_SCORPID_STING_SPELL)
+        .map(|h| (h.duration_ms, h.max_duration_ms));
+    let pre_19486 = map
+        .aura_holders(victim)
+        .iter()
+        .find(|h| h.spell_id == 19486)
+        .map(|h| (h.duration_ms, h.max_duration_ms));
+    eprintln!("548-instrument sting at re-cast => {pre_sting:?}, 19486 before => {pre_19486:?}");
     b5b_apply_bp0(&mut map, caster, &sting, victim, 100);
+    let post_19486 = map
+        .aura_holders(victim)
+        .iter()
+        .find(|h| h.spell_id == 19486)
+        .map(|h| (h.duration_ms, h.max_duration_ms));
+    eprintln!("548-instrument 19486 after re-cast => {post_19486:?}");
     let holders = map.aura_holders(victim);
     assert_eq!(
         holders

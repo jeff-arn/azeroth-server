@@ -14,7 +14,8 @@
 # permanence closure — slice T3, JEF-497 arm 1; combo-duration
 # scaling — slice T3, JEF-497 arm 2; death-aura handling —
 # slice T3, JEF-499; periodic-refresh restart —
-# slice T3, JEF-498).
+# slice T3, JEF-498; sub-200ms duration clamp + 497a
+# correction — slice T3, JEF-548 arm 2).
 #
 # Sixteen legs:
 #   leg1  No-cheating grep over project *.lean: `lake build` exits 0 with
@@ -63,7 +64,7 @@
 #   leg2  Axiom audit: `lake build` must pass, then each audit file
 #         (`AzerothSpec/XpAxiomAudit.lean`, 67 theorems;
 #         `AzerothSpec/CooldownAxiomAudit.lean`, 201 theorems;
-#         `AzerothSpec/TimerAxiomAudit.lean`, 353 theorems over five
+#         `AzerothSpec/TimerAxiomAudit.lean`, 354 theorems over five
 #         theorems files and four namespaces;
 #         `AzerothSpec/CombatAxiomAudit.lean`, 218 theorems;
 #         `AzerothSpec/AuraStackAxiomAudit.lean`, 325 theorems over
