@@ -15448,3 +15448,411 @@ fn probe_543a_facing_gate() {
         "WANT post-fix: unfaced swing pushes timers to >=100 (DelayAutoAttacks :378-386); got {timers:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Aura II triage legs (uncommitted, coordinator-scheduled). Ignored banked
+// probes; RED = gap live in this tree. Fixers adopt.
+// ---------------------------------------------------------------------------
+
+/// Shared staging: negative `MAGIC` `DoT` victim aura (dispellable on a
+/// friendly victim: positive(false) != friendly(true)).
+fn a2_dot_aura(id: u32) -> SpellEntry {
+    let mut va = gate_spell(id);
+    va.effects[0] = fx1(effect::APPLY_AURA, 6, 1);
+    va.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
+    va.effects[0].base_points = 10;
+    va.dispel = 1; // MAGIC
+    va
+}
+
+/// Shared staging: DISPEL cast (mirrors 91989: school 1, UNIT pair).
+fn a2_dispel_spell(id: u32, misc: i32, base_points: i32) -> SpellEntry {
+    let mut row = gate_spell(id);
+    row.school = 1;
+    row.mechanic = 1;
+    row.effects[0] = fx1(effect::DISPEL, 25, 0);
+    row.effects[0].misc_value = misc;
+    row.effects[0].base_points = base_points;
+    row
+}
+
+/// AURA2-TRIAGE 482 arm 1: zero-count clamp. Oracle clamps 0->1
+/// (SpellEffects.cpp:2443-2444). Staging: count-0 MAGIC dispel over one
+/// dispellable holder; oracle removes it.
+#[test]
+fn probe_a2_482_dispel_zero_clamps() {
+    let mut stores = trace_stores();
+    stores.spells.spells.insert(91811, a2_dot_aura(91811));
+    stores
+        .spells
+        .spells
+        .insert(91901, a2_dispel_spell(91901, 1, 0));
+    let mut fix = setup_with_stores(stores, 48201);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91901);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let va = fix
+        .map
+        .stores
+        .spells
+        .get(91811)
+        .cloned()
+        .expect("victim aura");
+    fix.map
+        .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        1,
+        "precondition: victim holds one dispellable aura"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91901,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "count-0 dispel must start");
+    let _ = fix.map.drain_events();
+    // NOTE: cast is instant-ish in harness; the dispel executes on completion.
+    // If the harness defers execution, this leg needs a tick before asserting.
+    eprintln!("482-clamp holders-after={}", fix.map.aura_holders(p2).len());
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        0,
+        "count-0 dispel must clamp to 1 and strip the holder"
+    );
+}
+
+/// 482 arms 2-3 staging: negative dispellable aura with an
+/// explicit dispel type, aura kind, and spell family.
+fn a2_fam_aura(
+    id: u32,
+    dispel: u32,
+    aura_name: u32,
+    base_points: i32,
+    fam: u32,
+    fam_flags: u64,
+) -> SpellEntry {
+    let mut va = a2_dot_aura(id);
+    va.dispel = dispel;
+    va.effects[0].apply_aura_name = aura_name;
+    va.effects[0].base_points = base_points;
+    va.spell_family_name = fam;
+    va.spell_family_flags = fam_flags;
+    va
+}
+
+/// AURA2-TRIAGE 482 arm 2: resist consumes the loop attempt.
+/// Oracle (`SpellEffects.cpp:2445-2469`) decrements the pick
+/// before the roll, so a resisted first pick spends the single
+/// attempt and the second candidate survives. Staging: two
+/// MAGIC candidates, the first resisted by a 200-point
+/// `RESIST_DISPEL_CHANCE` mod, dispel count 1 — both holders
+/// must survive.
+#[test]
+fn probe_a2_482_dispel_resist_consumes_attempt() {
+    let mut stores = trace_stores();
+    stores.spells.spells.insert(
+        91815,
+        a2_fam_aura(91815, 1, aura_type::PERIODIC_DAMAGE, 10, 7, 0x1),
+    );
+    stores.spells.spells.insert(
+        91816,
+        a2_fam_aura(91816, 1, aura_type::MOD_DECREASE_SPEED, -30, 7, 0x2),
+    );
+    let mut modsrc = gate_spell(91818);
+    modsrc.spell_family_name = 7;
+    modsrc.effects[0] = fx1(effect::APPLY_AURA, 6, 1);
+    modsrc.effects[0].item_type = 0x1;
+    stores.spells.spells.insert(91818, modsrc);
+    stores
+        .spells
+        .spells
+        .insert(91904, a2_dispel_spell(91904, 1, 1));
+    let mut fix = setup_with_stores(stores, 48204);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91904);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    // 200-point resist-dispel mod on the aura caster, matching
+    // the first dot's family only (flags 0x1 vs 0x2).
+    {
+        let mut holder = AuraHolder::new(91818, p1, 60, -1, true, false);
+        holder.effects[0] = Some(AuraEffectState {
+            aura_type: aura_type::ADD_FLAT_MODIFIER,
+            amount: 200,
+            base_points: 0,
+            period_ms: 0,
+            periodic_timer: 0,
+            periodic_ticks: 0,
+            misc_value: spellmod::RESIST_DISPEL_CHANCE as i32,
+            mod_charges: 0,
+        });
+        fix.map.unit_base_mut(p1).expect("unit").auras.push(holder);
+    }
+    let first = fix
+        .map
+        .stores
+        .spells
+        .get(91815)
+        .cloned()
+        .expect("first aura");
+    fix.map
+        .apply_spell_aura(p1, &first, p2, None, [None, None, None], false, false);
+    let second = fix
+        .map
+        .stores
+        .spells
+        .get(91816)
+        .cloned()
+        .expect("second aura");
+    fix.map
+        .apply_spell_aura(p1, &second, p2, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        2,
+        "precondition: victim holds two dispellable auras"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91904,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "count-1 dispel must start");
+    let _ = fix.map.drain_events();
+    eprintln!(
+        "482-resist holders-after={}",
+        fix.map.aura_holders(p2).len()
+    );
+    let ids: Vec<u32> = fix
+        .map
+        .aura_holders(p2)
+        .iter()
+        .map(|h| h.spell_id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![91815, 91816],
+        "resisted first pick must consume the attempt; both holders survive"
+    );
+}
+
+/// AURA2-TRIAGE 482 arm 3: `DISPEL_ALL` covers MAGIC/CURSE/
+/// DISEASE/POISON only (`DISPEL_ALL_MASK`, SpellDefines.h:687).
+/// Staging: one MAGIC + one STEALTH (type 5) holder, ALL dispel
+/// count 5 — MAGIC lands, STEALTH survives.
+#[test]
+fn probe_a2_482_dispel_all_mask_narrow() {
+    let mut stores = trace_stores();
+    stores.spells.spells.insert(
+        91819,
+        a2_fam_aura(91819, 1, aura_type::PERIODIC_DAMAGE, 10, 0, 0),
+    );
+    stores.spells.spells.insert(
+        91820,
+        a2_fam_aura(91820, 5, aura_type::MOD_DECREASE_SPEED, -30, 0, 0),
+    );
+    stores
+        .spells
+        .spells
+        .insert(91905, a2_dispel_spell(91905, -1, 5));
+    let mut fix = setup_with_stores(stores, 48205);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91905);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let magic = fix
+        .map
+        .stores
+        .spells
+        .get(91819)
+        .cloned()
+        .expect("magic aura");
+    fix.map
+        .apply_spell_aura(p1, &magic, p2, None, [None, None, None], false, false);
+    let stealth = fix
+        .map
+        .stores
+        .spells
+        .get(91820)
+        .cloned()
+        .expect("stealth aura");
+    fix.map
+        .apply_spell_aura(p1, &stealth, p2, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        2,
+        "precondition: victim holds two auras"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91905,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "all-dispel must start");
+    let _ = fix.map.drain_events();
+    eprintln!("482-mask holders-after={}", fix.map.aura_holders(p2).len());
+    let ids: Vec<u32> = fix
+        .map
+        .aura_holders(p2)
+        .iter()
+        .map(|h| h.spell_id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![91820],
+        "ALL mask must strip MAGIC but keep the STEALTH holder"
+    );
+}
+
+/// AURA2-TRIAGE 537 arm 2: dispel stack narrowness. Oracle removes one
+/// stack via `RemoveAuraHolderDueToSpellByDispel` (stack 3 -> 2, holder
+/// survives). Staging: stacking `DoT` dosed to 3, dispel count 1.
+#[test]
+#[ignore = "aura2-triage: 537 dispel stack narrow"]
+fn probe_a2_537_dispel_stack_narrow() {
+    let mut stores = trace_stores();
+    let mut st = a2_dot_aura(91812);
+    st.stack_amount = 5;
+    stores.spells.spells.insert(91812, st);
+    stores
+        .spells
+        .spells
+        .insert(91902, a2_dispel_spell(91902, 1, 1));
+    let mut fix = setup_with_stores(stores, 48202);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91902);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let st_spell = fix
+        .map
+        .stores
+        .spells
+        .get(91812)
+        .cloned()
+        .expect("stacking aura");
+    for _ in 0..3 {
+        fix.map
+            .apply_spell_aura(p1, &st_spell, p2, None, [None, None, None], false, false);
+    }
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        1,
+        "precondition: one holder"
+    );
+    assert_eq!(
+        fix.map.aura_holders(p2)[0].stack,
+        3,
+        "precondition: dosed to 3"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91902,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "count-1 dispel must start");
+    let _ = fix.map.drain_events();
+    let holders = fix.map.aura_holders(p2);
+    eprintln!(
+        "537-narrow holders-after={} stack-after={}",
+        holders.len(),
+        holders.first().map_or(0, |h| h.stack)
+    );
+    assert_eq!(
+        holders.len(),
+        1,
+        "count-1 dispel must spare the holder (stack 3 -> 2)"
+    );
+}
+
+/// AURA2-TRIAGE 541: dispel selection order. Oracle picks urand (+ charm
+/// priority); Rust walks stored order. Staging: two dispellable holders,
+/// count 1 — documents which strips.
+#[test]
+#[ignore = "aura2-triage: 541 dispel order"]
+fn probe_a2_541_dispel_order_documents() {
+    let mut stores = trace_stores();
+    stores.spells.spells.insert(91813, a2_dot_aura(91813));
+    stores.spells.spells.insert(91814, a2_dot_aura(91814));
+    stores
+        .spells
+        .spells
+        .insert(91903, a2_dispel_spell(91903, 1, 1));
+    let mut fix = setup_with_stores(stores, 48203);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91903);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    for id in [91813, 91814] {
+        let va = fix.map.stores.spells.get(id).cloned().expect("victim aura");
+        fix.map
+            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+    }
+    assert_eq!(
+        fix.map.aura_holders(p2).len(),
+        2,
+        "precondition: two holders"
+    );
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91903,
+        CastTarget::Unit(p2),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    assert_eq!(outcome, CastOutcome::Started, "count-1 dispel must start");
+    let _ = fix.map.drain_events();
+    let holders = fix.map.aura_holders(p2);
+    eprintln!(
+        "541-order survivors={:?}",
+        holders.iter().map(|h| h.spell_id).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        1,
+        "count-1 dispel must strip exactly one holder"
+    );
+}

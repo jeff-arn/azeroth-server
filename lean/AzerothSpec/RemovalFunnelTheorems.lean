@@ -694,10 +694,11 @@ theorem cancelBySpell_pin :
 
 /-! ## Dispel -/
 
-/-- Dispel masks: negative or 7 means all types, a small misc
-value is its single bit, 31 and above is nothing. -/
+/-- Dispel masks: negative or 7 means the all-mask `0x1E`
+(MAGIC/CURSE/DISEASE/POISON), a small misc value is its
+single bit, 31 and above is nothing. -/
 theorem dispelMask_pins :
-    dispelMask (-1) = 0x3FE ∧ dispelMask 7 = 0x3FE ∧
+    dispelMask (-1) = 0x1E ∧ dispelMask 7 = 0x1E ∧
       dispelMask 0 = 1 ∧ dispelMask 1 = 2 ∧ dispelMask 4 = 16 ∧
       dispelMask 30 = 1073741824 ∧ dispelMask 31 = 0 ∧
       dispelMask 100 = 0 := by
@@ -731,37 +732,40 @@ theorem dispelCandidate_of_ge32 {friendly : Bool} {mask : Nat}
 friendly target and a negative holder on a hostile one; other
 dispel types ignore the polarity. -/
 theorem dispelCandidate_skip_pins :
-    dispelCandidate true 0x3FE 1 true false = false ∧
-    dispelCandidate true 0x3FE 1 false false = true ∧
-    dispelCandidate false 0x3FE 1 false false = false ∧
-    dispelCandidate false 0x3FE 1 true false = true ∧
-    dispelCandidate true 0x3FE 4 true false = false ∧
-    dispelCandidate true 0x3FE 2 true false = true ∧
+    dispelCandidate true 0x1E 1 true false = false ∧
+    dispelCandidate true 0x1E 1 false false = true ∧
+    dispelCandidate false 0x1E 1 false false = false ∧
+    dispelCandidate false 0x1E 1 true false = true ∧
+    dispelCandidate true 0x1E 4 true false = false ∧
+    dispelCandidate true 0x1E 2 true false = true ∧
     dispelCandidate true 0 1 false false = false := by
   decide
 
-/-- At most `count` dispel candidates are picked. -/
+/-- At most `count` dispel attempts are picked (zero clamps
+to one). -/
 theorem dispelCandidates_length_le (hs : List Held) (count : Nat)
     (misc : Int) (friendly : Bool) (dispelOf : Nat → Option Nat)
     (resistedAt : Nat → Bool) :
     (dispelCandidates hs count misc friendly dispelOf
-      resistedAt).length ≤ count := by
+      resistedAt).length ≤ if count == 0 then 1 else count := by
   unfold dispelCandidates
   dsimp only
-  rw [List.length_take]
-  exact Nat.min_le_left _ _
+  exact le_trans (List.length_filter_le _ _)
+    (by rw [List.length_take]; exact Nat.min_le_left _ _)
 
-/-- Count zero picks nobody. -/
+/-- Count zero clamps to a single attempt (C++ `if (!damage)
+damage = 1`, SpellEffects.cpp:2443-2444). -/
 theorem dispelCandidates_zero (hs : List Held) (misc : Int)
     (friendly : Bool) (dispelOf : Nat → Option Nat)
     (resistedAt : Nat → Bool) :
-    dispelCandidates hs 0 misc friendly dispelOf resistedAt = [] := by
+    dispelCandidates hs 0 misc friendly dispelOf resistedAt =
+      dispelCandidates hs 1 misc friendly dispelOf resistedAt := by
   unfold dispelCandidates
-  dsimp only
   rfl
 
 /-- A picked index names a real holder whose dispel test
-passed. -/
+passed (on the unresisted verdict — resisted picks never
+survive the attempt filter). -/
 theorem dispelCandidates_mem {hs : List Held} {count : Nat}
     {misc : Int} {friendly : Bool} {dispelOf : Nat → Option Nat}
     {resistedAt : Nat → Bool} {i : Nat}
@@ -770,13 +774,21 @@ theorem dispelCandidates_mem {hs : List Held} {count : Nat}
     ∃ h, hs[i]? = some h ∧ ∃ d, dispelOf h.base.spellId = some d ∧
       dispelCandidate friendly (dispelMask misc) d h.positive
         (resistedAt i) = true := by
+  unfold dispelCandidates at hm
+  dsimp only at hm
+  rw [List.mem_filter] at hm
+  obtain ⟨hmem_take, hres⟩ := hm
+  have hres' : resistedAt i = false := by
+    cases h : resistedAt i with
+    | true => simp [h] at hres
+    | false => rfl
   have hm2 : i ∈ (Aura.enumerate hs).filterMap (fun p =>
       match dispelOf p.2.base.spellId with
       | none => none
       | some d =>
         if dispelCandidate friendly (dispelMask misc) d p.2.positive
-            (resistedAt p.1) then some p.1 else none) :=
-    List.mem_of_mem_take hm
+            false then some p.1 else none) :=
+    List.mem_of_mem_take hmem_take
   rw [List.mem_filterMap] at hm2
   obtain ⟨p, hp, hh⟩ := hm2
   rw [enumerate_mem_iff] at hp
@@ -786,41 +798,54 @@ theorem dispelCandidates_mem {hs : List Held} {count : Nat}
       rw [hd] at hh
       dsimp only at hh
       by_cases hcand : dispelCandidate friendly (dispelMask misc) d
-          p.2.positive (resistedAt p.1) = true
+          p.2.positive false = true
       · rw [hcand] at hh
         simp only [reduceIte, Option.some.injEq] at hh
         subst hh
+        rw [hres']
         exact ⟨p.2, hp, d, hd, hcand⟩
       · have hcf : dispelCandidate friendly (dispelMask misc) d
-            p.2.positive (resistedAt p.1) = false := by
+            p.2.positive false = false := by
           cases hc2 : dispelCandidate friendly (dispelMask misc) d
-              p.2.positive (resistedAt p.1) with
+              p.2.positive false with
           | false => rfl
           | true => exact absurd hc2 hcand
         rw [hcf] at hh
         simp at hh
 
 /-- Candidate pins: stored order, the resisted middle holder
-skipped, and the count cap. -/
+skipped, the count cap, the resist-consumes arm (a resisted
+first pick spends the single attempt, so nothing lands),
+and the zero-count clamp. -/
 theorem dispelCandidates_pins :
     dispelCandidates [mkHeld 100 7, mkHeld 101 7, mkHeld 102 7] 5
         (-1) false (fun _ => some 1) (fun i => i = 1) = [0, 2] ∧
     dispelCandidates [mkHeld 100 7, mkHeld 101 7, mkHeld 102 7] 1
+        (-1) false (fun _ => some 1) (fun _ => false) = [0] ∧
+    dispelCandidates [mkHeld 100 7, mkHeld 101 7, mkHeld 102 7] 1
+        (-1) false (fun _ => some 1) (fun _ => true) = [] ∧
+    dispelCandidates [mkHeld 100 7, mkHeld 101 7, mkHeld 102 7] 0
         (-1) false (fun _ => some 1) (fun _ => false) = [0] := by
   decide
 
-/-- Dispel runs at Dispel mode; count zero removes nothing. -/
+/-- Dispel runs at Dispel mode; count zero clamps to the
+single-attempt removal. -/
 theorem dispelByMask_mode_zero (hs : List Held) (misc : Int)
     (friendly : Bool) (dispelOf : Nat → Option Nat)
     (resistedAt : Nat → Bool) (onEvent : Nat → Bool) :
     (dispelByMask hs 0 misc friendly dispelOf resistedAt
         onEvent).mode = .dispel ∧
-      (dispelByMask hs 0 misc friendly dispelOf resistedAt
-        onEvent).survivors = hs ∧
-      (dispelByMask hs 0 misc friendly dispelOf resistedAt
-        onEvent).removed = [] := by
-  obtain ⟨h1, h2⟩ := removeByIndices_nil hs .dispel onEvent
-  exact ⟨rfl, h1, h2⟩
+      dispelByMask hs 0 misc friendly dispelOf resistedAt
+        onEvent =
+      dispelByMask hs 1 misc friendly dispelOf resistedAt
+        onEvent := by
+  have hc : dispelCandidates hs 0 misc friendly dispelOf
+      resistedAt =
+      dispelCandidates hs 1 misc friendly dispelOf resistedAt :=
+    dispelCandidates_zero hs misc friendly dispelOf resistedAt
+  unfold dispelByMask
+  rw [hc]
+  exact ⟨rfl, rfl⟩
 
 /-- EXC-AUR-21 pin (modeled Rust side): one dispel hit removes
 the whole two-effect holder — there is no per-effect dispel. -/

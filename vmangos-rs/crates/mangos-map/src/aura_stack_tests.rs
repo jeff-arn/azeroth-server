@@ -5174,3 +5174,265 @@ fn isnostack_item_misc_seam_closed() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Aura II triage legs (uncommitted, coordinator-scheduled). One ignored
+// probe per head arm; RED = gap live in this tree. Fixers adopt.
+// ---------------------------------------------------------------------------
+
+/// AURA2-TRIAGE 480: cancel-aura display gate. Oracle denies cancel for
+/// `DO_NOT_DISPLAY` auras (SpellHandler.cpp:384). Staging: `B3`-clone with
+/// the display bit; holder is cancelable (positive, no `NO_CANCEL`).
+#[test]
+#[ignore = "aura2-triage: 480 display gate"]
+fn probe_a2_480_cancel_display_gate() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let mut s = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
+    s.id = 91801;
+    s.attributes |= 0x80; // DO_NOT_DISPLAY
+    s.stack_amount = 0;
+    s.proc_charges = 0;
+    fix.map
+        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: holder lands"
+    );
+    fix.map.cancel_aura(victim, 91801);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "DO_NOT_DISPLAY aura must survive cancel (oracle denies at :384)"
+    );
+}
+
+/// AURA2-TRIAGE 533 arm 1: `ALLOW_STACK` cross-caster separate holders
+/// (Unit.cpp:3382-3383). Staging: B3-clone with the custom between-caster
+/// bit, no stacks/charges; two casters.
+#[test]
+#[ignore = "aura2-triage: 533 ALLOW_STACK holders"]
+fn probe_a2_533_allow_stack_holders() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let mut s = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
+    s.id = 91802;
+    s.stack_amount = 0;
+    s.proc_charges = 0;
+    s.custom |= 0x001; // CUSTOM_ALLOW_STACK_BETWEEN_CASTER
+    fix.map
+        .apply_spell_aura(caster_a, &s, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(caster_b, &s, victim, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        2,
+        "ALLOW_STACK cross-caster applies must land separate holders"
+    );
+}
+
+/// AURA2-TRIAGE 534 arm 1: `WellFed` in the per-target gate. Oracle treats
+/// `WellFed` as per-target (SpellEntry.h:109-172): `FOOD` must displace it.
+#[test]
+#[ignore = "aura2-triage: 534 WellFed gate"]
+fn probe_a2_534_wellfed_displaced() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let wellfed = fix
+        .map
+        .stores
+        .spells
+        .get(WELLFED)
+        .cloned()
+        .expect("WELLFED fixture");
+    let food = fix
+        .map
+        .stores
+        .spells
+        .get(FOOD)
+        .cloned()
+        .expect("FOOD fixture");
+    fix.map.apply_spell_aura(
+        caster,
+        &wellfed,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: WellFed lands"
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &food,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "FOOD must displace WellFed (shared per-target class)"
+    );
+}
+
+/// AURA2-TRIAGE 536 arm 1: passive self-stack exception (Unit.cpp:3647-3666).
+/// Staging: B3-clone flagged passive, same caster twice.
+#[test]
+#[ignore = "aura2-triage: 536 passive self-stack"]
+fn probe_a2_536_passive_self_stack() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let mut s = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
+    s.id = 91803;
+    s.attributes |= 0x40; // ATTR_PASSIVE
+    s.stack_amount = 0;
+    s.proc_charges = 0;
+    fix.map
+        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!("536-passive-self-stack holders={}", holders.len());
+    assert_eq!(
+        holders.len(),
+        2,
+        "passive self-stack exception must coexist (oracle :3647-3666)"
+    );
+}
+
+/// AURA2-TRIAGE 540 (restaged per parent ruling): per-caster
+/// single-target tracking is same-caster/two-victim, NOT
+/// cross-caster/same-victim. The apply block
+/// (`Unit.cpp:3437-3466`) strips only the caster's own
+/// pairing auras on OTHER victims; `RemoveNotOwnSingleTargetAuras`
+/// (`Unit.cpp:3974-3988`) runs only at `RemoveFromWorld`
+/// (`Unit.cpp:8382`). The banked cross-caster/same-victim
+/// expectation was oracle-false (both holders stay in C++);
+/// the tail of this probe pins that coexistence so the false
+/// premise cannot regress.
+///
+/// Adopted by the JEF-540 fix (was banked `#[ignore]`d):
+/// same-caster/two-victim displacement, unregister, and
+/// the cross-caster coexistence pin all run green.
+#[test]
+fn probe_a2_540_single_target_displaces() {
+    // Staged spells are installed in the stores (the
+    // holder resolves its proto from the stores at
+    // apply, like production; `setup_with_stores`
+    // precedent: `probe_535_arm2_hot_rank_bounces`).
+    let mut stores = trace_stores();
+    let mut sa = stores.spells.get(B3).cloned().expect("B3 fixture");
+    sa.id = 91804;
+    sa.stack_amount = 0;
+    sa.proc_charges = 0;
+    sa.spell_family_name = 10;
+    sa.spell_icon_id = 7;
+    sa.custom = 0x100; // SPELL_CUSTOM_SINGLE_TARGET_AURA
+    let mut sb = sa.clone();
+    sb.id = 91805;
+    // `sc` for the false-premise pin: pairs under the
+    // single-target rule (equal family/icon) but dodges
+    // the IsNoStack arms (different visual defeats
+    // `:1195`, different misc defeats the identical-shape
+    // `:1224` arm).
+    let mut sc = sa.clone();
+    sc.id = 91806;
+    sc.spell_visual = 1;
+    sc.effects[0].misc_value = 1;
+    stores.spells.spells.insert(sa.id, sa);
+    stores.spells.spells.insert(sb.id, sb);
+    stores.spells.spells.insert(sc.id, sc);
+    let mut fix = setup_with_stores(stores);
+    let caster = fix.guids[2];
+    let other_caster = fix.guids[3];
+    let v1 = fix.guids[0];
+    let v2 = fix.guids[1];
+    assert!(v2.is_creature(), "second victim is the summoned creature");
+    let sa = fix
+        .map
+        .stores
+        .spells
+        .get(91804)
+        .cloned()
+        .expect("staged sa");
+    let sb = fix
+        .map
+        .stores
+        .spells
+        .get(91805)
+        .cloned()
+        .expect("staged sb");
+    // Same caster, first victim: lands and tracks.
+    fix.map
+        .apply_spell_aura(caster, &sa, v1, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(v1).len(),
+        1,
+        "precondition: first lands"
+    );
+    // Same caster, pairing spell, second victim: the old
+    // victim's holder is stripped, the new one lands.
+    fix.map
+        .apply_spell_aura(caster, &sb, v2, None, [None, None, None], false, false);
+    assert!(
+        fix.map.aura_holders(v1).is_empty(),
+        "old victim loses the pairing single-target holder"
+    );
+    assert_eq!(
+        fix.map.aura_holders(v2).len(),
+        1,
+        "new victim keeps the holder"
+    );
+    // Unregister leg: removing the new holder drops the
+    // tracking entry, so a later apply strips nothing.
+    fix.map.remove_auras_due_to_spell(v2, sb.id);
+    assert!(
+        !fix.map.single_cast_targets.contains_key(&(caster, sb.id)),
+        "holder removal unregisters the single-cast entry"
+    );
+    fix.map
+        .apply_spell_aura(caster, &sa, v1, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(v1).len(),
+        1,
+        "re-apply lands after unregister"
+    );
+    // False-premise pin: cross-caster same-victim pairing
+    // spells coexist when no exclusivity arm fires (no
+    // victim-side other-caster removal exists in the
+    // oracle).
+    let sc = fix
+        .map
+        .stores
+        .spells
+        .get(91806)
+        .cloned()
+        .expect("staged sc");
+    fix.map.apply_spell_aura(
+        other_caster,
+        &sc,
+        v1,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(v1).len(),
+        2,
+        "cross-caster same-victim pairs coexist absent an exclusivity arm (banked premise was oracle-false)"
+    );
+}

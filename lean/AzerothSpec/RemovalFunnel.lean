@@ -274,11 +274,13 @@ def cancelBySpell (holders : List Held) (spellId : Nat)
     false .cancel onEvent
 
 /-- Dispel type mask from the dispel effect's misc value
-(Rust effects.rs:1357-1363): negative or 7 means all types
-`0x3FE` (bits 1..9), below 31 the single bit, otherwise
+(Rust effects.rs:1363-1375; C++ `GetDispellMask`,
+SpellEntry.h:448-455): negative or 7 means all types
+`0x1E` (MAGIC/CURSE/DISEASE/POISON, `DISPEL_ALL_MASK`,
+SpellDefines.h:687), below 31 the single bit, otherwise
 nothing. -/
 def dispelMask (miscValue : Int) : Nat :=
-  if miscValue < 0 || miscValue = 7 then 0x3FE
+  if miscValue < 0 || miscValue = 7 then 0x1E
   else if miscValue < 31 then 2 ^ miscValue.toNat
   else 0
 
@@ -298,32 +300,36 @@ def dispelCandidate (friendly : Bool) (maskWord dispel : Nat)
     && !resisted
 
 /-- Candidate indices for one dispel effect, in stored
-order, capped at `count` (Rust effects.rs:1374-1410).
-`dispelOf` is the store extraction (spell to dispel type,
-`none` skips the holder); `resistedAt` gives the resist
-verdict per holder index. Stored order, not random — the
-Rust comment records that choice at the same site.
-(U-AUR-4: the C++ EffectDispel count/order was not read in
-the inventory.) -/
+order (Rust effects.rs:1376-1430; C++ `EffectDispel`,
+SpellEffects.cpp:2442-2496). `dispelOf` is the store
+extraction (spell to dispel type, `none` skips the holder);
+`resistedAt` gives the resist verdict per holder index.
+A zero `count` still attempts one dispel (:2443-2444), and
+each attempt — hit or resisted — is consumed (:2445-2469):
+the take runs over resist-blind candidates, then resisted
+picks are dropped without refunding the attempt. Stored
+order, not random — the Rust comment records that choice
+at the same site. -/
 def dispelCandidates (holders : List Held) (count : Nat)
     (miscValue : Int) (friendly : Bool)
     (dispelOf : Nat → Option Nat) (resistedAt : Nat → Bool) :
     List Nat :=
   let mask := dispelMask miscValue
-  let picked := (Aura.enumerate holders).filterMap (fun p =>
+  let cands := (Aura.enumerate holders).filterMap (fun p =>
     match dispelOf p.2.base.spellId with
     | none => none
     | some d =>
-      if dispelCandidate friendly mask d p.2.positive
-          (resistedAt p.1) then some p.1 else none)
-  picked.take count
+      if dispelCandidate friendly mask d p.2.positive false
+        then some p.1 else none)
+  let attempts := cands.take (if count == 0 then 1 else count)
+  attempts.filter (fun i => !resistedAt i)
 
 /-- One dispel effect (Rust `effect::DISPEL`,
-effects.rs:1356-1419): remove up to `count` candidate
-holders (the effect value after Rust's saturating `as
-usize` cast) back-to-front at Dispel mode. EXC-AUR-21
-(kept): dispel removes the whole holder — there is no
-per-effect dispel (EXC-AUR-20), so a multi-aura holder
+effects.rs:1353-1437): remove the surviving picks of up to
+`count` attempts (zero clamps to one; the effect value
+after Rust's `as usize` cast) back-to-front at Dispel mode.
+EXC-AUR-21 (kept): dispel removes the whole holder — there
+is no per-effect dispel (EXC-AUR-20), so a multi-aura holder
 loses every aura it carries to one dispel hit. -/
 def dispelByMask (holders : List Held) (count : Nat)
     (miscValue : Int) (friendly : Bool)
@@ -396,7 +402,10 @@ some effect slot is nonempty with implicit target A equal
 to UNIT_CASTER (1). EXC-AUR-25 (kept): this target-value
 heuristic stands in for C++ single-target tracking
 (Unit.cpp:3974-3988) — it is a save-side filter only, and
-no apply-side displacement reads it (`StackGate.gateStep`). -/
+no apply-side displacement reads it (`StackGate.gateStep`).
+Rust tracks single-target applies separately via the
+Custom `0x100` flag and a per-caster map, also unmodeled
+in the per-victim gate. -/
 def singleTargetShape (spell : SpellInfo) : Bool :=
   spell.effects.any (fun eff =>
     eff.effect ≠ 0 && eff.implicitTargetA = targetUnitCaster)

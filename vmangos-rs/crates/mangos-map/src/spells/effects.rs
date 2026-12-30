@@ -1350,19 +1350,23 @@ impl Map {
                 continue;
             }
             match eff.effect {
-                // Instant-kill: direct damage equal to
-                // current health, no armor. Dispel:
-                // candidates are holders whose spell
-                // dispel type is in the effect's mask;
-                // for MAGIC/POISON, positive auras stay
-                // on friendly targets and negative on
-                // hostile. Removes up to the effect value
-                // (per-aura resist roll below; stored
-                // order, not random, and no fail log —
-                // recorded).
+                // Dispel (`EffectDispel`,
+                // SpellEffects.cpp:2408-2537): candidates are
+                // holders whose spell dispel type is in the
+                // effect's mask — the all-mask covers
+                // MAGIC/CURSE/DISEASE/POISON only
+                // (`DISPEL_ALL_MASK`, SpellDefines.h:687);
+                // for MAGIC/POISON, positive auras stay on
+                // friendly targets and negative on hostile.
+                // A zero effect value still attempts one
+                // dispel (:2443-2444), and each attempt —
+                // hit or resisted — is consumed (:2445-2469),
+                // so a resisted pick never free-skips to the
+                // next holder. (Stored order, not random, and
+                // no fail log — recorded.)
                 effect::DISPEL => {
                     let dispel_mask: u32 = if eff.misc_value < 0 || eff.misc_value == 7 {
-                        0x3FE
+                        0x1E
                     } else if eff.misc_value < 31 {
                         1u32 << eff.misc_value
                     } else {
@@ -1378,11 +1382,13 @@ impl Map {
                         Some(caster),
                         applied_mods.as_deref_mut(),
                     ) as usize;
+                    // Oracle 0->1 clamp (:2443-2444).
+                    let mut attempts = count.max(1);
                     let mut remove: Vec<usize> = Vec::new();
                     let holders = self.aura_holders(victim);
                     {
                         for (idx, holder) in holders.iter().enumerate() {
-                            if remove.len() >= count {
+                            if attempts == 0 {
                                 break;
                             }
                             let Some(entry) = self.stores.spells.get(holder.spell_id).cloned()
@@ -1395,6 +1401,12 @@ impl Map {
                             if matches!(entry.dispel, 1 | 4) && holder.positive == friendly {
                                 continue;
                             }
+                            // The pick consumes the loop attempt even
+                            // when the roll below resists it
+                            // (`SpellEffects.cpp:2445-2469`: the stack
+                            // copy is decremented before the roll, so a
+                            // resist still spends the iteration).
+                            attempts -= 1;
                             // Dispel resist
                             // (`SpellEffects.cpp:2477`): the aura
                             // caster's resist-dispel spellmod over
