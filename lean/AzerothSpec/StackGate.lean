@@ -1079,13 +1079,16 @@ keys on. -/
 def heldPair (h : Held) : Nat × Nat := (h.base.spellId, h.base.caster)
 
 /-- One refreshed effect (C++ `Aura::Refresh` modifier copy,
-`SpellAuras.cpp:347-349`): the fresh modifier (aura name,
-amount, misc) lands on the held timing (period, timer,
-ticks — EXC-TMR-21). Absent on either side keeps the held
-slot: only existing auras refresh (`:310-312`), and the
-reapply builds exactly the spell's effects. Amounts here
-are the model's dummy inputs (`freshInputs`), as on fresh
-holders — real amounts are AU-seam state. -/
+`SpellAuras.cpp:347-349`, plus the periodic restart:
+`:313` zeroes `m_periodicTick` and `:316`
+`CalculatePeriodic` retimes to a full period — EXC-TMR-21
+CLOSED by JEF-498): the fresh modifier (aura name, amount,
+misc) lands on the held period; ticks restart at zero and
+the timer at a full period. Absent on either side keeps
+the held slot: only existing auras refresh (`:310-312`),
+and the reapply builds exactly the spell's effects.
+Amounts here are the model's dummy inputs (`freshInputs`),
+as on fresh holders — real amounts are AU-seam state. -/
 def refreshEffect (old fresh : Option Aura.EffectState) :
     Option Aura.EffectState :=
   match old, fresh with
@@ -1093,7 +1096,9 @@ def refreshEffect (old fresh : Option Aura.EffectState) :
       some { o with
         auraType := f.auraType
         amount := f.amount
-        miscValue := f.miscValue }
+        miscValue := f.miscValue
+        periodicTicks := 0
+        periodicTimer := (o.periodMs : Int) }
   | _, _ => old
 
 /-- Slot-wise refresh over the effect slots; a short fresh

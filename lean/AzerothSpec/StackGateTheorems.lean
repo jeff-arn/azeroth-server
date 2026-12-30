@@ -1141,14 +1141,15 @@ theorem held_projections (h : Held) :
   ⟨rfl, rfl, rfl⟩
 
 /-- A present pair refreshes field-wise: the fresh modifier
-(aura name, amount, misc) lands on the held timing (period,
-timer, ticks). -/
+(aura name, amount, misc) lands on the held period, and the
+periodic phase restarts (EXC-TMR-21 CLOSED by JEF-498) —
+zero ticks and a full-period timer. -/
 theorem refreshEffect_fields (o f : Aura.EffectState) :
     ∃ r, refreshEffect (some o) (some f) = some r ∧
       r.auraType = f.auraType ∧ r.amount = f.amount ∧
       r.miscValue = f.miscValue ∧ r.periodMs = o.periodMs ∧
-      r.periodicTimer = o.periodicTimer ∧
-      r.periodicTicks = o.periodicTicks := by
+      r.periodicTimer = (o.periodMs : Int) ∧
+      r.periodicTicks = 0 := by
   exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Absence on either side keeps the held slot. -/
