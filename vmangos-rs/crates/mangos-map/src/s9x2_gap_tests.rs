@@ -2800,6 +2800,7 @@ fn leg_454_enchant_stats_apply() {
         stores.item_prototypes.insert_enchantment_for_tests(
             mangos_world_data::item_enchantment::ItemEnchantmentEntry {
                 id: 1,
+                slot: 0,
                 effects: [
                     mangos_world_data::item_enchantment::ItemEnchantmentEffect {
                         effect_type:
@@ -3885,6 +3886,7 @@ fn probe_455_enchant_damage_applies() {
     fn damage_entry(id: u32) -> ItemEnchantmentEntry {
         ItemEnchantmentEntry {
             id,
+            slot: 0,
             effects: [
                 ItemEnchantmentEffect {
                     effect_type: ITEM_ENCHANTMENT_TYPE_DAMAGE,
@@ -3899,6 +3901,7 @@ fn probe_455_enchant_damage_applies() {
     fn totem_entry(id: u32) -> ItemEnchantmentEntry {
         ItemEnchantmentEntry {
             id,
+            slot: 0,
             effects: [
                 ItemEnchantmentEffect {
                     effect_type: ITEM_ENCHANTMENT_TYPE_TOTEM,

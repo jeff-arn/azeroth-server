@@ -2183,11 +2183,12 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
     // `SpellItemEnchantment.dbc` effect rows. This load reads raw
     // record fields instead of produced rows: 0 id, 1-3
     // `m_effect[3]`, 4-6 `m_effectPointsMin[3]`, 10-12
-    // `m_effectArg[3]` (`DBCStructure.h:631-642`; the
-    // `m_effectPointsMax[3]` columns 7-9 are unused in the
-    // oracle and skipped). Required table: an absent or
-    // unparsable file is a boot error like the rest —
-    // silent enchants would drop every enchant bonus.
+    // `m_effectArg[3]`, 23 `m_flags` (slot;
+    // `DBCStructure.h:631-642`; the `m_effectPointsMax[3]`
+    // columns 7-9 are unused in the oracle and skipped).
+    // Required table: an absent or unparsable file is a boot
+    // error like the rest — silent enchants would drop every
+    // enchant bonus.
     let item_enchantments = {
         let path = dbc_dir.join(formats::SPELL_ITEM_ENCHANTMENT.file);
         let bytes = std::fs::read(&path).map_err(|e| {
@@ -2225,6 +2226,7 @@ fn read_dbc_tables(data_dir: &DataDir, log: &Log) -> Result<DbcTables, ExitCode>
             entries.push(mangos_world_data::item_enchantment::ItemEnchantmentEntry {
                 id: record.u32(0).unwrap_or(0),
                 effects,
+                slot: record.u32(23).unwrap_or(0),
             });
         }
         mangos_world_data::item_enchantment::ItemEnchantments::from_entries(entries)

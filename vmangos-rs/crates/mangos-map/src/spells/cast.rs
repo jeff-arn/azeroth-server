@@ -54,6 +54,11 @@ const ITEM_CLASS_CONSUMABLE: u32 = 0;
 /// `NOT_TRADEABLE` on trade-slot items
 /// (`Spell.cpp:7407-7408,7428-7429`).
 const SPELL_ATTR_EX2_ENCHANT_OWN_ITEM_ONLY: u32 = 0x0000_2000;
+/// `ENCHANTMENT_CAN_SOULBOUND` (`ItemDefines.h:173`): a
+/// misc-selected enchant id carrying this `m_flags` slot bit
+/// fails `NOT_TRADEABLE` on trade-slot items
+/// (`Spell.cpp:7414-7415,7435-7436`).
+const ENCHANTMENT_CAN_SOULBOUND: u32 = 0x01;
 /// `ITEM_FLAG_NO_DISENCHANT` (`ItemPrototype.h:79`): a
 /// flagged template fails `CANT_BE_DISENCHANTED` even with
 /// a nonzero `DisenchantID` (`Spell.cpp:7457`).
@@ -3274,18 +3279,19 @@ impl Map {
         // (`:7404-7416`, `:7425-7437`) fires on the
         // `ENCHANT_OWN_ITEM_ONLY` attribute bit. Trade
         // plumbing is unmodeled (`in_trade_items` is empty
-        // everywhere staged), so any present item stands in
-        // for the trade slot (probe-pinned simplification: an
-        // owned own-item-only enchant passes in the oracle
-        // and fails here — named residual). Past the
+        // everywhere staged — populating it stays JEF-581),
+        // so any present item stands in for the trade slot
+        // (probe-pinned simplification: an owned
+        // own-item-only enchant passes in the oracle and
+        // fails here — named residual). Past the
         // attribute bit, a trade-marked item resolves its
         // misc-selected enchant id in the DBC table: an
         // unknown id fails `ERROR` (`:7411-7413`,
-        // `:7432-7434`); a known id passes (the soulbound
-        // `slot` gate, `:7414-7415`, is OUT: the
-        // `ItemEnchantments` store carries no `slot` column —
-        // named residual). `ENCHANT_HELD_ITEM` carries no
-        // gate (`:7440-7442`).
+        // `:7432-7434`); a known id whose `m_flags` slot
+        // carries `ENCHANTMENT_CAN_SOULBOUND` fails
+        // `NOT_TRADEABLE` (`:7414-7415`, `:7435-7436`),
+        // otherwise it passes. `ENCHANT_HELD_ITEM` carries
+        // no gate (`:7440-7442`).
         for eff in &spell.effects {
             if eff.effect != effect::ENCHANT_ITEM && eff.effect != effect::ENCHANT_ITEM_TEMPORARY {
                 continue;
@@ -3316,15 +3322,14 @@ impl Map {
             if let CastTarget::Item(item_guid) = target
                 && self.in_trade_items.contains(&item_guid.counter())
             {
-                let known = u32::try_from(eff.misc_value).is_ok_and(|id| {
-                    self.stores
-                        .item_prototypes
-                        .item_enchantments()
-                        .get(id)
-                        .is_some()
-                });
-                if !known {
+                let entry = u32::try_from(eff.misc_value)
+                    .ok()
+                    .and_then(|id| self.stores.item_prototypes.item_enchantments().get(id));
+                let Some(entry) = entry else {
                     return Some(cast_result::FAILED_ERROR);
+                };
+                if entry.slot & ENCHANTMENT_CAN_SOULBOUND != 0 {
+                    return Some(cast_result::FAILED_NOT_TRADEABLE);
                 }
             }
         }

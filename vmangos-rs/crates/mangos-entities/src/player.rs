@@ -4123,6 +4123,7 @@ mod probe_drv18_tests {
         });
         tables.insert_enchantment_for_tests(ItemEnchantmentEntry {
             id: 9,
+            slot: 0,
             effects: [
                 ItemEnchantmentEffect {
                     effect_type: ITEM_ENCHANTMENT_TYPE_TOTEM,

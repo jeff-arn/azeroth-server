@@ -10834,6 +10834,80 @@ fn probe_410_gat16c_enchant_not_tradeable_fails_63() {
     assert_eq!(packets[0][5], 63, "wire byte must be 63");
 }
 
+/// JEF-582 ARM 4 soulbound-slot gate: a trade-marked item with a KNOWN
+/// misc-selected enchant id whose `m_flags` slot carries
+/// `ENCHANTMENT_CAN_SOULBOUND` (0x01, `ItemDefines.h:173`) must fail
+/// `NOT_TRADEABLE` (63, first-hand `SpellDefines.h:423`) — C++
+/// `pEnchant->slot & ENCHANTMENT_CAN_SOULBOUND`
+/// (`Spell.cpp:7414-7415`, temporary arm `:7435-7436`). Staging mirrors
+/// the temporary ARM-4 RED probe exactly (spell 91831, effect 53 +
+/// misc 91732, EX2 clear, `base_level` 1, proto 91810 `item_level` 20,
+/// row guid 7010, seed 41083, guid marked in `in_trade_items`), plus
+/// the staged soulbound slot row (`slot: 0x01`) the store previously
+/// lacked. RED pre-fix: `Started` (quoted `/tmp/arm4_red.log`).
+#[test]
+fn probe_582_arm4_enchant_soulbound_trade_fails_63() {
+    let mut stores = trace_stores();
+    let mut row = gate_spell(91831);
+    row.attributes_ex2 = 0;
+    row.base_level = 1;
+    let mut fx = fx1(53, 6, 0);
+    fx.misc_value = 91732;
+    row.effects[0] = fx;
+    stores.spells.spells.insert(row.id, row);
+    stores.item_prototypes.insert_for_tests(ItemPrototype {
+        item_id: 91810,
+        item_level: 20,
+        ..Default::default()
+    });
+    stores.item_prototypes.insert_enchantment_for_tests(
+        mangos_world_data::item_enchantment::ItemEnchantmentEntry {
+            id: 91732,
+            slot: 0x01,
+            effects: [mangos_world_data::item_enchantment::ItemEnchantmentEffect::default(); 3],
+        },
+    );
+    let mut fix = setup_with_stores(stores, 41083);
+    let p1 = fix.p1;
+    let p2 = fix.p2;
+    fix.map.now_ms = 0;
+    park_duel(&mut fix, p1, p2);
+    set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+    set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+    set_class(&mut fix, p1, 8);
+    teach_only(&mut fix, p1, 91831);
+    set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+    let inv = &mut fix
+        .map
+        .player_mut(p1)
+        .expect("caster player")
+        .deferred
+        .inventory;
+    inv.clear();
+    inv.push(gat16_row(7010, 91810, 1, 5, ""));
+    fix.map
+        .in_trade_items
+        .insert(gat16_item_guid(7010).counter());
+    let _ = fix.map.drain_events();
+    let outcome = fix.map.cast_spell(
+        p1,
+        91831,
+        CastTarget::Item(gat16_item_guid(7010)),
+        CastOptions {
+            ..Default::default()
+        },
+    );
+    eprintln!("ARM-4 soulbound-slot-trade => {outcome:?}");
+    assert_eq!(
+        outcome,
+        CastOutcome::Failed(63),
+        "soulbound-slot trade enchant must fail 63"
+    );
+    let packets = cast_result_packets(&mut fix);
+    assert_eq!(packets.len(), 1, "one cast-result packet");
+    assert_eq!(packets[0][5], 63, "wire byte must be 63");
+}
+
 /// JEF-410 GAT-16c enchant held-item pin: `ENCHANT_HELD_ITEM` (92) explicitly
 /// skips the item-existence errors (`Spell.cpp:7440-7442`). Staging: spell
 /// 91825 (effect 92, caster-centered mode 1) at `SelfCast` — Rust mode-1 arm

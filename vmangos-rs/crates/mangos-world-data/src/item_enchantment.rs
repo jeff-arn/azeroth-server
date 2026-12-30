@@ -3,7 +3,8 @@
 //! Weapons and armor carry enchant ids in the row text; the equip refresh
 //! resolves each id here and applies the stat, resistance, and equip-spell
 //! effects (C++ `Player::ApplyEnchantment`, `Player.cpp:11671-11815`).
-//! Only the effect columns are kept — names stay in the DBC (DBC
+//! Only the effect columns plus the `m_flags` slot column (23)
+//! are kept — names stay in the DBC (DBC
 //! `SpellItemEnchantmentEntry`, `DBCStructure.h:631-642`).
 //!
 //! Like the other DBC mirrors in this crate, this store stays free of the
@@ -56,6 +57,12 @@ pub struct ItemEnchantmentEntry {
     pub id: u32,
     /// The three effects (`type/amount/spellid[3]`).
     pub effects: [ItemEnchantmentEffect; MAX_ENCHANTMENT_EFFECTS],
+    /// Enchant flags (`slot`, `m_flags`, DBC column 23;
+    /// `DBCStructure.h:641`). Bit 0 (`ENCHANTMENT_CAN_SOULBOUND`,
+    /// `ItemDefines.h:173`) marks enchants that bind the item and
+    /// is read by the enchant gate (`Spell.cpp:7414-7415`,
+    /// `:7435-7436`). Zero where the source row carried no flags.
+    pub slot: u32,
 }
 
 /// Loaded enchantment rows by enchant id.
@@ -112,6 +119,7 @@ mod tests {
     fn store_resolves_enchant_rows() {
         let stores = ItemEnchantments::from_entries_for_tests([ItemEnchantmentEntry {
             id: 1,
+            slot: 0,
             effects: [
                 ItemEnchantmentEffect {
                     effect_type: ITEM_ENCHANTMENT_TYPE_STAT,
