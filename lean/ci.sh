@@ -287,6 +287,30 @@ run_pool() {
     if [ "$failed" -ne 0 ]; then exit 1; fi
 }
 
+# Hash of everything that can change this gate's outcome: HEAD, the
+# tracked diff under lean/ and vmangos-rs/, and untracked files there.
+# Printed by `stamp-hash`; stamped on full success so the pre-commit
+# hook can skip re-running this exact gate on a bit-identical tree.
+gate_input_hash() {
+    (cd "$ROOT" && {
+        git rev-parse HEAD
+        git diff HEAD -- lean vmangos-rs
+        git ls-files --others --exclude-standard -- lean vmangos-rs \
+            | while IFS= read -r f; do
+                [ -f "$f" ] && shasum -a 256 "$f"
+            done
+    } 2>/dev/null | shasum -a 256 | awk '{print $1}')
+}
+
+write_gate_stamp() {
+    local gd h
+    gd="$(cd "$ROOT" && git rev-parse --git-dir 2>/dev/null)" || gd=""
+    h="$(gate_input_hash)"
+    [ -n "$gd" ] && [ -n "$h" ] || return 0
+    case "$gd" in /*) ;; *) gd="$ROOT/$gd" ;; esac
+    printf '%s %s\n' "$h" "$(date +%s)" >"$gd/lean-gate.stamp" || true
+}
+
 # Full gate: leg1 and leg2 stay sequential (leg2's warning pin reads
 # its own build log), then one hoisted oracle build feeds the pooled
 # DRT legs. The checks are exactly the sequential ones.
@@ -305,6 +329,7 @@ run_all() {
         leg11:leg11_threat_trace_drt leg12:leg12_gate_trace_drt \
         leg13:leg13_honor_vector_drt leg14:leg14_coeff_vector_drt \
         leg15:leg15_derived_vector_drt leg16:leg16_regen_mixed_drt
+    write_gate_stamp
 }
 
 leg1_sorry_grep() {
@@ -835,6 +860,7 @@ case "${1:-all}" in
     leg14) leg14_coeff_vector_drt ;;
     leg15) leg15_derived_vector_drt ;;
     leg16) leg16_regen_mixed_drt ;;
+    stamp-hash) gate_input_hash ;;
     all) run_all ;;
-    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|leg16|all]" >&2; exit 2 ;;
+    *) echo "usage: $0 [leg1|leg2|leg3|leg4|leg5|leg6|leg7|leg8|leg9|leg10|leg11|leg12|leg13|leg14|leg15|leg16|stamp-hash|all]" >&2; exit 2 ;;
 esac

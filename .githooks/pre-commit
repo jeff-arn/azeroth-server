@@ -306,6 +306,91 @@ find_clang_format() {
     return 1
 }
 
+# Scoped cargo test selection: staged crate changes test as the changed
+# crates plus their reverse-dependency closure (all dep kinds, from
+# cargo metadata). Anything the mapping cannot prove safe — workspace
+# manifests, lockfile, toolchain, build.rs, non-crate Rust paths, missing
+# python3/cargo metadata — falls back to the full workspace. The full
+# workspace suite still runs on GitHub CI at push.
+compute_cargo_test_scope() {
+    local scope
+    if ! command -v python3 >/dev/null 2>&1; then
+        printf '%s' "--workspace"
+        return 0
+    fi
+    scope=$(STAGED_ALL="$STAGED_ALL" REPO_ROOT="$REPO_ROOT" \
+        CARGO_BIN_PATH="$CARGO_BIN" python3 - <<'PYEOF' 2>/dev/null
+import json, os, subprocess, sys
+
+def main():
+    root = os.environ["REPO_ROOT"]
+    cargo = os.environ.get("CARGO_BIN_PATH") or "cargo"
+    staged = [l for l in os.environ.get("STAGED_ALL", "").splitlines() if l]
+    fail_closed = {
+        "vmangos-rs/Cargo.toml", "vmangos-rs/Cargo.lock",
+        "vmangos-rs/rust-toolchain.toml", "vmangos-rs/rustfmt.toml",
+        "vmangos-rs/ci.sh",
+    }
+    seeds_paths = []
+    for f in staged:
+        if not f.startswith("vmangos-rs/"):
+            continue
+        if f in fail_closed or f.endswith("/Cargo.toml") or f.endswith("/build.rs"):
+            return "--workspace"
+        if not f.startswith("vmangos-rs/crates/"):
+            return "--workspace"
+        seeds_paths.append(f)
+    if not seeds_paths:
+        return "--workspace"
+    try:
+        out = subprocess.run(
+            [cargo, "metadata", "--locked", "--offline",
+             "--format-version", "1",
+             "--manifest-path", os.path.join(root, "vmangos-rs/Cargo.toml")],
+            capture_output=True, text=True, timeout=180)
+        meta = json.loads(out.stdout)
+    except Exception:
+        return "--workspace"
+    members = set(meta["workspace_members"])
+    pkgs = {p["id"]: p for p in meta["packages"] if p["id"] in members}
+    by_dir = {}
+    for p in pkgs.values():
+        by_dir[os.path.relpath(os.path.dirname(p["manifest_path"]), root)] = p["name"]
+    by_name = {p["name"] for p in pkgs.values()}
+    seeds = set()
+    for f in seeds_paths:
+        hit = None
+        for d, name in by_dir.items():
+            if f == d or f.startswith(d + "/"):
+                if hit is None or len(d) > len(hit[0]):
+                    hit = (d, name)
+        if hit is None:
+            return "--workspace"
+        seeds.add(hit[1])
+    rev = {}
+    for p in pkgs.values():
+        for dep in p.get("dependencies", []):
+            if dep["name"] in by_name:
+                rev.setdefault(dep["name"], set()).add(p["name"])
+    closure = set(seeds)
+    frontier = list(seeds)
+    while frontier:
+        n = frontier.pop()
+        for dependent in rev.get(n, ()):
+            if dependent not in closure:
+                closure.add(dependent)
+                frontier.append(dependent)
+    return " ".join("-p " + n for n in sorted(closure))
+
+print(main())
+PYEOF
+)
+    case "$scope" in
+        --workspace|-p\ *) printf '%s' "$scope" ;;
+        *) printf '%s' "--workspace" ;;
+    esac
+}
+
 # ----------------------------------------------------------------------------
 # 1) gitleaks — hard fail if missing
 # ----------------------------------------------------------------------------
@@ -352,8 +437,10 @@ if [ "$RUST_RELEVANT" -eq 1 ]; then
         fail "Rust clippy failed. Fix the warnings above, then re-stage."
     fi
 
-    echo "pre-commit: running Rust unit tests..."
-    if ! (cd vmangos-rs && "$CARGO_BIN" test --locked --workspace --lib --tests --bins); then
+    TEST_SCOPE=$(compute_cargo_test_scope)
+    echo "pre-commit: running Rust unit tests (scope: $TEST_SCOPE)..."
+    # Intentional word splitting: $TEST_SCOPE is a flag list.
+    if ! (cd vmangos-rs && "$CARGO_BIN" test --locked $TEST_SCOPE --lib --tests --bins); then
         fail "Rust unit tests failed. Fix the failures above, then re-stage."
     fi
 fi
@@ -460,9 +547,24 @@ if [ "$LEAN_RELEVANT" -eq 1 ]; then
     CARGO_BIN=$(executable_path cargo)
     [ -n "$CARGO_BIN" ] || fail "cargo not found. Legs 3-4 of the Lean gate run Rust differential tests; install the Rust toolchain pinned in vmangos-rs/rust-toolchain.toml."
 
-    echo "pre-commit: running Lean verification gate..."
-    if ! bash lean/ci.sh; then
-        fail "Lean verification gate failed. Fix the failures above, then re-stage."
+    # Skip only when a full gate run already passed on this exact tree:
+    # lean/ci.sh stamps a hash of its inputs on success; any mismatch,
+    # missing stamp, or tooling error re-runs the gate (fail-closed).
+    GATE_HASH=$(bash lean/ci.sh stamp-hash 2>/dev/null || true)
+    GATE_STAMP="$(git rev-parse --git-dir 2>/dev/null)/lean-gate.stamp"
+    case "$GATE_STAMP" in /*) ;; *) GATE_STAMP="$REPO_ROOT/$GATE_STAMP" ;; esac
+    GATE_SKIP=0
+    if [ -n "$GATE_HASH" ] && [ -f "$GATE_STAMP" ] \
+        && [ "$(awk '{print $1}' "$GATE_STAMP")" = "$GATE_HASH" ]; then
+        GATE_SKIP=1
+    fi
+    if [ "$GATE_SKIP" -eq 1 ]; then
+        echo "pre-commit: Lean gate SKIPPED — full gate already passed on this exact tree (stamp $(printf '%.12s' "$GATE_HASH"))."
+    else
+        echo "pre-commit: running Lean verification gate..."
+        if ! bash lean/ci.sh; then
+            fail "Lean verification gate failed. Fix the failures above, then re-stage."
+        fi
     fi
 fi
 
