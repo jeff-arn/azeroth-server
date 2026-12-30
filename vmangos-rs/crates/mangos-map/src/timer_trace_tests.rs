@@ -710,7 +710,9 @@ fn trace_stores() -> WorldStores {
     spells.push(aura(A4, DUR_5000B, aura_type::DUMMY, 2000));
     {
         let mut a5 = aura(A5, 0, aura_type::PERIODIC_DAMAGE, 2000);
-        a5.duration_index = 0; // missing row reads raw 0 (permanent)
+        a5.duration_index = 0; // missing row reads raw 0, clamped to
+        // 300/300 by the ctor clamp (SpellAuras.cpp:6531-6543) —
+        // NOT permanent (permanent is duration -1)
         spells.push(a5);
     }
     spells.push(aura(A6, DUR_5000B, aura_type::PERIODIC_TRIGGER_SPELL, 0));
