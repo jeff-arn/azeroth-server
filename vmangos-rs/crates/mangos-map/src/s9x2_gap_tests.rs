@@ -4772,7 +4772,7 @@ fn b5b_apply_bp0(
 }
 
 #[test]
-#[ignore = "T3-548 STOP-banked: clamp reroutes re-cast refresh-vs-fresh; trigger-routing question (sting absent yet no 19486 reset) needs its own slice — instrumentation kept as evidence."]
+#[allow(clippy::too_many_lines)]
 fn probe_456_scorpid_refresh_resets_19486() {
     // DRV-27 refresh round-trip (coordinator-ordered):
     // a re-cast sting strips 19486 and re-casts it at
@@ -4836,8 +4836,11 @@ fn probe_456_scorpid_refresh_resets_19486() {
         STING_19486_DUR_MS - 5_000,
         "tick must run the 19486 clock down"
     );
-    // Re-cast the sting: the refresh arm resets the
-    // 19486 clock to full (strip + re-trigger).
+    // Re-cast the sting: the fresh apply re-fires the trigger and
+    // resets 19486 (same handler as the refresh unapply/reapply).
+    // JEF-587: re-stage the talent (crafted 0-row expires under the
+    // tick; the C++ talent aura persists) — sting stays absent.
+    b5b_apply_bp0(&mut map, caster, &scripts, caster, 1);
     // JEF-548 instrumentation (routing fact, no prod change):
     // is the old sting holder present at re-cast, and what are
     // the 19486 clocks around it?
