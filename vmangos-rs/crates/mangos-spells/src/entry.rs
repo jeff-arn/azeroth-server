@@ -2033,6 +2033,51 @@ impl SpellEntry {
         0
     }
 
+    /// `SpellMgr::IsRankSpellDueToSpell` (`SpellMgr.cpp:843-862`,
+    /// JEF-533): true when the two spells are ranks of one chain —
+    /// the generic same-family/same-icon/same-visual clause, else
+    /// the shared chain head. Drives the `NoStack` disjunct
+    /// (`:1203-1207`), the `:3762-3766` carve-out gate, the
+    /// `:3772-3775` sub-veto, and the `:3653-3661` passive
+    /// fallthrough.
+    #[must_use]
+    pub fn is_rank_spell_due_to_spell(&self, other: &SpellEntry, store: &SpellStore) -> bool {
+        use crate::defines::aura as aura_type;
+
+        // Same spell is never its own rank (`:846-848`).
+        if self.id == other.id {
+            return false;
+        }
+        // Generic clause (`:849-857`): same family, flags, icon,
+        // and visual on a non-generic family with identical
+        // effect-0/aura-0 (icon > 1; flat-modifier pairs also
+        // need the misc value).
+        if self.spell_family_name == other.spell_family_name
+            && self.spell_family_flags == other.spell_family_flags
+            && self.spell_icon_id == other.spell_icon_id
+            && self.spell_visual == other.spell_visual
+            && self.spell_family_name != 0 // != SPELLFAMILY_GENERIC
+            && self.effects[0].effect == other.effects[0].effect
+            && self.effects[0].apply_aura_name == other.effects[0].apply_aura_name
+            && self.spell_icon_id > 1
+            && (self.effects[0].apply_aura_name != aura_type::ADD_FLAT_MODIFIER
+                || self.effects[0].misc_value == other.effects[0].misc_value)
+        {
+            // Same modifier on disjoint item sets still keys on
+            // the chain (`:852-856`).
+            if self.effects[0].apply_aura_name == aura_type::ADD_FLAT_MODIFIER
+                && self.effects[0].item_type != 0
+                && other.effects[0].item_type != 0
+                && (self.effects[0].item_type & other.effects[0].item_type) == 0
+            {
+                return store.first_spell_in_chain(self.id) == store.first_spell_in_chain(other.id);
+            }
+            return true;
+        }
+        // Chain fallback (`:860-861`).
+        store.first_spell_in_chain(self.id) == store.first_spell_in_chain(other.id)
+    }
+
     /// `SpellMgr::IsNoStackSpellDueToSpell` (`SpellMgr.cpp:865-1241`,
     /// JEF-535 arm1): true when the two spells refuse to stack at
     /// all. The exclusivity scan consults it after the spec and
@@ -2042,10 +2087,9 @@ impl SpellEntry {
     /// pre-check, `SpellMgr.cpp:868`, landed with JEF-535 arm2
     /// once the group tables existed):
     /// * the `IsRankSpellDueToSpell` disjunct (`SpellMgr.cpp:1203-1207`)
-    ///   stays with JEF-533 (reading B: porting it without the
-    ///   `:3762-3766` periodic-damage cross-caster carve-out would be
-    ///   oracle-false the other way; same-caster non-buff rank
-    ///   chains keep coexisting under EXC-AUR-7);
+    ///   landed with JEF-533 (chain clause + generic-shape clause;
+    ///   the `:3762-3766` periodic-damage cross-caster carve-out
+    ///   rides the scan, not the predicate);
     /// * the client-build-gated arms (1.6.1 Demon Armor stacking,
     ///   1.7.1 Sayge exception) are compiled out at 1.12.1
     ///   (`SUPPORTED_CLIENT_BUILD`, `options.cmake:11`), named at
@@ -2472,9 +2516,13 @@ impl SpellEntry {
                 return true;
             }
         }
-        // `IsRankSpellDueToSpell` disjunct (`:1203-1207`): NOT
-        // ported (reading B, JEF-533 owns it with the `:3762-3766`
-        // periodic-damage cross-caster carve-out).
+        // `IsRankSpellDueToSpell` disjunct (`:1203-1207`, JEF-533):
+        // ranks of one chain never stack (the `:3762-3766`
+        // periodic-damage cross-caster carve-out rides the scan,
+        // not the predicate).
+        if self.is_rank_spell_due_to_spell(other, store) {
+            return true;
+        }
         if self.spell_family_name == 0 || other.spell_family_name == 0 {
             return false;
         }
@@ -3780,8 +3828,9 @@ mod spell_specific_tests {
             row.effects[0].apply_aura_name = aura_type::DUMMY;
         }
         assert!(!dummy_a.is_no_stack_spell_due_to_spell(&dummy_b, &store));
-        // Reading B: chain rank alone never fires (JEF-533 owns the
-        // IsRank disjunct with the periodic-damage carve-out).
+        // Unchained family-0 damage pair still stacks: no chain
+        // rows live in this default store, so JEF-533's `IsRank`
+        // finds neither the chain nor the generic clause.
         let mut chain_hi = nsrow(9311);
         chain_hi.spell_family_name = 0;
         let mut chain_lo = nsrow(9310);
@@ -3789,6 +3838,58 @@ mod spell_specific_tests {
         chain_lo.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
         chain_hi.effects[0].apply_aura_name = aura_type::PERIODIC_DAMAGE;
         assert!(!chain_lo.is_no_stack_spell_due_to_spell(&chain_hi, &store));
+    }
+
+    /// JEF-533: `IsRankSpellDueToSpell` pins (`SpellMgr.cpp:843-862`).
+    /// Chain ranks fire through the table; the generic
+    /// same-family/same-icon clause fires unchained; the same id
+    /// never fires; icon-1 and generic families fall back to the
+    /// chain (false without one).
+    #[test]
+    fn is_rank_spell_due_to_spell_pins() {
+        let mut store = SpellStore::default();
+        store.spell_chains.insert(
+            9310,
+            SpellChainNode {
+                prev: 0,
+                first: 9310,
+                rank: 1,
+                req: 0,
+            },
+        );
+        store.spell_chains.insert(
+            9311,
+            SpellChainNode {
+                prev: 9310,
+                first: 9310,
+                rank: 2,
+                req: 0,
+            },
+        );
+        let lo = nsrow(9310);
+        let hi = nsrow(9311);
+        assert!(hi.is_rank_spell_due_to_spell(&lo, &store));
+        assert!(lo.is_rank_spell_due_to_spell(&hi, &store));
+        assert!(!lo.is_rank_spell_due_to_spell(&lo, &store));
+        // Generic clause: same family/flags/icon/visual on a
+        // non-generic family, unchained.
+        let mut generic_new = nsrow(91826);
+        let mut generic_held = nsrow(91827);
+        for row in [&mut generic_new, &mut generic_held] {
+            row.spell_family_name = 3;
+            row.spell_family_flags = 0x1;
+            row.spell_icon_id = 999;
+            row.spell_visual = 5;
+        }
+        generic_new.effects[0].base_points = 10;
+        generic_held.effects[0].base_points = 20;
+        assert!(generic_new.is_rank_spell_due_to_spell(&generic_held, &store));
+        // Icon 1 never carries the generic clause.
+        generic_held.spell_icon_id = 1;
+        generic_new.spell_icon_id = 1;
+        assert!(!generic_new.is_rank_spell_due_to_spell(&generic_held, &store));
+        // Unrelated unchained pair: neither clause fires.
+        assert!(!nsrow(9401).is_rank_spell_due_to_spell(&nsrow(9402), &store));
     }
 
     #[test]

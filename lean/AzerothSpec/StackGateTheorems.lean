@@ -1799,10 +1799,12 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
       (customAllowStackBetweenCaster |||
         customSeparateAuraPerCaster) = false)
     (hPass : passiveCrossCasterPass store new new.id = false)
+    (hAttr : hasBit new.attributes
+      (attrPassive ||| attrDoNotDisplay) = false)
     (hRep : sameSpellReplaces new h.base.effects = true) :
     scanOne store chains caster new h =
       .allows [(new.id, h.base.caster)] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hAttr, hRep]
 
 /-- P-AUR-3/P-AUR-10: a stacking same-spell shape (a DoT) leaves
 the other caster's holder standing. -/
@@ -1848,19 +1850,26 @@ theorem scanOne_trigger_held_to_new {store : List SpellInfo}
   simp [scanOne, hId, hLook, hTrig2]
 
 /-- P-AUR-5: a held passive from another caster is out of play
-entirely. -/
+when neither side carries a party-aura effect (C++
+`:3649-3651`, JEF-536 arm 2; PARTY-involved pairs consult
+ranks under JEF-533 arm 3). -/
 theorem scanOne_passive_diff_caster {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} {proto : SpellInfo} (hId : h.base.spellId ≠ new.id)
     (hLook : lookupSpell store h.base.spellId = some proto)
     (hPass : hasBit proto.attributes
       (attrPassive ||| attrDoNotDisplay) = true)
-    (hCaster : h.base.caster ≠ caster) :
+    (hCaster : h.base.caster ≠ caster)
+    (hParty : (new.effects.any
+      (fun eff => eff.effect = effectApplyAreaAuraParty)
+        || proto.effects.any
+      (fun eff => eff.effect = effectApplyAreaAuraParty)) = false) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hLook, hPass, hCaster]
+  simp [scanOne, hId, hLook, hPass, hCaster, hParty]
 
-/-- P-AUR-5: a held passive from the same caster but unchained
-is also out of play. -/
+/-- P-AUR-5: a held passive from the same caster but off-chain
+is also out of play (the `:3655` gate is `IsRank`, JEF-533
+arm 3). -/
 theorem scanOne_passive_unchained {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} {proto : SpellInfo} (hId : h.base.spellId ≠ new.id)
@@ -1868,12 +1877,13 @@ theorem scanOne_passive_unchained {store : List SpellInfo}
     (hPass : hasBit proto.attributes
       (attrPassive ||| attrDoNotDisplay) = true)
     (hCaster : h.base.caster = caster)
-    (hChain : sameChain chains new.id h.base.spellId = false) :
+    (hRank : isRankSpellDueToSpell chains new proto = false) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hLook, hPass, hCaster, hChain]
+  simp [scanOne, hId, hLook, hPass, hCaster, hRank]
 
-/-- P-AUR-5: a weaker new rank against a chained same-caster
-passive blocks with `passiveRank`. -/
+/-- P-AUR-5: a weaker new rank against an `IsRank` same-caster
+passive blocks with `passiveRank` (the `:3655` gate is
+`IsRank`, chain or generic shape, JEF-533 arm 3). -/
 theorem scanOne_passive_weaker_blocks {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} {proto : SpellInfo} (hId : h.base.spellId ≠ new.id)
@@ -1884,11 +1894,11 @@ theorem scanOne_passive_weaker_blocks {store : List SpellInfo}
     (hPass : hasBit proto.attributes
       (attrPassive ||| attrDoNotDisplay) = true)
     (hCaster : h.base.caster = caster)
-    (hChain : sameChain chains new.id h.base.spellId = true)
-    (hRank : compareAuraRanks new proto < 0) :
+    (hRank : isRankSpellDueToSpell chains new proto = true)
+    (hCmp : compareAuraRanks new proto < 0) :
     scanOne store chains caster new h = .blockedBy .passiveRank := by
-  simp [scanOne, hId, hLook, hTrig, hTrig2, hPass, hCaster, hChain,
-    hRank]
+  simp [scanOne, hId, hLook, hTrig, hTrig2, hPass, hCaster, hRank,
+    hCmp]
 
 /-- Fixture: a stronger blessing of the `blessingSpell` chain
 (base points 20). -/
@@ -1931,6 +1941,42 @@ theorem scanOne_blessing_pins :
 caster coexists (C++ `Unit.cpp:3646-3666`). -/
 theorem scanOne_passive_cross_caster_pin :
     scanOne gateStore [] 9 passiveBuff (mkHeld 500 7) =
+      .allows [] := by
+  decide
+
+/-- Fixture: a party-aura effect slot with a `SPELL_AURA_NONE`
+aura name (area auras build no slot, like the harness rows),
+the JEF-533 arm-3 PARTY-involved shape. -/
+def partySlot : EffectInfo where
+  effect := effectApplyAreaAuraParty
+  applyAuraName := 0
+  basePoints := 0
+  baseDice := 0
+  implicitTargetA := targetUnitCaster
+  implicitTargetB := 0
+  triggerSpell := 0
+
+/-- Fixture: a passive buff carrying the party-aura effect. -/
+def passiveParty : SpellInfo :=
+  { passiveBuff with
+    id := 501
+    effects := passiveBuff.effects ++ [partySlot] }
+
+/-- JEF-533 arm-3 pin: a same-spell passive PARTY-involved pair
+from another caster coexists (`Unit.cpp:3664` else arm;
+`IsRank` is vacuous for identical ids). -/
+theorem scanOne_same_spell_passive_pin :
+    scanOne (gateStore ++ [passiveParty]) [] 9 passiveParty
+        (mkHeld 501 7) = .allows [] := by
+  decide
+
+/-- JEF-533 arm-2 pin: periodic-damage ranks from different
+casters for the same chain coexist (C++
+`Unit.cpp:3762-3766` carve-out). -/
+theorem scanOne_dot_carveout_pin :
+    scanOne [dotSpell, { dotSpell with id := 201 }]
+        [⟨200, 200, 1⟩, ⟨201, 200, 2⟩] 9
+        ({ dotSpell with id := 201 }) (mkHeld 200 7) =
       .allows [] := by
   decide
 
@@ -2196,6 +2242,11 @@ theorem scanOne_noStackRank_veto_pins :
         (mkHeld 710 7) = .allows [(710, 7)] := by
   decide
 
+set_option linter.flexible false in
+-- The JEF-533 fallthrough equation is inaccessible, so the
+-- proof below reverts the holder to split it; that sequence
+-- trips the flexible-tactic linter, silenced for this theorem
+-- only.
 /-- Scan shape: an allowing `scanOne` displaces nothing or
 exactly the scanned holder's own pair. This is what makes the
 holder-set exclusivity corollaries below go through: a holder
@@ -2211,6 +2262,17 @@ theorem scanOne_allows_shape {store : List SpellInfo}
   all_goals repeat' split at hh
   all_goals cases hh
   all_goals simp_all [heldPair]
+  -- The restructured passive gate (JEF-533 arm 3) leaves its
+  -- branch tree in an inaccessible fallthrough equation;
+  -- revert the holder to reintroduce that equation accessibly,
+  -- then split it.
+  revert h
+  intro h hne htrig hlook hgate
+  obtain ⟨hA, hITE⟩ := hgate
+  split at hITE
+  all_goals simp_all
+  split at hITE
+  all_goals simp_all
 
 /-! ## Spell groups (P-AUR-18, JEF-535 arm2) -/
 
@@ -2856,15 +2918,23 @@ theorem stackGate_strongest_wins_pins :
       .displace [(410, 8)] := by
   decide
 
-/-- P-AUR-10 / EXC-AUR-7 pins: a DoT lands fresh beside another
-caster's holder of the same spell, and a same-caster higher
-rank of a non-buff chain coexists with the lower rank. -/
+/-- P-AUR-10 pin: a DoT lands fresh beside another caster's
+holder of the same spell. -/
 theorem stackGate_coexist_pins :
     stackGate [dotSpell] [] [mkHeld 200 8] 7 dotSpell 3000 [] =
-        .fresh ∧
+        .fresh := by
+  decide
+
+/-- EXC-AUR-7 pin (JEF-533 arm 2): a same-caster higher rank of
+a non-buff chain displaces the lower rank (C++
+`Unit.cpp:3769-3786` via the `IsRank` disjunct); the
+lower-rank shape rides the golden `apply-nonbuff-ranks`
+step. -/
+theorem stackGate_samecaster_rank_displaces :
     stackGate [dotSpell, { dotSpell with id := 201 }]
         [⟨200, 200, 1⟩, ⟨201, 200, 2⟩] [mkHeld 200 7] 7
-        ({ dotSpell with id := 201 }) 3000 [] = .fresh := by
+        ({ dotSpell with id := 201 }) 3000 [] =
+        .displace [(200, 7)] := by
   decide
 
 /-- Fixture: a caster-target snare, rank 1 (buff-shaped, so its

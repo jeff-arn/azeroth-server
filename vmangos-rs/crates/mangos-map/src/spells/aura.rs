@@ -4488,20 +4488,21 @@ impl Map {
     /// (strongest wins, periodic shapes included), the
     /// 1.x HoT-per-target promotion, the `IsNoStack`
     /// different-spell arm (same-icon and shape-tail
-    /// pairs displace, chained weaker ranks block), the
+    /// pairs displace, `IsRank` weaker ranks block), the
+    /// periodic-damage cross-caster carve-out, the passive
+    /// `:3653-3661` rank fallthrough (same-caster and
+    /// PARTY-involved pairs consult ranks; non-rank and
+    /// PARTY-free cross-caster pairs coexist), the
     /// spell-group arm (a shared rule decides before the
     /// spec gates; held-stronger vetoes, otherwise the
     /// held aura drops), the post-loop less-powerful
     /// strip, and the same-spell different-caster default
-    /// rule (buffs replace, dots stack). Recorded gaps:
-    /// the chain-driven
-    /// `IsNoStack` outcomes (the predicate's `IsRank`
-    /// disjunct plus the periodic-damage cross-caster
-    /// carve-out ride JEF-533), the area-aura caster
-    /// exception, passive-spell-stackable-with-ranks (no
-    /// internal flags in the subset), and mid-apply
-    /// parent-aura in-use (no re-entrant apply in the
-    /// subset).
+    /// rule (buffs replace, dots stack; same-spell passive
+    /// PARTY-involved pairs coexist). Recorded gaps: the
+    /// area-aura caster exception,
+    /// passive-spell-stackable-with-ranks (no internal
+    /// flags in the subset), and mid-apply parent-aura
+    /// in-use (no re-entrant apply in the subset).
     #[allow(clippy::too_many_lines)] // one exclusivity path
     fn exclusivity_allows(
         &mut self,
@@ -4538,6 +4539,18 @@ impl Map {
             eff.effect == effect::APPLY_AURA
                 && (eff.apply_aura_name == aura_type::PERIODIC_HEAL
                     || eff.apply_aura_name == aura_type::OBS_MOD_HEALTH)
+        });
+        // Periodic-damage presence for the `:3762-3766`
+        // cross-caster carve-out (C++ `dmgPeriodic`, JEF-533
+        // arm 2).
+        let dmg_periodic = spell.effects.iter().any(|eff| {
+            eff.effect == effect::APPLY_AURA
+                && matches!(
+                    eff.apply_aura_name,
+                    aura_type::PERIODIC_DAMAGE
+                        | aura_type::PERIODIC_DAMAGE_PERCENT
+                        | aura_type::PERIODIC_LEECH
+                )
         });
         let same_chain = |a: u32, b: u32| -> bool {
             if a == b {
@@ -4603,10 +4616,9 @@ impl Map {
                 // coexists with the new apply when neither
                 // side carries `APPLY_AREA_AURA_PARTY`
                 // (new-side `Unit.cpp:3618`, held-side
-                // `:3651`). The rank fallthrough
-                // (`:3653-3661`) rides JEF-533, so
-                // PARTY-involved pairs keep the old path
-                // until then.
+                // `:3651`). PARTY-involved pairs fall through
+                // to the `:3653-3661` rank check below
+                // (JEF-533 arm 3).
                 if *held_passive
                     && !spell
                         .effects
@@ -4619,6 +4631,17 @@ impl Map {
                             .any(|eff| eff.effect == effect::APPLY_AREA_AURA_PARTY)
                     })
                 {
+                    continue;
+                }
+                // Rank fallthrough for PARTY-involved pairs (C++
+                // `Unit::RemoveNoStackAurasDueToAuraHolder`,
+                // `Unit.cpp:3653-3666`, JEF-533 arm 3): `IsRank`
+                // is vacuous for identical spell ids
+                // (`SpellMgr.cpp:846-848`), so the `:3664` else
+                // arm decides — same-spell passive
+                // PARTY-involved pairs (same-caster continued
+                // above) coexist instead of replacing.
+                if *held_passive {
                     continue;
                 }
                 let mut replace = false;
@@ -4701,10 +4724,27 @@ impl Map {
             let held_spec = proto.spell_specific();
             let chained = same_chain(spell.id, *held_id);
             if *held_passive {
-                if *held_caster != caster {
+                // Rank fallthrough (C++
+                // `Unit::RemoveNoStackAurasDueToAuraHolder`,
+                // `Unit.cpp:3653-3661`, JEF-533 arm 3):
+                // same-caster and PARTY-involved cross-caster
+                // pairs consult ranks — a weaker newcomer of the
+                // same chain is blocked, a stronger-or-equal one
+                // falls through to the group/spec/NoStack arms;
+                // non-rank pairs (and PARTY-free cross-caster
+                // pairs, JEF-536 arm 2) coexist.
+                let party_involved = spell
+                    .effects
+                    .iter()
+                    .any(|eff| eff.effect == effect::APPLY_AREA_AURA_PARTY)
+                    || proto
+                        .effects
+                        .iter()
+                        .any(|eff| eff.effect == effect::APPLY_AREA_AURA_PARTY);
+                if *held_caster != caster && !party_involved {
                     continue;
                 }
-                if chained {
+                if spell.is_rank_spell_due_to_spell(&proto, &self.stores.spells) {
                     if spell.compare_aura_ranks(&proto) < 0 {
                         return false;
                     }
@@ -4763,19 +4803,34 @@ impl Map {
                 ) {
                     return false;
                 }
-                // A held higher rank blocks the apply.
-                if chained && spell.compare_aura_ranks(&proto) < 0 {
+                // A held higher rank blocks the apply (C++
+                // `Unit.cpp:3723-3726`: the veto is
+                // `IsRank`-gated, chain or generic shape).
+                if spell.is_rank_spell_due_to_spell(&proto, &self.stores.spells)
+                    && spell.compare_aura_ranks(&proto) < 0
+                {
                     return false;
                 }
                 remove.push((*held_id, *held_caster));
             } else if is_single_ranks_per_target(new_spec, held_spec)
                 && *held_caster != caster
-                && chained
+                && spell.is_rank_spell_due_to_spell(&proto, &self.stores.spells)
             {
                 if spell.compare_aura_ranks(&proto) < 0 {
                     return false;
                 }
                 remove.push((*held_id, *held_caster));
+            } else if dmg_periodic
+                && *held_caster != caster
+                && spell.is_rank_spell_due_to_spell(&proto, &self.stores.spells)
+            {
+                // Periodic damage: different ranks from different
+                // casters for the same chain coexist (C++
+                // `Unit::RemoveNoStackAurasDueToAuraHolder`,
+                // `Unit.cpp:3762-3766`, JEF-533 arm 2): fall out
+                // of the arm chain, skipping the `NoStack` arm
+                // below (nothing follows the chain in this loop
+                // body, so this is the C++ `continue`).
             } else if !is_single_from_per_target_per_caster(new_spec, held_spec)
                 && spell.is_no_stack_spell_due_to_spell(&proto, &self.stores.spells)
             {
@@ -4789,13 +4844,13 @@ impl Map {
                 // so cross-caster per-caster-spec pairs (two
                 // blessings, two stings) must be re-excluded here
                 // or they would wrongly displace.
-                // Rank sub-veto (`:3772-3775`): a chained weaker
-                // rank blocks. Chain-clause `IsRank` only (the
-                // neighbors' pattern); the generic-shape clause
-                // rides JEF-533 with the predicate's `IsRank`
-                // disjunct (reading B). The in-use parent-aura
-                // skip (`:3777-3781`) stays EXC-AUR-16's, unported.
-                if chained && spell.compare_aura_ranks(&proto) < 0 {
+                // Rank sub-veto (`:3772-3775`, JEF-533): an
+                // `IsRank` weaker rank blocks (chain clause or
+                // generic shape). The in-use parent-aura skip
+                // (`:3777-3781`) stays EXC-AUR-16's, unported.
+                if spell.is_rank_spell_due_to_spell(&proto, &self.stores.spells)
+                    && spell.compare_aura_ranks(&proto) < 0
+                {
                     return false;
                 }
                 remove.push((*held_id, *held_caster));

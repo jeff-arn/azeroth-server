@@ -173,6 +173,8 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.scanOne_seal_displaces_pin
 #print axioms AzerothSpec.StackGate.scanOne_blessing_pins
 #print axioms AzerothSpec.StackGate.scanOne_passive_cross_caster_pin
+#print axioms AzerothSpec.StackGate.scanOne_same_spell_passive_pin
+#print axioms AzerothSpec.StackGate.scanOne_dot_carveout_pin
 #print axioms AzerothSpec.StackGate.scanOne_death_item_held_pin
 #print axioms AzerothSpec.StackGate.scanOne_snare_pins
 #print axioms AzerothSpec.StackGate.scanOne_specRank_pin
@@ -222,6 +224,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.stackGate_pins
 #print axioms AzerothSpec.StackGate.stackGate_strongest_wins_pins
 #print axioms AzerothSpec.StackGate.stackGate_coexist_pins
+#print axioms AzerothSpec.StackGate.stackGate_samecaster_rank_displaces
 #print axioms AzerothSpec.StackGate.gateStep_block_after_strip_pin
 #print axioms AzerothSpec.StackGate.applyAura_none_duration
 #print axioms AzerothSpec.StackGate.deadVictimTakes_alive

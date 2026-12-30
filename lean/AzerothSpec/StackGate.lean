@@ -1026,8 +1026,8 @@ aura.rs; C++ `Unit::RemoveNoStackAurasDueToAuraHolder`,
 passive/`DO_NOT_DISPLAY` holder from another caster coexists
 with the new apply when neither side carries
 `APPLY_AREA_AURA_PARTY` (new-side `Unit.cpp:3618`,
-held-side `:3651`). The rank fallthrough (`:3653-3661`)
-rides JEF-533, so PARTY-involved pairs keep the old path. -/
+held-side `:3651`). PARTY-involved pairs fall through to the
+`:3653-3661` rank check in `scanOne` (JEF-533 arm 3). -/
 def passiveCrossCasterPass (store : List SpellInfo)
     (newSpell : SpellInfo) (heldId : Nat) : Bool :=
   match lookupSpell store heldId with
@@ -1055,6 +1055,17 @@ def hasHot (spell : SpellInfo) : Bool :=
     eff.effect = effectApplyAura
       && (eff.applyAuraName = Aura.auraPeriodicHeal
         || eff.applyAuraName = auraObsModHealth))
+
+/-- Periodic-damage presence (C++ `Unit.cpp:3594-3605`
+`dmgPeriodic`): an `APPLY_AURA` periodic-damage, -percent, or
+-leech effect. Gates the `:3762-3766` cross-caster carve-out
+in `exclusivityScan` (JEF-533 arm 2). -/
+def hasPeriodicDamage (spell : SpellInfo) : Bool :=
+  spell.effects.any (fun eff =>
+    eff.effect = effectApplyAura
+      && (eff.applyAuraName = Aura.auraPeriodicDamage
+        || eff.applyAuraName = Aura.auraPeriodicDamagePercent
+        || eff.applyAuraName = Aura.auraPeriodicLeech))
 
 /-- One live aura application as the gate sees it: the timer
 seam's `Aura.Holder` plus the stacking fields (Rust
@@ -1683,11 +1694,13 @@ any caster. Unchained or non-buff-shaped new spells, and
 unchained or non-buff-shaped held spells, never participate.
 The same spell is skipped: it rides the refresh path.
 
-EXC-AUR-7 (kept): rank chains of non-buff shape coexist
-freely, including from the same caster — a caster's rank 1
-and rank 2 periodic debuffs stack as separate holders,
-because both this compare and the P-AUR-7 cross-caster gate
-require shapes/spec classes they do not have. -/
+EXC-AUR-7 CLOSED by JEF-533: rank chains of non-buff
+shape no longer coexist freely — same-caster ranks displace
+or block through the scan's NoStack arm (`IsRank`
+disjunct), while cross-caster periodic-damage ranks coexist
+through the carve-out. This compare still skips them
+because both it and the P-AUR-7 cross-caster gate require
+shapes/spec classes they do not have. -/
 def chainRankCompare (store : List SpellInfo)
     (chains : List ChainNode) (holders : List Held)
     (newSpell : SpellInfo) : Bool × List Nat :=
@@ -1711,8 +1724,8 @@ inductive BlockReason where
   | specRank
   /-- A higher chain rank across casters (P-AUR-7). -/
   | crossRank
-  /-- A chained weaker rank refused by the IsNoStack gate
-  (P-AUR-17, `Unit.cpp:3772-3775`). -/
+  /-- An `IsRank` weaker rank refused by the IsNoStack gate
+  (P-AUR-17, `Unit.cpp:3772-3775`, JEF-533 arm 2). -/
   | noStackRank
   /-- A held aura the shared group rule ranks above the
   newcomer (P-AUR-18, `Unit.cpp:3692-3695`). -/
@@ -1944,13 +1957,43 @@ def hasModifierAura (s1 s2 : SpellInfo) : Bool :=
       || (effectAt s2 i).applyAuraName = auraAddFlatModifier
       || (effectAt s2 i).applyAuraName = auraAddPctModifier
 
+/-- `SpellMgr::IsRankSpellDueToSpell` (`SpellMgr.cpp:843-862`,
+JEF-533): true when the two spells are ranks of one chain —
+the generic same-family/same-icon/same-visual clause, else
+the shared chain head. Drives the NoStack disjunct
+(`:1203-1207`), the `:3762-3766` carve-out gate, the
+`:3772-3775` sub-veto, and the `:3653-3661` passive
+fallthrough. Seam: `EffectInfo` carries no item-type or
+misc-value fields (no fixture row uses aura 107), so a
+flat-modifier aura-0 pair falls back to the chain instead of
+the misc-equality/disjoint-item refinements (`:849-856`). -/
+def isRankSpellDueToSpell (chains : List ChainNode)
+    (s1 s2 : SpellInfo) : Bool :=
+  if s1.id = s2.id then
+    false
+  else
+    let e1 := effectAt s1 0
+    let e2 := effectAt s2 0
+    if s1.spellFamilyName = s2.spellFamilyName
+        && s1.spellFamilyFlags = s2.spellFamilyFlags
+        && s1.spellIconId = s2.spellIconId
+        && s1.spellVisual = s2.spellVisual
+        && s1.spellFamilyName != 0
+        && e1.effect = e2.effect
+        && e1.applyAuraName = e2.applyAuraName
+        && s1.spellIconId > 1
+        && e1.applyAuraName != auraAddFlatModifier then
+      true
+    else
+      chainFirst chains s1.id = chainFirst chains s2.id
+
 /-- Generic checks (`SpellMgr.cpp:1195-1240`): the same-icon arm,
-then the family/positivity/potion gates, then the shape tail.
-The `IsRankSpellDueToSpell` disjunct (`:1203-1207`) is NOT
-ported (reading B: JEF-533 owns it with the `:3762-3766`
-periodic-damage cross-caster carve-out). The 1.7.1 Sayge
-exception is compiled out at 1.12.1 (named, not ported). -/
-def isNoStackGeneric (s1 s2 : SpellInfo) : Bool :=
+the `IsRank` disjunct (`:1203-1207`, JEF-533), then the
+family/positivity/potion gates, then the shape tail. The
+1.7.1 Sayge exception is compiled out at 1.12.1 (named, not
+ported). -/
+def isNoStackGeneric (chains : List ChainNode)
+    (s1 s2 : SpellInfo) : Bool :=
   if s1.spellIconId = s2.spellIconId
       && s1.spellIconId != 0 && s1.spellIconId != 1
       && s1.spellFamilyName = s2.spellFamilyName
@@ -1958,6 +2001,8 @@ def isNoStackGeneric (s1 s2 : SpellInfo) : Bool :=
       && s1.spellIconId != 516
       && isPositiveSpell s1 = isPositiveSpell s2
       && !hasModifierAura s1 s2 then
+    true
+  else if isRankSpellDueToSpell chains s1 s2 then
     true
   else if s1.spellFamilyName = 0 || s2.spellFamilyName = 0 then
     false
@@ -2158,12 +2203,15 @@ def listLessPowerfulSpells (groups : List SpellGroup)
       wrapMember)
 
 /-- `SpellMgr::IsNoStackSpellDueToSpell` (`SpellMgr.cpp:865-1241`,
-JEF-535 arm1, reading B): true when the two spells refuse to
-stack at all. The group-rule pre-check (`:868`) landed with
+JEF-535 arm1, reading B retired by JEF-533): true when the
+two spells refuse to stack at all. The group-rule pre-check
+(`:868`) landed with
 JEF-535 arm2: tables arrive as params defaulting to empty
 (pre-arm2 behavior), and a group-ruled pair never consults
-the body. The `IsRank` disjunct (`:1203-1207`) stays with
-JEF-533 (see `isNoStackGeneric`). -/
+the body. The `IsRank` disjunct (`:1203-1207`) landed with
+JEF-533 (see `isNoStackGeneric`); the `:3762-3766`
+periodic-damage cross-caster carve-out rides the scan, not
+the predicate. -/
 def isNoStackSpellDueToSpell (s1 s2 : SpellInfo)
     (chains : List ChainNode := []) (groups : List SpellGroup := [])
     (rules : List (Nat × Nat) := []) : Bool :=
@@ -2183,7 +2231,7 @@ def isNoStackSpellDueToSpell (s1 s2 : SpellInfo)
     else if isNoStackFamilyStacks s1 s2 then
       false
     else
-      isNoStackGeneric s1 s2
+      isNoStackGeneric chains s1 s2
 
 /-- One held holder against the new application (Rust
 `exclusivity_allows` loop body, aura.rs:2228-2338). Returns a
@@ -2198,9 +2246,12 @@ bit); P-AUR-3 otherwise `sameSpellReplaces` decides.
 Different spell: P-AUR-4 trigger-linked pairs never displace
 each other in either direction (Unit.cpp:3632-3644);
 P-AUR-5 a held passive (PASSIVE or DO_NOT_DISPLAY) is only in
-play for the same caster, and then only when chained, where
-a weaker new rank blocks (Unit.cpp:3647-3666) — a passive
-that passes falls through below, it is not skipped;
+play for the same caster or a PARTY-involved cross-caster
+pair, and then only when `IsRank` (chain or generic shape),
+where a weaker new rank blocks (Unit.cpp:3647-3666,
+JEF-533 arm 3) — a passive that passes falls through below,
+it is not skipped; PARTY-free cross-caster pairs coexist
+regardless of rank (JEF-536 arm 2);
 P-AUR-18 the spell-group arm decides before the spec gates
 (Unit.cpp:3688-3700): under `POWERFULL_CHAIN` the stronger
 member wins (held stronger vetoes, otherwise the held aura
@@ -2211,14 +2262,17 @@ rank test blocking first (SpellEntry.h:109-172 tables);
 P-AUR-9 a HoT-shaped new spell promotes any chained pair
 into the per-target gate (Unit.cpp:3713-3714); P-AUR-7 the
 ranks-per-target gate displaces across casters on a chain,
-strongest wins (Unit.cpp:3741-3760); P-AUR-17 the IsNoStack
-arm displaces non-spec-excluded pairs the predicate refuses
-to stack (`Unit.cpp:3769-3786`), with a chained weaker rank
-blocking instead — the `!perTarget` guard rides the arm
-order, the spec-only `!perCaster` guard is re-checked
-explicitly. P-AUR-10 is this whole step allowing with no
-pair: no gate fires for a damage-over-time application
-beside another caster's (Unit.cpp:3762-3766). -/
+strongest wins (Unit.cpp:3741-3760, `IsRank`-gated,
+JEF-533 arm 2); P-AUR-17 the IsNoStack arm displaces
+non-spec-excluded pairs the predicate refuses to stack
+(`Unit.cpp:3769-3786`, `IsRank` disjunct included), with an
+`IsRank` weaker rank blocking instead — the `!perTarget`
+guard rides the arm order, the spec-only `!perCaster` guard
+is re-checked explicitly. P-AUR-10 is this whole step
+allowing with no pair: the periodic-damage cross-caster
+carve-out allows same-chain ranks from different casters,
+and no gate fires for non-rank damage pairs
+(Unit.cpp:3762-3766, JEF-533 arm 2). -/
 def scanOne (store : List SpellInfo) (chains : List ChainNode)
     (caster : Nat) (newSpell : SpellInfo) (h : Held)
     (groups : List SpellGroup := []) (rules : List (Nat × Nat) := []) :
@@ -2232,6 +2286,14 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
         (customAllowStackBetweenCaster
           ||| customSeparateAuraPerCaster) then .allows []
     else if passiveCrossCasterPass store newSpell heldId then
+      .allows []
+    else if hasBit newSpell.attributes
+        (attrPassive ||| attrDoNotDisplay) then
+      -- Rank fallthrough for PARTY-involved pairs (C++
+      -- `Unit.cpp:3653-3666`, JEF-533 arm 3): `IsRank` is
+      -- vacuous for identical spell ids, so the `:3664` else
+      -- arm decides — same-spell passive PARTY-involved
+      -- pairs coexist instead of replacing.
       .allows []
     else if sameSpellReplaces newSpell h.base.effects then
       .allows [(newSpell.id, heldCaster)]
@@ -2247,10 +2309,21 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
         let heldPassive := hasBit proto.attributes
           (attrPassive ||| attrDoNotDisplay)
         let chained := sameChain chains newSpell.id heldId
+        -- PARTY involvement stays inline (no `let`): the
+        -- shape corollaries split the whole gate tree.
         let passiveGate : Option ScanResult :=
           if !heldPassive then none
-          else if heldCaster ≠ caster then some (.allows [])
-          else if chained then
+          else if heldCaster ≠ caster && !(newSpell.effects.any
+              (fun eff => eff.effect = effectApplyAreaAuraParty)
+              || proto.effects.any
+              (fun eff => eff.effect = effectApplyAreaAuraParty)) then
+            -- JEF-536 arm 2 PARTY-free pass (C++ `:3649-3651`):
+            -- coexists regardless of rank.
+            some (.allows [])
+          else if isRankSpellDueToSpell chains newSpell proto then
+            -- Rank fallthrough (C++ `:3653-3661`, JEF-533 arm
+            -- 3): a weaker newcomer of the same chain is
+            -- blocked, a stronger-or-equal one falls through.
             (if compareAuraRanks newSpell proto < 0
               then some (.blockedBy .passiveRank) else none)
           else some (.allows [])
@@ -2287,18 +2360,27 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
               if (newSpec = .snare || newSpec = .negativeHaste)
                   && !compareSpellSpecificAuras newSpell proto then
                 .blockedBy .snareStrength
-              else if chained
+              else if isRankSpellDueToSpell chains newSpell proto
                   && compareAuraRanks newSpell proto < 0 then
                 .blockedBy .specRank
               else .allows [(heldId, heldCaster)]
             else if isSingleRanksPerTarget newSpec heldSpec
-                && heldCaster ≠ caster && chained then
+                && heldCaster ≠ caster
+                && isRankSpellDueToSpell chains newSpell proto then
               if compareAuraRanks newSpell proto < 0 then
                 .blockedBy .crossRank
               else .allows [(heldId, heldCaster)]
+            else if hasPeriodicDamage newSpell
+                && heldCaster ≠ caster
+                && isRankSpellDueToSpell chains newSpell proto then
+              -- Periodic damage: different ranks from different
+              -- casters for the same chain coexist (C++
+              -- `Unit.cpp:3762-3766`, JEF-533 arm 2).
+              .allows []
             else if !isSingleFromPerTargetPerCaster newSpec heldSpec
                 && isNoStackSpellDueToSpell newSpell proto chains groups rules then
-              if chained && compareAuraRanks newSpell proto < 0 then
+              if isRankSpellDueToSpell chains newSpell proto
+                  && compareAuraRanks newSpell proto < 0 then
                 .blockedBy .noStackRank
               else .allows [(heldId, heldCaster)]
             else .allows []

@@ -5847,3 +5847,293 @@ fn probe_537_arm1_orphan_keeps_sibling_effect() {
         "sibling effect must survive the orphan prune"
     );
 }
+
+/// JEF-533 arm 2 (EXC-AUR-7): same-caster non-buff rank chain must
+/// DISPLACE when the newcomer is stronger (`Unit.cpp:3769-3786`
+/// via the `IsRank` disjunct). D2 after D1, same caster.
+/// RED pre-fix: coexists (2 holders).
+#[test]
+fn probe_533_samecaster_rank_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let d1 = fix.map.stores.spells.get(D1).cloned().expect("D1 fixture");
+    let d2 = fix.map.stores.spells.get(D2).cloned().expect("D2 fixture");
+    fix.map
+        .apply_spell_aura(caster, &d1, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(caster, &d2, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "533-samecaster-rank holders={:?}",
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>(),
+        vec![(D2, caster)],
+        "stronger same-caster rank must displace (oracle :3769-3786); RED pre-fix: 2 holders"
+    );
+}
+
+/// JEF-533 arm 2 (EXC-AUR-7): a weaker same-caster rank newcomer
+/// must be BLOCKED (`Unit.cpp:3772-3775` rank sub-veto). D1 after
+/// D2, same caster. RED pre-fix: coexists (2 holders).
+#[test]
+fn probe_533_samecaster_weaker_rank_blocked() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let d1 = fix.map.stores.spells.get(D1).cloned().expect("D1 fixture");
+    let d2 = fix.map.stores.spells.get(D2).cloned().expect("D2 fixture");
+    fix.map
+        .apply_spell_aura(caster, &d2, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(caster, &d1, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "533-samecaster-weaker holders={:?}",
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>(),
+        vec![(D2, caster)],
+        "weaker same-caster rank must be blocked (oracle :3772-3775); RED pre-fix: 2 holders"
+    );
+}
+
+/// JEF-533 carve-out guard (`Unit.cpp:3762-3766`): periodic-damage
+/// ranks from different casters coexist even after the `IsRank`
+/// port. D2 (caster B) after D1 (caster A). GREEN before and
+/// after; it REDs if the carve-out is dropped.
+#[test]
+fn probe_533_crosscaster_dot_ranks_coexist() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let d1 = fix.map.stores.spells.get(D1).cloned().expect("D1 fixture");
+    let d2 = fix.map.stores.spells.get(D2).cloned().expect("D2 fixture");
+    fix.map.apply_spell_aura(
+        caster_a,
+        &d1,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.apply_spell_aura(
+        caster_b,
+        &d2,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "533-crosscaster-dot holders={:?}",
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        2,
+        "cross-caster periodic-damage ranks must coexist (oracle :3762-3766)"
+    );
+}
+
+/// JEF-533 arm 3 (rank fallthrough, `Unit.cpp:3653-3661`): a
+/// PARTY-involved cross-caster passive pair consults ranks.
+/// `PA_LO` (same chain as `PA_DOT`, equal base points, so the
+/// fallthrough — not the weaker-newcomer block) applied after
+/// a PARTY-carrying `PA_DOT` holder must displace via the
+/// fallthrough + `NoStack` arm.
+/// RED pre-fix: coexists (blanket cross-caster continue).
+#[test]
+fn probe_533_passive_party_rank_displaces() {
+    let mut stores = trace_stores();
+    let mut held = stores.spells.get(PA_DOT).cloned().expect("PA_DOT fixture");
+    held.effects[1].effect = effect::APPLY_AREA_AURA_PARTY;
+    held.effects[1].apply_aura_name = aura_type::NONE;
+    stores.spells.spells.insert(held.id, held);
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let pa_lo = fix
+        .map
+        .stores
+        .spells
+        .get(PA_LO)
+        .cloned()
+        .expect("PA_LO fixture");
+    let dot = fix
+        .map
+        .stores
+        .spells
+        .get(PA_DOT)
+        .cloned()
+        .expect("PA_DOT fixture");
+    fix.map.apply_spell_aura(
+        caster_a,
+        &dot,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.apply_spell_aura(
+        caster_b,
+        &pa_lo,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "533-passive-party holders={:?}",
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>(),
+        vec![(PA_LO, caster_b)],
+        "PARTY-involved passive rank pair must fall through to displace (oracle :3653-3661); RED pre-fix: 2 holders"
+    );
+}
+
+/// JEF-533 arm 3 (rank fallthrough, `Unit.cpp:3664` else arm):
+/// same-spell passive PARTY-involved cross-caster pairs coexist
+/// (`IsRank` is vacuous for identical ids). Staged passive row
+/// carrying a PARTY effect. RED pre-fix: replaces (1 holder).
+#[test]
+fn probe_533_same_spell_passive_party_coexists() {
+    let mut stores = trace_stores();
+    let mut passive_party = base_entry(91825, dur_idx(60000));
+    passive_party.attributes |= ATTR_PASSIVE;
+    passive_party.effects[0] = aura_slot(aura_type::MOD_STAT, 10, target::UNIT_CASTER);
+    passive_party.effects[1].effect = effect::APPLY_AREA_AURA_PARTY;
+    passive_party.effects[1].apply_aura_name = aura_type::NONE;
+    stores.spells.spells.insert(passive_party.id, passive_party);
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[2];
+    let caster_b = fix.guids[3];
+    let staged = fix
+        .map
+        .stores
+        .spells
+        .get(91825)
+        .cloned()
+        .expect("staged fixture");
+    for caster in [caster_a, caster_b] {
+        fix.map.apply_spell_aura(
+            caster,
+            &staged,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+    }
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "533-samespell-passive-party holders={:?}",
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        2,
+        "same-spell passive PARTY-involved cross-caster must coexist (oracle :3664); RED pre-fix: 1 holder"
+    );
+}
+
+/// JEF-533 arm 2 (generic-shape clause, `Unit.cpp:3772-3775`):
+/// the rank sub-veto fires on the generic `IsRank` shape, not
+/// just chained pairs. Unchained same-family/same-icon pair,
+/// weaker newcomer must be BLOCKED. RED pre-fix: displaces.
+#[test]
+fn probe_533_nostack_veto_generic_shape() {
+    let mut stores = trace_stores();
+    for (id, bp) in [(91826u32, 10i32), (91827u32, 20i32)] {
+        let mut row = base_entry(id, dur_idx(60000));
+        row.spell_family_name = 3;
+        row.spell_family_flags = 0x1;
+        row.spell_icon_id = 999;
+        row.spell_visual = 5;
+        row.effects[0] = aura_slot(aura_type::MOD_STAT, bp, target::UNIT_CASTER);
+        stores.spells.spells.insert(id, row);
+    }
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let held = fix
+        .map
+        .stores
+        .spells
+        .get(91827)
+        .cloned()
+        .expect("staged held");
+    let new = fix
+        .map
+        .stores
+        .spells
+        .get(91826)
+        .cloned()
+        .expect("staged new");
+    fix.map.apply_spell_aura(
+        caster,
+        &held,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map
+        .apply_spell_aura(caster, &new, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "533-generic-veto holders={:?}",
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>(),
+        vec![(91827, caster)],
+        "generic-shape weaker rank must be blocked (oracle :3772-3775); RED pre-fix: displaces"
+    );
+}
