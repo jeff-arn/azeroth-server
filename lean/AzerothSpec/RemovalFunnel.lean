@@ -164,10 +164,19 @@ funnel (Rust `remove_aura_at_mode`, aura.rs:1848-2033; C++
 Unit.cpp:4023-4084). Out-of-range indices remove nothing
 (Rust returns after the dirty insert, aura.rs:1943-1946 —
 the holder list is untouched either way). EXC-AUR-20
-(kept): removal is whole-holder only; there is no
-per-effect removal anywhere in Rust, though C++ can drop
-single auras out of a holder (the orphan pre-pass records
-the same divergence at aura.rs:2821-2823). EXC-AUR-24
+(narrowed JEF-537 arm 1): the funnel entry points
+(`removeAtMode` and every selection loop above it) stay
+whole-holder; per-effect removal exists only in the orphan
+pre-pass (Rust `remove_single_aura_effect`, aura.rs:4767,
+driven by `remove_orphaned_persistent_holder`, aura.rs:4965,
+at the pre-pass, aura.rs:6045; C++
+`RemoveSingleAuraFromSpellAuraHolder(holder, index)`,
+Unit.cpp:4086-4096 via `PersistentAreaAura::Update`,
+SpellAuras.cpp:879), which drops persistent-area slots and
+keeps siblings — the holder exits through the funnel only
+for its last effect. The remaining C++-only narrow paths
+(area-aura range/group, bind-sight visibility, Ghost-Wolf
+water-walking) stay unmodeled. EXC-AUR-24
 (kept): the funnel itself interrupts no channel and cleans
 up no triggered casts; the one channel-aware removal lives
 outside it, in `cancelBySpell`'s interrupt arm. -/

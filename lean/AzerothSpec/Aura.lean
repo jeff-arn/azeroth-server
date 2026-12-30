@@ -498,13 +498,16 @@ def updateUnitAuras (target : Nat) (alive : Bool)
 /-- Persistent-area orphan pre-pass (Rust `update_auras` head,
 `spells/aura.rs:2815-2853`): holders whose dynamic object is
 gone (or whose owner left its radius, or a reloaded persistent
-holder with no object at all) are removed — back-to-front by
+holder with no object at all) are visited — back-to-front by
 index, remove-mode Default — BEFORE any ticking. The orphan
 verdict per holder (object presence, radius test, persistent
 spell shape) is caller-side and arrives paired with each
-holder. Rust records its own whole-holder-removal divergence
-against per-effect removal at that site; the timer-observable
-fact modeled here is the removal-before-tick order. -/
+holder. Rust drops only the persistent-area slots there
+(JEF-537 arm 1: `remove_single_aura_effect`, whole-holder
+funnel exit only for the last effect); the timer-observable
+fact modeled here is the visitation-before-tick order, and
+the kept/removed partition is exact for the single-effect
+holders the generator emits. -/
 def orphanSweep (flagged : List (Holder × Bool)) :
     List Holder × List Nat :=
   let idx := enumerate flagged

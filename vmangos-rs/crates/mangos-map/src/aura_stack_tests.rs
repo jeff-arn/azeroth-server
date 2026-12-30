@@ -5436,3 +5436,139 @@ fn probe_a2_540_single_target_displaces() {
         "cross-caster same-victim pairs coexist absent an exclusivity arm (banked premise was oracle-false)"
     );
 }
+
+/// JEF-537 arm 1 (EXC-AUR-20): orphan narrowness. C++ prunes only the
+/// persistent-area aura out of an orphaned holder
+/// (`PersistentAreaAura::Update` ->
+/// `RemoveSingleAuraFromSpellAuraHolder(holder, effIndex)`,
+/// `SpellAuras.cpp:879`): sibling effects survive, and the holder
+/// drops only when its last effect goes. Staging: a two-effect
+/// holder (persistent-area periodic + plain stat sibling) and a
+/// lone-persistent control, both with gone dynobjects.
+#[allow(clippy::too_many_lines)] // two staged spells + preconditions + both assertions
+#[test]
+fn probe_537_arm1_orphan_keeps_sibling_effect() {
+    const PERSIST_MIXED: u32 = 9461;
+    const PERSIST_LONE: u32 = 9462;
+    let mut stores = trace_stores();
+    let mut mixed = base_entry(PERSIST_MIXED, dur_idx(30000));
+    mixed.spell_family_name = FAMILY_UNUSED;
+    mixed.effects[0] = SpellEffectData {
+        effect: effect::PERSISTENT_AREA_AURA,
+        apply_aura_name: aura_type::PERIODIC_DAMAGE,
+        base_points: 10,
+        amplitude: 5000,
+        implicit_target_a: target::UNIT_ENEMY,
+        ..Default::default()
+    };
+    mixed.effects[1] = aura_slot(aura_type::MOD_STAT, 5, target::UNIT_CASTER);
+    stores.spells.spells.insert(PERSIST_MIXED, mixed);
+    let mut lone = base_entry(PERSIST_LONE, dur_idx(30000));
+    lone.spell_family_name = FAMILY_UNUSED;
+    lone.effects[0] = SpellEffectData {
+        effect: effect::PERSISTENT_AREA_AURA,
+        apply_aura_name: aura_type::PERIODIC_DAMAGE,
+        base_points: 10,
+        amplitude: 5000,
+        implicit_target_a: target::UNIT_ENEMY,
+        ..Default::default()
+    };
+    stores.spells.spells.insert(PERSIST_LONE, lone);
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let mixed_spell = fix
+        .map
+        .stores
+        .spells
+        .get(PERSIST_MIXED)
+        .cloned()
+        .expect("mixed staged");
+    let lone_spell = fix
+        .map
+        .stores
+        .spells
+        .get(PERSIST_LONE)
+        .cloned()
+        .expect("lone staged");
+    fix.map.apply_spell_aura(
+        caster,
+        &mixed_spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &lone_spell,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    let holders = fix.map.aura_holders(victim);
+    assert_eq!(holders.len(), 2, "precondition: both holders land");
+    assert!(
+        holders
+            .iter()
+            .find(|h| h.spell_id == PERSIST_MIXED)
+            .is_some_and(|h| h.effects[0].is_some() && h.effects[1].is_some()),
+        "precondition: mixed holder builds both slots"
+    );
+    // Gone-dynobject arm: stamp guids absent from the dynobject map.
+    let gone_mixed = ObjectGuid::from_raw(0x00F0_5371);
+    let gone_lone = ObjectGuid::from_raw(0x00F0_5372);
+    assert!(
+        !fix.map.dynobjects.contains_key(&gone_mixed)
+            && !fix.map.dynobjects.contains_key(&gone_lone),
+        "precondition: staged dynobjects are gone"
+    );
+    {
+        let unit = fix.map.unit_base_mut(victim).expect("victim");
+        for holder in &mut unit.auras {
+            if holder.spell_id == PERSIST_MIXED {
+                holder.dynobj = gone_mixed;
+            } else if holder.spell_id == PERSIST_LONE {
+                holder.dynobj = gone_lone;
+            }
+        }
+    }
+    fix.map.update_auras(100);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "537a1-narrow holders-after={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (
+                h.spell_id,
+                [
+                    h.effects[0].is_some(),
+                    h.effects[1].is_some(),
+                    h.effects[2].is_some()
+                ]
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
+        1,
+        "WANT post-fix: lone-persistent holder drops, mixed survives; NOW (RED): whole-holder strip takes both"
+    );
+    let kept = &holders[0];
+    assert_eq!(
+        kept.spell_id, PERSIST_MIXED,
+        "the mixed holder must survive"
+    );
+    assert!(
+        kept.effects[0].is_none(),
+        "WANT post-fix: persistent slot pruned; NOW (RED): whole holder gone"
+    );
+    assert!(
+        kept.effects[1].is_some(),
+        "sibling effect must survive the orphan prune"
+    );
+}

@@ -4750,6 +4750,267 @@ impl Map {
         }
     }
 
+    /// Narrow per-effect removal (C++
+    /// `Unit::RemoveSingleAuraFromSpellAuraHolder(holder, index, mode)`,
+    /// `Unit.cpp:4086-4096`): drop one effect slot out of a live
+    /// holder. When it is the holder's last present effect the whole
+    /// holder exits through the funnel (the C++
+    /// `IsLastAuraOnHolder` arm); otherwise only that slot's aura
+    /// unapplies (the C++ `RemoveAura(aura, mode)` arm) and the
+    /// holder survives with its siblings. A missing slot is a
+    /// no-op (the C++ null-aura early return). The survivor path
+    /// skips the funnel's holder-level battery (script hooks, CD-9
+    /// conversion, slot clear, single-target unregister,
+    /// combo-point cleanup — all C++ `RemoveSpellAuraHolder`
+    /// arms) but re-runs the derived/display refreshes the
+    /// removed modifier invalidates.
+    fn remove_single_aura_effect(
+        &mut self,
+        victim: ObjectGuid,
+        index: usize,
+        slot: usize,
+        mode: AuraRemoveMode,
+    ) {
+        let Some(snapshot) = self
+            .unit_base(victim)
+            .and_then(|unit| unit.auras.get(index).cloned())
+        else {
+            return;
+        };
+        let Some(doomed) = snapshot.effects.get(slot).and_then(|e| *e) else {
+            return;
+        };
+        if snapshot.effects.iter().flatten().count() <= 1 {
+            self.remove_aura_at_mode(victim, index, mode);
+            return;
+        }
+        // Survivor arm: exclusive-aware unapply of the one slot,
+        // mirroring the per-slot arm of `unapply_holder_effects`
+        // with the dying slot excluded from the winner search.
+        let pct_fit = self.pct_aura_fit(victim, &snapshot);
+        let dmg_fit = self.dmg_aura_fit(victim, &snapshot);
+        let key = self.exclusive_key_for(&snapshot, slot);
+        match key {
+            None => {
+                if let Some(unit) = self.unit_base_mut(victim) {
+                    Self::apply_single_aura_effect(
+                        unit,
+                        &doomed,
+                        snapshot.positive,
+                        false,
+                        pct_fit,
+                        dmg_fit,
+                    );
+                }
+            }
+            Some(key) => {
+                let winner = self.most_important_aura_after(victim, &key, Some((index, slot)), &[]);
+                let Some((loc, wkey)) = winner else {
+                    if let Some(unit) = self.unit_base_mut(victim) {
+                        Self::apply_single_aura_effect(
+                            unit,
+                            &doomed,
+                            snapshot.positive,
+                            false,
+                            pct_fit,
+                            dmg_fit,
+                        );
+                    }
+                    // Fall through to the slot null + refresh tail below.
+                    self.null_aura_effect_slot(victim, &snapshot, index, slot);
+                    self.refresh_after_narrow_removal(victim, &snapshot, &doomed, dmg_fit.soc);
+                    return;
+                };
+                let verdict = Self::check_exclusive_with(&key, &wkey);
+                debug_assert_ne!(verdict, 0);
+                if verdict != 2 {
+                    if let Some(unit) = self.unit_base_mut(victim) {
+                        Self::apply_single_aura_effect(
+                            unit,
+                            &doomed,
+                            snapshot.positive,
+                            false,
+                            pct_fit,
+                            dmg_fit,
+                        );
+                    }
+                    if let WinnerRef::Held { index, slot: wslot } = loc {
+                        self.apply_held_effect(victim, index, wslot, true);
+                    }
+                }
+            }
+        }
+        self.null_aura_effect_slot(victim, &snapshot, index, slot);
+        self.refresh_after_narrow_removal(victim, &snapshot, &doomed, dmg_fit.soc);
+    }
+
+    /// Null one effect slot on the live holder, guarded by the
+    /// pre-removal identity (the funnel's last-effect arm above
+    /// exits through the whole holder instead, so reaching here
+    /// the holder must still be ours — but the winner restore
+    /// above runs arbitrary map code, so re-check).
+    fn null_aura_effect_slot(
+        &mut self,
+        victim: ObjectGuid,
+        snapshot: &AuraHolder,
+        index: usize,
+        slot: usize,
+    ) {
+        if let Some(unit) = self.unit_base_mut(victim)
+            && let Some(holder) = unit.auras.get_mut(index)
+            && holder.spell_id == snapshot.spell_id
+            && holder.caster == snapshot.caster
+        {
+            holder.effects[slot] = None;
+        }
+    }
+
+    /// Survivor-path refresh tail for a narrowed slot removal:
+    /// per-effect fanout (threat/taunt) plus the same derived,
+    /// damage, and display refreshes the funnel runs, keyed off
+    /// the removed effect only. No script hooks, no CD-9, no
+    /// slot clear — the holder survives.
+    fn refresh_after_narrow_removal(
+        &mut self,
+        victim: ObjectGuid,
+        snapshot: &AuraHolder,
+        doomed: &AuraEffectState,
+        dmg_soc: bool,
+    ) {
+        self.vs_dirty.insert(victim);
+        // Total-threat effects reset on removal (same gates as
+        // the funnel's apply arm).
+        if doomed.aura_type == aura_type::MOD_TOTAL_THREAT {
+            #[allow(clippy::cast_precision_loss)]
+            self.total_threat_aura_fanout(victim, snapshot.caster, doomed.amount as f32, false);
+        }
+        if doomed.aura_type == aura_type::MOD_TAUNT {
+            self.taunt_aura_fade(victim, snapshot.caster);
+        }
+        let has_ap = matches!(
+            doomed.aura_type,
+            aura_type::MOD_ATTACK_POWER
+                | aura_type::MOD_RANGED_ATTACK_POWER
+                | aura_type::MOD_ATTACK_POWER_PCT
+                | aura_type::MOD_RANGED_ATTACK_POWER_PCT
+        );
+        let has_disarm = doomed.aura_type == aura_type::MOD_DISARM;
+        let has_dmg = matches!(
+            doomed.aura_type,
+            aura_type::MOD_DAMAGE_DONE
+                | aura_type::MOD_DAMAGE_PERCENT_DONE
+                | aura_type::MOD_OFFHAND_DAMAGE_PCT
+        );
+        let has_soc = dmg_soc && doomed.aura_type == aura_type::MOD_ATTACKSPEED;
+        let has_stat = matches!(
+            doomed.aura_type,
+            aura_type::MOD_STAT
+                | aura_type::MOD_PERCENT_STAT
+                | aura_type::MOD_TOTAL_STAT_PERCENTAGE
+        );
+        // Health/energy max modifiers re-derive through the
+        // generic refresh (no Last-Stand-style ratio dance:
+        // that dance is a whole-holder transition, and holders
+        // carrying those mods never reach the narrow path with
+        // siblings — the last-effect arm funnels them).
+        let has_health_energy = matches!(
+            doomed.aura_type,
+            aura_type::MOD_INCREASE_HEALTH
+                | aura_type::MOD_INCREASE_HEALTH_PERCENT
+                | aura_type::MOD_INCREASE_ENERGY
+                | aura_type::MOD_INCREASE_ENERGY_PERCENT
+        );
+        let has_pct = matches!(
+            doomed.aura_type,
+            aura_type::MOD_PARRY_PERCENT
+                | aura_type::MOD_DODGE_PERCENT
+                | aura_type::MOD_BLOCK_PERCENT
+                | aura_type::MOD_CRIT_PERCENT
+        );
+        // Predatory Strikes mult (same gate as the funnel's
+        // presence arm, keyed off the removed effect; the
+        // refresh itself recomputes from the live holders).
+        let has_pred = doomed.aura_type == aura_type::DUMMY
+            && self
+                .stores
+                .spells
+                .get(snapshot.spell_id)
+                .is_some_and(|spell| spell.spell_icon_id == PREDATORY_STRIKES_ICON);
+        let has_armor = doomed.aura_type == aura_type::MOD_RESISTANCE_OF_STAT_PERCENT;
+        self.refresh_disarm_flag(victim);
+        if has_stat || has_health_energy || has_pct || has_pred || has_armor {
+            self.refresh_derived_stats(victim);
+        }
+        if has_disarm {
+            self.recompute_damage_aura_totals(victim);
+        }
+        if has_ap || has_disarm || has_dmg || has_soc {
+            self.refresh_weapon_damage_fields(victim);
+        }
+        self.refresh_display(victim);
+        self.refresh_immune_state(victim);
+        self.refresh_attack_speed(victim);
+        self.refresh_skill_bonuses(victim);
+        self.refresh_speed(victim);
+        self.refresh_cc_flags(victim);
+        self.refresh_ghost_flag(victim);
+    }
+
+    /// Orphaned persistent holder: drop only its persistent-area
+    /// effects through the narrow path (C++
+    /// `PersistentAreaAura::Update`, `SpellAuras.cpp:879`), keeping
+    /// sibling effects on the holder. A spell-row-less holder
+    /// (C++-unreachable) and an effect-less husk keep today's
+    /// whole-holder sweep.
+    fn remove_orphaned_persistent_holder(&mut self, target: ObjectGuid, index: usize) {
+        let Some(snapshot) = self
+            .unit_base(target)
+            .and_then(|unit| unit.auras.get(index).cloned())
+        else {
+            return;
+        };
+        let Some(spell) = self.stores.spells.get(snapshot.spell_id).cloned() else {
+            self.remove_aura_at(target, index);
+            return;
+        };
+        for slot in 0..3 {
+            let live = self
+                .unit_base(target)
+                .and_then(|unit| unit.auras.get(index))
+                .is_some_and(|holder| {
+                    holder.spell_id == snapshot.spell_id && holder.caster == snapshot.caster
+                });
+            if !live {
+                break;
+            }
+            if spell.effects[slot].effect != effect::PERSISTENT_AREA_AURA {
+                continue;
+            }
+            let present = self
+                .unit_base(target)
+                .and_then(|unit| unit.auras.get(index))
+                .is_some_and(|holder| holder.effects[slot].is_some());
+            if !present {
+                continue;
+            }
+            self.remove_single_aura_effect(target, index, slot, AuraRemoveMode::Default);
+        }
+        // Husk guard: the narrow path funnels last-effect holders
+        // itself, so a surviving effect-less holder is only
+        // reachable when no persistent slot was ever built.
+        let husk = self
+            .unit_base(target)
+            .and_then(|unit| unit.auras.get(index))
+            .is_some_and(|holder| {
+                holder.spell_id == snapshot.spell_id
+                    && holder.caster == snapshot.caster
+                    && holder.effects.iter().all(Option::is_none)
+            });
+        if husk {
+            self.remove_aura_at(target, index);
+        }
+    }
+
     /// Same-chain rank compare for one victim
     /// (buff-shaped subset): `(higher_held, lower_ids)`.
     /// The same spell rides the refresh path;
@@ -5783,12 +6044,14 @@ impl Map {
             .collect();
         // Persistent-area-aura update pre-pass: a
         // holder sourced from a dynamic object is
-        // removed when the object is gone or the
+        // orphaned when the object is gone or the
         // target left its radius; a persistent holder
         // without a dynobject (reloaded from DB)
-        // removes itself immediately. Whole-holder
-        // removal where per-effect removal happens
-        // elsewhere is a recorded divergence.
+        // orphans itself immediately. Orphaned holders
+        // lose only their persistent-area effects
+        // (narrow removal, C++
+        // `PersistentAreaAura::Update`,
+        // `SpellAuras.cpp:879`); siblings survive.
         let mut orphaned: Vec<(ObjectGuid, usize)> = Vec::new();
         for target in &targets {
             let holders = self.aura_holders(*target);
@@ -5818,7 +6081,7 @@ impl Map {
         }
         orphaned.sort_by_key(|&(_, index)| std::cmp::Reverse(index));
         for (target, index) in orphaned {
-            self.remove_aura_at(target, index);
+            self.remove_orphaned_persistent_holder(target, index);
         }
         let mut ticks: Vec<PeriodicTick> = Vec::new();
         let mut expired: Vec<(ObjectGuid, usize)> = Vec::new();
