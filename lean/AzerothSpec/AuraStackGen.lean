@@ -1077,8 +1077,9 @@ def traces : List TraceDef :=
   , { name := "dispel-order", victim := VICTIM_PLAYER,
       steps :=
         [ step VICTIM_PLAYER .sync
-        -- EXC-AUR-21: the two-effect holder goes whole;
-        -- removals run back-to-front.
+        -- EXC-AUR-21 (stack-1 arm): the single-stack
+        -- two-effect holder goes whole; removals run
+        -- back-to-front.
         , fab VICTIM_PLAYER D1 CASTER_B 32 false false 1 60000 60000
             [fx1 Aura.auraPeriodicDamage, fx1 auraDummy, none]
         , fab VICTIM_PLAYER SN_W CASTER_C 33 false false 1 60000 60000
@@ -1301,6 +1302,14 @@ def onEventOf : Nat → Bool := cooldownOnEventOf fixtureSpells
 
 def dispelOf : Nat → Option Nat :=
   fun s => (lookupSpell fixtureSpells s).map SpellInfo.dispel
+
+/-- Stacking cap extraction for the dispel narrow (JEF-537
+arm 2): the fixture spell's `stackAmount`, zero when the row
+is missing — the whole-remove arm, as in C++
+`ModStackAmount`. -/
+def stackCapOf : Nat → Nat :=
+  fun s => ((lookupSpell fixtureSpells s).map
+    SpellInfo.stackAmount).getD 0
 
 def interruptFlagsOf : Nat → Nat :=
   fun s => ((lookupSpell fixtureSpells s).map
@@ -1551,7 +1560,7 @@ def runStep (st : TraceState) (s : StepDef) :
   | .dispel =>
     let resistedAt := fun i => (s.resisted[i]?).getD false
     let r := dispelByMask st.holders s.count s.misc s.friendly
-      dispelOf resistedAt onEventOf
+      dispelOf resistedAt stackCapOf onEventOf
     let store := applyFades st.store s.now r.conversions
     ((("na", false, r.survivors, r.removed, r.conversions, [], [],
       false, [])),

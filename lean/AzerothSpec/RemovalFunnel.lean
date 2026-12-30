@@ -34,7 +34,8 @@ Rust sources:
   :2069-2079 (by spell), :2088-2111 (cancel), :2344-2361
   (by caster+spell), :857-882 (interrupt flags, causing
   aura), :2815-2853 + :2900-2905 (orphan + expiry sweeps),
-  `spells/effects.rs:1356-1419` (dispel)
+  `spells/effects.rs:1370-1504` (dispel: candidates, resist,
+  stack-narrow removal)
 * Event conversion: `spells/cooldown.rs:398-447`
   (`start_event_cooldown`, modeled in `AzerothSpec.Cooldown`)
 * Save filter: aura.rs:150-207 (`savable_auras_from`)
@@ -333,21 +334,54 @@ def dispelCandidates (holders : List Held) (count : Nat)
   let attempts := cands.take (if count == 0 then 1 else count)
   attempts.filter (fun i => !resistedAt i)
 
+/-- Dispel survivors under the stack narrow (JEF-537 arm
+2; Rust effects.rs dispel arm, C++
+`RemoveAuraHolderFromStack`, `Unit.cpp:3883-3897` over
+`ModStackAmount`, `SpellAuras.cpp:6789-6810`): picked
+indices that hit a stacked holder of a stacking spell
+(`stackCapOf` nonzero and `1 < stack`) survive with one
+stack less — durations ride along untouched (no clock
+restore on decrease, `SpellAuras.cpp:6847-6849`), effect
+amounts rescale in the AU seam (out of this model, as in
+`doseHeld`); every other picked index drops. `keep`/`drop`
+partition the picks, so each index lands in exactly one
+arm. -/
+def dispelSurvivors (holders : List Held) (keep drop : List Nat) :
+    List Held :=
+  (Aura.enumerate holders).filterMap (fun p =>
+    if drop.contains p.1 then none
+    else if keep.contains p.1 then some { p.2 with stack := p.2.stack - 1 }
+    else some p.2)
+
 /-- One dispel effect (Rust `effect::DISPEL`,
-effects.rs:1353-1437): remove the surviving picks of up to
-`count` attempts (zero clamps to one; the effect value
-after Rust's `as usize` cast) back-to-front at Dispel mode.
-EXC-AUR-21 (kept): dispel removes the whole holder — there
-is no per-effect dispel (EXC-AUR-20), so a multi-aura holder
-loses every aura it carries to one dispel hit. -/
+effects.rs dispel arm; C++ `EffectDispel`,
+`SpellEffects.cpp:2442-2496`): decrement the stacked
+survivors of up to `count` attempts (zero clamps to one;
+each attempt — hit or resisted — is consumed) and remove
+the remaining single-stack picks back-to-front at Dispel
+mode. EXC-AUR-21 (NARROWED by JEF-537 arm 2): dispel
+removes the whole holder only at stack 1 (or for a
+non-stacking spell, `stackCapOf` zero — C++
+`ModStackAmount` returns true when `StackAmount` is zero,
+`SpellAuras.cpp:6793-6795`); a stacked holder of a stacking
+spell survives at stack-1 and exits via the funnel only at
+0. There is still no per-effect dispel (EXC-AUR-20), so a
+removed multi-aura holder loses every aura it carries to
+one dispel hit. -/
 def dispelByMask (holders : List Held) (count : Nat)
     (miscValue : Int) (friendly : Bool)
     (dispelOf : Nat → Option Nat) (resistedAt : Nat → Bool)
+    (stackCapOf : Nat → Nat)
     (onEvent : Nat → Bool) : Removal :=
-  removeByIndices holders
-    (dispelCandidates holders count miscValue friendly dispelOf
-      resistedAt)
-    .dispel onEvent
+  let picks :=
+    dispelCandidates holders count miscValue friendly dispelOf
+      resistedAt
+  let (keep, drop) := picks.partition (fun i =>
+    match holders[i]? with
+    | some h => stackCapOf h.base.spellId ≠ 0 && 1 < h.stack
+    | none => false)
+  let removed := drop.reverse.filterMap (fun i => holders[i]?)
+  removeCore .dispel onEvent (dispelSurvivors holders keep drop, removed)
 
 /-- Interrupt-flag strip (Rust
 `remove_auras_with_interrupt_flags`, aura.rs:857-875):

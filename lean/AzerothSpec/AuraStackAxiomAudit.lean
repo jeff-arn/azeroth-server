@@ -324,6 +324,8 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.RemovalFunnel.dispelCandidates_pins
 #print axioms AzerothSpec.RemovalFunnel.dispelByMask_mode_zero
 #print axioms AzerothSpec.RemovalFunnel.dispelByMask_whole_holder_pin
+#print axioms AzerothSpec.RemovalFunnel.dispelByMask_stack_narrow_pin
+#print axioms AzerothSpec.RemovalFunnel.dispelByMask_zero_cap_removes_pin
 #print axioms AzerothSpec.RemovalFunnel.removeWithInterruptFlags_removed_mem
 #print axioms AzerothSpec.RemovalFunnel.removeWithInterruptFlags_pin
 #print axioms AzerothSpec.RemovalFunnel.removeSpellsCausingAura_mem

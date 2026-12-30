@@ -4191,7 +4191,7 @@ impl Map {
     // reapply, funnel tail): splitting it would obscure
     // the `SetStackAmount` mirror, like the refresh arm.
     #[allow(clippy::too_many_lines)]
-    fn set_aura_stack_at(
+    pub(crate) fn set_aura_stack_at(
         &mut self,
         victim: ObjectGuid,
         index: usize,

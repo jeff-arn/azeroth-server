@@ -15736,7 +15736,6 @@ fn probe_a2_482_dispel_all_mask_narrow() {
 /// stack via `RemoveAuraHolderDueToSpellByDispel` (stack 3 -> 2, holder
 /// survives). Staging: stacking `DoT` dosed to 3, dispel count 1.
 #[test]
-#[ignore = "aura2-triage: 537 dispel stack narrow"]
 fn probe_a2_537_dispel_stack_narrow() {
     let mut stores = trace_stores();
     let mut st = a2_dot_aura(91812);
@@ -15798,6 +15797,11 @@ fn probe_a2_537_dispel_stack_narrow() {
         holders.len(),
         1,
         "count-1 dispel must spare the holder (stack 3 -> 2)"
+    );
+    assert_eq!(
+        holders.first().map_or(0, |h| h.stack),
+        2,
+        "count-1 dispel removes one stack (3 -> 2)"
     );
 }
 

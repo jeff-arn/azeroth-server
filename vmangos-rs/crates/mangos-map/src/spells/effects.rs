@@ -1453,7 +1453,46 @@ impl Map {
                         }
                     }
                     let dispelled_any = !remove.is_empty();
-                    for idx in remove.into_iter().rev() {
+                    // ARM2 (JEF-537): oracle `RemoveAuraHolderFromStack`
+                    // decrements one stack per successful pick
+                    // (`SpellEffects.cpp:2463` + `Unit.cpp:3883-3897`):
+                    // the holder survives at stack-1 (`SetStackAmount`
+                    // rescale, no clock refresh on decrease `:6847-6849`)
+                    // and exits via the funnel only at 0 (`ModStackAmount`,
+                    // `SpellAuras.cpp:6789-6810`). Non-stackable protos
+                    // always remove whole (`!protoStackAmount` returns
+                    // true `:6793-6795`).
+                    let mut decremented: Vec<(usize, u32)> = Vec::new();
+                    let mut stripped: Vec<usize> = Vec::new();
+                    for idx in remove {
+                        let shaped = self
+                            .unit_base(victim)
+                            .and_then(|unit| unit.auras.get(idx))
+                            .and_then(|holder| {
+                                self.stores
+                                    .spells
+                                    .get(holder.spell_id)
+                                    .map(|spell| (holder.stack, spell.stack_amount))
+                            });
+                        match shaped {
+                            Some((stack, cap)) if cap != 0 && stack > 1 => {
+                                decremented.push((idx, stack - 1));
+                            }
+                            _ => stripped.push(idx),
+                        }
+                    }
+                    // Decrements first: they never shift holder
+                    // indices, so every picked index stays valid.
+                    for (idx, stack) in decremented {
+                        let spell = self
+                            .unit_base(victim)
+                            .and_then(|unit| unit.auras.get(idx))
+                            .and_then(|holder| self.stores.spells.get(holder.spell_id).cloned());
+                        if let Some(spell) = spell {
+                            self.set_aura_stack_at(victim, idx, &spell, stack);
+                        }
+                    }
+                    for idx in stripped.into_iter().rev() {
                         self.remove_aura_at_mode(victim, idx, AuraRemoveMode::Dispel);
                     }
                     // Script successful-dispel hook.

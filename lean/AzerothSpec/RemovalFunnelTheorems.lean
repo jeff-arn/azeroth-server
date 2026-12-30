@@ -16,10 +16,10 @@ in `AzerothSpec.AuraStackAxiomAudit` (`#print axioms`).
 
 Named exceptions `EXC-AUR-19..22, 24..26` stay named at their
 model definitions and are never closed here. Where a theorem
-pins one — the mode-blind holder result (EXC-AUR-22), whole-
-holder dispel (EXC-AUR-21), the save-filter heuristic standing
-in for single-target tracking (EXC-AUR-25) — it asserts the
-modeled Rust side only and says so.
+pins one — the mode-blind holder result (EXC-AUR-22),
+stack-narrowed dispel (EXC-AUR-21), the save-filter heuristic
+standing in for single-target tracking (EXC-AUR-25) — it
+asserts the modeled Rust side only and says so.
 -/
 namespace AzerothSpec.RemovalFunnel
 
@@ -832,13 +832,14 @@ theorem dispelCandidates_pins :
 single-attempt removal. -/
 theorem dispelByMask_mode_zero (hs : List Held) (misc : Int)
     (friendly : Bool) (dispelOf : Nat → Option Nat)
-    (resistedAt : Nat → Bool) (onEvent : Nat → Bool) :
+    (resistedAt : Nat → Bool) (stackCapOf : Nat → Nat)
+    (onEvent : Nat → Bool) :
     (dispelByMask hs 0 misc friendly dispelOf resistedAt
-        onEvent).mode = .dispel ∧
+        stackCapOf onEvent).mode = .dispel ∧
       dispelByMask hs 0 misc friendly dispelOf resistedAt
-        onEvent =
+        stackCapOf onEvent =
       dispelByMask hs 1 misc friendly dispelOf resistedAt
-        onEvent := by
+        stackCapOf onEvent := by
   have hc : dispelCandidates hs 0 misc friendly dispelOf
       resistedAt =
       dispelCandidates hs 1 misc friendly dispelOf resistedAt :=
@@ -847,22 +848,47 @@ theorem dispelByMask_mode_zero (hs : List Held) (misc : Int)
   rw [hc]
   exact ⟨rfl, rfl⟩
 
-/-- EXC-AUR-21 pin (modeled Rust side): one dispel hit removes
-the whole two-effect holder — there is no per-effect dispel. -/
+/-- EXC-AUR-21 pin (modeled Rust side, stack-1 arm): one
+dispel hit removes the whole single-stack two-effect
+holder — there is no per-effect dispel, and at stack 1 the
+narrow has no survivor arm. -/
 theorem dispelByMask_whole_holder_pin :
     dispelByMask [mkHeld2 100 7, mkHeld 101 7] 1 (-1) false
-        (fun _ => some 1) (fun _ => false) noEvent =
+        (fun _ => some 1) (fun _ => false) (fun _ => 5)
+        noEvent =
       { mode := .dispel
         survivors := [mkHeld 101 7]
         removed := [mkHeld2 100 7]
         conversions := [] } := by
-  have hc : dispelCandidates [mkHeld2 100 7, mkHeld 101 7] 1
-      (-1) false (fun _ => some 1) (fun _ => false) = [0] := by
-    decide
-  unfold dispelByMask
-  rw [hc]
-  simp [removeByIndices, removeCore, Aura.enumerate,
-    Aura.enumerate.go, eventConversions, noEvent]
+  decide
+
+/-- JEF-537 arm 2 pin (modeled Rust side): one count-1
+dispel hit on a stack-3 holder of a stacking spell
+decrements to stack 2 — the holder survives, nothing is
+removed, no fade fires. -/
+theorem dispelByMask_stack_narrow_pin :
+    dispelByMask [{ mkHeld 100 7 with stack := 3 }] 1 (-1) false
+        (fun _ => some 1) (fun _ => false) (fun _ => 5)
+        noEvent =
+      { mode := .dispel
+        survivors := [{ mkHeld 100 7 with stack := 2 }]
+        removed := []
+        conversions := [] } := by
+  decide
+
+/-- JEF-537 arm 2 pin (modeled Rust side): a stacked holder
+of a non-stacking spell (`stackCapOf` zero) still removes
+whole — C++ `ModStackAmount` returns true when
+`StackAmount` is zero. -/
+theorem dispelByMask_zero_cap_removes_pin :
+    dispelByMask [{ mkHeld 100 7 with stack := 3 }] 1 (-1) false
+        (fun _ => some 1) (fun _ => false) (fun _ => 0)
+        noEvent =
+      { mode := .dispel
+        survivors := []
+        removed := [{ mkHeld 100 7 with stack := 3 }]
+        conversions := [] } := by
+  decide
 
 /-! ## Interrupt strips, aura-kind removal, sweeps -/
 
@@ -1007,6 +1033,7 @@ theorem funnel_conversions_all (hs : List Held)
     (sid caster i : Nat) (indices : List Nat)
     (count : Nat) (misc : Int) (friendly : Bool)
     (dispelOf : Nat → Option Nat) (resistedAt : Nat → Bool)
+    (stackCapOf : Nat → Nat)
     (flags exceptSpell : Nat) (iflags : Nat → Nat) (kind : Nat)
     (m : RemoveMode) (onEvent : Nat → Bool) :
     (removeAt hs i onEvent).conversions =
@@ -1025,10 +1052,10 @@ theorem funnel_conversions_all (hs : List Held)
         eventConversions (cancelBySpell hs sid onEvent).removed
           onEvent ∧
       (dispelByMask hs count misc friendly dispelOf resistedAt
-          onEvent).conversions =
+          stackCapOf onEvent).conversions =
         eventConversions
           (dispelByMask hs count misc friendly dispelOf resistedAt
-            onEvent).removed onEvent ∧
+            stackCapOf onEvent).removed onEvent ∧
       (removeWithInterruptFlags hs flags exceptSpell iflags
           onEvent).conversions =
         eventConversions
