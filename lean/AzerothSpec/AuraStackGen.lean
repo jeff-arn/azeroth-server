@@ -55,10 +55,11 @@ this shape; keep the two in sync):
   `seed_hold` and removal steps, else the carried store), and `chain`
   (`{"higher","lowers"}` for `chain_cmp` steps, else
   `{"higher":false,"lowers":[]}`).
-* Remove modes render as `default`/`cancel`/`dispel`/`expire` (Rust
-  declaration order). The mode reaches only script seams in Rust; the
-  DRT diffs holder outcomes per mode path (EXC-AUR-22 pin), with the
-  mode itself code-pinned to its call site.
+* Remove modes render as the eleven C++ names (JEF-538; golden
+  rows only use `default`/`cancel`/`dispel`/`expire`). The mode
+  reaches only script seams in Rust; the DRT diffs holder outcomes
+  per mode path (EXC-AUR-22 pin), with the mode itself code-pinned
+  to its call site.
 
 Branch intent: the traces below step every modeled behavior —
 apply-pipeline verdicts (refresh, block with each reason, displace,
@@ -1362,9 +1363,16 @@ def rebase : List Held → List Aura.Holder → List Held
 
 def modeName : RemoveMode → String
   | .default => "default"
+  | .stack => "stack"
   | .cancel => "cancel"
   | .dispel => "dispel"
+  | .death => "death"
+  | .delete => "delete"
+  | .shieldBreak => "shield_break"
   | .expire => "expire"
+  | .channel => "channel"
+  | .range => "range"
+  | .group => "group"
 
 def verdictName : Verdict → String
   | .refresh => "refresh"

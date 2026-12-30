@@ -451,13 +451,29 @@ pub enum CastOutcome {
     UnknownSpell,
 }
 
-/// Aura-remove-mode subset the script seams read.
+/// Aura remove modes, 1:1 with the C++ `AuraRemoveMode` order
+/// (`Objects/UnitDefines.h:313-325`, JEF-538/EXC-AUR-22). The funnel's
+/// holder-list result is mode-blind (Lean `removeCore_mode_blind`);
+/// the mode reaches only the script-hook seams plus the Expire
+/// combo-point arm, so Death/Delete/ShieldBreak/Channel/Range/Group
+/// route faithfully today and read nowhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+#[allow(dead_code)] // Delete/ShieldBreak/Range/Group have no Rust producer
+// yet (logout fast path, absorb break, area-aura range/group updates);
+// ported for vocabulary completeness, wired when those paths land.
 pub(crate) enum AuraRemoveMode {
-    Default,
-    Cancel,
-    Dispel,
-    Expire,
+    Default = 0,
+    Stack = 1,
+    Cancel = 2,
+    Dispel = 3,
+    Death = 4,
+    Delete = 5,
+    ShieldBreak = 6,
+    Expire = 7,
+    Channel = 8,
+    Range = 9,
+    Group = 10,
 }
 
 /// One due periodic aura tick, collected under the
@@ -667,7 +683,26 @@ mod derived_oracle_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{next_delay_at_damage_ms, rage_reward_amount};
+    use super::{AuraRemoveMode, next_delay_at_damage_ms, rage_reward_amount};
+
+    /// JEF-538 (EXC-AUR-22): the Rust remove-mode vocabulary maps 1:1
+    /// onto the C++ `AuraRemoveMode` order (`UnitDefines.h:313-325`).
+    /// Discriminants are the oracle ordinals; displacements route at
+    /// Stack, death cleanup at Death, channel-end strips at Channel.
+    #[test]
+    fn aura_remove_mode_matches_oracle_ordinals() {
+        assert_eq!(AuraRemoveMode::Default as u32, 0);
+        assert_eq!(AuraRemoveMode::Stack as u32, 1);
+        assert_eq!(AuraRemoveMode::Cancel as u32, 2);
+        assert_eq!(AuraRemoveMode::Dispel as u32, 3);
+        assert_eq!(AuraRemoveMode::Death as u32, 4);
+        assert_eq!(AuraRemoveMode::Delete as u32, 5);
+        assert_eq!(AuraRemoveMode::ShieldBreak as u32, 6);
+        assert_eq!(AuraRemoveMode::Expire as u32, 7);
+        assert_eq!(AuraRemoveMode::Channel as u32, 8);
+        assert_eq!(AuraRemoveMode::Range as u32, 9);
+        assert_eq!(AuraRemoveMode::Group as u32, 10);
+    }
 
     #[test]
     fn rage_reward_formula_matches_fork() {

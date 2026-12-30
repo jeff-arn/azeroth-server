@@ -2090,9 +2090,16 @@ fn parse_mode(ctx: &mut Ctx, step: &Step) -> Option<AuraRemoveMode> {
     let here = format!("{}:{} (id {})", step.trace, step.idx, step.id);
     match step.mode.as_str() {
         "default" => Some(AuraRemoveMode::Default),
+        "stack" => Some(AuraRemoveMode::Stack),
         "cancel" => Some(AuraRemoveMode::Cancel),
         "dispel" => Some(AuraRemoveMode::Dispel),
+        "death" => Some(AuraRemoveMode::Death),
+        "delete" => Some(AuraRemoveMode::Delete),
+        "shield_break" => Some(AuraRemoveMode::ShieldBreak),
         "expire" => Some(AuraRemoveMode::Expire),
+        "channel" => Some(AuraRemoveMode::Channel),
+        "range" => Some(AuraRemoveMode::Range),
+        "group" => Some(AuraRemoveMode::Group),
         other => {
             ctx.fail(format!("{here}: unknown remove mode {other}"));
             None

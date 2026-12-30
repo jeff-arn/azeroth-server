@@ -4685,6 +4685,25 @@ impl Map {
         spell_id: u32,
         caster: ObjectGuid,
     ) {
+        self.remove_auras_by_caster_spell_at_mode(
+            victim,
+            spell_id,
+            caster,
+            AuraRemoveMode::Default,
+        );
+    }
+
+    /// Mode-threaded twin-strip core (JEF-538): same back-to-front
+    /// loop at an explicit mode. Only the channel-end strips route
+    /// non-Default (Channel, like the oracle `Spell.cpp:5003/5011`);
+    /// every other caller rides the Default wrapper above.
+    pub(crate) fn remove_auras_by_caster_spell_at_mode(
+        &mut self,
+        victim: ObjectGuid,
+        spell_id: u32,
+        caster: ObjectGuid,
+        mode: crate::spells::AuraRemoveMode,
+    ) {
         loop {
             let index = self.unit_base_mut(victim).and_then(|u| {
                 u.auras
@@ -4692,7 +4711,7 @@ impl Map {
                     .rposition(|h| h.spell_id == spell_id && h.caster == caster)
             });
             let Some(index) = index else { return };
-            self.remove_aura_at(victim, index);
+            self.remove_aura_at_mode(victim, index, mode);
         }
     }
 
@@ -4713,12 +4732,25 @@ impl Map {
         // a start, so every end records its stop.
         self.push_cl_event(caster, cl::ClEventKind::Stop { interrupted });
         if interrupted {
+            // Channel-end strips ride at Channel mode (oracle
+            // `Spell.cpp:5003/5011`, JEF-538); the holders exit
+            // through the same funnel, mode-blind today.
             if let CastTarget::Unit(victim) = cast.target
                 && victim != caster
             {
-                self.remove_auras_by_caster_spell(victim, cast.spell_id, caster);
+                self.remove_auras_by_caster_spell_at_mode(
+                    victim,
+                    cast.spell_id,
+                    caster,
+                    AuraRemoveMode::Channel,
+                );
             }
-            self.remove_auras_by_caster_spell(caster, cast.spell_id, caster);
+            self.remove_auras_by_caster_spell_at_mode(
+                caster,
+                cast.spell_id,
+                caster,
+                AuraRemoveMode::Channel,
+            );
         }
         if let Some(u) = self.unit_base_mut(caster) {
             let values = u.values();

@@ -54,10 +54,15 @@ def mkHeld2 (spell caster : Nat) : Held where
 theorem attrCooldownOnEvent_eq : attrCooldownOnEvent = 0x02000000 :=
   rfl
 
-/-- Mode codes are the Rust declaration order. -/
+/-- Mode codes are the C++ `AuraRemoveMode` ordinals
+(`UnitDefines.h:313-325`, JEF-538/EXC-AUR-22 mapping pin). -/
 theorem modeCode_pins :
-    modeCode .default = 0 ∧ modeCode .cancel = 1 ∧
-      modeCode .dispel = 2 ∧ modeCode .expire = 3 := by
+    modeCode .default = 0 ∧ modeCode .stack = 1 ∧
+      modeCode .cancel = 2 ∧ modeCode .dispel = 3 ∧
+      modeCode .death = 4 ∧ modeCode .delete = 5 ∧
+      modeCode .shieldBreak = 6 ∧ modeCode .expire = 7 ∧
+      modeCode .channel = 8 ∧ modeCode .range = 9 ∧
+      modeCode .group = 10 := by
   decide
 
 /-- Mode codes name one mode each. -/

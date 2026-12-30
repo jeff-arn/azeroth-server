@@ -84,33 +84,58 @@ permanent hold to its timed cooldown when a holder of such a
 spell fades (CD-9). -/
 def attrCooldownOnEvent : Nat := 0x02000000
 
-/-- Aura remove modes (Rust `AuraRemoveMode`, spells.rs
-:417-422). EXC-AUR-22 (kept): four modes against the eleven
-C++ names, and every stacking displacement runs as
-`default`, never a STACK mode — Rust `remove_aura_at` is
-exactly `remove_aura_at_mode` at Default (aura.rs:1843-1845)
-and every selection loop below except cancel, dispel, and
-the expiry sweep calls it. The mode reaches only the script
+/-- Aura remove modes (Rust `AuraRemoveMode`, spells.rs;
+C++ `AuraRemoveMode`, `UnitDefines.h:313-325`, JEF-538). EXC-AUR-22
+(CLOSED by JEF-538 for the vocabulary half): eleven modes against
+the eleven C++ names, in C++ order — Rust `remove_aura_at` is
+exactly `remove_aura_at_mode` at Default, cancel/dispel/expiry
+sweeps route Cancel/Dispel/Expire, the charged-only rebuild
+routes Stack (`Unit.cpp:3374`), death cleanup routes Death
+(`Unit.cpp:4188`), and channel-end strips route Channel
+(`Spell.cpp:5003/5011`). Delete/ShieldBreak/Range/Group have no
+Rust producer yet. The mode reaches only the script
 hook seams in the funnel; the holder-list result of
 `removeAtMode` is mode-independent, which is itself the
 observable content of this exception. -/
 inductive RemoveMode where
-  /-- Everything not named below, displacements included. -/
+  /-- Everything not routed below. -/
   | default
+  /-- Replace by a similar aura (`Unit.cpp:3374/3420`). -/
+  | stack
   /-- Player cancel (cancelable-gated). -/
   | cancel
   /-- Dispel effect removal. -/
   | dispel
+  /-- Death cleanup (`Unit.cpp:4188`). -/
+  | death
+  /-- Logout/pet-unsummon fast path (no Rust producer yet). -/
+  | delete
+  /-- Absorb-shield break (no Rust producer yet). -/
+  | shieldBreak
   /-- Duration expiry sweep. -/
   | expire
+  /-- Channel finish/cancel (`Spell.cpp:5003/5011`). -/
+  | channel
+  /-- Area-aura out-of-range (no Rust producer yet). -/
+  | range
+  /-- Out-of-group (no Rust producer yet). -/
+  | group
 deriving DecidableEq
 
-/-- Rust declaration order of the modes, for trace emission. -/
+/-- C++ `AuraRemoveMode` ordinals (`UnitDefines.h:313-325`),
+for trace emission. -/
 def modeCode : RemoveMode → Nat
   | .default => 0
-  | .cancel => 1
-  | .dispel => 2
-  | .expire => 3
+  | .stack => 1
+  | .cancel => 2
+  | .dispel => 3
+  | .death => 4
+  | .delete => 5
+  | .shieldBreak => 6
+  | .expire => 7
+  | .channel => 8
+  | .range => 9
+  | .group => 10
 
 /-- CD-9 fade test for one spell id against a spell store
 (Rust funnel arm, aura.rs:2014-2019): the spell must be in

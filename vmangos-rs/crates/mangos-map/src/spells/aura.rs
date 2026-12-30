@@ -4095,7 +4095,8 @@ impl Map {
     /// Death-strip mirror (C++
     /// `Unit::RemoveAllAurasOnDeath`,
     /// `Objects/Unit.cpp:4180-4193`): every holder goes except
-    /// passive and death-persistent ones (JEF-499a). Unknown spell
+    /// passive and death-persistent ones (JEF-499a), at Death mode
+    /// (`:4188`, JEF-538). Unknown spell
     /// rows fail closed (stripped): C++ always holds the proto,
     /// so a missing row is a harness artifact that can be
     /// neither passive nor persistent.
@@ -4115,7 +4116,7 @@ impl Map {
                         })
                 });
             if !spare {
-                self.remove_aura_at(victim, index);
+                self.remove_aura_at_mode(victim, index, AuraRemoveMode::Death);
             }
         }
     }
@@ -4894,6 +4895,20 @@ impl Map {
         spell_id: u32,
         caster: ObjectGuid,
     ) {
+        self.remove_aura_by_caster_spell_at_mode(victim, spell_id, caster, AuraRemoveMode::Default);
+    }
+
+    /// Mode-threaded strip core (JEF-538): same loop at an explicit
+    /// mode. Only the charged-only rebuild routes non-Default (Stack,
+    /// like the oracle same-spell replace `Unit.cpp:3374`); every
+    /// other caller rides the Default wrapper above.
+    fn remove_aura_by_caster_spell_at_mode(
+        &mut self,
+        victim: ObjectGuid,
+        spell_id: u32,
+        caster: ObjectGuid,
+        mode: AuraRemoveMode,
+    ) {
         loop {
             let found = self.unit_base_mut(victim).and_then(|unit| {
                 unit.auras
@@ -4901,7 +4916,7 @@ impl Map {
                     .position(|holder| holder.spell_id == spell_id && holder.caster == caster)
             });
             match found {
-                Some(i) => self.remove_aura_at(victim, i),
+                Some(i) => self.remove_aura_at_mode(victim, i, mode),
                 None => return,
             }
         }
@@ -5677,7 +5692,12 @@ impl Map {
         // EXC-AUR-1 dose gate; the allow-set is
         // JEF-575's — untouched here).
         if refresh_index.is_some() && spell.proc_charges != 0 && spell.stack_amount == 0 {
-            self.remove_aura_by_caster_spell(victim, spell.id, caster);
+            self.remove_aura_by_caster_spell_at_mode(
+                victim,
+                spell.id,
+                caster,
+                AuraRemoveMode::Stack,
+            );
             refresh_index = None;
         }
         // Same-caster stacking reapply: the dose branch
