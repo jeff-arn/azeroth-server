@@ -117,10 +117,21 @@ def sealSpell : SpellInfo :=
 /-- Fixture: a second paladin seal. -/
 def sealSpell2 : SpellInfo := { sealSpell with id := 411 }
 
+/-- Fixture: a passive buff (PARTY-free), the JEF-536 arm-2 shape. -/
+def passiveBuff : SpellInfo :=
+  { baseSpell 500 [aaEff auraModStat 10 0] with
+    attributes := attrPassive }
+
+/-- Fixture: a seal-flagged death-item holder (JEF-536 arm-4 shape). -/
+def deathSeal : SpellInfo :=
+  { baseSpell 502 [aaEffEnemy auraChannelDeathItem 10] with
+    spellFamilyName := familyPaladin
+    spellFamilyFlags := 0x200 }
+
 /-- Fixture: a spell store covering the fixtures above. -/
 def gateStore : List SpellInfo :=
   [buffR1, buffR2, dotSpell, snareWeak, snareStrong, blessingSpell,
-   blessingSpell2, sealSpell, sealSpell2]
+   blessingSpell2, sealSpell, sealSpell2, passiveBuff, deathSeal]
 
 /-- Fixture builder: one held aura of `(spell, caster)` with a
 single present effect, half its duration spent. -/
@@ -1787,10 +1798,11 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
     (hCust : hasBit new.custom
       (customAllowStackBetweenCaster |||
         customSeparateAuraPerCaster) = false)
+    (hPass : passiveCrossCasterPass store new new.id = false)
     (hRep : sameSpellReplaces new h.base.effects = true) :
     scanOne store chains caster new h =
       .allows [(new.id, h.base.caster)] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hRep]
 
 /-- P-AUR-3/P-AUR-10: a stacking same-spell shape (a DoT) leaves
 the other caster's holder standing. -/
@@ -1802,9 +1814,10 @@ theorem scanOne_same_spell_stacks {store : List SpellInfo}
     (hCust : hasBit new.custom
       (customAllowStackBetweenCaster |||
         customSeparateAuraPerCaster) = false)
+    (hPass : passiveCrossCasterPass store new new.id = false)
     (hRep : sameSpellReplaces new h.base.effects = false) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hRep]
 
 /-- A held spell with no store row is invisible to the scan. -/
 theorem scanOne_diff_missing_proto {store : List SpellInfo}
@@ -1911,6 +1924,20 @@ theorem scanOne_blessing_pins :
     scanOne gateStore [] 7 blessingSpell2 (mkHeld 400 7) =
       .allows [(400, 7)] ∧
     scanOne gateStore [] 9 blessingSpell2 (mkHeld 400 7) =
+      .allows [] := by
+  decide
+
+/-- JEF-536 arm-2 pin: a passive PARTY-free pair from another
+caster coexists (C++ `Unit.cpp:3646-3666`). -/
+theorem scanOne_passive_cross_caster_pin :
+    scanOne gateStore [] 9 passiveBuff (mkHeld 500 7) =
+      .allows [] := by
+  decide
+
+/-- JEF-536 arm-4 pin: a held death-item aura survives a
+displacing seal (C++ `Unit.cpp:3702`). -/
+theorem scanOne_death_item_held_pin :
+    scanOne gateStore [] 7 sealSpell2 (mkHeld 502 7) =
       .allows [] := by
   decide
 
@@ -2575,9 +2602,10 @@ theorem gateStep_of_refresh {store : List SpellInfo}
     {new : SpellInfo} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (h : refreshFirstHeld hs new.id caster d fx = some out)
-    (hRoute : refreshRoute new = .inPlace) :
+    (hRoute : refreshRoute new = .inPlace)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     gateStep store chains hs caster new d fx = (.refresh, out) := by
-  simp [gateStep, h, hRoute]
+  simp [gateStep, hSkip, h, hRoute]
 
 /-- Charged-only precedence: a held pair of a charged-only
 spell rebuilds through `rebuildRefresh` under the same
@@ -2587,10 +2615,11 @@ theorem gateStep_of_charged_rebuild {store : List SpellInfo}
     {new : SpellInfo} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (h : refreshFirstHeld hs new.id caster d fx = some out)
-    (hRoute : refreshRoute new = .rebuild) :
+    (hRoute : refreshRoute new = .rebuild)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     gateStep store chains hs caster new d fx =
       (.refresh, rebuildRefresh hs new caster d fx) := by
-  simp [gateStep, h, hRoute]
+  simp [gateStep, hSkip, h, hRoute]
 
 /-- Stacking precedence: a held pair of a stacking spell
 doses through `doseFirstHeld` under the same `refresh`
@@ -2602,11 +2631,12 @@ theorem gateStep_of_dose {store : List SpellInfo}
     {new : SpellInfo} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (h : refreshFirstHeld hs new.id caster d fx = some out)
-    (hRoute : refreshRoute new = .dose) :
+    (hRoute : refreshRoute new = .dose)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     gateStep store chains hs caster new d fx =
       (.refresh,
         doseFirstHeld hs new.id caster new.stackAmount) := by
-  simp [gateStep, h, hRoute]
+  simp [gateStep, hSkip, h, hRoute]
 
 /-- A higher held buff rank blocks before any removal: holders
 untouched, nothing removed. -/
@@ -2615,10 +2645,11 @@ theorem gateStep_of_buff_block {store : List SpellInfo}
     {new : SpellInfo} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (hRef : refreshFirstHeld hs new.id caster d fx = none)
-    (hCmp : (chainRankCompare store chains hs new).1 = true) :
+    (hCmp : (chainRankCompare store chains hs new).1 = true)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     gateStep store chains hs caster new d fx =
       (.block .buffRank [], hs) := by
-  simp [gateStep, hRef, hCmp]
+  simp [gateStep, hSkip, hRef, hCmp]
 
 /-- `stackGate` is the verdict projection of `gateStep`. -/
 theorem stackGate_eq (store : List SpellInfo)
@@ -2638,7 +2669,8 @@ theorem gateStep_landed_shape {store : List SpellInfo}
     {new : SpellInfo} {v : Verdict} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (hstep : gateStep store chains hs caster new d fx = (v, out))
-    (hv : v = .fresh ∨ ∃ r, v = .displace r) :
+    (hv : v = .fresh ∨ ∃ r, v = .displace r)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     refreshFirstHeld hs new.id caster d fx = none ∧
     (chainRankCompare store chains hs new).1 = false ∧
     ∃ pairs,
@@ -2658,6 +2690,7 @@ theorem gateStep_landed_shape {store : List SpellInfo}
                 (chainRankCompare store chains hs new).2).1
               pairs).2)) := by
   unfold gateStep at hstep
+  simp only [hSkip] at hstep
   cases hRef : refreshFirstHeld hs new.id caster d fx with
   | some out' =>
       rw [hRef] at hstep
@@ -2666,7 +2699,6 @@ theorem gateStep_landed_shape {store : List SpellInfo}
         (rcases hv with h | ⟨r, h⟩ <;> cases h)
   | none =>
       rw [hRef] at hstep
-      dsimp only at hstep
       by_cases hCmp :
           (chainRankCompare store chains hs new).1 = true
       · rw [ite_eq_left hCmp] at hstep
@@ -2727,10 +2759,11 @@ theorem gateStep_landed_no_conflict {store : List SpellInfo}
     {new : SpellInfo} {v : Verdict} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (hstep : gateStep store chains hs caster new d fx = (v, out))
-    (hv : v = .fresh ∨ ∃ r, v = .displace r) :
+    (hv : v = .fresh ∨ ∃ r, v = .displace r)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     ∀ h ∈ out, scanOne store chains caster new h = .allows [] := by
   obtain ⟨_, _, pairs, hScan, hout, _⟩ :=
-    gateStep_landed_shape hstep hv
+    gateStep_landed_shape hstep hv hSkip
   intro h hm
   rw [hout] at hm
   obtain ⟨hmid, hpair⟩ := displacePairs_survivor_mem hm
@@ -2753,11 +2786,12 @@ theorem gateStep_landed_no_same_pair {store : List SpellInfo}
     {new : SpellInfo} {v : Verdict} {out : List Held} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (hstep : gateStep store chains hs caster new d fx = (v, out))
-    (hv : v = .fresh ∨ ∃ r, v = .displace r) :
+    (hv : v = .fresh ∨ ∃ r, v = .displace r)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     ∀ h ∈ out,
       ¬ (h.base.spellId = new.id ∧ h.base.caster = caster) := by
   obtain ⟨hRef, _, pairs, _, hout, _⟩ :=
-    gateStep_landed_shape hstep hv
+    gateStep_landed_shape hstep hv hSkip
   intro h hm hpair
   rw [hout] at hm
   obtain ⟨hmid, _⟩ := displacePairs_survivor_mem hm
@@ -2775,10 +2809,11 @@ theorem gateStep_displace_removed_mem {store : List SpellInfo}
     {out : List Held} {q : Nat × Nat} {d : Int}
     {fx : List (Option Aura.EffectState)}
     (hstep : gateStep store chains hs caster new d fx =
-      (.displace removed, out)) (hm : q ∈ removed) :
+      (.displace removed, out)) (hm : q ∈ removed)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     ∃ h ∈ hs, heldPair h = q := by
   obtain ⟨_, _, pairs, _, _, hv⟩ :=
-    gateStep_landed_shape hstep (Or.inr ⟨removed, rfl⟩)
+    gateStep_landed_shape hstep (Or.inr ⟨removed, rfl⟩) hSkip
   cases hv with
   | inl hv => cases hv
   | inr hv =>
@@ -3160,13 +3195,14 @@ theorem applyAura_landed_pair_unique {store : List SpellInfo}
     {effs : List (Option Aura.EffectState)} {res : ApplyResult}
     {now : Nat}
     (h : applyAura store chains hs victim caster alive new (some d) effs now =
-      some res) (hl : res.landed = true) (he : res.evicted = none) :
+      some res) (hl : res.landed = true) (he : res.evicted = none)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     (res.holders.filter (fun x =>
       x.base.spellId = new.id && x.base.caster = caster)).length =
       1 := by
   obtain ⟨out, held, hstep, hv, hf, hholders⟩ :=
     applyAura_landed_shape h hl he
-  have hnone := gateStep_landed_no_same_pair hstep hv
+  have hnone := gateStep_landed_no_same_pair hstep hv hSkip
   have hfields := freshHeld_fields hf
   rw [hholders, List.filter_append]
   have hOut : out.filter (fun x =>
@@ -3195,13 +3231,14 @@ theorem applyAura_landed_no_conflict {store : List SpellInfo}
     {effs : List (Option Aura.EffectState)} {res : ApplyResult}
     {now : Nat}
     (h : applyAura store chains hs victim caster alive new (some d) effs now =
-      some res) (hl : res.landed = true) (he : res.evicted = none) :
+      some res) (hl : res.landed = true) (he : res.evicted = none)
+    (hSkip : passiveSelfStackSkipsRefresh new = false) :
     ∀ x ∈ res.holders,
       scanOne store chains caster new x = .allows [] ∨
         heldPair x = (new.id, caster) := by
   obtain ⟨out, held, hstep, hv, hf, hholders⟩ :=
     applyAura_landed_shape h hl he
-  have hnc := gateStep_landed_no_conflict hstep hv
+  have hnc := gateStep_landed_no_conflict hstep hv hSkip
   have hfields := freshHeld_fields hf
   intro x hx
   rw [hholders, List.mem_append] at hx

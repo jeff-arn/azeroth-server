@@ -1020,6 +1020,25 @@ def sameSpellReplaces (spell : SpellInfo)
     -- no DBC census of such spells.
     else true)
 
+/-- Passive cross-caster pass (Rust `exclusivity_allows`,
+aura.rs; C++ `Unit::RemoveNoStackAurasDueToAuraHolder`,
+`Unit.cpp:3646-3666`, JEF-536 arm 2): a held
+passive/`DO_NOT_DISPLAY` holder from another caster coexists
+with the new apply when neither side carries
+`APPLY_AREA_AURA_PARTY` (new-side `Unit.cpp:3618`,
+held-side `:3651`). The rank fallthrough (`:3653-3661`)
+rides JEF-533, so PARTY-involved pairs keep the old path. -/
+def passiveCrossCasterPass (store : List SpellInfo)
+    (newSpell : SpellInfo) (heldId : Nat) : Bool :=
+  match lookupSpell store heldId with
+  | none => false
+  | some proto =>
+    hasBit proto.attributes (attrPassive ||| attrDoNotDisplay)
+      && !(newSpell.effects.any
+        (fun eff => eff.effect = effectApplyAreaAuraParty))
+      && !(proto.effects.any
+        (fun eff => eff.effect = effectApplyAreaAuraParty))
+
 /-- Nonzero trigger spells of a spell, in slot order (Rust
 `new_triggers`, aura.rs:2183-2188). -/
 def triggersOf (spell : SpellInfo) : List Nat :=
@@ -1251,6 +1270,33 @@ arm is unmodeled — `SpellInfo` carries no duration index
 21, whose fixtures all use `0..5`). -/
 def passiveOf (spell : SpellInfo) : Bool :=
   hasBit spell.attributes attrPassive
+
+/-- Area-aura spell test (C++ `IsAreaAuraEffect`,
+`SpellEntry.h:400-405`): any area-aura effect (party, pet,
+raid, enemy, friend). OWNER (133) and PERSISTENT (27) are
+not area auras. -/
+def isAreaAuraSpell (spell : SpellInfo) : Bool :=
+  spell.effects.any (fun eff =>
+    eff.effect = effectApplyAreaAuraParty
+      || eff.effect = effectApplyAreaAuraPet
+      || eff.effect = effectApplyAreaAuraRaid
+      || eff.effect = effectApplyAreaAuraEnemy
+      || eff.effect = effectApplyAreaAuraFriend)
+
+/-- Persistent spell test: any `PERSISTENT_AREA_AURA` (27)
+effect (C++ `SpellAuraHolder::IsPersistent`, via
+`PersistentAreaAura`). -/
+def isPersistentSpell (spell : SpellInfo) : Bool :=
+  spell.effects.any (fun eff => eff.effect = effectPersistentAreaAura)
+
+/-- Passive/persistent self-stack exception (C++
+`Unit::AddSpellAuraHolder`, `Unit.cpp:3338-3339`): a passive
+or persistent non-area holder skips the same-spell
+refresh/dose/rebuild entirely and coexists (EXC-AUR-14,
+JEF-536 arm 1). Area auras keep the same-spell path
+(`IsAreaAura` arm). -/
+def passiveSelfStackSkipsRefresh (spell : SpellInfo) : Bool :=
+  (passiveOf spell || isPersistentSpell spell) && !isAreaAuraSpell spell
 
 /-- Per-slot area-aura arm (C++ `IsNeedVisibleSlot`,
 `SpellAuras.cpp:6934-6937`): `some` verdict when slot `i`
@@ -2185,6 +2231,8 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
     else if hasBit newSpell.custom
         (customAllowStackBetweenCaster
           ||| customSeparateAuraPerCaster) then .allows []
+    else if passiveCrossCasterPass store newSpell heldId then
+      .allows []
     else if sameSpellReplaces newSpell h.base.effects then
       .allows [(newSpell.id, heldCaster)]
     else .allows []
@@ -2221,12 +2269,19 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
             else
               .allows [(heldId, heldCaster)]
           | none =>
+            -- Death-item holders are never displaced by the
+            -- specificity loop (Rust `exclusivity_allows`,
+            -- aura.rs; C++ `Unit::RemoveNoStackAurasDueToAuraHolder`,
+            -- `Unit.cpp:3702`; JEF-536 arm 4).
+            let deathItemHeld := proto.effects.any
+              (fun eff => eff.applyAuraName = auraChannelDeathItem)
             let newSpec := spellSpecific newSpell
             let heldSpec := spellSpecific proto
             let perTarget :=
               isSingleFromPerTarget newSpec heldSpec
                 || (hasHot newSpell && chained)
-            if perTarget
+            if deathItemHeld then .allows []
+            else if perTarget
                 || (isSingleFromPerTargetPerCaster newSpec heldSpec
                   && heldCaster = caster) then
               if (newSpec = .snare || newSpec = .negativeHaste)
@@ -2393,7 +2448,8 @@ def gateStep (store : List SpellInfo) (chains : List ChainNode)
     (freshFx : List (Option Aura.EffectState))
     (groups : List SpellGroup := []) (rules : List (Nat × Nat) := []) :
     Verdict × List Held :=
-  match refreshFirstHeld holders newSpell.id caster freshDur freshFx with
+  match (if passiveSelfStackSkipsRefresh newSpell then none
+    else refreshFirstHeld holders newSpell.id caster freshDur freshFx) with
   | some refreshed =>
     match refreshRoute newSpell with
     | .rebuild =>

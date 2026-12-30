@@ -4595,6 +4595,32 @@ impl Map {
                 {
                     continue;
                 }
+                // Passive cross-caster pass (C++
+                // `Unit::RemoveNoStackAurasDueToAuraHolder`,
+                // `Unit.cpp:3646-3666`, JEF-536 arm 2): a
+                // held passive/`DO_NOT_DISPLAY` holder from
+                // another caster (same-caster continued above)
+                // coexists with the new apply when neither
+                // side carries `APPLY_AREA_AURA_PARTY`
+                // (new-side `Unit.cpp:3618`, held-side
+                // `:3651`). The rank fallthrough
+                // (`:3653-3661`) rides JEF-533, so
+                // PARTY-involved pairs keep the old path
+                // until then.
+                if *held_passive
+                    && !spell
+                        .effects
+                        .iter()
+                        .any(|eff| eff.effect == effect::APPLY_AREA_AURA_PARTY)
+                    && !self.stores.spells.get(*held_id).is_some_and(|proto| {
+                        proto
+                            .effects
+                            .iter()
+                            .any(|eff| eff.effect == effect::APPLY_AREA_AURA_PARTY)
+                    })
+                {
+                    continue;
+                }
                 let mut replace = false;
                 for (i, eff) in spell.effects.iter().enumerate() {
                     // Presence per effect index (C++
@@ -4706,6 +4732,18 @@ impl Map {
                     return false;
                 }
                 remove.push((*held_id, *held_caster));
+                continue;
+            }
+            // Death-item holders are never displaced by the
+            // specificity loop (C++
+            // `Unit::RemoveNoStackAurasDueToAuraHolder`,
+            // `Unit.cpp:3702` — several warlocks can keep a
+            // soul siphon each; JEF-536 arm 4).
+            if proto
+                .effects
+                .iter()
+                .any(|eff| eff.apply_aura_name == CHANNEL_DEATH_ITEM)
+            {
                 continue;
             }
             let per_target =
@@ -5531,6 +5569,29 @@ impl Map {
                 .iter()
                 .position(|h| h.spell_id == spell.id && h.caster == caster)
         });
+        // Passive/persistent self-stack exception (C++
+        // `Unit::AddSpellAuraHolder`, `Unit.cpp:3338-3339`):
+        // a passive or persistent non-area holder skips the
+        // same-spell refresh/dose/rebuild entirely and coexists
+        // (EXC-AUR-14, JEF-536 arm 1). Area auras keep the
+        // same-spell path (`IsAreaAura` arm).
+        let is_area = spell.effects.iter().any(|eff| {
+            matches!(
+                eff.effect,
+                effect::APPLY_AREA_AURA_PARTY
+                    | effect::APPLY_AREA_AURA_PET
+                    | effect::APPLY_AREA_AURA_FRIEND
+                    | effect::APPLY_AREA_AURA_ENEMY
+                    | effect::APPLY_AREA_AURA_RAID
+            )
+        });
+        let is_persistent_spell = spell
+            .effects
+            .iter()
+            .any(|eff| eff.effect == effect::PERSISTENT_AREA_AURA);
+        if (passive || is_persistent_spell) && !is_area {
+            refresh_index = None;
+        }
         // Charged-only reapply (C++
         // `Unit::AddSpellAuraHolder`,
         // `Unit.cpp:3373-3375`):

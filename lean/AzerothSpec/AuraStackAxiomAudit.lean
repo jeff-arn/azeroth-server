@@ -172,6 +172,8 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.scanOne_passive_weaker_blocks
 #print axioms AzerothSpec.StackGate.scanOne_seal_displaces_pin
 #print axioms AzerothSpec.StackGate.scanOne_blessing_pins
+#print axioms AzerothSpec.StackGate.scanOne_passive_cross_caster_pin
+#print axioms AzerothSpec.StackGate.scanOne_death_item_held_pin
 #print axioms AzerothSpec.StackGate.scanOne_snare_pins
 #print axioms AzerothSpec.StackGate.scanOne_specRank_pin
 #print axioms AzerothSpec.StackGate.scanOne_crossRank_pins

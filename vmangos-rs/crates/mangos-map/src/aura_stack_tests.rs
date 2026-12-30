@@ -5493,10 +5493,10 @@ fn probe_a2_534_wellfed_displaced() {
     );
 }
 
-/// AURA2-TRIAGE 536 arm 1: passive self-stack exception (Unit.cpp:3647-3666).
+/// JEF-536 arm 1 (adopted): passive self-stack exception
+/// (`Unit.cpp:3338-3339` entry skip; `RemoveNoStack` `:3647-3666` allows).
 /// Staging: B3-clone flagged passive, same caster twice.
 #[test]
-#[ignore = "aura2-triage: 536 passive self-stack"]
 fn probe_a2_536_passive_self_stack() {
     let mut fix = setup();
     let victim = fix.guids[0];
@@ -5516,6 +5516,75 @@ fn probe_a2_536_passive_self_stack() {
         holders.len(),
         2,
         "passive self-stack exception must coexist (oracle :3647-3666)"
+    );
+}
+
+/// JEF-536 arm 2: passive cross-caster pass
+/// (`Unit::RemoveNoStackAurasDueToAuraHolder`, `Unit.cpp:3646-3666`):
+/// a held passive/DND holder from another caster coexists when
+/// neither side carries `APPLY_AREA_AURA_PARTY` (`:3618` new-side,
+/// `:3651` held-side). The rank fallthrough (`:3653-3661`) rides
+/// JEF-533, so PARTY-involved pairs are NOT pinned here — only
+/// the PARTY-free pass.
+#[test]
+fn probe_a2_536_passive_cross_caster() {
+    let mut stores = trace_stores();
+    let mut s = stores.spells.get(B3).cloned().expect("B3 fixture");
+    s.id = 91807;
+    s.attributes |= 0x40; // ATTR_PASSIVE, PARTY-free (aura 29)
+    s.stack_amount = 0;
+    s.proc_charges = 0;
+    stores.spells.spells.insert(s.id, s.clone());
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster_a = fix.guids[1];
+    let caster_b = fix.guids[2];
+    fix.map
+        .apply_spell_aura(caster_a, &s, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(caster_b, &s, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    eprintln!("536-passive-cross-caster holders={}", holders.len());
+    assert_eq!(
+        holders.len(),
+        2,
+        "passive cross-caster pair must coexist (oracle :3646-3666)"
+    );
+}
+
+/// JEF-536 arm 4: held death-item skip
+/// (`Unit::RemoveNoStackAurasDueToAuraHolder`, `Unit.cpp:3702`):
+/// a held spell carrying `CHANNEL_DEATH_ITEM` is never displaced
+/// by the specificity loop. Staging: DI1-clone flagged Seal and
+/// installed in the stores (held; the holder resolves its proto
+/// from the stores at apply), displaced by a second Seal (the
+/// single-per-target Seal arm fires the displacement pre-fix).
+#[test]
+fn probe_a2_536_death_item_held_survives() {
+    let mut stores = trace_stores();
+    let mut h = stores.spells.get(DI1).cloned().expect("DI1 fixture");
+    h.id = 91810;
+    h.spell_family_name = 10;
+    h.spell_family_flags |= 0x200; // Crusader seal bit: spec Seal
+    stores.spells.spells.insert(h.id, h.clone());
+    let mut n = stores.spells.get(B3).cloned().expect("B3 fixture");
+    n.id = 91811;
+    n.spell_family_name = 10;
+    n.spell_family_flags |= 0x200; // Seal: displaces held Seals pre-fix
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster = fix.guids[1];
+    fix.map
+        .apply_spell_aura(caster, &h, victim, None, [None, None, None], false, false);
+    fix.map
+        .apply_spell_aura(caster, &n, victim, None, [None, None, None], false, false);
+    let holders = fix.map.aura_holders(victim);
+    let ids: Vec<u32> = holders.iter().map(|h| h.spell_id).collect();
+    eprintln!("536-death-item-held holders={} ids={ids:?}", holders.len());
+    assert_eq!(
+        holders.len(),
+        2,
+        "held death-item aura must survive displacement (oracle :3702)"
     );
 }
 
