@@ -1351,20 +1351,33 @@ impl Map {
             }
             match eff.effect {
                 // Dispel (`EffectDispel`,
-                // SpellEffects.cpp:2408-2537): candidates are
+                // SpellEffects.cpp:2389-2537): candidates are
                 // holders whose spell dispel type is in the
                 // effect's mask — the all-mask covers
                 // MAGIC/CURSE/DISEASE/POISON only
                 // (`DISPEL_ALL_MASK`, SpellDefines.h:687);
                 // for MAGIC/POISON, positive auras stay on
-                // friendly targets and negative on hostile.
-                // A zero effect value still attempts one
+                // friendly targets and negative on hostile —
+                // unless the dispel is a warlock spellstone
+                // (`WARLOCK`/`SPELLSTONE`, :2400-2403), which
+                // sets `checkFaction = false` and skips that
+                // rule. A zero effect value still attempts one
                 // dispel (:2443-2444), and each attempt —
                 // hit or resisted — is consumed (:2445-2469),
                 // so a resisted pick never free-skips to the
-                // next holder. (Stored order, not random, and
-                // no fail log — recorded.)
+                // next holder. (Stored order, not random; no
+                // fail log; no charm priority — all recorded.)
                 effect::DISPEL => {
+                    // Shield Slam 50% gate (:2391-2393): a
+                    // missed coin skips this effect only
+                    // (oracle `return` from `EffectDispel`);
+                    // the hit loop continues.
+                    if spell.spell_family_name == 4
+                        && spell.spell_family_flags & (1u64 << 32) != 0
+                        && !self.roll_chance_i(50)
+                    {
+                        continue;
+                    }
                     let dispel_mask: u32 = if eff.misc_value < 0 || eff.misc_value == 7 {
                         0x1E
                     } else if eff.misc_value < 31 {
@@ -1372,7 +1385,14 @@ impl Map {
                     } else {
                         0
                     };
-                    let friendly = !Self::is_hostile_pair(caster, victim);
+                    // Spellstone (:2400-2403): `checkFaction =
+                    // false`, so the faction rule below is
+                    // gone and `friendly` reads false (oracle
+                    // `checkFaction && !isReflected ? ... :
+                    // false`; reflection is unmodeled here).
+                    let check_faction = !(spell.spell_family_name == 5
+                        && spell.spell_family_flags & (1u64 << 17) != 0);
+                    let friendly = check_faction && !Self::is_hostile_pair(caster, victim);
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let count = self.effect_value_bp(
                         spell,
@@ -1398,7 +1418,10 @@ impl Map {
                             if entry.dispel >= 32 || (1u32 << entry.dispel) & dispel_mask == 0 {
                                 continue;
                             }
-                            if matches!(entry.dispel, 1 | 4) && holder.positive == friendly {
+                            if check_faction
+                                && matches!(entry.dispel, 1 | 4)
+                                && holder.positive == friendly
+                            {
                                 continue;
                             }
                             // The pick consumes the loop attempt even
@@ -1411,8 +1434,9 @@ impl Map {
                             // (`SpellEffects.cpp:2477`): the aura
                             // caster's resist-dispel spellmod over
                             // a zero base; a won roll keeps the
-                            // aura. (Stored order, not random, and
-                            // no fail log — recorded.)
+                            // aura. (Stored order, not random; no
+                            // fail log; no charm priority — all
+                            // recorded.)
                             let resist = self.apply_spell_mod(
                                 holder.caster,
                                 &entry,

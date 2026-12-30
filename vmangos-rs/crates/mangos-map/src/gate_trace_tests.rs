@@ -15856,3 +15856,189 @@ fn probe_a2_541_dispel_order_documents() {
         "count-1 dispel must strip exactly one holder"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 482 TAIL legs (fix-482tail, own hunk). RED-first: both fail pre-fix.
+// Banked a2_480/533/534/536/537/541 stay ignored for their fixers.
+// ---------------------------------------------------------------------------
+
+/// Shared staging: positive `MAGIC` buff victim aura (skipped on a
+/// friendly victim by the faction rule: positive(true) == friendly(true)).
+fn tail_pos_aura(id: u32) -> SpellEntry {
+    let mut va = gate_spell(id);
+    va.effects[0] = fx1(effect::APPLY_AURA, 1, 0);
+    va.effects[0].apply_aura_name = aura_type::MOD_STAT;
+    va.effects[0].base_points = 10;
+    va.dispel = 1; // MAGIC
+    va
+}
+
+/// 482 TAIL arm 4: Shield Slam 50% gate (`SpellEffects.cpp:2391-2393`).
+/// Staging: one dispellable `MAGIC` holder + a Shield-Slam-family dispel
+/// (family 4, `CF_WARRIOR_SHIELD_SLAM` bit 32), count 1, over 20 seeded
+/// fixtures. Pre-fix the gate is absent so all 20 strip; post-fix the
+/// oracle coin skips some (survivors > 0).
+#[test]
+fn probe_482tail_shield_slam_gate() {
+    let mut stripped = 0usize;
+    let mut survived = 0usize;
+    for n in 0..20u32 {
+        let mut stores = trace_stores();
+        stores.spells.spells.insert(91831, a2_dot_aura(91831));
+        let mut dsp = a2_dispel_spell(91931, 1, 1);
+        dsp.spell_family_name = 4; // SPELLFAMILY_WARRIOR
+        dsp.spell_family_flags = 1u64 << 32; // CF_WARRIOR_SHIELD_SLAM
+        stores.spells.spells.insert(91931, dsp);
+        let mut fix = setup_with_stores(stores, 48231 + u64::from(n));
+        let p1 = fix.p1;
+        let p2 = fix.p2;
+        fix.map.now_ms = 0;
+        park_duel(&mut fix, p1, p2);
+        set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+        set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+        set_class(&mut fix, p1, 8);
+        teach_only(&mut fix, p1, 91931);
+        set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+        let va = fix
+            .map
+            .stores
+            .spells
+            .get(91831)
+            .cloned()
+            .expect("victim aura");
+        fix.map
+            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        let _ = fix.map.drain_events();
+        let outcome = fix.map.cast_spell(
+            p1,
+            91931,
+            CastTarget::Unit(p2),
+            CastOptions {
+                ..Default::default()
+            },
+        );
+        assert_eq!(outcome, CastOutcome::Started, "shield-slam dispel starts");
+        let _ = fix.map.drain_events();
+        if fix.map.aura_holders(p2).is_empty() {
+            stripped += 1;
+        } else {
+            survived += 1;
+        }
+    }
+    eprintln!("482tail-slam stripped={stripped} survived={survived}");
+    assert!(
+        survived > 0,
+        "Shield Slam gate must skip some dispels (oracle 50% at :2391-2393); stripped all 20"
+    );
+}
+
+/// 482 TAIL arm 5: spellstone bypasses the faction rule
+/// (`SpellEffects.cpp:2400-2403`: `WARLOCK`/`SPELLSTONE` sets
+/// `checkFaction = false`, so the positive==friendly skip is gone).
+/// Staging: friendly victim (both players) with a POSITIVE `MAGIC` holder;
+/// a plain dispel skips it while the spellstone dispel strips it.
+#[test]
+fn probe_482tail_spellstone_bypasses_faction() {
+    // Control leg: plain dispel must leave the positive holder alone.
+    {
+        let mut stores = trace_stores();
+        stores.spells.spells.insert(91832, tail_pos_aura(91832));
+        stores
+            .spells
+            .spells
+            .insert(91932, a2_dispel_spell(91932, 1, 1));
+        let mut fix = setup_with_stores(stores, 48232);
+        let p1 = fix.p1;
+        let p2 = fix.p2;
+        fix.map.now_ms = 0;
+        park_duel(&mut fix, p1, p2);
+        set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+        set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+        set_class(&mut fix, p1, 8);
+        teach_only(&mut fix, p1, 91932);
+        set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+        let va = fix
+            .map
+            .stores
+            .spells
+            .get(91832)
+            .cloned()
+            .expect("victim aura");
+        fix.map
+            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(p2).len(),
+            1,
+            "precondition: positive holder lands"
+        );
+        let _ = fix.map.drain_events();
+        let outcome = fix.map.cast_spell(
+            p1,
+            91932,
+            CastTarget::Unit(p2),
+            CastOptions {
+                ..Default::default()
+            },
+        );
+        assert_eq!(outcome, CastOutcome::Started, "plain dispel starts");
+        let _ = fix.map.drain_events();
+        assert_eq!(
+            fix.map.aura_holders(p2).len(),
+            1,
+            "plain dispel must spare a positive holder on a friendly victim"
+        );
+    }
+    // Spellstone leg: the same holder must go.
+    {
+        let mut stores = trace_stores();
+        stores.spells.spells.insert(91832, tail_pos_aura(91832));
+        let mut stone = a2_dispel_spell(91933, 1, 1);
+        stone.spell_family_name = 5; // SPELLFAMILY_WARLOCK
+        stone.spell_family_flags = 1u64 << 17; // CF_WARLOCK_SPELLSTONE
+        stores.spells.spells.insert(91933, stone);
+        let mut fix = setup_with_stores(stores, 48233);
+        let p1 = fix.p1;
+        let p2 = fix.p2;
+        fix.map.now_ms = 0;
+        park_duel(&mut fix, p1, p2);
+        set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
+        set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
+        set_class(&mut fix, p1, 8);
+        teach_only(&mut fix, p1, 91933);
+        set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
+        let va = fix
+            .map
+            .stores
+            .spells
+            .get(91832)
+            .cloned()
+            .expect("victim aura");
+        fix.map
+            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        assert_eq!(
+            fix.map.aura_holders(p2).len(),
+            1,
+            "precondition: positive holder lands"
+        );
+        let _ = fix.map.drain_events();
+        let outcome = fix.map.cast_spell(
+            p1,
+            91933,
+            CastTarget::Unit(p2),
+            CastOptions {
+                ..Default::default()
+            },
+        );
+        assert_eq!(outcome, CastOutcome::Started, "spellstone dispel starts");
+        let _ = fix.map.drain_events();
+        eprintln!(
+            "482tail-stone holders-after={}",
+            fix.map.aura_holders(p2).len()
+        );
+        assert_eq!(
+            fix.map.aura_holders(p2).len(),
+            0,
+            "spellstone must strip a positive holder on a friendly victim (:2400-2403)"
+        );
+    }
+}
