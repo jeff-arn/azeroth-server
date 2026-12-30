@@ -5180,20 +5180,25 @@ fn isnostack_item_misc_seam_closed() {
 // probe per head arm; RED = gap live in this tree. Fixers adopt.
 // ---------------------------------------------------------------------------
 
-/// AURA2-TRIAGE 480: cancel-aura display gate. Oracle denies cancel for
-/// `DO_NOT_DISPLAY` auras (SpellHandler.cpp:384). Staging: `B3`-clone with
-/// the display bit; holder is cancelable (positive, no `NO_CANCEL`).
+/// AURA2 480 (adopted): cancel-aura display gate. Oracle denies cancel for
+/// `DO_NOT_DISPLAY` auras (`SpellHandler.cpp:384`). Staging: the
+/// stores-resident `B3` row carries the display bit — the handler gates
+/// read the stores row by id, so a fresh-id clone would deny as an
+/// unknown spell instead of exercising the gate. (The banked triage
+/// probe staged a 91801 clone; restaged resident at adoption.)
 #[test]
-#[ignore = "aura2-triage: 480 display gate"]
 fn probe_a2_480_cancel_display_gate() {
-    let mut fix = setup();
+    let mut stores = trace_stores();
+    stores
+        .spells
+        .spells
+        .get_mut(&B3)
+        .expect("B3 row")
+        .attributes |= 0x80; // DO_NOT_DISPLAY
+    let mut fix = setup_with_stores(stores);
     let victim = fix.guids[0];
     let caster = fix.guids[2];
-    let mut s = fix.map.stores.spells.get(B3).cloned().expect("B3 fixture");
-    s.id = 91801;
-    s.attributes |= 0x80; // DO_NOT_DISPLAY
-    s.stack_amount = 0;
-    s.proc_charges = 0;
+    let s = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
     fix.map
         .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
     assert_eq!(
@@ -5201,11 +5206,212 @@ fn probe_a2_480_cancel_display_gate() {
         1,
         "precondition: holder lands"
     );
-    fix.map.cancel_aura(victim, 91801);
+    fix.map.cancel_aura(victim, B3);
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         1,
         "DO_NOT_DISPLAY aura must survive cancel (oracle denies at :384)"
+    );
+}
+
+/// AURA2 480 gate 2: `NO_AURA_ICON` without an active icon denies cancel
+/// (`SpellHandler.cpp:387`); the same bit WITH an active icon proceeds
+/// to removal. Staging: stores-resident `B3` (iconless) and `B2`
+/// (icon set) rows.
+#[test]
+fn probe_a2_480_cancel_icon_gate() {
+    let mut stores = trace_stores();
+    stores
+        .spells
+        .spells
+        .get_mut(&B3)
+        .expect("B3 row")
+        .attributes_ex |= 0x1000_0000; // EX_NO_AURA_ICON
+    let b2 = stores.spells.spells.get_mut(&B2).expect("B2 row");
+    b2.attributes_ex |= 0x1000_0000;
+    b2.active_icon_id = 122;
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let iconless = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
+    let iconed = fix.map.stores.spells.get(B2).cloned().expect("B2 row");
+    fix.map.apply_spell_aura(
+        caster,
+        &iconless,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &iconed,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        2,
+        "precondition: both holders land"
+    );
+    fix.map.cancel_aura(victim, B3);
+    fix.map.cancel_aura(victim, B2);
+    let held: Vec<u32> = fix
+        .map
+        .aura_holders(victim)
+        .iter()
+        .map(|holder| holder.spell_id)
+        .collect();
+    assert_eq!(
+        held,
+        vec![B3],
+        "iconless NO_AURA_ICON holder survives, iconed cancels"
+    );
+}
+
+/// AURA2 480 gate 3: non-positive denial with the channeled arm ordered
+/// after it (`SpellHandler.cpp:393-415` self-mover arm, `:427-434`):
+/// cancelling a non-positive channeled aura must neither remove the
+/// holder nor interrupt the channel. Staging: stores-resident
+/// channeled-DoT `CH1` with a planted channel.
+#[test]
+fn probe_a2_480_cancel_nonpositive_keeps_channel() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let ch = fix.map.stores.spells.get(CH1).cloned().expect("CH1 row");
+    assert!(!ch.is_positive_spell(), "precondition: CH1 is hostile");
+    fix.map
+        .apply_spell_aura(caster, &ch, victim, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: holder lands"
+    );
+    fix.map.casts.insert(
+        victim,
+        crate::spells::ActiveCast {
+            spell_id: CH1,
+            target: CastTarget::Unit(victim),
+            remaining_ms: 5000,
+            total_ms: 5000,
+            triggered: false,
+            triggered_by_aura: false,
+            delay_count: 0,
+            channeled: true,
+            channeling: true,
+            channel_cost_ms: 0,
+            applied_mods: Vec::new(),
+            proc_attacker_flags: 0,
+            proc_victim_flags: 0,
+            can_trigger_procs: false,
+            from_proc: false,
+            cast_item: None,
+            custom_base_points: [None, None, None],
+            triggered_by_aura_spell: 0,
+            triggered_by_spell: 0,
+            script_effect_pick: None,
+            position: mangos_movement::movement_info::Position::new(0.0, 0.0, 0.0, 0.0),
+            original_caster: None,
+        },
+    );
+    fix.map.cancel_aura(victim, CH1);
+    assert!(
+        fix.map.casts.contains_key(&victim),
+        "non-positive cancel must not interrupt the channel"
+    );
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "non-positive holder must survive cancel"
+    );
+}
+
+/// AURA2 480 gate 4: possessed victims refuse cancel
+/// (`SpellHandler.cpp:422-425`). Staging: the `B3` holder lands, then
+/// the victim's `UNIT_FLAG_POSSESSED` bit is set directly (no
+/// possess-control stack stages it in the sim).
+#[test]
+fn probe_a2_480_cancel_possessed_refusal() {
+    use mangos_protocol::update_field_table::offsets;
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let s = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
+    fix.map
+        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: holder lands"
+    );
+    if let Some(unit) = fix.map.unit_base_mut(victim) {
+        let values = unit.world.object.values_mut();
+        let cur = values.get_u32(offsets::UNIT_FIELD_FLAGS);
+        values.set_u32(offsets::UNIT_FIELD_FLAGS, cur | 0x0100_0000);
+    }
+    fix.map.cancel_aura(victim, B3);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "possessed victim must refuse cancel (oracle :422-425)"
+    );
+}
+
+/// AURA2 480 gate 5: non-own area-aura refusal
+/// (`SpellHandler.cpp:439-440`). Staging: the stores-resident `B3`
+/// row with an area-aura effect, applied by another caster.
+#[test]
+fn probe_a2_480_cancel_foreign_area_aura() {
+    let mut stores = trace_stores();
+    stores.spells.spells.get_mut(&B3).expect("B3 row").effects[0].effect =
+        effect::APPLY_AREA_AURA_PARTY;
+    let mut fix = setup_with_stores(stores);
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    assert_ne!(caster, victim, "precondition: foreign caster");
+    let s = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
+    fix.map
+        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: holder lands"
+    );
+    fix.map.cancel_aura(victim, B3);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "foreign-caster area aura must survive cancel (oracle :439-440)"
+    );
+}
+
+/// AURA2 480 pet path: the pet-handler removal is ungated
+/// (`SpellHandler.cpp:476`) — the primitive it rides must drop even
+/// non-cancelable holders. Staging: hostile `D1` (never cancelable)
+/// removed by the ungated primitive.
+#[test]
+fn probe_a2_480_pet_ungated_removal() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let caster = fix.guids[2];
+    let s = fix.map.stores.spells.get(D1).cloned().expect("D1 row");
+    assert!(!s.is_positive_spell(), "precondition: D1 is hostile");
+    fix.map
+        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    assert_eq!(
+        fix.map.aura_holders(victim).len(),
+        1,
+        "precondition: holder lands"
+    );
+    fix.map.remove_auras_due_to_spell(victim, D1);
+    assert!(
+        fix.map.aura_holders(victim).is_empty(),
+        "ungated removal must drop the hostile holder (pet path)"
     );
 }
 

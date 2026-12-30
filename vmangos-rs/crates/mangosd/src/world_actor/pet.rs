@@ -212,7 +212,10 @@ impl World {
         self.drain_map_events();
     }
 
-    /// `HandlePetCancelAura` (guid + spell).
+    /// `HandlePetCancelAura` (guid + spell): the oracle
+    /// removal is ungated (`SpellHandler.cpp:476`), so
+    /// this rides the ungated primitive, not the
+    /// handler-gated `cancel_aura`.
     pub(super) fn on_pet_cancel_aura(&mut self, actor_low: u32, packet: &WorldPacket) {
         let mut reader = packet.reader();
         let (Ok(guid_raw), Ok(spell_id)) = (reader.read_u64_le(), reader.read_u32_le()) else {
@@ -223,7 +226,7 @@ impl World {
             return;
         };
         if map.pet_owner(pet) == Some(owner) {
-            map.cancel_aura(pet, spell_id);
+            map.remove_auras_due_to_spell(pet, spell_id);
         }
         self.drain_map_events();
     }

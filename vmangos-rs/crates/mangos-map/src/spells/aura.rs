@@ -4367,25 +4367,76 @@ impl Map {
         }
     }
 
-    /// Cancel-aura: removes auras due to spell with
-    /// the cancelable gate. Channeled arm: cancelling a
-    /// channeled spell interrupts the channel, so a later
-    /// cast does not fail in-progress. The holder loop
-    /// still runs so the aura is gone even with no
-    /// channel slot open (the interrupt itself strips the
-    /// aura through the channel-end path).
+    /// Cancel-aura (`WorldSession::HandleCancelAuraOpcode`,
+    /// `SpellHandler.cpp:370-443`): the handler gates run
+    /// before removal — display/icon attributes, the
+    /// self-mover non-positive denial, the possessed
+    /// refusal, the channeled interrupt, and the non-own
+    /// area-aura refusal. The holder loop still runs so
+    /// the aura is gone even with no channel slot open
+    /// (the interrupt itself strips the aura through the
+    /// channel-end path). Residual: the remote-control
+    /// possess exception (`:393-412` allow arm) needs
+    /// mover state the map sim does not model, so the
+    /// self-mover denial is total here.
     pub fn cancel_aura(&mut self, victim: ObjectGuid, spell_id: u32) {
-        if self
-            .stores
-            .spells
-            .get(spell_id)
-            .is_some_and(mangos_spells::SpellEntry::is_channeled)
+        const ATTR_DO_NOT_DISPLAY: u32 = 0x0000_0080;
+        const ATTR_EX_NO_AURA_ICON: u32 = 0x1000_0000;
+        let Some(spell) = self.stores.spells.get(spell_id).cloned() else {
+            return;
+        };
+        // `SpellHandler.cpp:384`.
+        if spell.attributes & ATTR_DO_NOT_DISPLAY != 0 {
+            return;
+        }
+        // `SpellHandler.cpp:387`.
+        if spell.attributes_ex & ATTR_EX_NO_AURA_ICON != 0 && spell.active_icon_id == 0 {
+            return;
+        }
+        // `SpellHandler.cpp:393-415`, self-mover arm.
+        if !spell.is_positive_spell() {
+            return;
+        }
+        // `SpellHandler.cpp:422-425`.
+        if self.unit_base(victim).is_some_and(|unit| {
+            unit.world
+                .object
+                .values()
+                .get_u32(offsets::UNIT_FIELD_FLAGS)
+                & UNIT_FLAG_POSSESSED
+                != 0
+        }) {
+            return;
+        }
+        // Channeled arm (`:427-434`; core pin).
+        if spell.is_channeled()
             && self
                 .casts
                 .get(&victim)
                 .is_some_and(|cast| cast.spell_id == spell_id)
         {
             self.interrupt_non_melee_spells(victim, false, spell_id);
+        }
+        // `SpellHandler.cpp:436-440`: the first holder
+        // decides, as `GetSpellAuraHolder` does.
+        let area_aura = spell.effects.iter().any(|eff| {
+            matches!(
+                eff.effect,
+                effect::APPLY_AREA_AURA_PARTY
+                    | effect::APPLY_AREA_AURA_PET
+                    | effect::APPLY_AREA_AURA_FRIEND
+                    | effect::APPLY_AREA_AURA_ENEMY
+                    | effect::APPLY_AREA_AURA_RAID
+            )
+        });
+        if area_aura
+            && self
+                .aura_holders(victim)
+                .iter()
+                .find(|holder| holder.spell_id == spell_id)
+                .is_some_and(|holder| holder.caster != victim)
+        {
+            return;
         }
         loop {
             let found = self.unit_base_mut(victim).and_then(|u| {
