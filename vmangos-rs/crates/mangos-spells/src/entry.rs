@@ -1985,6 +1985,18 @@ impl SpellEntry {
         self.effects.iter().any(|eff| eff.apply_aura_name == aura)
     }
 
+    /// True for single-target aura spells: the
+    /// `SPELL_CUSTOM_SINGLE_TARGET_AURA` (`0x100`)
+    /// custom flag (`SpellEntry.h:922`,
+    /// `SpellDefines.h:957`). The flag rides the DB
+    /// `spell_template.Custom` column
+    /// (`SpellMgr.cpp:3782`), which this entry carries.
+    #[must_use]
+    pub fn has_single_target_aura(&self) -> bool {
+        const SPELL_CUSTOM_SINGLE_TARGET_AURA: u32 = 0x100;
+        self.custom & SPELL_CUSTOM_SINGLE_TARGET_AURA != 0
+    }
+
     /// True when exactly one aura effect exists and it is `aura`.
     fn has_single_aura(&self, aura: u32) -> bool {
         use crate::defines::effect;
@@ -2711,6 +2723,20 @@ pub fn is_single_from_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
     }
 }
 
+/// True when two spells are single-target pairs: equal
+/// spell family and icon, or both share the judgement or
+/// mage-polymorph specific (`Spells::IsSingleTargetSpells`,
+/// `SpellEntry.cpp:254-271`).
+#[must_use]
+pub fn is_single_target_spells(a: &SpellEntry, b: &SpellEntry) -> bool {
+    use SpellSpecific::{Judgement, MagePolymorph};
+    if a.spell_family_name == b.spell_family_name && a.spell_icon_id == b.spell_icon_id {
+        return true;
+    }
+    let spec = a.spell_specific();
+    matches!(spec, Judgement | MagePolymorph) && b.spell_specific() == spec
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -3214,7 +3240,7 @@ mod spell_specific_tests {
     use super::{
         SpellChainNode, SpellEffectData, SpellEntry, SpellSpecific, SpellStore,
         is_single_from_per_target, is_single_from_per_target_per_caster,
-        is_single_ranks_per_target,
+        is_single_ranks_per_target, is_single_target_spells,
     };
     use crate::defines::{aura, effect};
     use crate::defines::{aura as aura_type, target as tgt};
@@ -3449,6 +3475,39 @@ mod spell_specific_tests {
         assert!(is_single_ranks_per_target(Aura, Aura));
         assert!(!is_single_ranks_per_target(Seal, Seal));
         assert!(!is_single_ranks_per_target(Normal, Normal));
+    }
+
+    // JEF-540: single-target pair derivation
+    // (`Spells::IsSingleTargetSpells`,
+    // `SpellEntry.cpp:254-271`): equal (family, icon) pairs,
+    // or shared judgement/polymorph specifics.
+    #[test]
+    fn single_target_pair_derivation() {
+        let pair = |family: u32, icon: u32| SpellEntry {
+            spell_family_name: family,
+            spell_icon_id: icon,
+            ..Default::default()
+        };
+        assert!(is_single_target_spells(&pair(10, 7), &pair(10, 7)));
+        assert!(!is_single_target_spells(&pair(10, 7), &pair(10, 8)));
+        assert!(!is_single_target_spells(&pair(10, 7), &pair(11, 7)));
+        // Shared judgement specific pairs across icons
+        // (old Judgement of Command shape: icon 561).
+        let mut j1 = pair(10, 561);
+        j1.spell_visual = 5652;
+        let mut j2 = pair(10, 999);
+        j2.spell_family_flags = 0x400;
+        j2.base_level = 1;
+        assert_eq!(j1.spell_specific(), SpellSpecific::Judgement);
+        assert_eq!(j2.spell_specific(), SpellSpecific::Judgement);
+        assert!(is_single_target_spells(&j1, &j2));
+        assert!(!is_single_target_spells(&j1, &pair(10, 7)));
+        // The custom flag gates single-target-ness
+        // (`SpellEntry.h:922`).
+        let mut flagged = pair(10, 7);
+        assert!(!flagged.has_single_target_aura());
+        flagged.custom = 0x100;
+        assert!(flagged.has_single_target_aura());
     }
 
     // JEF-481 regression: a Lightning-Shield-shaped spell

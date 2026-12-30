@@ -2379,9 +2379,14 @@ is mid-apply is an ordinary scan entry; EXC-AUR-18
 CLOSED by the JEF-535 arm3 fix — the exclusive-aura system
 lives at the modifier layer (`suppressedOverlay`), not the
 holder gate: both holders persist and the weaker modifier
-suppresses; EXC-AUR-25 no single-target apply displacement
-— the only single-target logic in Rust is the save-filter
-heuristic (`RemovalFunnel.savableRows`). -/
+suppresses; EXC-AUR-25 per-caster single-target tracking
+(Rust `Map::single_cast_targets`: Custom `0x100`
+derivation + pair rule, apply-side cross-victim strip,
+funnel unregister, despawn/logout purge) is unmodeled
+here — the per-victim gate cannot express other-victim
+strips, and no fixture carries the flag, so the DRT is
+unaffected (the save-filter heuristic
+`RemovalFunnel.savableRows` is unchanged). -/
 def gateStep (store : List SpellInfo) (chains : List ChainNode)
     (holders : List Held) (caster : Nat)
     (newSpell : SpellInfo) (freshDur : Int)

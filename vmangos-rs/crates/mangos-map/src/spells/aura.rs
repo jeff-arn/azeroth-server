@@ -2356,6 +2356,91 @@ impl Map {
         })
     }
 
+    /// Single-target tracking update on apply
+    /// (`Unit::AddSpellAuraHolder`, `Unit.cpp:3437-3466`):
+    /// when the new holder's spell carries the
+    /// single-target flag and the caster is on the map
+    /// (`holder->GetCaster()` null-gate), strip the
+    /// caster's pairing tracked spells on other victims
+    /// (`RemoveAurasDueToSpell`, no caster filter,
+    /// `:3454`), then register the new spell -> victim.
+    /// Runs before the holder insert, like the oracle
+    /// scan (which runs before `:3474`).
+    fn track_single_target_apply(
+        &mut self,
+        victim: ObjectGuid,
+        caster: ObjectGuid,
+        spell: &SpellEntry,
+    ) {
+        use mangos_spells::entry::is_single_target_spells;
+        if !spell.has_single_target_aura() {
+            return;
+        }
+        if self.unit_base(caster).is_none() {
+            return;
+        }
+        let mut strip: Vec<(u32, ObjectGuid)> = Vec::new();
+        for ((track_caster, track_spell), track_victim) in &self.single_cast_targets {
+            if *track_caster != caster || *track_victim == victim {
+                continue;
+            }
+            let paired = self
+                .stores
+                .spells
+                .get(*track_spell)
+                .is_some_and(|tracked| is_single_target_spells(tracked, spell));
+            if paired {
+                strip.push((*track_spell, *track_victim));
+            }
+        }
+        for (spell_id, target) in strip {
+            self.single_cast_targets.remove(&(caster, spell_id));
+            self.remove_auras_due_to_spell(target, spell_id);
+        }
+        self.single_cast_targets.insert((caster, spell.id), victim);
+    }
+
+    /// `Unit::RemoveNotOwnSingleTargetAuras`
+    /// (`Unit.cpp:3974-3988`) at unit removal: strip the
+    /// leaving unit's other-caster flagged holders, then
+    /// purge its caster tracking — tracked entries on
+    /// other victims are erased and those victims lose
+    /// the caster's holders of that spell
+    /// (`RemoveAurasByCasterSpell`, `:4002`).
+    /// Self-targeted entries survive, like the oracle's
+    /// `!= GetObjectGuid` gate. Called at both
+    /// unit-removal sites (creature despawn, player
+    /// logout), mirroring the `RemoveFromWorld` purge.
+    pub(crate) fn purge_single_cast_state(&mut self, guid: ObjectGuid) {
+        let mut owned: Vec<usize> = Vec::new();
+        if let Some(unit) = self.unit_base(guid) {
+            for (index, holder) in unit.auras.iter().enumerate() {
+                if holder.caster != guid
+                    && self
+                        .stores
+                        .spells
+                        .get(holder.spell_id)
+                        .is_some_and(mangos_spells::SpellEntry::has_single_target_aura)
+                {
+                    owned.push(index);
+                }
+            }
+        }
+        for index in owned.into_iter().rev() {
+            self.remove_aura_at(guid, index);
+        }
+        let mut tracked: Vec<(u32, ObjectGuid)> = Vec::new();
+        for ((caster, spell_id), target) in &self.single_cast_targets {
+            if *caster == guid && *target != guid {
+                tracked.push((*spell_id, *target));
+            }
+        }
+        for (spell_id, target) in tracked {
+            self.single_cast_targets.remove(&(guid, spell_id));
+            self.remove_aura_by_caster_spell(target, spell_id, guid);
+        }
+    }
+
     /// Add a holder: visible-slot-limit stamping, slot
     /// allocation (positive slots 0..32, negative
     /// 32..48), field writes, modifier application.
@@ -2365,6 +2450,11 @@ impl Map {
     #[allow(clippy::too_many_lines)] // one add-aura-holder path
     fn add_aura_holder(&mut self, victim: ObjectGuid, mut holder: AuraHolder) {
         holder.apply_time_ms = self.now_ms;
+        // Single-target tracking runs before the insert
+        // (oracle scan before `:3474`).
+        if let Some(spell) = self.stores.spells.get(holder.spell_id).cloned() {
+            self.track_single_target_apply(victim, holder.caster, &spell);
+        }
         // Limit participation + score before the push (the
         // slot scan runs after the limit check below).
         let (holder_affected, holder_score) = self.visible_slot_limit_state(victim, &holder);
@@ -3784,6 +3874,23 @@ impl Map {
         } else {
             None
         };
+        // Single-target unregister
+        // (`SpellAuraHolder::UnregisterSingleCastHolder`,
+        // `SpellAuras.cpp:7328-7337`, via
+        // `RemoveSpellAuraHolder`, `Unit.cpp:4051`): the
+        // removal funnel is the only holder exit, so
+        // dropping a flagged holder here clears the
+        // caster's tracked entry for that spell.
+        if let Some(removed) = extracted.as_ref()
+            && self
+                .stores
+                .spells
+                .get(removed.spell_id)
+                .is_some_and(mangos_spells::SpellEntry::has_single_target_aura)
+        {
+            self.single_cast_targets
+                .remove(&(removed.caster, removed.spell_id));
+        }
         // Total-threat effects captured before the
         // holder moves out of `extracted` below.
         #[allow(clippy::cast_precision_loss)]

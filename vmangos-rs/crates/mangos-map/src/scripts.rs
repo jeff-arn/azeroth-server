@@ -3480,6 +3480,12 @@ impl Map {
         // `RemoveFromWorld` ->
         // `RemoveAllGameObjects`.
         self.unit_remove_all_gameobjects(guid);
+        // Single-target purge runs while the unit is still
+        // bound (`RemoveNotOwnSingleTargetAuras` inside
+        // `RemoveFromWorld`); the 585 pattern (per-caster
+        // keyed state dies with the caster here and at
+        // logout in `remove_player`).
+        self.purge_single_cast_state(guid);
         let Some(creature) = self.creatures.remove(&guid) else {
             return;
         };

@@ -878,6 +878,16 @@ pub struct Map {
     /// (caster, spell id) and (caster, category) share
     /// one map via the high-bit tag on the id.
     pub(crate) cooldowns: HashMap<(ObjectGuid, u32), CooldownEntry>,
+    /// Per-caster single-target spell tracking
+    /// (`Unit::m_singleCastSpellTargets`,
+    /// `Unit.h:770`): (caster, spell id) -> victim for
+    /// `SPELL_CUSTOM_SINGLE_TARGET_AURA` (`0x100`) aura
+    /// spells. The apply hook strips pairing spells on
+    /// other victims (`Unit.cpp:3437-3466`) and registers
+    /// the new spell; holder removal unregisters
+    /// (`SpellAuras.cpp:7328-7337`); unit removal purges
+    /// (`Unit.cpp:3974-3988`, second half).
+    pub(crate) single_cast_targets: HashMap<(ObjectGuid, u32), ObjectGuid>,
     /// Delayed proc checks (`m_pendingProcChecks`,
     /// dealer-side queue flushed when due).
     pub(crate) pending_procs: Vec<crate::procs::PendingProc>,
@@ -1070,6 +1080,7 @@ impl Map {
             pending_triggered: Vec::new(),
             pending_delayed: Vec::new(),
             cooldowns: HashMap::new(),
+            single_cast_targets: HashMap::new(),
             trigger_cooldown_until: HashMap::new(),
             pending_procs: Vec::new(),
             in_proc_cast: false,
@@ -1471,6 +1482,10 @@ impl Map {
         // `RemoveFromWorld` ->
         // `RemoveAllGameObjects`.
         self.unit_remove_all_gameobjects(guid);
+        // Single-target purge runs while the player is
+        // still bound (same 585 pattern as the creature
+        // despawn site in `despawn_creature_now`).
+        self.purge_single_cast_state(guid);
         let entry = self.players.remove(&guid)?;
         self.motion.remove(&guid);
         let cell = Self::cell_of(entry.player.unit.world.position());
