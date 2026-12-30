@@ -769,9 +769,11 @@ entry.rs:1300-1307): potion/elixir specifics need the
 `spell_elixir` table, which is never loaded, so battle,
 guardian, and flask elixirs all stay `normal` here and the
 elixir arms of `isSingleFromPerTarget` are unreachable.
-EXC-AUR-10 (kept): no Blessing-of-Light spell list exists in
-Rust; blessings ride the generic `blessing` class and tables
-only, with no per-spell carve-out anywhere in the gate. -/
+EXC-AUR-10 (closed by the JEF-534 arm 3 fix): the
+Blessing-of-Light spell list (`Unit.cpp:3676-3680`) is ported
+as `isBlessingOfLight`, read in the same-spell cross-caster
+arm — listed ranks displace, every other same-spell pair
+runs `sameSpellReplaces`. -/
 def spellSpecific (spell : SpellInfo) : SpellSpecific :=
   match specificByFamily spell with
   | some spec => spec
@@ -796,15 +798,17 @@ def spellSpecific (spell : SpellInfo) : SpellSpecific :=
 
 /-- P-AUR-6 (table): one aura per target across casters
 (Rust `is_single_from_per_target`, entry.rs:1573-1597; C++
-SpellEntry.h:109-172). EXC-AUR-6 (kept): `wellFed` has no arm
-— well-fed buffs never displace each other through this
-table. The elixir arms are unreachable (EXC-AUR-13) but
+SpellEntry.h:109-172). EXC-AUR-6 (closed by the JEF-534 arm 1
+fix): `wellFed` rides the table (`SpellEntry.h:153`), so a
+held well-fed buff drops to a well-fed newcomer; food and
+well-fed never gate each other (`:163-168` omit the cross
+arms). The elixir arms are unreachable (EXC-AUR-13) but
 ported, since the table is also the C++ shape. -/
 def isSingleFromPerTarget (a b : SpellSpecific) : Bool :=
   match a with
   | .seal | .tracker | .warlockArmor | .mageArmor
-  | .elementalShield | .magePolymorph | .negativeHaste
-  | .snare => a = b
+  | .elementalShield | .magePolymorph | .wellFed
+  | .negativeHaste | .snare => a = b
   | .battleElixir => b = .battleElixir || b = .flaskElixir
   | .guardianElixir => b = .guardianElixir || b = .flaskElixir
   | .flaskElixir =>
@@ -2233,6 +2237,13 @@ def isNoStackSpellDueToSpell (s1 s2 : SpellInfo)
     else
       isNoStackGeneric chains s1 s2
 
+/-- Blessing-of-Light ranks never stack between casters
+(Rust `BLESSING_OF_LIGHT_IDS`, aura.rs; C++
+`Unit::RemoveNoStackAurasDueToAuraHolder`,
+`Unit.cpp:3676-3680`). JEF-534 arm 3 (EXC-AUR-10). -/
+def isBlessingOfLight (spellId : Nat) : Bool :=
+  [19977, 19978, 19979, 25890].contains spellId
+
 /-- One held holder against the new application (Rust
 `exclusivity_allows` loop body, aura.rs:2228-2338). Returns a
 block, or allows with at most one displaced pair.
@@ -2241,7 +2252,9 @@ Same spell (another caster — same-caster refreshed earlier):
 P-AUR-1 a channeled new spell never displaces (C++
 Unit.cpp:3378-3380); P-AUR-2 the separate-per-caster custom
 bits skip (Unit.cpp:3382-3383, EXC-AUR-3 for the allow-stack
-bit); P-AUR-3 otherwise `sameSpellReplaces` decides.
+bit); EXC-AUR-10 a Blessing-of-Light rank always displaces
+(Unit.cpp:3676-3680, JEF-534 arm 3); P-AUR-3 otherwise
+`sameSpellReplaces` decides.
 
 Different spell: P-AUR-4 trigger-linked pairs never displace
 each other in either direction (Unit.cpp:3632-3644);
@@ -2295,6 +2308,11 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
       -- arm decides — same-spell passive PARTY-involved
       -- pairs coexist instead of replacing.
       .allows []
+    else if isBlessingOfLight newSpell.id then
+      -- Blessing-of-Light ranks displace same-spell
+      -- cross-caster holders (C++ `Unit.cpp:3676-3680`,
+      -- JEF-534 arm 3), bypassing `sameSpellReplaces`.
+      .allows [(newSpell.id, heldCaster)]
     else if sameSpellReplaces newSpell h.base.effects then
       .allows [(newSpell.id, heldCaster)]
     else .allows []

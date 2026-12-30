@@ -2748,10 +2748,10 @@ pub fn is_single_ranks_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
 pub fn is_single_from_per_target(a: SpellSpecific, b: SpellSpecific) -> bool {
     use SpellSpecific::{
         ElementalShield, FlaskElixir, MageArmor, MagePolymorph, NegativeHaste, Seal, Snare,
-        Tracker, WarlockArmor,
+        Tracker, WarlockArmor, WellFed,
     };
     match a {
-        Seal | Tracker | WarlockArmor | MageArmor | ElementalShield | MagePolymorph
+        Seal | Tracker | WarlockArmor | MageArmor | ElementalShield | MagePolymorph | WellFed
         | NegativeHaste | Snare => a == b,
         SpellSpecific::BattleElixir => b == SpellSpecific::BattleElixir || b == FlaskElixir,
         SpellSpecific::GuardianElixir => b == SpellSpecific::GuardianElixir || b == FlaskElixir,
@@ -3511,10 +3511,17 @@ mod spell_specific_tests {
 
     #[test]
     fn predicates_match_fork_lists() {
-        use SpellSpecific::{Aura, Blessing, Curse, Judgement, Normal, Seal, Snare};
+        use SpellSpecific::{Aura, Blessing, Curse, Food, Judgement, Normal, Seal, Snare, WellFed};
         assert!(is_single_from_per_target(Seal, Seal));
         assert!(!is_single_from_per_target(Seal, Blessing));
         assert!(is_single_from_per_target(Snare, Snare));
+        // JEF-534 arm 1 (EXC-AUR-6): `WellFed` rides the
+        // per-target table (`SpellEntry.h:153`); food and
+        // well-fed never gate each other (`:163-168` omit
+        // the cross arms).
+        assert!(is_single_from_per_target(WellFed, WellFed));
+        assert!(!is_single_from_per_target(Food, WellFed));
+        assert!(!is_single_from_per_target(WellFed, Food));
         assert!(is_single_from_per_target_per_caster(Blessing, Blessing));
         assert!(is_single_from_per_target_per_caster(Judgement, Judgement));
         assert!(!is_single_from_per_target_per_caster(Blessing, Curse));

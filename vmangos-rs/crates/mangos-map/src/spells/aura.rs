@@ -4521,6 +4521,11 @@ impl Map {
         const ATTR_EX3_DOT_STACKING_RULE: u32 = 0x0000_0080;
         const CUSTOM_ALLOW_STACK_BETWEEN_CASTER: u32 = 0x001;
         const CUSTOM_SEPARATE_AURA_PER_CASTER: u32 = 0x1000;
+        // Blessing of Light ranks never stack between casters
+        // (C++ `Unit::RemoveNoStackAurasDueToAuraHolder`,
+        // `Unit.cpp:3676-3680`), even though their DUMMY aura
+        // would otherwise allow it. JEF-534 arm 3 (EXC-AUR-10).
+        const BLESSING_OF_LIGHT_IDS: [u32; 4] = [19977, 19978, 19979, 25890];
         // Death-item channel aura (86) has no slice
         // define; the obs-mod/leech/burn ids ride
         // `defines::aura` now.
@@ -4642,6 +4647,14 @@ impl Map {
                 // PARTY-involved pairs (same-caster continued
                 // above) coexist instead of replacing.
                 if *held_passive {
+                    continue;
+                }
+                // Blessing-of-Light ranks displace same-spell
+                // cross-caster holders (JEF-534 arm 3); every
+                // other same-spell pair runs the presence test
+                // below.
+                if BLESSING_OF_LIGHT_IDS.contains(&spell.id) {
+                    remove.push((*held_id, *held_caster));
                     continue;
                 }
                 let mut replace = false;

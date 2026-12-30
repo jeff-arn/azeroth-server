@@ -731,20 +731,25 @@ theorem isSingleFromPerTarget_comm (a b : SpellSpecific) :
   cases a <;> cases b <;> rfl
 
 /-- Per-target self-pairs: a class gates against itself exactly
-for the fourteen listed classes. -/
+for the fifteen listed classes. -/
 theorem isSingleFromPerTarget_self (a : SpellSpecific) :
     isSingleFromPerTarget a a = true ↔
       a ∈ ([.seal, .tracker, .warlockArmor, .mageArmor,
-        .elementalShield, .magePolymorph, .negativeHaste, .snare,
-        .battleElixir, .guardianElixir, .flaskElixir, .food,
-        .drink, .foodAndDrink] : List SpellSpecific) := by
+        .elementalShield, .magePolymorph, .wellFed,
+        .negativeHaste, .snare, .battleElixir, .guardianElixir,
+        .flaskElixir, .food, .drink, .foodAndDrink] :
+        List SpellSpecific) := by
   cases a <;> simp [isSingleFromPerTarget]
 
-/-- EXC-AUR-6 pin (modeled Rust side): `wellFed` has no
-per-target arm, against any class — well-fed buffs never
-displace each other through this table. -/
-theorem isSingleFromPerTarget_wellFed (b : SpellSpecific) :
-    isSingleFromPerTarget .wellFed b = false := rfl
+/-- EXC-AUR-6 pin (closed by the JEF-534 arm 1 fix):
+`wellFed` gates against itself, and never against food
+(`SpellEntry.h:153-168` — the cross arms are absent). -/
+theorem isSingleFromPerTarget_wellFed :
+    isSingleFromPerTarget .wellFed .wellFed = true ∧
+    isSingleFromPerTarget .wellFed .food = false ∧
+    isSingleFromPerTarget .wellFed .drink = false ∧
+    isSingleFromPerTarget .food .wellFed = false := by
+  decide
 
 /-- The normal class never gates per-target. -/
 theorem isSingleFromPerTarget_normal (b : SpellSpecific) :
@@ -1801,10 +1806,11 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
     (hPass : passiveCrossCasterPass store new new.id = false)
     (hAttr : hasBit new.attributes
       (attrPassive ||| attrDoNotDisplay) = false)
+    (hBol : isBlessingOfLight new.id = false)
     (hRep : sameSpellReplaces new h.base.effects = true) :
     scanOne store chains caster new h =
       .allows [(new.id, h.base.caster)] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hAttr, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hAttr, hBol, hRep]
 
 /-- P-AUR-3/P-AUR-10: a stacking same-spell shape (a DoT) leaves
 the other caster's holder standing. -/
@@ -1817,9 +1823,10 @@ theorem scanOne_same_spell_stacks {store : List SpellInfo}
       (customAllowStackBetweenCaster |||
         customSeparateAuraPerCaster) = false)
     (hPass : passiveCrossCasterPass store new new.id = false)
+    (hBol : isBlessingOfLight new.id = false)
     (hRep : sameSpellReplaces new h.base.effects = false) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hBol, hRep]
 
 /-- A held spell with no store row is invisible to the scan. -/
 theorem scanOne_diff_missing_proto {store : List SpellInfo}
@@ -1935,6 +1942,29 @@ theorem scanOne_blessing_pins :
       .allows [(400, 7)] ∧
     scanOne gateStore [] 9 blessingSpell2 (mkHeld 400 7) =
       .allows [] := by
+  decide
+
+/-- Fixture: a Blessing-of-Light rank (DUMMY aura, listed id). -/
+def bolSpell : SpellInfo :=
+  baseSpell 19977 [aaEff auraDummy 10 0]
+
+/-- EXC-AUR-10 pin (JEF-534 arm 3): exactly the four
+`Unit.cpp:3676-3680` ranks list as Blessing of Light. -/
+theorem isBlessingOfLight_pins :
+    isBlessingOfLight 19977 = true ∧
+    isBlessingOfLight 19978 = true ∧
+    isBlessingOfLight 19979 = true ∧
+    isBlessingOfLight 25890 = true ∧
+    isBlessingOfLight 19976 = false ∧
+    isBlessingOfLight 25891 = false := by
+  decide
+
+/-- EXC-AUR-10 pin (JEF-534 arm 3): a listed Blessing-of-Light
+rank displaces its same-spell cross-caster holder, bypassing
+`sameSpellReplaces` (which would allow the DUMMY pair). -/
+theorem scanOne_bol_displaces_pin :
+    scanOne gateStore [] 9 bolSpell (mkHeld 19977 7) =
+      .allows [(19977, 7)] := by
   decide
 
 /-- JEF-536 arm-2 pin: a passive PARTY-free pair from another

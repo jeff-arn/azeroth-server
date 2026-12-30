@@ -4690,10 +4690,16 @@ fn probe_535_arm3_negative_max_wins() {
     );
 }
 
-/// JEF-535 arm3: food never flags (`_IsExclusiveSpellAura`,
-/// `SpellAuras.cpp:8117-8119`), so a wellfed pair co-applies
-/// instead of suppressing. Regression guard: GREEN on both
-/// sides of the fix.
+/// JEF-535 arm3 (restated by the JEF-534 arm-1 ruling): food rows
+/// never flag (`_IsExclusiveSpellAura`, `SpellAuras.cpp:8117-8119`),
+/// so no modifier-layer suppression fires here — but the pair no
+/// longer co-applies at the holder layer. `WellFed` rides the
+/// per-target gate (`SpellEntry.h:153`, `Unit.cpp:3706-3714`; the
+/// `IsRank` veto stays silent for unchained icon-0 pairs), so the
+/// second well-fed holder displaces the first (1 holder, +10).
+/// The 535-era 2-holder/+20 expectation misread the pre-534 table
+/// omission as oracle behavior; the table arm gates same-class
+/// pairs only, never food-vs-well-fed.
 #[test]
 fn probe_535_arm3_food_coapplies() {
     let mut fix = setup();
@@ -4737,16 +4743,29 @@ fn probe_535_arm3_food_coapplies() {
         false,
         false,
     );
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "535-arm3-food: holders={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
-        fix.map.aura_holders(victim).len(),
-        2,
-        "both food holders land"
+        holders.len(),
+        1,
+        "well-fed pair displaces to 1 holder (per-target table)"
+    );
+    assert_eq!(
+        holders[0].spell_id, WF2,
+        "the second well-fed holder must survive"
     );
     let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
     eprintln!("535-arm3-food: stat0 total_value delta={total}");
     assert!(
-        (total - 20.0).abs() < 1e-6,
-        "food pair must co-apply (+20), got {total}"
+        (total - 10.0).abs() < 1e-6,
+        "surviving well-fed holder applies alone (+10), got {total}"
     );
 }
 
@@ -5441,11 +5460,17 @@ fn probe_a2_533_allow_stack_holders() {
     );
 }
 
-/// AURA2-TRIAGE 534 arm 1: `WellFed` in the per-target gate. Oracle treats
-/// `WellFed` as per-target (SpellEntry.h:109-172): `FOOD` must displace it.
+/// JEF-534 arm 1 (converted per coordinator ruling): `WellFed`
+/// rides the per-target gate as a same-class arm only
+/// (`SpellEntry.h:153-168`): FOOD and WELLFED never gate each
+/// other, so the pair coexists (2 holders). The triage
+/// expectation (FOOD-displaces-WELLFED) misread table
+/// membership as cross-class displacement; the oracle table
+/// gates same-class pairs only. Same-class displacement
+/// (WELLFED-over-WELLFED) is pinned by
+/// `predicates_match_fork_lists` + golden `apply-food` s5.
 #[test]
-#[ignore = "aura2-triage: 534 WellFed gate"]
-fn probe_a2_534_wellfed_displaced() {
+fn probe_534_arm1_food_wellfed_coexist() {
     let mut fix = setup();
     let victim = fix.guids[0];
     let caster = fix.guids[2];
@@ -5486,10 +5511,81 @@ fn probe_a2_534_wellfed_displaced() {
         false,
         false,
     );
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "534-arm1-food-wellfed: holders={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
-        fix.map.aura_holders(victim).len(),
+        holders.len(),
+        2,
+        "FOOD and WellFed coexist (the table has no cross arm)"
+    );
+}
+
+/// JEF-534 arm 3 (EXC-AUR-10): Blessing-of-Light ranks never
+/// stack between casters. A same-spell cross-caster pair with
+/// one of the `Unit.cpp:3676-3680` ids and a DUMMY aura must
+/// DISPLACE (C++ removes the held holder); any other DUMMY
+/// same-spell pair coexists (allow-listed at
+/// `Unit.cpp:3396-3415`). RED pre-fix: coexists (2 holders).
+#[test]
+fn probe_534_arm3_blessing_of_light_displaces() {
+    let mut fix = setup();
+    let victim = fix.guids[0];
+    let cast_b = fix.guids[2];
+    let cast_c = fix.guids[3];
+    let mut bol = buff_entry(19977, 10, 60000);
+    bol.effects[0].apply_aura_name = aura_type::DUMMY;
+    for caster in [cast_b, cast_c] {
+        fix.map
+            .apply_spell_aura(caster, &bol, victim, None, [None, None, None], false, false);
+    }
+    let holders = fix.map.aura_holders(victim);
+    eprintln!(
+        "534-arm3-bol: holders={} {:?}",
+        holders.len(),
+        holders
+            .iter()
+            .map(|h| (h.spell_id, h.caster))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        holders.len(),
         1,
-        "FOOD must displace WellFed (shared per-target class)"
+        "Blessing-of-Light same-spell cross-caster pair must displace; RED pre-fix: coexists at 2"
+    );
+    assert_eq!(holders[0].spell_id, 19977, "the newcomer must survive");
+    assert_eq!(
+        holders[0].caster, cast_c,
+        "the second caster's holder must survive"
+    );
+    // Control: a non-list DUMMY same-spell pair still coexists.
+    let mut dummy = buff_entry(90901, 10, 60000);
+    dummy.effects[0].apply_aura_name = aura_type::DUMMY;
+    for caster in [cast_b, cast_c] {
+        fix.map.apply_spell_aura(
+            caster,
+            &dummy,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+        );
+    }
+    assert_eq!(
+        fix.map
+            .aura_holders(victim)
+            .iter()
+            .filter(|h| h.spell_id == 90901)
+            .count(),
+        2,
+        "non-list DUMMY same-spell pairs coexist by the allow-list"
     );
 }
 
