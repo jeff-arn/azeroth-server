@@ -240,6 +240,11 @@ pub(crate) const SPELL_MISS_RESIST: u8 = 2;
 pub(crate) const SPELL_MISS_DODGE: u8 = 3;
 pub(crate) const SPELL_MISS_PARRY: u8 = 4;
 pub(crate) const SPELL_MISS_BLOCK: u8 = 5;
+/// `SPELL_MISS_IMMUNE` (`SpellMissInfo`, `SpellDefines.h:169`):
+/// the chained `reflectResult` the oracle stamps when a
+/// reflected spell has no unit caster to roll against
+/// (`Spell.cpp:1131`).
+pub(crate) const SPELL_MISS_IMMUNE: u8 = 7;
 /// `SPELL_MISS_EVADE` (`SpellMissInfo`,
 /// `SpellDefines.h:168`): the launch-dispatch miss byte for
 /// victims in evade mode (`SpellCaster.cpp:169-171`).

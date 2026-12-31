@@ -56,6 +56,8 @@ const REFLECT_NUKE_SPELL: u32 = 9306;
 /// Reflect-granting buff for the engine-produced REFLECT
 /// entry (JEF-251).
 const REFLECT_AURA_SPELL: u32 = 9307;
+/// Gameobject caster for the GO-cast reflect probe (JEF-515).
+const GO_TRAP_ENTRY: u32 = 9402;
 
 const FIREBALL_ICON: u32 = 120;
 const DRAIN_ICON: u32 = 172;
@@ -229,6 +231,14 @@ fn cl_stores() -> WorldStores {
             display_id: 100,
             ..Default::default()
         }]);
+    stores.gameobject_templates =
+        mangos_world_data::gameobject_template::GameObjectTemplates::from_entries_for_tests(vec![
+            mangos_world_data::gameobject_template::GameObjectInfo {
+                id: GO_TRAP_ENTRY,
+                name: "Trap test".to_string(),
+                ..Default::default()
+            },
+        ]);
     // 3 s timed nuke, pushback on damage (Fireball shape).
     stores.spells.spells.insert(
         FIREBALL_SPELL,
@@ -1347,6 +1357,145 @@ fn spell_start_go_wire_layout_matches_1_12_1() {
         map.unit_base(caster).expect("caster").health() < caster_hp_before,
         "reflected spell lands on the caster"
     );
+
+    // JEF-515: a GO-cast nuke reflected by the victim fizzles on
+    // the caster GO. The oracle stamps IMMUNE with no chained hit
+    // when the caster is not a unit or the original caster is a
+    // gameobject (`Spell.cpp:1118-1146`), and the reflected hit
+    // never runs (`Spell.cpp:1379-1385`), so the victim's GO
+    // entry carries `reflectResult` IMMUNE and the effect pass
+    // never runs on the caster. RED pre-fix: the entry carries
+    // NONE and the caster takes the nuke.
+    {
+        use mangos_protocol::opcode_table::opcode_id;
+
+        use crate::map::MapEvent;
+        use crate::spells::{SPELL_MISS_IMMUNE, SPELL_MISS_REFLECT};
+        // Skip one packed guid (mask byte + set bits).
+        fn skip_packed(body: &[u8], mut at: usize) -> usize {
+            let mask = body[at];
+            at += 1 + mask.count_ones() as usize;
+            at
+        }
+        // Minimal `SMSG_SPELL_GO` decode: spell id, full hit
+        // guids, and miss entries with the trailing reflect
+        // byte on REFLECT conditions.
+        type GoDecoded = (u32, Vec<u64>, Vec<(u64, u8, Option<u8>)>);
+        fn decode_go(body: &[u8]) -> GoDecoded {
+            let mut at = skip_packed(body, 0);
+            at = skip_packed(body, at);
+            let spell = u32::from_le_bytes(body[at..at + 4].try_into().expect("spell id"));
+            at += 4 + 2;
+            let hits = {
+                let n = body[at] as usize;
+                at += 1;
+                let mut out = Vec::new();
+                for _ in 0..n {
+                    out.push(u64::from_le_bytes(
+                        body[at..at + 8].try_into().expect("hit"),
+                    ));
+                    at += 8;
+                }
+                out
+            };
+            let n = body[at] as usize;
+            at += 1;
+            let mut misses = Vec::new();
+            for _ in 0..n {
+                let guid = u64::from_le_bytes(body[at..at + 8].try_into().expect("miss guid"));
+                at += 8;
+                let cond = body[at];
+                at += 1;
+                let reflect = if cond == SPELL_MISS_REFLECT {
+                    let byte = body[at];
+                    at += 1;
+                    Some(byte)
+                } else {
+                    None
+                };
+                misses.push((guid, cond, reflect));
+            }
+            (spell, hits, misses)
+        }
+        fn go_body_for(map: &mut Map, spell_id: u32) -> Vec<u8> {
+            map.drain_events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    MapEvent::Packet { packet, .. }
+                        if packet.opcode() == opcode_id::SMSG_SPELL_GO =>
+                    {
+                        Some(packet.body().to_vec())
+                    }
+                    _ => None,
+                })
+                .find(|body| {
+                    let at = skip_packed(body, 0);
+                    let at = skip_packed(body, at);
+                    u32::from_le_bytes(body[at..at + 4].try_into().expect("spell id")) == spell_id
+                })
+                .expect("GO-cast nuke emits SMSG_SPELL_GO")
+        }
+        // Victim holds the full-chance Fire reflect aura; the
+        // GO casts from the victim's spot.
+        map.apply_aura_by_id(caster, REFLECT_AURA_SPELL, hogger);
+        let pos = map.unit_position(hogger).expect("victim positioned");
+        let go = map
+            .create_dynamic_gameobject(GO_TRAP_ENTRY, pos, [0.0; 4])
+            .expect("GO caster");
+        // The GO broadcast only reaches players who see it.
+        if let Some(entry) = map.players.get_mut(&caster) {
+            entry.visible.insert(go);
+        }
+        let _ = map.drain_events();
+        // Leg 1: the gameobject casts at the reflecting victim.
+        let hogger_hp = map.unit_base(hogger).expect("hogger").health();
+        map.go_cast_spell(go, REFLECT_NUKE_SPELL, hogger);
+        let (spell, hits, misses) = decode_go(&go_body_for(&mut map, REFLECT_NUKE_SPELL));
+        assert_eq!(spell, REFLECT_NUKE_SPELL, "GO spell id");
+        assert!(hits.is_empty(), "reflected GO cast hits nothing");
+        assert_eq!(
+            misses,
+            vec![(hogger.raw(), SPELL_MISS_REFLECT, Some(SPELL_MISS_IMMUNE))],
+            "GO-cast reflect fizzles with IMMUNE, never NONE"
+        );
+        assert_eq!(
+            map.unit_base(hogger).expect("hogger").health(),
+            hogger_hp,
+            "reflected GO cast spares the victim"
+        );
+        // Leg 2: a unit caster acting for a GO original (trap
+        // shape) is spared the same way.
+        let caster_hp = map.unit_base(caster).expect("caster").health();
+        map.cast_spell_with_original_caster(
+            caster,
+            go,
+            REFLECT_NUKE_SPELL,
+            CastTarget::Unit(hogger),
+            crate::spells::CastOptions {
+                triggered: true,
+                skip_known: true,
+                ..Default::default()
+            },
+        );
+        let (spell, hits, misses) = decode_go(&go_body_for(&mut map, REFLECT_NUKE_SPELL));
+        assert_eq!(spell, REFLECT_NUKE_SPELL, "GO-original spell id");
+        assert!(hits.is_empty(), "GO-original reflect hits nothing");
+        assert_eq!(
+            misses,
+            vec![(hogger.raw(), SPELL_MISS_REFLECT, Some(SPELL_MISS_IMMUNE))],
+            "GO-original reflect fizzles with IMMUNE, never NONE"
+        );
+        assert_eq!(
+            map.unit_base(caster).expect("caster").health(),
+            caster_hp,
+            "GO-original reflect spares the acting caster"
+        );
+        assert_eq!(
+            map.unit_base(hogger).expect("hogger").health(),
+            hogger_hp,
+            "GO-original reflect spares the victim"
+        );
+    }
 
     // JEF-252: a self cast echoes `TARGET_FLAG_SELF` (0) as a
     // bare u16 on both packets. The oracle writes the mask

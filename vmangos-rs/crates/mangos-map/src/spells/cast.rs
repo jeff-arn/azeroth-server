@@ -4202,6 +4202,20 @@ impl Map {
                     );
                 #[allow(clippy::cast_precision_loss)]
                 if chance > 0 && self.spell_rng().frand01() * 100.0 < chance as f32 {
+                    // Gameobject casters fizzle the chained hit
+                    // (`Spell.cpp:1124-1131`, JEF-515): with no
+                    // unit caster — or a gameobject original
+                    // caster (trap shape) — the oracle stamps
+                    // IMMUNE and never rolls against the caster,
+                    // so the caster GO takes no effect pass
+                    // (`Spell.cpp:1379-1385` runs the reflected
+                    // hit on a unit caster only).
+                    if caster.is_game_object()
+                        || cast.original_caster.is_some_and(ObjectGuid::is_game_object)
+                    {
+                        misses.push((*victim, SPELL_MISS_REFLECT, Some(SPELL_MISS_IMMUNE)));
+                        continue;
+                    }
                     // Chained resolution (`Spell.cpp:1136-1139`):
                     // the reflected spell rolls to hit the caster,
                     // but the self-hit rule always yields NONE

@@ -1391,13 +1391,15 @@ it (C++ `roll_chance_i`, `shared/Util.h:110` — integer roll
 `0..99` under the same integral chance; granularity only,
 EXC-CBT-16). `canReflect` is the call-site permission (C++
 `CanReflect`, `Objects/SpellCaster.cpp:198`; Rust dispatch
-always permits). Self casts never reflect (both). EXC-CBT-15:
-on reflection Rust runs the effect pass on the caster
-unconditionally (`cast.rs:2132-2142`), gameobject casters
-included, where the C++ chained resolution re-targets through
-a unit caster (`Spells/Spell.cpp:1118-1146`) — retargeting is
-dispatch behavior outside this roll; the `reflect` verdict and
-its chained always-hit result byte are pinned in
+always permits). Self casts never reflect (both). EXC-CBT-15
+CLOSED by the 515 fix: on reflection the effect pass runs on
+the caster only for unit casters with a non-gameobject
+original (Rust reflect arm, `cast.rs`); gameobject casters —
+or gameobject originals (trap shape) — stamp IMMUNE with no
+chained hit (`Spells/Spell.cpp:1118-1146`, `:1379-1385`) —
+retargeting is dispatch behavior outside this roll; the
+`reflect` verdict and its chained result byte (NONE for unit
+casters, IMMUNE for gameobject casters) are pinned in
 `spellHitDispatch`. -/
 def reflectOutcome (sameUnit canReflect reflectable : Bool)
     (chance : Int) (roll : Rat) : Bool :=
@@ -1466,9 +1468,10 @@ positive melee/ranged spells take `none` without rolling
 (extraction-side); the per-effect-index half of the oracle gate
 and the target-agnostic reflectability read above are kept.
 On reflection the victim's entry is `reflect` (the
-chained caster roll always reads `none`, C++
-`Spells/Spell.cpp:1136-1139`; Rust records exactly that pair,
-`cast.rs:2147`). -/
+chained caster roll reads `none` for unit casters, C++
+`Spells/Spell.cpp:1136-1139`, and `immune` with no chained
+roll for gameobject casters or gameobject originals, `:1124-1131`;
+Rust records exactly that pair, reflect arm, `cast.rs`). -/
 def spellHitDispatch (evading immune sameUnit positive reflected : Bool)
     (victimAlive ignoreResist noDefense : Bool)
     (dmgClass : DmgClass) (meleeResult magicResult : SpellMiss) :
