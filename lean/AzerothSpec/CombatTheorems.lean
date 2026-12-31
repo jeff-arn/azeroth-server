@@ -1552,6 +1552,58 @@ theorem magicOutcome_alwaysHit_composed (inp : MagicHitInputs)
   rw [magicHitChance100_alwaysHit]
   exact (magicOutcome_none_iff 10000 roll).mpr (by omega)
 
+/-! ## EXC-CBT-18 per-effect mechanic resist -/
+
+/-- Same-mechanic effects never roll: the oracle's
+`effectMechanic != spell->Mechanic` conjunct (`Unit.cpp:2604`)
+keeps whole-spell effects for the whole-spell band. -/
+theorem isEffectResist_same_mechanic (m : Nat) (c : EffectResistCase)
+    (h : c.mech = m) : isEffectResist m c = false := by
+  unfold isEffectResist
+  simp [h]
+
+/-- Mechanic-0 effects never roll. -/
+theorem isEffectResist_zero_mech (m : Nat) (c : EffectResistCase)
+    (h : c.mech = 0) : isEffectResist m c = false := by
+  unfold isEffectResist
+  simp [h]
+
+/-- Zero resistance never strips: `irand(0, 99) < 0` is empty
+(`Unit.cpp:2606-2608`, strict). -/
+theorem isEffectResist_zero_resist (m : Nat) (c : EffectResistCase)
+    (h : c.resist = 0) : isEffectResist m c = false := by
+  unfold isEffectResist
+  simp [h]
+
+/-- Full resistance always strips a foreign-mechanic effect:
+every `0..99` roll falls under 100. -/
+theorem isEffectResist_full_resist {m mech roll : Nat}
+    (h1 : mech ≠ 0) (h2 : mech ≠ m) (h3 : roll < 100) :
+    isEffectResist m ⟨mech, 100, roll⟩ = true := by
+  have hlt : (roll : Int) < 100 := by exact_mod_cast h3
+  unfold isEffectResist
+  simp [h1, h2, hlt]
+
+/-- Resist-roll threshold pins: roll 42 under 100 strips, roll
+100 does not, and a same-mechanic effect at full resist still
+lands. -/
+theorem isEffectResist_pins :
+    isEffectResist 0 ⟨7, 100, 42⟩ = true ∧
+      isEffectResist 0 ⟨7, 100, 100⟩ = false ∧
+        isEffectResist 7 ⟨7, 100, 42⟩ = false := by
+  decide
+
+/-- The mask preserves the case-list length. -/
+theorem effectResistMask_length (m : Nat) (cs : List EffectResistCase) :
+    (effectResistMask m cs).length = cs.length := by
+  simp [effectResistMask]
+
+/-- Mask membership pins: a fully resisted foreign effect marks
+its slot while the mechanic-free slot stays clear. -/
+theorem effectResistMask_pins :
+    effectResistMask 0 [⟨7, 100, 42⟩, ⟨0, 100, 42⟩] = [true, false] := by
+  decide
+
 /-! ## CBT-9 partial-resist table and roll -/
 
 /-- Table spot pins: the first row, the resistance-70 row, the

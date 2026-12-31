@@ -1656,7 +1656,7 @@ impl Map {
                 }
                 self.remove_aura_at(guid, index);
             }
-            self.apply_spell_aura(guid, &spell, guid, None, [None; 3], true, true);
+            self.apply_spell_aura(guid, &spell, guid, None, [None; 3], true, true, [false; 3]);
             if let Some(unit) = self.unit_base_mut(guid) {
                 if let Some(holder) = unit
                     .auras
@@ -4215,8 +4215,15 @@ impl Map {
         let caster_level = self.unit_level(old.caster);
         let held_bp: [Option<i32>; 3] =
             core::array::from_fn(|i| old.effects[i].as_ref().map(|eff| eff.base_points));
-        let per_dose =
-            self.fresh_aura_amounts(spell, old.caster, victim, caster_level, held_bp, None);
+        let per_dose = self.fresh_aura_amounts(
+            spell,
+            old.caster,
+            victim,
+            caster_level,
+            held_bp,
+            None,
+            [false; 3],
+        );
         // Unapply the old modifiers (C++
         // `ApplyModifier(false)`, `:6837`): the register
         // core, then the threat arms (total-threat
@@ -5279,7 +5286,9 @@ impl Map {
         victim: ObjectGuid,
     ) {
         if let Some(spell) = self.stores.spells.get(spell_id).cloned() {
-            self.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+            self.apply_spell_aura(
+                caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+            );
         }
     }
 
@@ -5403,6 +5412,7 @@ impl Map {
             [Some(stamina_to_remove), None, None],
             true,
             false,
+            [false; 3],
         );
     }
 
@@ -5425,6 +5435,7 @@ impl Map {
     /// a full period per `Aura::Refresh` `:313` + `:316`;
     /// EXC-TMR-21 CLOSED JEF-498) and keeps stacks/charges
     /// (EXC-AUR-1/2).
+    #[allow(clippy::too_many_arguments)] // resist mask rides the amount pass like the bp array
     fn fresh_aura_amounts(
         &mut self,
         spell: &SpellEntry,
@@ -5433,9 +5444,18 @@ impl Map {
         caster_level: u32,
         bp: [Option<i32>; 3],
         mut applied_mods: Option<&mut Vec<(u32, u8)>>,
+        effect_resisted: [bool; 3],
     ) -> [Option<i32>; 3] {
         let mut out = [None; 3];
         for i in 0..3 {
+            // Per-effect mechanic resist (EXC-CBT-18): a resisted
+            // index builds nothing — the oracle clears its bit
+            // from the effect mask before any handling, so the
+            // resisted effect consumes only its resist roll, never
+            // a value draw.
+            if effect_resisted[i] {
+                continue;
+            }
             let eff = spell.effects[i];
             // Builds an aura for APPLY_AURA-family and
             // PERSISTENT_AREA_AURA effects alike
@@ -5556,6 +5576,7 @@ impl Map {
         bp: [Option<i32>; 3],
         triggered: bool,
         from_item: bool,
+        effect_resisted: [bool; 3],
     ) {
         // EXC-TMR-22 (JEF-497 arm 2): combo-point duration scaling
         // toward max (C++ `SpellEntry::CalculateDuration`,
@@ -5748,8 +5769,15 @@ impl Map {
             // rebuilds fresh (EXC-AUR-2 charges half
             // closed).
             let caster_level = self.unit_level(caster);
-            let fresh_amounts =
-                self.fresh_aura_amounts(spell, caster, victim, caster_level, bp, applied_mods);
+            let fresh_amounts = self.fresh_aura_amounts(
+                spell,
+                caster,
+                victim,
+                caster_level,
+                bp,
+                applied_mods,
+                effect_resisted,
+            );
             // Unapply the old modifiers (C++
             // `ApplyModifier(false)`, `:345`): the register
             // core, then the threat arms (total-threat
@@ -5993,8 +6021,15 @@ impl Map {
         // Fresh amounts for all three effects (the shared
         // helper also feeds the refresh recompute above,
         // so RNG draw order matches slot order here).
-        let fresh_amounts =
-            self.fresh_aura_amounts(spell, caster, victim, caster_level, bp, applied_mods);
+        let fresh_amounts = self.fresh_aura_amounts(
+            spell,
+            caster,
+            victim,
+            caster_level,
+            bp,
+            applied_mods,
+            effect_resisted,
+        );
         for i in 0..3 {
             let eff = spell.effects[i];
             // Buildability rides the helper (`None` where
@@ -7488,7 +7523,9 @@ mod seal_exclusivity_tests {
             .get(spell_id)
             .cloned()
             .expect("stand-in spell");
-        map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+        map.apply_spell_aura(
+            caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+        );
         let _ = map.drain_events();
     }
 
@@ -7664,7 +7701,16 @@ mod seal_exclusivity_tests {
         // Death-persistent: EX3 0x100000 only.
         let mut persistent = base.clone();
         persistent.attributes_ex3 |= 0x0010_0000;
-        map.apply_spell_aura(paladin, &persistent, victim, None, [None; 3], false, false);
+        map.apply_spell_aura(
+            paladin,
+            &persistent,
+            victim,
+            None,
+            [None; 3],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             holder_ids(&map, victim),
             vec![SEAL_A],
@@ -7674,7 +7720,16 @@ mod seal_exclusivity_tests {
         // Allow-dead-target: EX2 0x1 only.
         let mut allow_dead = base.clone();
         allow_dead.attributes_ex2 |= 0x0000_0001;
-        map.apply_spell_aura(paladin, &allow_dead, victim, None, [None; 3], false, false);
+        map.apply_spell_aura(
+            paladin,
+            &allow_dead,
+            victim,
+            None,
+            [None; 3],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             holder_ids(&map, victim),
             vec![SEAL_A],

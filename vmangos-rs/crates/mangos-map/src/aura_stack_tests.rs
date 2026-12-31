@@ -1955,6 +1955,7 @@ fn check_apply(ctx: &mut Ctx, fix: &mut Fixture, step: &Step, victim: ObjectGuid
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
     }
     let post = holders_of(fix, victim);
@@ -3104,6 +3105,7 @@ fn fix_463_food_regen_end_to_end() {
         [Some(100), None, None],
         false,
         false,
+        [false; 3],
     );
     let food = map
         .aura_holders(eater)
@@ -3230,6 +3232,7 @@ fn probe_532_refresh_charges_reseed() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     {
         let holders = fix.map.aura_holders(victim);
@@ -3254,6 +3257,7 @@ fn probe_532_refresh_charges_reseed() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
@@ -3295,6 +3299,7 @@ fn probe_532_refresh_stack_doses() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let per_dose = {
         let holders = fix.map.aura_holders(victim);
@@ -3319,6 +3324,7 @@ fn probe_532_refresh_stack_doses() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     {
         let holders = fix.map.aura_holders(victim);
@@ -3352,6 +3358,7 @@ fn probe_532_refresh_stack_doses() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         let holders = fix.map.aura_holders(victim);
         assert_eq!(holders[0].stack, stack, "reapply must dose to {stack}");
@@ -3374,6 +3381,7 @@ fn probe_532_refresh_stack_doses() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(
@@ -3424,6 +3432,7 @@ fn probe_532_refresh_takes_fresh_values() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     {
         let holders = fix.map.aura_holders(victim);
@@ -3467,6 +3476,7 @@ fn probe_532_refresh_takes_fresh_values() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     {
         let holders = fix.map.aura_holders(victim);
@@ -3490,6 +3500,7 @@ fn probe_532_refresh_takes_fresh_values() {
         [Some(99), None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(
@@ -3534,6 +3545,7 @@ fn probe_532_refresh_cross_caster_coexists() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     let same: Vec<ObjectGuid> = holders
@@ -3571,6 +3583,7 @@ fn fix_532_presence_holding_samespell_displaces() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
     }
     let holders = fix.map.aura_holders(victim);
@@ -3601,6 +3614,7 @@ fn fix_532_none_aura_new_spell_coexists() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
@@ -3617,6 +3631,7 @@ fn fix_532_none_aura_new_spell_coexists() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(
@@ -3648,6 +3663,7 @@ fn fix_532_same_caster_refresh_unchanged() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.unit_base_mut(victim).expect("victim base").auras[0].duration_ms = 100;
     fix.map.apply_spell_aura(
@@ -3658,6 +3674,7 @@ fn fix_532_same_caster_refresh_unchanged() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(holders.len(), 1, "reapply must not duplicate the holder");
@@ -3696,8 +3713,16 @@ fn probe_575_trigger_pair_displaces() {
             "precondition: D1 is aura 3"
         );
         for caster in [cast_b, cast_c] {
-            fix.map
-                .apply_spell_aura(caster, &d1, victim, None, [None, None, None], false, false);
+            fix.map.apply_spell_aura(
+                caster,
+                &d1,
+                victim,
+                None,
+                [None, None, None],
+                false,
+                false,
+                [false; 3],
+            );
         }
         let holders = fix.map.aura_holders(victim);
         eprintln!("575 control: D1 pair holders={}", holders.len());
@@ -3729,6 +3754,7 @@ fn probe_575_trigger_pair_displaces() {
                 [None, None, None],
                 false,
                 false,
+                [false; 3],
             );
         }
         let holders = fix.map.aura_holders(victim);
@@ -3770,8 +3796,16 @@ fn pin_575_u3_ex3_default_displaces() {
     let mut ex3 = fix.map.stores.spells.get(B1).cloned().expect("B1 fixture");
     ex3.attributes_ex3 = ATTR_EX3_DOT_STACKING;
     for caster in [cast_b, cast_c] {
-        fix.map
-            .apply_spell_aura(caster, &ex3, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            caster,
+            &ex3,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
     }
     let holders = fix.map.aura_holders(victim);
     eprintln!(
@@ -3828,6 +3862,7 @@ fn probe_576_party_nonperiodic_displaces() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
     }
     let holders = fix.map.aura_holders(victim);
@@ -3877,6 +3912,7 @@ fn probe_573_swim_aura58_multiplies() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(holders.len(), 1, "precondition: holder lands");
@@ -3917,6 +3953,7 @@ fn probe_573_swim_aura107_ignores() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(holders.len(), 1, "precondition: holder lands");
@@ -4034,6 +4071,7 @@ fn probe_535_arm2_hot_rank_bounces() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
@@ -4066,6 +4104,7 @@ fn probe_535_arm2_hot_rank_bounces() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
@@ -4115,15 +4154,31 @@ fn probe_535_arm2_hot_rank_bounces() {
             !gp1.is_no_stack_spell_due_to_spell(&gp2, &fix.map.stores.spells),
             "precondition: GP pair is predicate-false (generic family bails the tail)"
         );
-        fix.map
-            .apply_spell_aura(cast_b, &gp2, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_b,
+            &gp2,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
             1,
             "precondition: GP2 held"
         );
-        fix.map
-            .apply_spell_aura(cast_c, &gp1, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_c,
+            &gp1,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let holders = fix.map.aura_holders(victim);
         eprintln!(
             "535-arm2 veto: holders={} {:?}",
@@ -4149,15 +4204,31 @@ fn probe_535_arm2_hot_rank_bounces() {
         let cast_c = fix.guids[3];
         let gp1 = fix.map.stores.spells.get(GP1).cloned().expect("GP1 row");
         let gp2 = fix.map.stores.spells.get(GP2).cloned().expect("GP2 row");
-        fix.map
-            .apply_spell_aura(cast_b, &gp1, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_b,
+            &gp1,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
             1,
             "precondition: GP1 held"
         );
-        fix.map
-            .apply_spell_aura(cast_c, &gp2, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_c,
+            &gp2,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let holders = fix.map.aura_holders(victim);
         eprintln!(
             "535-arm2 strip: holders={} {:?}",
@@ -4191,15 +4262,31 @@ fn probe_535_arm2_hot_rank_bounces() {
             !ex1.is_no_stack_spell_due_to_spell(&ex2, &fix.map.stores.spells),
             "precondition: EX pair is predicate-false (only the group rule moves it)"
         );
-        fix.map
-            .apply_spell_aura(cast_b, &ex1, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_b,
+            &ex1,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
             1,
             "precondition: EX1 held"
         );
-        fix.map
-            .apply_spell_aura(cast_c, &ex2, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_c,
+            &ex2,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let holders = fix.map.aura_holders(victim);
         eprintln!(
             "535-arm2 exclusive: holders={} {:?}",
@@ -4231,15 +4318,31 @@ fn probe_535_arm2_hot_rank_bounces() {
             nt2.effects[0].trigger_spell, NT1,
             "precondition: NT2 triggers NT1 (in-loop skip engages)"
         );
-        fix.map
-            .apply_spell_aura(cast_b, &nt1, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_b,
+            &nt1,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
             1,
             "precondition: NT1 held"
         );
-        fix.map
-            .apply_spell_aura(cast_c, &nt2, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_c,
+            &nt2,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let holders = fix.map.aura_holders(victim);
         eprintln!(
             "535-arm2 trigger-strip: holders={} {:?}",
@@ -4321,8 +4424,16 @@ fn probe_535_arm2_hot_rank_bounces() {
         let victim = fix.guids[0];
         let cast_b = fix.guids[2];
         let gp2 = fix.map.stores.spells.get(GP2).cloned().expect("GP2 row");
-        fix.map
-            .apply_spell_aura(cast_b, &gp2, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            cast_b,
+            &gp2,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
             1,
@@ -4387,6 +4498,7 @@ fn probe_535_arm2_hot_cast_held_for_408() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
@@ -4415,6 +4527,7 @@ fn probe_535_arm2_hot_cast_held_for_408() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
@@ -4458,8 +4571,16 @@ fn probe_535_arm3_exclusive_stat_suppresses() {
         (0, 0),
         "precondition: same misc (stat 0)"
     );
-    fix.map
-        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &big,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     fix.map.apply_spell_aura(
         caster,
         &small,
@@ -4468,6 +4589,7 @@ fn probe_535_arm3_exclusive_stat_suppresses() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(
@@ -4510,9 +4632,18 @@ fn probe_535_arm3_small_first_displaces() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
-    fix.map
-        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &big,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(
         holders.len(),
@@ -4544,8 +4675,16 @@ fn probe_535_arm3_unapply_restores() {
         .get(EL1)
         .cloned()
         .expect("EL1 fixture");
-    fix.map
-        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &big,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     fix.map.apply_spell_aura(
         caster,
         &small,
@@ -4554,6 +4693,7 @@ fn probe_535_arm3_unapply_restores() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.remove_auras_due_to_spell(victim, B2);
     let holders = fix.map.aura_holders(victim);
@@ -4592,8 +4732,16 @@ fn probe_535_arm3_refresh_suppressed_skips() {
         .get(EL1)
         .cloned()
         .expect("EL1 fixture");
-    fix.map
-        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &big,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     fix.map.apply_spell_aura(
         caster,
         &small,
@@ -4602,6 +4750,7 @@ fn probe_535_arm3_refresh_suppressed_skips() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     // Leg 1: refresh the suppressed loser with a bigger bp — the
     // holder keeps its stale amount and the stat does not move.
@@ -4613,6 +4762,7 @@ fn probe_535_arm3_refresh_suppressed_skips() {
         [Some(15), None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     let loser = holders
@@ -4639,6 +4789,7 @@ fn probe_535_arm3_refresh_suppressed_skips() {
         [Some(25), None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     let winner = holders
@@ -4683,6 +4834,7 @@ fn probe_535_arm3_negative_max_wins() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.apply_spell_aura(
         caster,
@@ -4692,6 +4844,7 @@ fn probe_535_arm3_negative_max_wins() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
@@ -4749,6 +4902,7 @@ fn probe_535_arm3_food_coapplies() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.apply_spell_aura(
         caster,
@@ -4758,6 +4912,7 @@ fn probe_535_arm3_food_coapplies() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
@@ -4813,6 +4968,7 @@ fn probe_535_arm3_sibling_sequential() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         assert_eq!(fix.map.aura_holders(victim).len(), 1, "one holder lands");
         let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
@@ -4837,6 +4993,7 @@ fn probe_535_arm3_sibling_sequential() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
         assert_eq!(fix.map.aura_holders(victim).len(), 1, "one holder lands");
         let total = fix.map.unit_base(victim).expect("victim").stat_mods[0].total_value - before;
@@ -4886,8 +5043,16 @@ fn exclusive_overlay_seam_closed() {
             row.id
         );
     }
-    fix.map
-        .apply_spell_aura(caster, &big, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &big,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     fix.map.apply_spell_aura(
         caster,
         &small,
@@ -4896,6 +5061,7 @@ fn exclusive_overlay_seam_closed() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     for holder in fix.map.aura_holders(victim) {
         let row = fix
@@ -4928,6 +5094,7 @@ fn exclusive_overlay_seam_closed() {
 /// (`!is_spellSpecPerTargetPerCaster` fails), and golden id=59
 /// pins that coexistence. RED pre-fix: coexists (2 holders; Rust
 /// has no `IsNoStack` branch, EXC-AUR-11).
+#[allow(clippy::too_many_lines)] // one added resist-mask arg per apply
 #[test]
 fn probe_535_arm1_nspair_displaces() {
     let mut fix = setup();
@@ -4993,10 +5160,26 @@ fn probe_535_arm1_nspair_displaces() {
         ns2.is_positive_spell(),
         "precondition: same positivity"
     );
-    fix.map
-        .apply_spell_aura(cast_b, &ns1, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(cast_c, &ns2, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        cast_b,
+        &ns1,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        cast_c,
+        &ns2,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
         "535-arm1-ns: holders={} {:?}",
@@ -5043,10 +5226,26 @@ fn probe_535_arm1_percaster_spec_coexists() {
         .get(BL2)
         .cloned()
         .expect("BL2 fixture");
-    fix.map
-        .apply_spell_aura(cast_b, &bl1, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(cast_c, &bl2, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        cast_b,
+        &bl1,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        cast_c,
+        &bl2,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(
         holders.len(),
@@ -5062,6 +5261,7 @@ fn probe_535_arm1_percaster_spec_coexists() {
 /// 2: the periodic shape slips past `chain_rank_compare` (which
 /// would otherwise block first), the tail fires (identical shapes,
 /// same negativity), and base points split the veto (10 vs 20).
+#[allow(clippy::too_many_lines)] // one added resist-mask arg per apply
 #[test]
 fn probe_535_arm1_nostack_rank_veto() {
     let stores = || {
@@ -5091,15 +5291,31 @@ fn probe_535_arm1_nostack_rank_veto() {
             lo.is_no_stack_spell_due_to_spell(&hi, &fix.map.stores.spells),
             "precondition: tail fires for the re-homed chain"
         );
-        fix.map
-            .apply_spell_aura(caster, &hi, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            caster,
+            &hi,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(victim).len(),
             1,
             "precondition: D2 held"
         );
-        fix.map
-            .apply_spell_aura(caster, &lo, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            caster,
+            &lo,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let holders = fix.map.aura_holders(victim);
         eprintln!(
             "535-arm1-veto: holders={} {:?}",
@@ -5126,10 +5342,26 @@ fn probe_535_arm1_nostack_rank_veto() {
         let caster = fix.guids[2];
         let hi = fix.map.stores.spells.get(D2).cloned().expect("D2 row");
         let lo = fix.map.stores.spells.get(D1).cloned().expect("D1 row");
-        fix.map
-            .apply_spell_aura(caster, &lo, victim, None, [None, None, None], false, false);
-        fix.map
-            .apply_spell_aura(caster, &hi, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            caster,
+            &lo,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
+        fix.map.apply_spell_aura(
+            caster,
+            &hi,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let holders = fix.map.aura_holders(victim);
         assert_eq!(
             holders.len(),
@@ -5234,8 +5466,16 @@ fn probe_a2_480_cancel_display_gate() {
     let victim = fix.guids[0];
     let caster = fix.guids[2];
     let s = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
-    fix.map
-        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         1,
@@ -5278,6 +5518,7 @@ fn probe_a2_480_cancel_icon_gate() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.apply_spell_aura(
         caster,
@@ -5287,6 +5528,7 @@ fn probe_a2_480_cancel_icon_gate() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
@@ -5320,8 +5562,16 @@ fn probe_a2_480_cancel_nonpositive_keeps_channel() {
     let caster = fix.guids[2];
     let ch = fix.map.stores.spells.get(CH1).cloned().expect("CH1 row");
     assert!(!ch.is_positive_spell(), "precondition: CH1 is hostile");
-    fix.map
-        .apply_spell_aura(caster, &ch, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &ch,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         1,
@@ -5377,8 +5627,16 @@ fn probe_a2_480_cancel_possessed_refusal() {
     let victim = fix.guids[0];
     let caster = fix.guids[2];
     let s = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
-    fix.map
-        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         1,
@@ -5410,8 +5668,16 @@ fn probe_a2_480_cancel_foreign_area_aura() {
     let caster = fix.guids[2];
     assert_ne!(caster, victim, "precondition: foreign caster");
     let s = fix.map.stores.spells.get(B3).cloned().expect("B3 row");
-    fix.map
-        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         1,
@@ -5436,8 +5702,16 @@ fn probe_a2_480_pet_ungated_removal() {
     let caster = fix.guids[2];
     let s = fix.map.stores.spells.get(D1).cloned().expect("D1 row");
     assert!(!s.is_positive_spell(), "precondition: D1 is hostile");
-    fix.map
-        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         1,
@@ -5465,10 +5739,26 @@ fn probe_a2_533_allow_stack_holders() {
     s.stack_amount = 0;
     s.proc_charges = 0;
     s.custom |= 0x001; // CUSTOM_ALLOW_STACK_BETWEEN_CASTER
-    fix.map
-        .apply_spell_aura(caster_a, &s, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(caster_b, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster_a,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        caster_b,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
         2,
@@ -5512,6 +5802,7 @@ fn probe_534_arm1_food_wellfed_coexist() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         fix.map.aura_holders(victim).len(),
@@ -5526,6 +5817,7 @@ fn probe_534_arm1_food_wellfed_coexist() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
@@ -5558,8 +5850,16 @@ fn probe_534_arm3_blessing_of_light_displaces() {
     let mut bol = buff_entry(19977, 10, 60000);
     bol.effects[0].apply_aura_name = aura_type::DUMMY;
     for caster in [cast_b, cast_c] {
-        fix.map
-            .apply_spell_aura(caster, &bol, victim, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            caster,
+            &bol,
+            victim,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
     }
     let holders = fix.map.aura_holders(victim);
     eprintln!(
@@ -5592,6 +5892,7 @@ fn probe_534_arm3_blessing_of_light_displaces() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
     }
     assert_eq!(
@@ -5618,10 +5919,26 @@ fn probe_a2_536_passive_self_stack() {
     s.attributes |= 0x40; // ATTR_PASSIVE
     s.stack_amount = 0;
     s.proc_charges = 0;
-    fix.map
-        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(caster, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     eprintln!("536-passive-self-stack holders={}", holders.len());
     assert_eq!(
@@ -5651,10 +5968,26 @@ fn probe_a2_536_passive_cross_caster() {
     let victim = fix.guids[0];
     let caster_a = fix.guids[1];
     let caster_b = fix.guids[2];
-    fix.map
-        .apply_spell_aura(caster_a, &s, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(caster_b, &s, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster_a,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        caster_b,
+        &s,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     eprintln!("536-passive-cross-caster holders={}", holders.len());
     assert_eq!(
@@ -5686,10 +6019,26 @@ fn probe_a2_536_death_item_held_survives() {
     let mut fix = setup_with_stores(stores);
     let victim = fix.guids[0];
     let caster = fix.guids[1];
-    fix.map
-        .apply_spell_aura(caster, &h, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(caster, &n, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &h,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &n,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     let ids: Vec<u32> = holders.iter().map(|h| h.spell_id).collect();
     eprintln!("536-death-item-held holders={} ids={ids:?}", holders.len());
@@ -5714,6 +6063,7 @@ fn probe_a2_536_death_item_held_survives() {
 /// Adopted by the JEF-540 fix (was banked `#[ignore]`d):
 /// same-caster/two-victim displacement, unregister, and
 /// the cross-caster coexistence pin all run green.
+#[allow(clippy::too_many_lines)] // one added resist-mask arg per apply
 #[test]
 fn probe_a2_540_single_target_displaces() {
     // Staged spells are installed in the stores (the
@@ -5763,8 +6113,16 @@ fn probe_a2_540_single_target_displaces() {
         .cloned()
         .expect("staged sb");
     // Same caster, first victim: lands and tracks.
-    fix.map
-        .apply_spell_aura(caster, &sa, v1, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &sa,
+        v1,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(v1).len(),
         1,
@@ -5772,8 +6130,16 @@ fn probe_a2_540_single_target_displaces() {
     );
     // Same caster, pairing spell, second victim: the old
     // victim's holder is stripped, the new one lands.
-    fix.map
-        .apply_spell_aura(caster, &sb, v2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &sb,
+        v2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert!(
         fix.map.aura_holders(v1).is_empty(),
         "old victim loses the pairing single-target holder"
@@ -5790,8 +6156,16 @@ fn probe_a2_540_single_target_displaces() {
         !fix.map.single_cast_targets.contains_key(&(caster, sb.id)),
         "holder removal unregisters the single-cast entry"
     );
-    fix.map
-        .apply_spell_aura(caster, &sa, v1, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &sa,
+        v1,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(v1).len(),
         1,
@@ -5816,6 +6190,7 @@ fn probe_a2_540_single_target_displaces() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         fix.map.aura_holders(v1).len(),
@@ -5886,6 +6261,7 @@ fn probe_537_arm1_orphan_keeps_sibling_effect() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.apply_spell_aura(
         caster,
@@ -5895,6 +6271,7 @@ fn probe_537_arm1_orphan_keeps_sibling_effect() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     assert_eq!(holders.len(), 2, "precondition: both holders land");
@@ -5971,10 +6348,26 @@ fn probe_533_samecaster_rank_displaces() {
     let caster = fix.guids[2];
     let d1 = fix.map.stores.spells.get(D1).cloned().expect("D1 fixture");
     let d2 = fix.map.stores.spells.get(D2).cloned().expect("D2 fixture");
-    fix.map
-        .apply_spell_aura(caster, &d1, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(caster, &d2, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &d1,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &d2,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
         "533-samecaster-rank holders={:?}",
@@ -6003,10 +6396,26 @@ fn probe_533_samecaster_weaker_rank_blocked() {
     let caster = fix.guids[2];
     let d1 = fix.map.stores.spells.get(D1).cloned().expect("D1 fixture");
     let d2 = fix.map.stores.spells.get(D2).cloned().expect("D2 fixture");
-    fix.map
-        .apply_spell_aura(caster, &d2, victim, None, [None, None, None], false, false);
-    fix.map
-        .apply_spell_aura(caster, &d1, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &d2,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
+    fix.map.apply_spell_aura(
+        caster,
+        &d1,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
         "533-samecaster-weaker holders={:?}",
@@ -6045,6 +6454,7 @@ fn probe_533_crosscaster_dot_ranks_coexist() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.apply_spell_aura(
         caster_b,
@@ -6054,6 +6464,7 @@ fn probe_533_crosscaster_dot_ranks_coexist() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
@@ -6110,6 +6521,7 @@ fn probe_533_passive_party_rank_displaces() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     fix.map.apply_spell_aura(
         caster_b,
@@ -6119,6 +6531,7 @@ fn probe_533_passive_party_rank_displaces() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
@@ -6171,6 +6584,7 @@ fn probe_533_same_spell_passive_party_coexists() {
             [None, None, None],
             false,
             false,
+            [false; 3],
         );
     }
     let holders = fix.map.aura_holders(victim);
@@ -6229,9 +6643,18 @@ fn probe_533_nostack_veto_generic_shape() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
-    fix.map
-        .apply_spell_aura(caster, &new, victim, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        caster,
+        &new,
+        victim,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(victim);
     eprintln!(
         "533-generic-veto holders={:?}",

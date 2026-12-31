@@ -2137,6 +2137,7 @@ fn run_op(ctx: &mut Ctx, step: &Step, state: &mut TraceState) -> Result<(), Stri
                 [None, None, None],
                 false,
                 false,
+                [false; 3],
             );
             // The built holder must match the golden effects
             // field-for-field, in slot order.
@@ -3667,7 +3668,16 @@ fn probe_390_taunt_aura_raises_temp() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3902);
     b7_prime_p1_top(&mut map, creature, p0, p1);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let threat = map
         .ai
         .get(&creature)
@@ -3694,7 +3704,16 @@ fn probe_390_taunt_fade_restores() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3903);
     b7_prime_p1_top(&mut map, creature, p0, p1);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let threat_of = |map: &Map, target: ObjectGuid| {
         map.ai
             .get(&creature)
@@ -3760,7 +3779,16 @@ fn fix_390_taunt_refresh_no_refire() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3916);
     b7_prime_p1_top(&mut map, creature, p0, p1);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let threat_of = |map: &Map, target: ObjectGuid| {
         map.ai
             .get(&creature)
@@ -3772,7 +3800,16 @@ fn fix_390_taunt_refresh_no_refire() {
             .expect("threat reference")
     };
     assert_eq!(threat_of(&map, p0), (140.0, 100.0), "precondition: raised");
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.aura_holders(creature).len(),
         1,
@@ -3805,7 +3842,16 @@ fn fix_390_taunt_death_funnel_strips() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3917);
     b7_prime_p1_top(&mut map, creature, p0, p1);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.aura_holders(creature).len(),
         1,
@@ -3848,7 +3894,16 @@ fn fix_390_taunt_nontaunt_untouched() {
             })
             .expect("threat reference")
     };
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.aura_holders(creature).len(),
         1,
@@ -3887,7 +3942,16 @@ fn fix_390_taunt_apply_switches_melee() {
         "precondition: no melee victim"
     );
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.current_victim(creature),
         Some(p0),
@@ -3912,14 +3976,32 @@ fn fix_390_taunt_apply_fear_blocks_switch() {
         apply_aura_name: mangos_spells::defines::aura::MOD_FEAR,
         ..Default::default()
     };
-    map.apply_spell_aura(p1, &fear, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p1,
+        &fear,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.aura_holders(creature).len(),
         1,
         "precondition: fear holder installed"
     );
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.current_victim(creature),
         None,
@@ -3953,7 +4035,16 @@ fn fix_390_taunt_apply_already_on_noop() {
         .expect("creature base")
         .melee_victim = Some(p0);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.aura_holders(creature).len(),
         1,
@@ -3983,7 +4074,16 @@ fn fix_390_taunt_fade_melee_gate() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3922);
     b7_prime_p1_top(&mut map, creature, p0, p1);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     map.attack_stop(creature);
     assert_eq!(
         map.current_victim(creature),
@@ -4022,7 +4122,16 @@ fn fix_390_taunt_gm_apply_noop() {
         entry.player.extra_flags |= 0x1;
     }
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let (threat, temp) = map
         .ai
         .get(&creature)
@@ -4048,7 +4157,16 @@ fn fix_390_taunt_gm_fade_noop() {
     let (mut map, creature, p0, p1) = b7_threat_setup(3919);
     b7_prime_p1_top(&mut map, creature, p0, p1);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.current_victim(creature),
         Some(p0),
@@ -4091,7 +4209,16 @@ fn probe_390_live_select_prefers_taunter() {
         "precondition: P1 top"
     );
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.get_hostile_target(creature),
         Some(p0),
@@ -4110,7 +4237,16 @@ fn fix_390_select_dead_taunter_skipped() {
     map.add_threat(creature, p0, 100.0);
     map.add_threat(creature, p1, 140.0);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     map.kill_unit(p0, None);
     assert!(
         map.aura_holders(creature)
@@ -4137,7 +4273,16 @@ fn fix_390_select_dead_taunter_no_resurrect() {
         "precondition: P0 selects alone"
     );
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     map.kill_unit(p0, None);
     assert!(
         map.aura_holders(creature)
@@ -4160,7 +4305,16 @@ fn fix_390_select_untargetable_skipped() {
     map.add_threat(creature, p0, 100.0);
     map.add_threat(creature, p1, 140.0);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         map.get_hostile_target(creature),
         Some(p0),
@@ -4210,7 +4364,16 @@ fn fix_390_select_gm_skipped() {
     map.add_threat(creature, p0, 100.0);
     map.add_threat(creature, p1, 140.0);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     if let Some(entry) = map.players.get_mut(&p0) {
         entry.player.extra_flags |= 0x1;
     }
@@ -4248,6 +4411,7 @@ fn fix_390_select_newest_wins() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     map.apply_spell_aura(
         p1,
@@ -4257,6 +4421,7 @@ fn fix_390_select_newest_wins() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         map.taunt_aura_casters(creature),
@@ -4285,7 +4450,16 @@ fn fix_390_select_live_loop_prefers_taunter() {
         "precondition: P1 is the remembered victim"
     );
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     map.attack_stop(creature);
     assert_eq!(
         map.current_victim(creature),
@@ -4318,7 +4492,16 @@ fn b7_evade_after_tick(holder: bool) -> (bool, bool) {
     );
     if holder {
         let spell = b7_taunt_aura_spell();
-        map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+        map.apply_spell_aura(
+            p0,
+            &spell,
+            creature,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert!(
             map.aura_holders(creature)
                 .iter()
@@ -4398,7 +4581,16 @@ fn fix_390_evade_scripted_evade_unaffected() {
     map.enter_combat(creature, d);
     map.add_threat(creature, d, 100.0);
     let spell = b7_taunt_aura_spell();
-    map.apply_spell_aura(p0, &spell, creature, None, [None, None, None], false, false);
+    map.apply_spell_aura(
+        p0,
+        &spell,
+        creature,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert!(
         map.aura_holders(creature)
             .iter()

@@ -40,6 +40,9 @@ Rust sources:
 * Reflect + magic dispatch rolls, pushback:
   `vmangos-rs/crates/mangos-map/src/spells/cast.rs`
   (:1334-1366, :2109-2167)
+* Per-effect mechanic resist: `spells/immunity.rs`
+  (`is_effect_resist`), `spells/effects.rs` (`apply_effects`
+  strip), `spells/aura.rs` (`fresh_aura_amounts` build)
 * Spell-mod scan + composition:
   `vmangos-rs/crates/mangos-map/src/spells/cooldown.rs:564-681`,
   `vmangos-rs/crates/mangos-spells/src/entry.rs:743-745`
@@ -51,12 +54,14 @@ C++ oracle: `Objects/SpellCaster.cpp` (:70-157 levels/skills,
 melee-spell outcome, :493-646 magic hit + resist),
 `Objects/Unit.cpp` (:1789-1831 resist table, :2206-2414 melee
 outcome, :2515-2533 spell block, :2536-2598 partial resist,
-:2613-2689 melee miss, :2691-2885 unit chances + spell crit,
-:5381-5485 IsSpellCrit), `StatSystem.cpp` (:473-496, :949-968
+:2600-2611 effect resist, :2613-2689 melee miss, :2691-2885
+unit chances + spell crit, :5381-5485 IsSpellCrit),
+`StatSystem.cpp` (:473-496, :949-968
 weapon-based modifier; :116-125 resistances), `Spells/SpellMgr.cpp`
 (:3119 AoE, :3141 reflectable, :3173-3226 binary),
 `Spells/SpellEntry.h:374-398` (AoE targets), `Spells/Spell.cpp`
-(:7535-7584 pushback), `Spells/SpellAuras.cpp:4907` (spell-hit
+(:1714-1721 per-effect strip, :7535-7584 pushback),
+`Spells/SpellAuras.cpp:4907` (spell-hit
 field writer), `Objects/Unit.h:393` (resistance field read),
 `Objects/Unit.cpp:9351-9355` (standing), `Objects/Object.cpp:1803-1828`
 (arc). All under `vmangos/src/game/`.
@@ -783,10 +788,13 @@ Rust compares its percent coin against the hundredths width
 cast straight to float (`frand01() * 100 < block as f32`,
 `ai.rs:3301`), so any block width of `100` or more always
 blocks — modeled exactly as `blockRoll < (width : Rat)`, never
-corrected to the C++ percent domain. EXC-CBT-18: the C++
-per-effect mechanic roll (`IsEffectResist`,
-`Objects/Unit.cpp:2600-2611`) has no Rust counterpart and no
-band here. -/
+corrected to the C++ percent domain. EXC-CBT-18 CLOSED by the
+JEF-518 fix for the per-effect half: the C++ per-effect
+mechanic roll (`IsEffectResist`,
+`Objects/Unit.cpp:2600-2611`) now rolls in the Rust effect
+pass (`is_effect_resist`, `isEffectResist`/`effectResistMask`);
+there is still no band here — the whole-spell band above keeps
+spell-mechanic effects. -/
 def meleeSpellOutcome (inp : MeleeSpellInputs) (roll : Nat)
     (blockRoll : Rat) : SpellMiss :=
   let r : Int := (roll : Int)
@@ -1057,10 +1065,42 @@ dead/`IGNORE_RESISTANCES`/`NO_SPELL_DEFENSE` gates (C++
 `victimAlive`/`ignoreResist`/`noDefense` inputs of
 `spellHitDispatch`; this definition stays the pure :506-513
 roll (the positive/self handling lives in `spellHitDispatch`
-too). EXC-CBT-18: no per-effect mechanic roll follows a hit in
-Rust. -/
+too). EXC-CBT-18 CLOSED by the JEF-518 fix: the per-effect
+mechanic roll now follows a hit in the effect pass
+(`isEffectResist`/`effectResistMask` below). -/
 def magicOutcome (hit100 : Int) (roll : Nat) : SpellMiss :=
   if (roll : Int) < 10000 - hit100 then .resist else .none
+
+/-- One effect's per-effect mechanic-resist inputs (EXC-CBT-18,
+`Unit::IsEffectResist`, `Objects/Unit.cpp:2600-2611`): the effect
+mechanic, the victim's exact-misc mechanic-resistance sum for it,
+and the `0..99` roll. Rolls are per-index inputs in effect-index
+order over all three slots (`DoSpellHitOnUnit`,
+`Spells/Spell.cpp:1714-1721`); whole-spell (spell-mechanic)
+effects never roll. -/
+structure EffectResistCase where
+  mech : Nat
+  resist : Int
+  roll : Nat
+deriving DecidableEq
+
+/-- EXC-CBT-18 (CLOSED by the JEF-518 fix): per-effect mechanic
+resist. An effect whose mechanic is nonzero and differs from the
+spell's is resisted exactly when its roll falls under the
+resistance sum (Rust `is_effect_resist`,
+`spells/immunity.rs`; C++ `rand < mechanicResistance`, strict,
+`Objects/Unit.cpp:2606-2608`). -/
+def isEffectResist (spellMech : Nat) (c : EffectResistCase) : Bool :=
+  c.mech ≠ 0 ∧ c.mech ≠ spellMech ∧ (c.roll : Int) < c.resist
+
+/-- Per-effect resist mask over one victim's effect pass: `true`
+marks a stripped index (Rust `effect_resisted` in `apply_effects`,
+`spells/effects.rs`; C++ the stripped effect mask in
+`DoSpellHitOnUnit`). The shared aura holder builds only from
+surviving indices (Rust `fresh_aura_amounts`; C++ per-effect
+`EffectApplyAura` under the stripped mask). -/
+def effectResistMask (spellMech : Nat) (cases : List EffectResistCase) : List Bool :=
+  cases.map (isEffectResist spellMech)
 
 /-- One partial-resist table row in percent: full/75/50/25/0
 buckets plus the row's resist-chance breakpoint (C++

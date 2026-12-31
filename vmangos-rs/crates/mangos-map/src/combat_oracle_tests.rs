@@ -6790,3 +6790,243 @@ fn probe_514_self_melee_autohit() {
     );
     assert!(misses.is_empty(), "no miss roll on a self cast");
 }
+
+// PARITY-PROBE JEF-518 (staged RED, EXC-CBT-18): per-effect
+// mechanic resist (`Unit::IsEffectResist`, `Unit.cpp:2600-2611`,
+// stripped per effect in `DoSpellHitOnUnit`, `Spell.cpp:1714-1721`).
+// Two-aura spell, effect 0 carrying fear (7) which the victim fully
+// resists (117/7 = 100), effect 1 mechanic-free. RED pre-fix: both
+// effects land; want effect 0 stripped, effect 1 applied.
+#[test]
+fn probe_518_per_effect_mechanic_resist_strips_one_effect() {
+    use mangos_spells::defines::{aura as aura_type, effect, target as tgt};
+    use mangos_spells::entry::SpellEffectData;
+    let mut fix = test_map(518, empty_stores());
+    let caster = spawn_player(&mut fix, 7, 60, -8948.0, -130.0, 83.5, 0.0);
+    let victim = spawn_player(&mut fix, 8, 60, -8940.0, -130.0, 83.5, 0.0);
+    install_holders(
+        &mut fix.map,
+        victim,
+        &[(90_518, aura_type::MOD_MECHANIC_RESISTANCE, 100, 7)],
+    );
+    let mut spell = SpellEntry {
+        id: 71_518,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: aura_type::MOD_DAMAGE_DONE,
+        implicit_target_a: tgt::UNIT_ENEMY,
+        mechanic: 7,
+        ..Default::default()
+    };
+    spell.effects[1] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: aura_type::MOD_DAMAGE_TAKEN,
+        implicit_target_a: tgt::UNIT_ENEMY,
+        ..Default::default()
+    };
+    let ok = fix.map.apply_effects(
+        caster,
+        caster,
+        60,
+        &spell,
+        victim,
+        None,
+        Some(victim),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    assert!(ok, "effect pass completes");
+    let holder = fix
+        .map
+        .aura_holders(victim)
+        .into_iter()
+        .find(|h| h.spell_id == 71_518)
+        .expect("surviving effect still lands its holder");
+    assert!(
+        holder.effects[0].is_none(),
+        "feared effect 0 must be resisted away"
+    );
+    assert!(
+        holder.effects[1].is_some(),
+        "mechanic-free effect 1 must land"
+    );
+}
+
+// PARITY-PROBE JEF-518 all-resisted arm (staged RED): both effects
+// carry resisted mechanics, so no holder lands at all. RED pre-fix:
+// the holder lands with both effects.
+#[test]
+fn probe_518_all_effects_resisted_applies_nothing() {
+    use mangos_spells::defines::{aura as aura_type, effect, target as tgt};
+    use mangos_spells::entry::SpellEffectData;
+    let mut fix = test_map(519, empty_stores());
+    let caster = spawn_player(&mut fix, 7, 60, -8948.0, -130.0, 83.5, 0.0);
+    let victim = spawn_player(&mut fix, 8, 60, -8940.0, -130.0, 83.5, 0.0);
+    install_holders(
+        &mut fix.map,
+        victim,
+        &[
+            (90_519, aura_type::MOD_MECHANIC_RESISTANCE, 100, 7),
+            (90_520, aura_type::MOD_MECHANIC_RESISTANCE, 100, 11),
+        ],
+    );
+    let mut spell = SpellEntry {
+        id: 71_519,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: aura_type::MOD_DAMAGE_DONE,
+        implicit_target_a: tgt::UNIT_ENEMY,
+        mechanic: 7,
+        ..Default::default()
+    };
+    spell.effects[1] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: aura_type::MOD_DAMAGE_TAKEN,
+        implicit_target_a: tgt::UNIT_ENEMY,
+        mechanic: 11,
+        ..Default::default()
+    };
+    let ok = fix.map.apply_effects(
+        caster,
+        caster,
+        60,
+        &spell,
+        victim,
+        None,
+        Some(victim),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    assert!(ok, "effect pass completes");
+    assert!(
+        fix.map
+            .aura_holders(victim)
+            .iter()
+            .all(|h| h.spell_id != 71_519),
+        "fully resisted spell lands no holder"
+    );
+}
+
+// PARITY-PROBE JEF-518 same-mechanic guard (GREEN both sides): an
+// effect carrying the spell's own mechanic is never per-effect
+// rolled (`effectMechanic != spell->Mechanic`, `Unit.cpp:2604`) —
+// the whole-spell band owns it. Pins the `!=` conjunct.
+#[test]
+fn probe_518_same_mechanic_effect_survives() {
+    use mangos_spells::defines::{aura as aura_type, effect, target as tgt};
+    use mangos_spells::entry::SpellEffectData;
+    let mut fix = test_map(520, empty_stores());
+    let caster = spawn_player(&mut fix, 7, 60, -8948.0, -130.0, 83.5, 0.0);
+    let victim = spawn_player(&mut fix, 8, 60, -8940.0, -130.0, 83.5, 0.0);
+    install_holders(
+        &mut fix.map,
+        victim,
+        &[(90_521, aura_type::MOD_MECHANIC_RESISTANCE, 100, 7)],
+    );
+    let mut spell = SpellEntry {
+        id: 71_520,
+        mechanic: 7,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: aura_type::MOD_DAMAGE_DONE,
+        implicit_target_a: tgt::UNIT_ENEMY,
+        mechanic: 7,
+        ..Default::default()
+    };
+    let ok = fix.map.apply_effects(
+        caster,
+        caster,
+        60,
+        &spell,
+        victim,
+        None,
+        Some(victim),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    assert!(ok, "effect pass completes");
+    assert!(
+        fix.map
+            .aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == 71_520),
+        "same-mechanic effect is never per-effect resisted"
+    );
+}
+
+// PARITY-PROBE JEF-518 zero-resist guard (GREEN both sides): with
+// no mechanic-resistance aura the roll `irand(0, 99) < 0` never
+// fires (`Unit.cpp:2606-2608`), so a foreign-mechanic effect lands.
+// Pins the strict-`<` boundary at zero.
+#[test]
+fn probe_518_zero_resist_effect_lands() {
+    use mangos_spells::defines::{effect, target as tgt};
+    use mangos_spells::entry::SpellEffectData;
+    let mut fix = test_map(521, empty_stores());
+    let caster = spawn_player(&mut fix, 7, 60, -8948.0, -130.0, 83.5, 0.0);
+    let victim = spawn_player(&mut fix, 8, 60, -8940.0, -130.0, 83.5, 0.0);
+    let mut spell = SpellEntry {
+        id: 71_521,
+        ..Default::default()
+    };
+    spell.effects[0] = SpellEffectData {
+        effect: effect::APPLY_AURA,
+        apply_aura_name: mangos_spells::defines::aura::MOD_DAMAGE_DONE,
+        implicit_target_a: tgt::UNIT_ENEMY,
+        mechanic: 7,
+        ..Default::default()
+    };
+    let ok = fix.map.apply_effects(
+        caster,
+        caster,
+        60,
+        &spell,
+        victim,
+        None,
+        Some(victim),
+        None,
+        None,
+        [None, None, None],
+        None,
+        false,
+        0,
+        0,
+        None,
+        1.0,
+    );
+    assert!(ok, "effect pass completes");
+    assert!(
+        fix.map
+            .aura_holders(victim)
+            .iter()
+            .any(|h| h.spell_id == 71_521),
+        "unresisted foreign-mechanic effect lands"
+    );
+}

@@ -2349,6 +2349,7 @@ fn probe_drv20_disarm_cuts_creature_damage() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(victim)
@@ -2400,6 +2401,7 @@ fn drv20_unarmed_disarm_changes_nothing() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(victim)
@@ -2443,6 +2445,7 @@ fn drv20_disarm_removal_restores_damage() {
         [None, None, None],
         false,
         false,
+        [false; 3],
     );
     map.refresh_weapon_damage_fields(victim);
     let disarmed = mindamage_of(&mut map, victim);
@@ -2994,6 +2997,7 @@ fn probe_455_ranged_ap_applies() {
         [Some(50), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(caster)
@@ -3038,6 +3042,7 @@ fn probe_455_ap_pct_applies() {
         [Some(20), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(caster)
@@ -3079,6 +3084,7 @@ fn probe_455_ranged_ap_priest_control() {
         [Some(50), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(caster)
@@ -3125,6 +3131,7 @@ fn probe_455_aura100_moves_no_ap() {
         [Some(50), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(caster)
@@ -3194,6 +3201,7 @@ fn probe_455_resist_slots_compose() {
             [Some(amount), None, None],
             false,
             false,
+            [false; 3],
         );
     }
     let got = map.unit_resistance(victim, 2);
@@ -3230,6 +3238,7 @@ fn probe_455_intellect_armor_term() {
         [Some(50), None, None],
         false,
         false,
+        [false; 3],
     );
     {
         let stores = Arc::clone(&map.stores);
@@ -3292,6 +3301,7 @@ fn probe_455_resist_total_pct_floor() {
         [Some(-100), None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         map.unit_resistance(victim, 2),
@@ -3324,6 +3334,7 @@ fn probe_455_resist_total_pct_floor() {
         [Some(-150), None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         map.unit_resistance(victim, 2),
@@ -3360,6 +3371,7 @@ fn probe_455_resist_exclusive_max() {
             [Some(amount), None, None],
             false,
             false,
+            [false; 3],
         );
     }
     assert_eq!(
@@ -3380,6 +3392,7 @@ fn probe_455_resist_exclusive_max() {
         [Some(-20), None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         map.unit_resistance(victim, 2),
@@ -3418,6 +3431,7 @@ fn probe_455_intellect_armor_refresh_hook() {
         [Some(50), None, None],
         false,
         false,
+        [false; 3],
     );
     let armor_after = map
         .players
@@ -3482,6 +3496,7 @@ fn probe_455_damage_group_flat_applies() {
         [Some(50), None, None],
         false,
         false,
+        [false; 3],
     );
     {
         let stores = Arc::clone(&map.stores);
@@ -3702,6 +3717,7 @@ fn probe_455_soc_reduces_mainhand_pct() {
         [Some(40), None, None],
         false,
         false,
+        [false; 3],
     );
     let (plain_pct, min_haste) = {
         let unit = &map.players.get(&caster).expect("caster").player.unit;
@@ -3729,6 +3745,7 @@ fn probe_455_soc_reduces_mainhand_pct() {
         [Some(40), None, None],
         false,
         false,
+        [false; 3],
     );
     let want_pct = (100.0 - 4000.0 / 140.0) / 100.0;
     let (got_pct, min_soc) = {
@@ -3791,6 +3808,7 @@ fn probe_455_restricted_flat_lands_per_hand() {
         [Some(30), None, None],
         false,
         false,
+        [false; 3],
     );
     let (hand, phys, min_after) = {
         let unit = &map.players.get(&caster).expect("caster").player.unit;
@@ -3837,6 +3855,7 @@ fn probe_455_restricted_flat_lands_per_hand() {
         [Some(30), None, None],
         false,
         false,
+        [false; 3],
     );
     let (hand, phys, min_after) = {
         let unit = &map.players.get(&caster).expect("caster").player.unit;
@@ -4055,6 +4074,7 @@ fn probe_455_predatory_strikes_recompute() {
             [Some(40), None, None],
             false,
             false,
+            [false; 3],
         );
     }
     map.recompute_predatory_strikes_mult(caster);
@@ -4077,6 +4097,7 @@ fn probe_455_predatory_strikes_recompute() {
         [Some(40), None, None],
         false,
         false,
+        [false; 3],
     );
     map.recompute_predatory_strikes_mult(caster);
     let mult = map
@@ -4119,6 +4140,7 @@ fn probe_455_druid_form_ap_refresh() {
         [Some(40), None, None],
         false,
         false,
+        [false; 3],
     );
     // The shared fixture only materializes humans, so
     // the warrior is re-classed to druid (11) in the
@@ -4145,6 +4167,7 @@ fn probe_455_druid_form_ap_refresh() {
         [Some(5), None, None],
         false,
         false,
+        [false; 3],
     );
     let entry = map.players.get(&caster).expect("caster");
     #[allow(clippy::cast_precision_loss)]
@@ -4221,6 +4244,7 @@ fn probe_455_predatory_strikes_apply_remove_refresh() {
         [Some(0), None, None],
         false,
         false,
+        [false; 3],
     );
     map.apply_spell_aura(
         caster,
@@ -4230,6 +4254,7 @@ fn probe_455_predatory_strikes_apply_remove_refresh() {
         [Some(40), None, None],
         false,
         false,
+        [false; 3],
     );
     let entry = map.players.get(&caster).expect("caster");
     assert!(
@@ -4468,6 +4493,7 @@ fn probe_455_negative_power_saturates() {
         [Some(-150), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(victim)
@@ -4501,6 +4527,7 @@ fn probe_455_lifegiving_gem_heals() {
         [Some(500), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(victim).iter().any(|h| h.spell_id == 23782),
@@ -4534,6 +4561,7 @@ fn probe_455_max_one_percent_aura_kills() {
         [Some(-shrink), None, None],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(
         map.unit_base(victim).expect("victim base").max_health(),
@@ -4553,6 +4581,7 @@ fn probe_455_max_one_percent_aura_kills() {
         [Some(1), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         !map.unit_base(victim).expect("victim base").is_alive(),
@@ -4580,6 +4609,7 @@ fn probe_455_percent_preserve_min_one() {
         [Some(900), None, None],
         false,
         false,
+        [false; 3],
     );
     let max_big = map.unit_base(victim).expect("victim base").max_health();
     map.unit_base_mut(victim)
@@ -4615,6 +4645,7 @@ fn probe_455_dead_power_still_drops() {
         [Some(30), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(victim)
@@ -4704,6 +4735,7 @@ fn probe_456_scorpid_casts_19486() {
         [Some(1), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(caster)
@@ -4726,6 +4758,7 @@ fn probe_456_scorpid_casts_19486() {
         [Some(100), None, None],
         false,
         false,
+        [false; 3],
     );
     assert!(
         map.aura_holders(victim)
@@ -4768,6 +4801,7 @@ fn b5b_apply_bp0(
         [Some(bp0), None, None],
         false,
         false,
+        [false; 3],
     );
 }
 

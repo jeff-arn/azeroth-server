@@ -962,7 +962,9 @@ fn charges_spellmod_widens_holder() {
         victim,
     } = setup(14);
     let spell = stores.spells.spells[&CHARGE_SPELL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+    map.apply_spell_aura(
+        caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+    );
     let charges = map.aura_holders(victim)[0].proc_charges;
     assert_eq!(charges, 5, "unmodded charges seed from the entry");
     let Fixture {
@@ -981,7 +983,9 @@ fn charges_spellmod_widens_holder() {
         true,
         3,
     );
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+    map.apply_spell_aura(
+        caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+    );
     let charges = map.aura_holders(victim)[0].proc_charges;
     assert_eq!(charges, 8, "charges spellmod widens the holder");
 }
@@ -995,7 +999,9 @@ fn activation_time_spellmod_stretches_period() {
         victim,
     } = setup(16);
     let spell = stores.spells.spells[&PERIODIC_SPELL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+    map.apply_spell_aura(
+        caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+    );
     let period = map.aura_holders(victim)[0].effects[0]
         .as_ref()
         .expect("effect")
@@ -1017,7 +1023,9 @@ fn activation_time_spellmod_stretches_period() {
         true,
         1000,
     );
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+    map.apply_spell_aura(
+        caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+    );
     let period = map.aura_holders(victim)[0].effects[0]
         .as_ref()
         .expect("effect")
@@ -1037,7 +1045,9 @@ fn attack_power_spellmod_scales_amount() {
         victim,
     } = setup(18);
     let spell = stores.spells.spells[&AP_SPELL].clone();
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+    map.apply_spell_aura(
+        caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+    );
     let amount = map.aura_holders(victim)[0].effects[0]
         .as_ref()
         .expect("effect")
@@ -1059,7 +1069,9 @@ fn attack_power_spellmod_scales_amount() {
         true,
         50,
     );
-    map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+    map.apply_spell_aura(
+        caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+    );
     let amount = map.aura_holders(victim)[0].effects[0]
         .as_ref()
         .expect("effect")
@@ -1119,6 +1131,7 @@ fn dispel_resist_spellmod_keeps_aura() {
         [None; 3],
         false,
         false,
+        [false; 3],
     );
     assert_eq!(map.aura_holders(victim).len(), 1, "aura applied");
     let outcome = map.cast_spell(
@@ -1147,6 +1160,7 @@ fn dispel_resist_spellmod_keeps_aura() {
         [None; 3],
         false,
         false,
+        [false; 3],
     );
     push_mod(
         &mut map,

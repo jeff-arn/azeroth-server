@@ -196,6 +196,15 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.magicOutcome_pins
 #print axioms AzerothSpec.Combat.magicOutcome_alwaysHit_composed
 
+/-! ## EXC-CBT-18 per-effect mechanic resist -/
+#print axioms AzerothSpec.Combat.isEffectResist_same_mechanic
+#print axioms AzerothSpec.Combat.isEffectResist_zero_mech
+#print axioms AzerothSpec.Combat.isEffectResist_zero_resist
+#print axioms AzerothSpec.Combat.isEffectResist_full_resist
+#print axioms AzerothSpec.Combat.isEffectResist_pins
+#print axioms AzerothSpec.Combat.effectResistMask_length
+#print axioms AzerothSpec.Combat.effectResistMask_pins
+
 /-! ## CBT-9 partial-resist table and roll -/
 #print axioms AzerothSpec.Combat.partialResistRow_pins
 #print axioms AzerothSpec.Combat.partialResistRow_default

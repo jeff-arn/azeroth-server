@@ -7170,8 +7170,16 @@ fn probe_408_gat21_hot_r1_under_r2_bounces() {
     teach_only(&mut fix, p1, H1);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
     let held = fix.stores.spells.get(H2).cloned().expect("H2 row");
-    fix.map
-        .apply_spell_aura(p1, &held, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &held,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(fix.map.aura_holders(p2).len(), 1, "precondition: H2 held");
     let _ = fix.map.drain_events();
     let outcome = fix.map.cast_spell(
@@ -7245,8 +7253,16 @@ fn probe_408_gat21_triggered_under_held_bounces() {
     teach_only(&mut fix, p1, H1);
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
     let held = fix.stores.spells.get(H2).cloned().expect("H2 row");
-    fix.map
-        .apply_spell_aura(p1, &held, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &held,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(fix.map.aura_holders(p2).len(), 1, "precondition: H2 held");
     let _ = fix.map.drain_events();
     let outcome = fix.map.cast_spell(
@@ -13835,8 +13851,16 @@ fn probe_tmr_497a_zero_duration() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     let entry = fix.stores.spells.get(91970).cloned().expect("91970 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(p2).len(),
         1,
@@ -13886,8 +13910,16 @@ fn probe_tmr_497a_zero_row_clamps() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     let entry = fix.stores.spells.get(91977).cloned().expect("91977 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let (dur, max) = fix
         .map
         .aura_holders(p2)
@@ -13945,8 +13977,16 @@ fn probe_tmr_497b_combo_duration() {
     fix.map.add_combo_points(p1, p2, 5);
     assert_eq!(fix.map.combo_points(p1), 5, "precondition: 5 combo points");
     let entry = fix.stores.spells.get(91969).cloned().expect("91969 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let held = fix.map.aura_holders(p2);
     eprintln!("497b holder count => {}", held.len());
     assert_eq!(held.len(), 1, "precondition: finisher holder applied");
@@ -13994,8 +14034,16 @@ fn probe_tmr_498_periodic_refresh() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     let entry = fix.stores.spells.get(91968).cloned().expect("91968 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     fix.map.tick(4000, 4000, 0);
     let mid_ticks = fix
         .map
@@ -14012,8 +14060,16 @@ fn probe_tmr_498_periodic_refresh() {
         Some(1),
         "precondition: one tick elapsed before refresh (real periodic path)"
     );
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let holders = fix.map.aura_holders(p2);
     assert_eq!(holders.len(), 1, "precondition: one refreshed holder");
     let ticks = holders[0].effects[0]
@@ -14061,8 +14117,16 @@ fn probe_tmr_499a_death_persistent() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     let entry = fix.stores.spells.get(91967).cloned().expect("91967 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(p2).len(),
         1,
@@ -14113,8 +14177,16 @@ fn probe_tmr_499b_corpse_tick() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     let entry = fix.stores.spells.get(91966).cloned().expect("91966 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     fix.map.tick(100, 100, 0);
     let before = fix
         .map
@@ -14192,8 +14264,16 @@ fn probe_tmr_499a_kill_path() {
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     for id in [91967, 91974, 91966] {
         let entry = fix.stores.spells.get(id).cloned().expect("hot row");
-        fix.map
-            .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            p1,
+            &entry,
+            p2,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
     }
     assert_eq!(
         fix.map.aura_holders(p2).len(),
@@ -14612,8 +14692,16 @@ fn probe_tmr_546_ranged_haste() {
         .values()
         .set_f32(offsets::UNIT_FIELD_RANGEDATTACKTIME, 2000.0);
     let entry = fix.stores.spells.get(91958).cloned().expect("91958 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p1, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p1,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let after = fix
         .map
         .unit_value_u32(p1, offsets::UNIT_FIELD_RANGEDATTACKTIME);
@@ -14944,8 +15032,16 @@ fn probe_tmr_548b_periodic_clamp() {
     set_unit_life(&mut fix.map, p1, true, 60, 100, 100, 0, false).expect("caster life");
     set_unit_life(&mut fix.map, p2, true, 10, 100, 100, 0, false).expect("victim life");
     let short_entry = fix.stores.spells.get(91975).cloned().expect("91975 row");
-    fix.map
-        .apply_spell_aura(p1, &short_entry, p1, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &short_entry,
+        p1,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let (dur, max) = fix
         .map
         .aura_holders(p1)
@@ -14958,8 +15054,16 @@ fn probe_tmr_548b_periodic_clamp() {
         "WANT post-fix: sub-200ms max clamps to 300/300 at construction (SpellAuras.cpp:6539-6543); NOW (RED): unclamped"
     );
     let zero_entry = fix.stores.spells.get(91976).cloned().expect("91976 row");
-    fix.map
-        .apply_spell_aura(p1, &zero_entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &zero_entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let (zdur, zmax) = fix
         .map
         .aura_holders(p2)
@@ -15066,8 +15170,16 @@ fn probe_tmr_549a_modded_duration() {
     });
     fix.map.unit_base_mut(p1).expect("base").auras.push(holder);
     let entry = fix.stores.spells.get(91961).cloned().expect("91961 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let held = fix.map.aura_holders(p2).len();
     eprintln!("549a holders after modded-down apply => {held}");
     assert_eq!(
@@ -15184,8 +15296,16 @@ fn probe_tmr_550_expire_combo() {
     fix.map.add_combo_points(p1, p2, 5);
     assert_eq!(fix.map.combo_points(p1), 5, "precondition: 5 combo points");
     let entry = fix.stores.spells.get(91959).cloned().expect("91959 row");
-    fix.map
-        .apply_spell_aura(p1, &entry, p1, None, [Some(2), None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &entry,
+        p1,
+        None,
+        [Some(2), None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(p1).len(),
         1,
@@ -15504,8 +15624,16 @@ fn probe_a2_482_dispel_zero_clamps() {
         .get(91811)
         .cloned()
         .expect("victim aura");
-    fix.map
-        .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &va,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(p2).len(),
         1,
@@ -15611,8 +15739,16 @@ fn probe_a2_482_dispel_resist_consumes_attempt() {
         .get(91815)
         .cloned()
         .expect("first aura");
-    fix.map
-        .apply_spell_aura(p1, &first, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &first,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let second = fix
         .map
         .stores
@@ -15620,8 +15756,16 @@ fn probe_a2_482_dispel_resist_consumes_attempt() {
         .get(91816)
         .cloned()
         .expect("second aura");
-    fix.map
-        .apply_spell_aura(p1, &second, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &second,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(p2).len(),
         2,
@@ -15691,8 +15835,16 @@ fn probe_a2_482_dispel_all_mask_narrow() {
         .get(91819)
         .cloned()
         .expect("magic aura");
-    fix.map
-        .apply_spell_aura(p1, &magic, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &magic,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     let stealth = fix
         .map
         .stores
@@ -15700,8 +15852,16 @@ fn probe_a2_482_dispel_all_mask_narrow() {
         .get(91820)
         .cloned()
         .expect("stealth aura");
-    fix.map
-        .apply_spell_aura(p1, &stealth, p2, None, [None, None, None], false, false);
+    fix.map.apply_spell_aura(
+        p1,
+        &stealth,
+        p2,
+        None,
+        [None, None, None],
+        false,
+        false,
+        [false; 3],
+    );
     assert_eq!(
         fix.map.aura_holders(p2).len(),
         2,
@@ -15763,8 +15923,16 @@ fn probe_a2_537_dispel_stack_narrow() {
         .cloned()
         .expect("stacking aura");
     for _ in 0..3 {
-        fix.map
-            .apply_spell_aura(p1, &st_spell, p2, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            p1,
+            &st_spell,
+            p2,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
     }
     assert_eq!(
         fix.map.aura_holders(p2).len(),
@@ -15830,8 +15998,16 @@ fn probe_a2_541_dispel_order_documents() {
     set_pools(&mut fix.map, p1, 0, 100, 100, 100, 100).expect("pools");
     for id in [91813, 91814] {
         let va = fix.map.stores.spells.get(id).cloned().expect("victim aura");
-        fix.map
-            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            p1,
+            &va,
+            p2,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
     }
     assert_eq!(
         fix.map.aura_holders(p2).len(),
@@ -15910,8 +16086,16 @@ fn probe_482tail_shield_slam_gate() {
             .get(91831)
             .cloned()
             .expect("victim aura");
-        fix.map
-            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            p1,
+            &va,
+            p2,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         let _ = fix.map.drain_events();
         let outcome = fix.map.cast_spell(
             p1,
@@ -15968,8 +16152,16 @@ fn probe_482tail_spellstone_bypasses_faction() {
             .get(91832)
             .cloned()
             .expect("victim aura");
-        fix.map
-            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            p1,
+            &va,
+            p2,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(p2).len(),
             1,
@@ -16017,8 +16209,16 @@ fn probe_482tail_spellstone_bypasses_faction() {
             .get(91832)
             .cloned()
             .expect("victim aura");
-        fix.map
-            .apply_spell_aura(p1, &va, p2, None, [None, None, None], false, false);
+        fix.map.apply_spell_aura(
+            p1,
+            &va,
+            p2,
+            None,
+            [None, None, None],
+            false,
+            false,
+            [false; 3],
+        );
         assert_eq!(
             fix.map.aura_holders(p2).len(),
             1,

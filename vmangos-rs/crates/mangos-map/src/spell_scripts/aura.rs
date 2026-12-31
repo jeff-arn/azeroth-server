@@ -1425,7 +1425,9 @@ impl Map {
             if !self.unit_has_aura(victim, 29_659)
                 && let Some(amp) = self.stores.spells.get(29_659).cloned()
             {
-                self.apply_spell_aura(victim, &amp, victim, None, [None; 3], false, false);
+                self.apply_spell_aura(
+                    victim, &amp, victim, None, [None; 3], false, false, [false; 3],
+                );
             }
             if let Some(unit) = self.unit_base_mut(victim)
                 && let Some(h) = unit.auras.iter_mut().find(|h| h.spell_id == 29_659)
@@ -1474,7 +1476,9 @@ impl Map {
             if !self.unit_has_aura(victim, 29_660)
                 && let Some(amp) = self.stores.spells.get(29_660).cloned()
             {
-                self.apply_spell_aura(victim, &amp, victim, None, [None; 3], false, false);
+                self.apply_spell_aura(
+                    victim, &amp, victim, None, [None; 3], false, false, [false; 3],
+                );
             }
             if let Some(unit) = self.unit_base_mut(victim)
                 && let Some(h) = unit.auras.iter_mut().find(|h| h.spell_id == 29_660)
@@ -2051,7 +2055,9 @@ mod holder_script_state_tests {
             .get(spell_id)
             .cloned()
             .expect("stand-in spell");
-        map.apply_spell_aura(caster, &spell, victim, None, [None; 3], false, false);
+        map.apply_spell_aura(
+            caster, &spell, victim, None, [None; 3], false, false, [false; 3],
+        );
         let _ = map.drain_events();
     }
 

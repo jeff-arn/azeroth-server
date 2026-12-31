@@ -251,6 +251,33 @@ impl Map {
         false
     }
 
+    /// Per-effect mechanic resist (`Unit::IsEffectResist`,
+    /// `Unit.cpp:2600-2611`): an effect whose mechanic is nonzero
+    /// and differs from the spell's rolls `urand(0, 99)` under the
+    /// victim's exact-misc `MOD_MECHANIC_RESISTANCE` sum. Rolls on
+    /// the spell stream (`roll_chance_i`, the strict `<` keeping
+    /// the resist-0 boundary shut). The caller rolls in
+    /// effect-index order for every slot — including `NONE`
+    /// slots, which still consume the roll in the oracle's
+    /// `DoSpellHitOnUnit` strip loop (`Spell.cpp:1714-1721`).
+    pub(crate) fn is_effect_resist(
+        &mut self,
+        victim: ObjectGuid,
+        spell_mechanic: u32,
+        effect_mechanic: u32,
+    ) -> bool {
+        if effect_mechanic == 0 || effect_mechanic == spell_mechanic {
+            return false;
+        }
+        #[allow(clippy::cast_possible_wrap)]
+        let resist = self.total_aura_modifier_exact(
+            victim,
+            aura_type::MOD_MECHANIC_RESISTANCE,
+            effect_mechanic as i32,
+        );
+        self.roll_chance_i(resist)
+    }
+
     /// School immunity, per-effect positivity,
     /// self-immunity skipped.
     pub(crate) fn is_immune_to_school(

@@ -1285,6 +1285,17 @@ impl Map {
         if proc_ctx.is_some_and(|c| c.can_trigger) {
             self.spell_script_on_hit(caster, spell, victim, true);
         }
+        // Per-effect mechanic resist (`Unit::IsEffectResist` strip,
+        // `DoSpellHitOnUnit`, `Spell.cpp:1714-1721`): rolled up
+        // front in index order for every slot — including `NONE`
+        // slots, which still consume the roll in the oracle — after
+        // the hit hooks above (the oracle fires `SpellHit` /
+        // `SpellHitTarget` before the strip, `Spell.cpp:1653-1697`).
+        // Resisted indices skip below, auras included (the shared
+        // holder builds only from surviving indices).
+        let effect_resisted: [bool; 3] = core::array::from_fn(|i| {
+            self.is_effect_resist(victim, spell.mechanic, spell.effects[i].mechanic)
+        });
         // In-combat flags (DealDamage side effects land
         // with effects too via combat in ApplyAura).
         let mut holder_applied = false;
@@ -1300,6 +1311,12 @@ impl Map {
         for i in 0..3 {
             let eff = spell.effects[i];
             if eff.effect == effect::NONE {
+                continue;
+            }
+            // Per-effect mechanic resist (EXC-CBT-18): a resisted
+            // index takes no effect — the oracle clears its bit
+            // from the effect mask before any handling.
+            if effect_resisted[i] {
                 continue;
             }
             // Per-effect target map: a caster-targeted
@@ -2225,6 +2242,7 @@ impl Map {
                             bp,
                             triggered,
                             cast_item.is_some(),
+                            effect_resisted,
                         );
                         holder_applied = true;
                     }
