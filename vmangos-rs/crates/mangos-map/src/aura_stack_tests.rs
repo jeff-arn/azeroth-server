@@ -3036,6 +3036,15 @@ fn aura_stacking_trace_diff() {
 #[test]
 fn aura_stacking_golden_byte_stable() {
     let bin = oracle_path();
+    if !bin.exists() {
+        assert!(
+            std::env::var("AZEROTH_ORACLE_REQUIRED").as_deref() != Ok("1"),
+            "oracle binary absent at {}",
+            bin.display()
+        );
+        eprintln!("aura-stack oracle: binary absent, stability leg skipped");
+        return;
+    }
     let output = Command::new(&bin)
         .arg("aura-stack")
         .output()
