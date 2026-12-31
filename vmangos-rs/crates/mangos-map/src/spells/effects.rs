@@ -1827,10 +1827,12 @@ impl Map {
                             // mod inside `spell_crit_percent`.
                             let mut value = value;
                             let mut crit = false;
-                            // Cant-crit / ignore-caster-modifiers flags.
-                            if spell.attributes_ex2 & 0x2000_0000 == 0
-                                && spell.attributes_ex3 & 0x2000_0000 == 0
-                            {
+                            // CANT_CRIT spells never crit
+                            // (`Unit.cpp:5391-5393`).
+                            // IGNORE_CASTER_MODIFIERS still rolls —
+                            // only the spell-mod is skipped inside
+                            // `spell_crit_percent`.
+                            if spell.attributes_ex2 & 0x2000_0000 == 0 {
                                 let chance = self.spell_crit_percent(
                                     caster,
                                     spell,

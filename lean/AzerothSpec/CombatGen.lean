@@ -1579,7 +1579,7 @@ def critPayloads : List (String × String × String × List String) :=
 /-! ## `damage_crit` (CBT-11 roll) -/
 
 def magBinaryIgnore : CombatSpell :=
-  ⟨71230, .magic, 2, 0, 0, 0, 0x20000000, 0, 0, 0, 8, 1, 0, 0,
+  ⟨71230, .magic, 2, 0, 0, 0x20000000, 0, 0, 0, 0, 8, 1, 0, 0,
     [eff 6 7 6 0]⟩
 def magBinaryCantCrit : CombatSpell :=
   ⟨71231, .magic, 2, 0, 0, 0x20000000, 0, 0, 0, 0, 8, 1, 0, 0,
@@ -1611,12 +1611,14 @@ def dmgCritPayload (c : DmgCritCase)
   let aura52 : Int := (c.crit52.filter (·.aura = 52)).foldl
     (fun acc h => acc + h.amount) 0
   let ignores := c.spell.ex3 &&& 0x20000000 ≠ 0
+  let cantCrit := c.spell.ex2 &&& 0x20000000 ≠ 0
   let chance := rustSpellCritPercent c.casterPlayer ignores mods7
     fromInt aura52
   -- The roll is the interval ceiling: yes-vectors pin `coinHi < chance`
   -- (every coin in `[lo, hi)` crits), no-vectors `coinLo >= chance`,
   -- gate-blocked vectors false at any roll. The verifier enforces this.
-  let crit := damageSpellCrit c.isDot c.spell.dmg ignores
+  -- JEF-341: CANT_CRIT gates the roll; IGNORE_MODS still rolls.
+  let crit := damageSpellCrit c.isDot c.spell.dmg cantCrit
     (c.baseDamage > 0) chance c.coinHi
   let bonus := spellModApply ((c.baseDamage : Rat) / 2)
     mods15.totalFlat mods15.totalPct
@@ -1695,7 +1697,7 @@ def dmgCritPayloads
 /-! ## `resist_damage` (CBT-8/9) -/
 
 def magFireIgnore : CombatSpell :=
-  mkMag 71021 2 0 0 0 0x20000000 0 0 [dmg6]
+  mkMag 71021 2 0 0 0x20000000 0 0 0 [dmg6]
 def magFireIgnoreResist : CombatSpell :=
   ⟨71022, .magic, 2, 0, 0, 0, 0x20000000, 0x1, 0, 0, 8, 1, 0, 0,
     [dmg6]⟩
@@ -2243,7 +2245,8 @@ def healPayload (c : HealCase)
   let cantCrit := c.spell.ex2 &&& 0x20000000 ≠ 0
   let chance := rustSpellCritPercent c.casterPlayer ignores mods7
     fromInt aura52
-  let crit := healSpellCrit cantCrit ignores (c.spell.base0 > 0)
+  -- JEF-341: CANT_CRIT gates the roll; IGNORE_MODS still rolls.
+  let crit := healSpellCrit cantCrit (c.spell.base0 > 0)
     chance c.coinHi
   let base := (c.spell.base0 : Rat)
   let delta : Rat := base + (if crit then base / 2 else 0)

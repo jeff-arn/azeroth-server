@@ -1157,14 +1157,16 @@ impl Map {
         }
 
         // Crit: direct magic damage only (periodic ticks
-        // never crit in 1.12.1); skipped entirely under
-        // the ignore-caster-modifiers flag. Bonus is
+        // never crit in 1.12.1); CANT_CRIT spells never crit
+        // (`Unit.cpp:5391-5393`). IGNORE_CASTER_MODIFIERS still
+        // rolls — only the spell-mod is skipped inside
+        // `spell_crit_percent` (`Player.cpp:22149-22203`). Bonus is
         // +50% for magic (crit-damage-bonus default arm,
         // spellmod on the bonus).
         let mut crit = false;
         if !dot
             && spell.dmg_class == dmg_class::MAGIC
-            && spell.attributes_ex3 & 0x2000_0000 == 0
+            && spell.attributes_ex2 & 0x2000_0000 == 0
             && damage_f > 0.0
         {
             let crit_chance = self.spell_crit_percent(caster, spell, applied_mods.as_deref_mut());

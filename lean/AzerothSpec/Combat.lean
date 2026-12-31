@@ -176,10 +176,9 @@ def attrEx3CompletelyBlocked : Nat := 0x0000_0008
 def attrEx2CantCrit : Nat := 0x2000_0000
 
 /-- `SPELL_ATTR_EX3_IGNORE_CASTER_MODIFIERS` (Rust
-`cooldown.rs:574`, `damage.rs:1167`, `effects.rs:1665`): with it
-set, `apply_spell_mod` returns the base untouched — and the two
-Rust crit call sites skip the crit roll entirely (see
-`damageSpellCrit`). -/
+`cooldown.rs:574`): with it set, `apply_spell_mod` returns the
+base untouched — the crit rolls still fire, only the mod is
+skipped (JEF-341; see `damageSpellCrit`/`healSpellCrit`). -/
 def attrEx3IgnoreCasterModifiers : Nat := 0x2000_0000
 
 /-- `spellmod::CRITICAL_CHANCE = 7` (Rust `defines.rs:379`),
@@ -1288,32 +1287,32 @@ def rustSpellCritPercent (casterIsPlayer ignoresCasterMods : Bool)
   moddedValue casterIsPlayer ignoresCasterMods critMods
     (fromIntellect + (modCritPercent : Rat))
 
-/-- Rust damage-path spell crit roll (Rust `damage.rs:1163-1185`):
+/-- Rust damage-path spell crit roll (Rust `damage.rs:1165-1185`):
 direct (non-DoT) magic damage crits when the `Rat` roll in
 `[0, 100)` (Rust `frand01() * 100`) falls under
-`rustSpellCritPercent`. The ignore-caster-modifiers bit skips
-the roll entirely here (and in `healSpellCrit`), where C++ only
-skips the spell-mod and still rolls — recorded, not smoothed.
-EXC-CBT-7: melee/ranged-class spells never reach a crit roll in
-Rust (the gate is `dmg_class == MAGIC`); C++ rolls them through
-`GetUnitCriticalChance` in `cppIsSpellCrit`. The CANT_CRIT bit
-is also unchecked on this path, unlike C++ (:5392-5393) and the
-Rust heal path. `damagePositive` is the only trace of the
+`rustSpellCritPercent`. CANT_CRIT spells never crit (C++
+`Unit.cpp:5391-5393`); IGNORE_CASTER_MODIFIERS still rolls —
+only the spell-mod is skipped inside `spell_crit_percent`
+(JEF-341; C++ `Player.cpp:22149-22203` + `roll_chance_f`
+`Unit.cpp:5479-5484`). EXC-CBT-7: melee/ranged-class spells never
+reach a crit roll in Rust (the gate is `dmg_class == MAGIC`);
+C++ rolls them through `GetUnitCriticalChance` in
+`cppIsSpellCrit`. `damagePositive` is the only trace of the
 damage amount (gate `damage_f > 0`). -/
 def damageSpellCrit (isDot : Bool) (dmgClass : DmgClass)
-    (ignoresCasterMods damagePositive : Bool)
+    (cantCrit damagePositive : Bool)
     (chance roll : Rat) : Bool :=
-  !isDot && dmgClass = .magic && !ignoresCasterMods && damagePositive
+  !isDot && dmgClass = .magic && !cantCrit && damagePositive
     && roll < chance
 
-/-- Rust heal-path spell crit roll (Rust `effects.rs:1659-1672`):
+/-- Rust heal-path spell crit roll (Rust `effects.rs:1823-1843`):
 positive heals crit under the same chance/roll shape, gated on
-CANT_CRIT clear and ignore-caster-modifiers clear, with no
-damage-class or DoT test. See `damageSpellCrit` for the
-ignore-mods divergence (EXC-CBT-5 family). -/
-def healSpellCrit (cantCrit ignoresCasterMods healPositive : Bool)
+CANT_CRIT clear only — IGNORE_CASTER_MODIFIERS still rolls,
+only the mod is skipped (JEF-341, same oracle as the damage
+path). No damage-class or DoT test. -/
+def healSpellCrit (cantCrit healPositive : Bool)
     (chance roll : Rat) : Bool :=
-  !cantCrit && !ignoresCasterMods && healPositive && roll < chance
+  !cantCrit && healPositive && roll < chance
 
 /-- Shatter script bonus in percent by override-script misc
 value, against frozen victims only (C++

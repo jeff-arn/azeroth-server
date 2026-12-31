@@ -3127,8 +3127,8 @@ fn check_resist_damage(
             &format!("HP delta: rust {got_delta} vs lean {want_delta}"),
         ));
     }
-    // No crit coin on ignore-mods spells, so pre-resist damage is exactly
-    // `base_damage` and the resisted slice is arithmetic.
+    // No crit coin on CANT_CRIT spells (JEF-341 restage), so pre-resist
+    // damage is exactly `base_damage` and the resisted slice is arithmetic.
     let got_resisted = base_damage - got_delta as i32;
     if got_resisted != want_resisted {
         ctx.fail(vec_tag(
@@ -3387,14 +3387,16 @@ fn check_pushback(
             original_caster: None,
         },
     );
-    // Damage driver (invariant): binary ignore-mods fear, base 100.
+    // Damage driver (invariant): binary CANT_CRIT fear, base 100
+    // (JEF-341: CANT_CRIT suppresses the crit roll with no RNG draw;
+    // IGNORE_MODS still rolls and would shift the stream).
     // Stream is `[ditheru frand, interference irand]`; the resist
     // finder matches the second draw exactly.
     let mut dmg_spell = SpellEntry {
         id: 71230,
         dmg_class: mangos_spells::defines::dmg_class::MAGIC,
         school: mangos_spells::defines::school::FIRE,
-        attributes_ex3: ATTR_EX3_IGNORE_MODS,
+        attributes_ex2: 0x2000_0000,
         ..Default::default()
     };
     dmg_spell.effects[0].effect = mangos_spells::defines::effect::APPLY_AURA;
@@ -4267,7 +4269,7 @@ fn check_damage_crit(
     }
     let gates_pass = !is_dot
         && spell.dmg_class == mangos_spells::defines::dmg_class::MAGIC
-        && spell.attributes_ex3 & ATTR_EX3_IGNORE_MODS == 0
+        && spell.attributes_ex2 & 0x2000_0000 == 0
         && base_damage > 0;
     let seed = if gates_pass {
         match find_seed_coin(ctx, coin_lo, coin_hi) {
@@ -4560,11 +4562,10 @@ fn check_heal_crit(
         return ctx.fail(vec_tag(id, "class/level out of range"));
     }
     let base0 = spell.effects.first().map_or(0, |e| e.base_points);
-    // No damage-class gate on the heal path (unlike damage): the two
-    // flag gates plus a positive base are the whole gate.
-    let gates_pass = spell.attributes_ex2 & 0x2000_0000 == 0
-        && spell.attributes_ex3 & ATTR_EX3_IGNORE_MODS == 0
-        && base0 > 0;
+    // No damage-class gate on the heal path (unlike damage): CANT_CRIT
+    // plus a positive base are the whole gate (IGNORE_MODS still
+    // rolls, only the mod is skipped).
+    let gates_pass = spell.attributes_ex2 & 0x2000_0000 == 0 && base0 > 0;
     // Nested melee sub-case (melee-class heal only): canonical bare
     // inputs asserted field-for-field; the roll must land a hit or
     // the heal never fires. Positive melee heals take the dispatch
@@ -7107,5 +7108,247 @@ fn probe_516_block_coin_below_threshold_still_blocks() {
         got,
         crate::spells::SPELL_MISS_BLOCK,
         "coin 3 vs 5% block must block in both domains"
+    );
+}
+
+fn probe_341_damage_spell(id: u32, ex2: u32, ex3: u32) -> SpellEntry {
+    use mangos_spells::defines::{dmg_class, effect, target};
+    SpellEntry {
+        id,
+        dmg_class: dmg_class::MAGIC,
+        school: 2,
+        attributes_ex2: ex2,
+        attributes_ex3: ex3,
+        spell_family_name: 8,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+fn probe_341_damage_scene(seed: u64, spell: &SpellEntry) -> (Fixture, ObjectGuid, ObjectGuid) {
+    let stores = stores_with_creatures(&[]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let caster = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    let _ = bystander;
+    let cur = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0);
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_BYTES_0, (cur & !(0xFF << 8)) | (8 << 8));
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_STAT0 + 3, stat_word(200.0));
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_MAXHEALTH, 100_000);
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_HEALTH, 100_000);
+    refresh_spell_crit(&mut fix.map, caster);
+    let _ = fix.map.drain_events();
+    let _ = spell;
+    (fix, caster, victim)
+}
+
+// PARITY-PROBE JEF-341 damage CANT_CRIT (staged RED, EXC-CBT-5 family):
+// C++ `Unit::IsSpellCrit` returns false for CANT_CRIT spells
+// (`Unit.cpp:5391-5393`). Coin in [0,7) sits under the ~7.4 mage
+// chance, so the fixed code must not crit (delta 100); the old
+// damage path ignores ex2 and crits (delta 150).
+// RED pre-fix: delta 150; want 100.
+#[test]
+fn probe_341_damage_cantcrit_no_crit() {
+    let spell = probe_341_damage_spell(71_341, 0x2000_0000, 0);
+    let seed = seed_for_coin(0.0, 7.0);
+    let (mut fix, caster, victim) = probe_341_damage_scene(seed, &spell);
+    fix.map.rng = WorldRng::from_seed(seed);
+    let hp_before = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    fix.map
+        .school_damage(caster, &spell, victim, 100, 0, None, None, None);
+    let hp_after = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    let delta = hp_before.saturating_sub(hp_after);
+    assert_eq!(
+        delta, 100,
+        "CANT_CRIT damage must not crit, got delta {delta}"
+    );
+}
+
+// PARITY-PROBE JEF-341 damage ignore-mods (staged RED):
+// C++ still rolls under IGNORE_CASTER_MODIFIERS, only the spell-mod
+// is skipped (`Player::ApplySpellMod`, `Player.cpp:22149-22203` +
+// `roll_chance_f`, `Unit.cpp:5479-5484`). Coin in [0,7) sits under
+// the unmodded ~7.4 chance, so the fixed code must crit (delta
+// 150); the old damage path skips the roll entirely (delta 100).
+// RED pre-fix: delta 100; want 150.
+#[test]
+fn probe_341_damage_ignores_still_crits() {
+    let spell = probe_341_damage_spell(71_342, 0, 0x2000_0000);
+    let seed = seed_for_coin(0.0, 7.0);
+    let (mut fix, caster, victim) = probe_341_damage_scene(seed, &spell);
+    fix.map.rng = WorldRng::from_seed(seed);
+    let hp_before = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    fix.map
+        .school_damage(caster, &spell, victim, 100, 0, None, None, None);
+    let hp_after = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    let delta = hp_before.saturating_sub(hp_after);
+    assert_eq!(
+        delta, 150,
+        "IGNORE_MODS damage must still crit, got delta {delta}"
+    );
+}
+
+fn probe_341_heal_spell(id: u32, ex2: u32, ex3: u32) -> SpellEntry {
+    use mangos_spells::defines::{dmg_class, effect, target};
+    SpellEntry {
+        id,
+        dmg_class: dmg_class::MAGIC,
+        school: 2,
+        attributes_ex2: ex2,
+        attributes_ex3: ex3,
+        spell_family_name: 8,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::HEAL,
+                implicit_target_a: target::UNIT,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+// PARITY-PROBE JEF-341 heal ignore-mods (staged RED):
+// same oracle as the damage ignore arm — the heal roll still fires,
+// only the mod is skipped. Self-heal base 100, coin in [0,7) under
+// the ~7.4 chance: fixed code crits (heal log 150, crit 1); the old
+// heal path skips the roll (log 100, crit 0).
+// RED pre-fix: (100, 0); want (150, 1).
+#[test]
+fn probe_341_heal_ignores_still_crits() {
+    let spell = probe_341_heal_spell(71_343, 0, 0x2000_0000);
+    let seed = seed_for_coin(0.0, 7.0);
+    let mut stores2 = stores_with_creatures(&[]);
+    stores2.spells.spells.insert(spell.id, spell.clone());
+    let mut fix = test_map(seed, stores2);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let caster = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    let _ = bystander;
+    let cur = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0);
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_BYTES_0, (cur & !(0xFF << 8)) | (8 << 8));
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_STAT0 + 3, stat_word(200.0));
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_MAXHEALTH, 100_000);
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_HEALTH, 99_000);
+    refresh_spell_crit(&mut fix.map, caster);
+    let _ = fix.map.drain_events();
+    fix.map.rng = WorldRng::from_seed(seed);
+    let cast = ActiveCast {
+        spell_id: spell.id,
+        target: CastTarget::Unit(caster),
+        remaining_ms: 0,
+        total_ms: 0,
+        triggered: true,
+        triggered_by_aura: false,
+        delay_count: 0,
+        channeled: false,
+        channeling: false,
+        channel_cost_ms: 0,
+        applied_mods: Vec::new(),
+        proc_attacker_flags: 0,
+        proc_victim_flags: 0,
+        can_trigger_procs: false,
+        from_proc: false,
+        cast_item: None,
+        custom_base_points: [None; 3],
+        triggered_by_aura_spell: 0,
+        triggered_by_spell: 0,
+        script_effect_pick: None,
+        position: Position {
+            x: PX + 2.0,
+            y: PY,
+            z: PZ,
+            o: 0.0,
+        },
+        original_caster: None,
+    };
+    fix.map.execute_cast(caster, cast);
+    let mut heal_amount = 0u32;
+    let mut heal_crit = false;
+    for event in fix.map.drain_events() {
+        if let crate::map::MapEvent::Packet { packet, .. } = event {
+            if packet.opcode() == op::SMSG_SPELLHEALLOG {
+                if let Ok((_, amount, crit)) = decode_spell_heal_log(packet.body()) {
+                    heal_amount = amount;
+                    heal_crit = crit;
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (heal_amount, heal_crit),
+        (150, true),
+        "IGNORE_MODS heal must still crit (150, true), got ({heal_amount}, {heal_crit})"
     );
 }

@@ -1882,9 +1882,9 @@ theorem rustSpellCritPercent_no_floor_pin :
   simp [rustSpellCritPercent, moddedValue]
 
 /-- Damage crit gates, each one sufficient to refuse the roll: a
-DoT, a non-magic class (melee shown), the ignore-mods bit, and
-non-positive damage (EXC-CBT-7 covers the class gate; the
-CANT_CRIT bit has no input on this path, as in Rust). -/
+DoT, a non-magic class (melee shown), the CANT_CRIT bit, and
+non-positive damage (EXC-CBT-7 covers the class gate; JEF-341
+adds the CANT_CRIT gate, IGNORE_MODS still rolls). -/
 theorem damageSpellCrit_gates (ch r : Rat) :
     damageSpellCrit true .magic false true ch r = false ∧
       damageSpellCrit false .melee false true ch r = false ∧
@@ -1895,8 +1895,8 @@ theorem damageSpellCrit_gates (ch r : Rat) :
 /-- A damage roll at or above the chance never crits (strict
 threshold). -/
 theorem damageSpellCrit_of_roll_ge {ch r : Rat} (h : ch ≤ r)
-    (dot : Bool) (c : DmgClass) (i dp : Bool) :
-    damageSpellCrit dot c i dp ch r = false := by
+    (dot : Bool) (c : DmgClass) (cc dp : Bool) :
+    damageSpellCrit dot c cc dp ch r = false := by
   have hn : ¬ r < ch := not_lt.mpr h
   simp [damageSpellCrit, hn]
 
@@ -1906,24 +1906,23 @@ theorem damageSpellCrit_of_roll_lt {ch r : Rat} (h : r < ch) :
     damageSpellCrit false .magic false true ch r = true := by
   simp [damageSpellCrit, h]
 
-/-- Heal crit gates: CANT_CRIT (checked here, unlike the damage
-path), the ignore-mods bit, and non-positive healing. -/
+/-- Heal crit gates: CANT_CRIT and non-positive healing
+(JEF-341: IGNORE_MODS still rolls, only the mod is skipped). -/
 theorem healSpellCrit_gates (ch r : Rat) :
-    healSpellCrit true false true ch r = false ∧
-      healSpellCrit false true true ch r = false ∧
-        healSpellCrit false false false ch r = false := by
-  refine ⟨?_, ?_, ?_⟩ <;> simp [healSpellCrit]
+    healSpellCrit true true ch r = false ∧
+      healSpellCrit false false ch r = false := by
+  refine ⟨?_, ?_⟩ <;> simp [healSpellCrit]
 
 /-- A heal roll at or above the chance never crits. -/
 theorem healSpellCrit_of_roll_ge {ch r : Rat} (h : ch ≤ r)
-    (cc i hp : Bool) : healSpellCrit cc i hp ch r = false := by
+    (cc hp : Bool) : healSpellCrit cc hp ch r = false := by
   have hn : ¬ r < ch := not_lt.mpr h
   simp [healSpellCrit, hn]
 
 /-- With every heal gate open, a roll strictly under the chance
 crits. -/
 theorem healSpellCrit_of_roll_lt {ch r : Rat} (h : r < ch) :
-    healSpellCrit false false true ch r = true := by
+    healSpellCrit false true ch r = true := by
   simp [healSpellCrit, h]
 
 /-- Shatter pays nothing against an unfrozen victim, whatever
