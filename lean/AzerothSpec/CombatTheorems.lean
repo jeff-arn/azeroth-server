@@ -1045,24 +1045,26 @@ theorem meleeSpellOutcome_band_thresholds :
     norm_num [meleeSpellOutcome, meleeSpellFixture, spellBlockChance100,
       trunc100, ratTrunc, ratFloor, lowLevelScale100]
 
-/-- EXC-CBT-16, the block-coin domain error, pinned exactly as
-modeled: the percent coin is compared against the hundredths
-width as a plain number. On the fixture (width 500) coins 99 and
-499 block — every coin in the Rust range `[0, 100)` blocks — and
-only a coin of 500 escapes. With a half-percent block chance
-(width 50) the threshold sits at coin 50, not at the oracle's
-half percent. -/
+/-- EXC-CBT-16 block-coin half, CLOSED by the JEF-516 fix and
+pinned in the fixed shape: the percent coin is compared against
+the hundredths width divided back to percent, matching the C++
+`roll_chance_f` domain. On the fixture (width 500 = 5%) coin 4
+blocks and coin 5 escapes; coins 99 and 500 both miss. With a
+half-percent block chance (width 50) coin 0 blocks and coin 1
+escapes — the oracle's half percent, not the old coin-50
+threshold. -/
 theorem meleeSpellOutcome_block_coin_domain :
-    meleeSpellOutcome meleeSpellFixture 1700 99 = .block ∧
-      meleeSpellOutcome meleeSpellFixture 1700 499 = .block ∧
-        meleeSpellOutcome meleeSpellFixture 1700 500 = .none ∧
-          meleeSpellOutcome
-              { meleeSpellFixture with blockChance := 1 / 2 } 1700 49
-              = .block ∧
+    meleeSpellOutcome meleeSpellFixture 1700 4 = .block ∧
+      meleeSpellOutcome meleeSpellFixture 1700 5 = .none ∧
+        meleeSpellOutcome meleeSpellFixture 1700 99 = .none ∧
+          meleeSpellOutcome meleeSpellFixture 1700 500 = .none ∧
             meleeSpellOutcome
-              { meleeSpellFixture with blockChance := 1 / 2 } 1700 50
-              = .none := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [meleeSpellOutcome,
+                { meleeSpellFixture with blockChance := 1 / 2 } 1700 0
+                = .block ∧
+              meleeSpellOutcome
+                { meleeSpellFixture with blockChance := 1 / 2 } 1700 1
+                = .none := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [meleeSpellOutcome,
     meleeSpellFixture, spellBlockChance100, trunc100, ratTrunc,
     ratFloor, lowLevelScale100]
 

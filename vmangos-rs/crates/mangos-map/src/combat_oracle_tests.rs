@@ -7030,3 +7030,82 @@ fn probe_518_zero_resist_effect_lands() {
         "unresisted foreign-mechanic effect lands"
     );
 }
+
+/// Ctx-free joint search for the melee-spell block coin: first
+/// `urand(0, 9999)` draw equals `roll` and the following
+/// `frand01() * 100` draw lands in `[lo, hi)`. Mirrors
+/// `find_seed_urand_coin` for standalone probes (draw order matches
+/// `melee_spell_hit_result`: roll first, block coin second).
+fn seed_for_urand_coin_joint(roll: u32, lo: f32, hi: f32) -> u64 {
+    for seed in 0..20_000_000u64 {
+        let mut mirror = WorldRng::from_seed(seed);
+        if mirror.urand(0, 9999) != roll {
+            continue;
+        }
+        let coin = mirror.frand01() * 100.0;
+        if lo <= coin && coin < hi {
+            return seed;
+        }
+    }
+    panic!("no joint seed for roll {roll} coin [{lo}, {hi}) within cap");
+}
+
+fn block_coin_spell_516(id: u32) -> SpellEntry {
+    use mangos_spells::defines::{dmg_class, effect, target};
+    SpellEntry {
+        id,
+        dmg_class: dmg_class::MELEE,
+        attributes_ex3: 0x8,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+// PARITY-PROBE JEF-516 block-coin domain (staged RED, EXC-CBT-16):
+// `melee_spell_hit_result` compares the percent coin
+// (`frand01() * 100`, in `[0, 100)`) against the block width in
+// hundredths (even-level creature victim: 500 for 5%), so any width
+// of 100 or more always blocks. The C++ oracle
+// (`RollSpellBlockChanceOutcome`, `Unit.cpp:2515-2533`) rolls the
+// percent chance itself (`roll_chance_f`, 0-100 domain). A coin at 49
+// must miss the 5% block (49 >= 5); the old code blocks (49 < 500).
+// RED pre-fix: BLOCK (5); want NONE (0).
+#[test]
+fn probe_516_block_coin_domain_percent() {
+    let spell = block_coin_spell_516(71_516);
+    let (mut fix, caster, victim) = cast_probe_scene(51601, spell.clone());
+    fix.map.rng = WorldRng::from_seed(seed_for_urand_coin_joint(9999, 48.0, 50.0));
+    let got = fix.map.melee_spell_hit_result(caster, victim, &spell, None);
+    assert_eq!(
+        got,
+        crate::spells::SPELL_MISS_NONE,
+        "coin 49 vs 5% block must not block (domain: percent vs percent)"
+    );
+}
+
+// PARITY-PROBE JEF-516 block-coin guard (GREEN both sides): a coin at
+// 3 sits under the 5% block threshold in both domains (3 < 500 and
+// 3 < 5), so the block must land before and after the fix. Pins
+// against overcorrection.
+#[test]
+fn probe_516_block_coin_below_threshold_still_blocks() {
+    let spell = block_coin_spell_516(71_517);
+    let (mut fix, caster, victim) = cast_probe_scene(51602, spell.clone());
+    fix.map.rng = WorldRng::from_seed(seed_for_urand_coin_joint(9999, 2.0, 4.0));
+    let got = fix.map.melee_spell_hit_result(caster, victim, &spell, None);
+    assert_eq!(
+        got,
+        crate::spells::SPELL_MISS_BLOCK,
+        "coin 3 vs 5% block must block in both domains"
+    );
+}

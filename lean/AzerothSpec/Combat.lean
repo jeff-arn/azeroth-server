@@ -783,12 +783,16 @@ block at `Objects/Unit.cpp:2515-2533`). The miss width is
 `10000 - trunc100 hitChance`; dodge/parry widths are floored at
 `0` before the low-level scale (both sides); no-active-defense
 and ranged spells stop after the resist band; from behind,
-parry/block die and PvP dodge dies. EXC-CBT-16 (block coin):
-Rust compares its percent coin against the hundredths width
-cast straight to float (`frand01() * 100 < block as f32`,
-`ai.rs:3301`), so any block width of `100` or more always
-blocks — modeled exactly as `blockRoll < (width : Rat)`, never
-corrected to the C++ percent domain. EXC-CBT-18 CLOSED by the
+parry/block die and PvP dodge dies. EXC-CBT-16 (block coin half
+CLOSED by the JEF-516 fix): Rust compared its percent coin
+against the hundredths width cast straight to float
+(`frand01() * 100 < block as f32`, `ai.rs:3996` pre-fix), so any
+block width of `100` or more always blocked; the fix divides the
+width back to percent (`block as f32 / 100.0`), matching the C++
+`roll_chance_f` percent domain
+(`Objects/Unit.cpp:2515-2533`) — modeled as
+`blockRoll < (width : Rat) / 100`. Pure `f32` rounding and roll
+granularity residue keeps per the IDEAL precedent. EXC-CBT-18 CLOSED by the
 JEF-518 fix for the per-effect half: the C++ per-effect
 mechanic roll (`IsEffectResist`,
 `Objects/Unit.cpp:2600-2611`) now rolls in the Rust effect
@@ -839,7 +843,7 @@ def meleeSpellOutcome (inp : MeleeSpellInputs) (roll : Nat)
             && blockRoll
               < ((spellBlockChance100 inp.victimIsPlayer
                   inp.victimLevel inp.skillDiff inp.blockChance : Int)
-                  : Rat) then .block
+                  : Rat) / 100 then .block
         else .none
 
 /-- One spell effect as the binary/AoE predicates consume it:

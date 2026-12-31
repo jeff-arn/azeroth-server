@@ -3986,8 +3986,14 @@ impl Map {
                 block = 500;
             }
             let block = low_level_scale(block.max(0));
+            // Percent coin against a percent threshold: the width above
+            // is in hundredths (e.g. 500 for 5%), while `frand01() * 100`
+            // draws in `[0, 100)`. Comparing directly makes any width of
+            // 100 or more always block; the C++ oracle
+            // (`RollSpellBlockChanceOutcome`, `Unit.cpp:2515-2533`) rolls
+            // the percent chance itself (`roll_chance_f`, EXC-CBT-16).
             #[allow(clippy::cast_precision_loss)]
-            if self.spell_rng().frand01() * 100.0 < block as f32 {
+            if self.spell_rng().frand01() * 100.0 < block as f32 / 100.0 {
                 return BLOCK;
             }
         }
