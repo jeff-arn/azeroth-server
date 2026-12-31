@@ -19,8 +19,8 @@ modeled side only and say so in their doc comments: the resist-block
 coin domain (EXC-CBT-16, `meleeSpellOutcome_block_coin_domain`), the
 floor-before-mods order in the magic hit base
 (`magicHitChance100_floor_before_mods`), the deep-red first-point
-bonus reduction, positive melee spells still rolling in the dispatch
-(EXC-CBT-14, `spellHitDispatch_melee_positive`), and the
+bonus reduction, positive melee/ranged spells auto-hitting in the dispatch
+(EXC-CBT-14 NARROWED, `spellHitDispatch_melee_positive`), and the
 partial-resist table's non-100 bucket sums, which are identical in
 the Rust and C++ tables and are pinned as-is
 (`partialResistRow_sum_eq_100_iff`).
@@ -2117,10 +2117,15 @@ theorem spellHitDispatch_immune_beats_reflect (p : Bool)
     spellHitDispatch false true false p true a e d c m g = .immune := by
   simp [spellHitDispatch]
 
-/-- Reflection is decided third, before any damage-class roll. -/
-theorem spellHitDispatch_reflected (s p : Bool) (a e d : Bool)
+/-- Reflection is decided third, before any damage-class roll.
+The reflected arm carries no positivity input: the model's
+`reflected` verdict already excludes positive spells (the
+generator's `reflectable` conjunct), matching the port, where
+the target-agnostic reflectability read keeps generally-positive
+spells off the reflect roll. -/
+theorem spellHitDispatch_reflected (s : Bool) (a e d : Bool)
     (c : DmgClass) (m g : SpellMiss) :
-    spellHitDispatch false false s p true a e d c m g = .reflect := by
+    spellHitDispatch false false s false true a e d c m g = .reflect := by
   simp [spellHitDispatch]
 
 /-- Self-cast immunity does not short-circuit: the immunity
@@ -2132,16 +2137,16 @@ theorem spellHitDispatch_immune_same_unit (a e d : Bool)
       = .none := by
   simp [spellHitDispatch]
 
-/-- EXC-CBT-14 on the dispatch: melee and ranged classes take
-the melee result unconditionally against another unit —
-target-agnostic positivity is never consulted on that arm, so
-a positive melee spell still rolls where the oracle would
-return a hit outright. Pinned as modeled. (Self-cast melee
-now hits via the self arm.) -/
+/-- EXC-CBT-14 on the dispatch (NARROWED by the JEF-514 fix):
+the positivity gate runs after the self arm for every damage
+class, so positive melee/ranged spells take `none` without
+consulting the melee result — matching the oracle's
+pre-roll `none` (`SpellCaster.cpp:184`). (Self-cast melee
+hits via the self arm.) -/
 theorem spellHitDispatch_melee_positive (a e d : Bool)
     (m g : SpellMiss) :
-    spellHitDispatch false false false true false a e d .melee m g = m ∧
-      spellHitDispatch false false false true false a e d .ranged m g = m := by
+    spellHitDispatch false false false true false a e d .melee m g = .none ∧
+      spellHitDispatch false false false true false a e d .ranged m g = .none := by
   refine ⟨?_, ?_⟩ <;> simp [spellHitDispatch]
 
 /-- Self casts always hit (C++ `:179-180`): once evade,

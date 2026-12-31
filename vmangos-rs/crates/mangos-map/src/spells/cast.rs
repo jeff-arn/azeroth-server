@@ -4236,6 +4236,23 @@ impl Map {
                 hit_victims.push(*victim);
                 continue;
             }
+            // Target-aware positivity gate (EXC-CBT-14,
+            // `SpellCaster::SpellHitResult`,
+            // `SpellCaster.cpp:184`): a spell positive for this
+            // victim auto-hits after the self arm, for every
+            // damage class — positive melee/ranged spells take
+            // the hit without rolling `meleeResult`. The verdict
+            // reads the pair (`is_hostile_pair`, as at the
+            // cast-time gate), not the target-agnostic spell
+            // flag. Immunity and reflection keep their positions
+            // above (both skip self victims; reflection keeps
+            // the target-agnostic read, so a generally-positive
+            // spell stays unreflectable).
+            if spell.is_positive_spell_for(!Self::is_hostile_pair(caster, *victim)) {
+                hits.push(*victim);
+                hit_victims.push(*victim);
+                continue;
+            }
             if spell_meleedamage(spell.dmg_class) {
                 // `MeleeSpellHitResult`
                 // (`SpellCaster.cpp:375`): miss,
@@ -4260,9 +4277,6 @@ impl Map {
                 // `SpellCaster.cpp:215-216`): the class
                 // switch returns `SPELL_MISS_NONE`
                 // without consulting the magic roll.
-                hits.push(*victim);
-                hit_victims.push(*victim);
-            } else if spell_is_positive_for_target(&spell) {
                 hits.push(*victim);
                 hit_victims.push(*victim);
             } else {

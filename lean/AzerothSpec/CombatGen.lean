@@ -2059,7 +2059,8 @@ def dispPayload (c : DispCase)
     if reflected then 1
     else if usesB then 3
     else match c.spell.dmg with
-      | .melee => 2 | .ranged => 2
+      | .melee => if positive then 0 else 2
+      | .ranged => if positive then 0 else 2
       | .magic => if positive then 0 else 1
       | .none => if positive then 0 else 1
   let rollKind := if immune || evade then 0 else rollKind
@@ -2126,8 +2127,11 @@ def dispCases : List DispCase :=
     ⟨dispMelee, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispMelee 5000 "m"),
       ["disp-melee-hit"], true, false⟩,
+    -- EXC-CBT-14 (JEF-514): positive melee auto-hits with no
+    -- roll, so no nested melee sub-case rides along (as with
+    -- the positive magic/none vectors).
     ⟨dispMeleePos, false, true, true, false, false, false, r100.1, r100.2,
-      0, 100, 0, 100, some (dispMeleeSub dispMeleePos 250 "m"),
+      0, 100, 0, 100, none,
       ["disp-melee-positive"], true, false⟩,
     ⟨dispRanged, false, true, true, false, false, false, noHolders, noHolders,
       0, 100, 0, 100, some (dispMeleeSub dispRanged 250 "m"),
@@ -2277,7 +2281,11 @@ def healCases : List HealCase :=
     -- No damage-class gate on the heal path (unlike damage): a
     -- melee-class heal still crits. Both sides agree (effects.rs).
     -- The melee dispatch sub-roll (roll 5000 -> hit) is nested so
-    -- the joint finder lands the hit band and the crit interval.
+    -- the joint finder lands the hit band and the crit interval;
+    -- JEF-514 (EXC-CBT-14 NARROWED): the positive melee heal takes
+    -- the dispatch positivity gate with no roll, so the harness
+    -- seeds it coin-only and the nested sub-case pins the
+    -- would-be inputs.
     ⟨healMelee, true, 8, 200, 60, noHolders, noModSrc, noHolders,
       0, 7, some (dispMeleeSub healMelee 5000 "m"),
       ["hc-noclassgate"]⟩,

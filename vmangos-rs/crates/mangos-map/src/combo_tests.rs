@@ -14,7 +14,7 @@ use mangos_db::character_load::{CharacterLoad, CharacterRow};
 use mangos_entities::player::{MAX_MONEY_AMOUNT, MaterializeInputs, Player, RestRates};
 use mangos_guid::ObjectGuid;
 use mangos_protocol::update_field_table::offsets;
-use mangos_spells::defines::{dmg_class, effect, power, proc_ex};
+use mangos_spells::defines::{dmg_class, effect, power, proc_ex, target};
 use mangos_spells::entry::SpellEffectData;
 use mangos_spells::entry::SpellEntry;
 use mangos_world_data::creature_template::{CreatureInfo, CreatureTemplates};
@@ -680,7 +680,10 @@ fn combo_stores() -> WorldStores {
         },
     );
     // Eviscerate: rogue family CM0 0x20000, no base damage
-    // (the AP x combo x 0.03 bonus is the whole hit).
+    // (the AP x combo x 0.03 bonus is the whole hit), enemy
+    // targeted so the stand-in reads non-positive like the real
+    // finisher (JEF-514: a TARGET_UNIT stand-in would take the
+    // dispatch positivity gate and skip the melee draw).
     stores.spells.spells.insert(
         EVISCERATE_SPELL,
         SpellEntry {
@@ -690,7 +693,13 @@ fn combo_stores() -> WorldStores {
             spell_family_flags: 0x0002_0000,
             script_name: "spell_rogue_eviscerate".to_string(),
             effects: [
-                unit_target_effect(effect::SCHOOL_DAMAGE, 0, 1.0),
+                SpellEffectData {
+                    effect: effect::SCHOOL_DAMAGE,
+                    implicit_target_a: target::UNIT_ENEMY,
+                    base_points: 0,
+                    dmg_multiplier: 1.0,
+                    ..Default::default()
+                },
                 SpellEffectData::default(),
                 SpellEffectData::default(),
             ],

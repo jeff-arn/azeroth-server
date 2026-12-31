@@ -4567,7 +4567,11 @@ fn check_heal_crit(
         && base0 > 0;
     // Nested melee sub-case (melee-class heal only): canonical bare
     // inputs asserted field-for-field; the roll must land a hit or
-    // the heal never fires.
+    // the heal never fires. Positive melee heals take the dispatch
+    // positivity gate (JEF-514, EXC-CBT-14 NARROWED) with no roll
+    // consumed — the nested sub-case still pins the would-be inputs
+    // and the separate-victim scene, and the seed plan below goes
+    // coin-only for them.
     let has_melee =
         get(inj, "melee").is_ok_and(|v| as_obj(v, "melee").is_ok_and(|o| !o.is_empty()));
     let mut melee_roll = 0u32;
@@ -4663,7 +4667,14 @@ fn check_heal_crit(
             return ctx.fail(vec_tag(id, "nested melee must hit"));
         }
     }
-    let seed = if has_melee {
+    // JEF-514 (EXC-CBT-14 NARROWED): the port's dispatch
+    // positivity gate consumes no melee draw, so a positive melee
+    // heal seeds the crit coin alone. The separate victim here is
+    // always a player, so pair friendliness is `caster_player`
+    // itself — the same verdict the gate reads. Non-positive
+    // melee heals still roll and keep the joint plan.
+    let gate_skips_melee = has_melee && spell.is_positive_spell_for(caster_player);
+    let seed = if has_melee && !gate_skips_melee {
         match find_seed_urand_coin(ctx, melee_roll, coin_lo, coin_hi) {
             Ok(s) => s,
             Err(err) => return ctx.fail(vec_tag(id, &err)),
@@ -6688,4 +6699,94 @@ fn probe_508_alive_victim_still_rolls() {
         vec![(victim.raw(), 2, None)],
         "control must resist, got {misses:?}"
     );
+}
+
+/// Positive melee spell for the JEF-514 scene: melee damage class
+/// with the `CUSTOM_POSITIVE` bit (`SpellDefines.h:951`), the
+/// `dispMeleePos` golden shape (id 71406 family).
+fn positive_melee_spell_514(id: u32) -> SpellEntry {
+    use mangos_spells::defines::{dmg_class, effect, school, target};
+    SpellEntry {
+        id,
+        school: school::FIRE,
+        dmg_class: dmg_class::MELEE,
+        custom: 4,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+/// Ctx-free urand search: first `urand(0, 9999)` draw lands below
+/// `bound`. Mirrors `find_seed_for_urand` for standalone probes.
+fn seed_for_urand_below(bound: u32) -> u64 {
+    for seed in 0..2_000_000u64 {
+        let mut mirror = WorldRng::from_seed(seed);
+        if mirror.urand(0, 9999) < bound {
+            return seed;
+        }
+    }
+    panic!("no urand seed below {bound} within cap");
+}
+
+// PARITY-PROBE JEF-514 (staged RED, EXC-CBT-14): a positive melee
+// spell cast at another unit must auto-hit — C++ `SpellHitResult`
+// returns `SPELL_MISS_NONE` at the target-aware positivity gate
+// (`SpellEntry::IsPositiveSpell(this, pVictim)`,
+// `SpellCaster.cpp:184`) before damage immunity, reflection, and
+// the class switch — instead of rolling `meleeResult`.
+#[allow(clippy::cast_possible_truncation)]
+#[test]
+fn probe_514_positive_melee_autohit() {
+    let spell = positive_melee_spell_514(71406);
+    assert!(
+        spell.is_positive_spell(),
+        "precondition: custom-positive spell"
+    );
+    assert!(
+        spell.is_positive_spell_for(false),
+        "precondition: positive even for a hostile victim"
+    );
+    let (mut fix, caster, victim) = cast_probe_scene(51406, spell.clone());
+    let hit = fix.map.melee_spell_hit_chance(caster, victim, &spell, None);
+    let miss_band = 10_000 - (hit * 100.0) as i32;
+    assert!(
+        miss_band > 0,
+        "precondition: nonzero miss band, got hit {hit}"
+    );
+    #[allow(clippy::cast_sign_loss)]
+    let bound = miss_band as u32;
+    fix.map.rng = WorldRng::from_seed(seed_for_urand_below(bound));
+    let (hits, misses) = run_cast_go(&mut fix, caster, victim, spell.id);
+    assert_eq!(
+        hits,
+        vec![victim.raw()],
+        "positive melee must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss roll on a positive melee cast");
+}
+
+// PARITY-PROBE JEF-514 self guard: a positive melee spell cast at
+// the caster hits via the self arm (`SpellCaster.cpp:179-180`),
+// before any roll — unchanged by the positivity-gate fix.
+#[test]
+fn probe_514_self_melee_autohit() {
+    let spell = positive_melee_spell_514(71416);
+    let (mut fix, caster, _victim) = cast_probe_scene(51416, spell.clone());
+    let (hits, misses) = run_cast_go_at(&mut fix, caster, CastTarget::SelfCast, spell.id);
+    assert_eq!(
+        hits,
+        vec![caster.raw()],
+        "self melee must auto-hit, got hits {hits:?} misses {misses:?}"
+    );
+    assert!(misses.is_empty(), "no miss roll on a self cast");
 }

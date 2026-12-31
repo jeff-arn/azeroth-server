@@ -1458,10 +1458,14 @@ magic path and no `none`-class/self arms at dispatch; now the
 gates run pre-roll in C++ order per
 `SpellCaster.cpp:493-504`, `none` class hits per `:215-216`,
 and self casts hit per `:179-180`).
-EXC-CBT-14 (rest): Rust positivity is target-agnostic and is
-only consulted off the melee path, so positive melee spells
-still roll `meleeResult` where C++ returns `none` before any
-roll. On reflection the victim's entry is `reflect` (the
+EXC-CBT-14 (rest, NARROWED by the JEF-514 fix): the
+port's positivity gate now runs after the self arm for every
+damage class (C++ `SpellCaster.cpp:184` in dispatch order), so
+positive melee/ranged spells take `none` without rolling
+`meleeResult`. The input stays the holder-level pair verdict
+(extraction-side); the per-effect-index half of the oracle gate
+and the target-agnostic reflectability read above are kept.
+On reflection the victim's entry is `reflect` (the
 chained caster roll always reads `none`, C++
 `Spells/Spell.cpp:1136-1139`; Rust records exactly that pair,
 `cast.rs:2147`). -/
@@ -1473,12 +1477,12 @@ def spellHitDispatch (evading immune sameUnit positive reflected : Bool)
   else if !sameUnit && immune then .immune
   else if reflected then .reflect
   else if sameUnit then .none
+  else if positive then .none
   else match dmgClass with
     | .melee => meleeResult
     | .ranged => meleeResult
     | .magic =>
-      if positive then .none
-      else if !victimAlive || ignoreResist || noDefense then .none
+      if !victimAlive || ignoreResist || noDefense then .none
       else magicResult
     | .none => .none
 
