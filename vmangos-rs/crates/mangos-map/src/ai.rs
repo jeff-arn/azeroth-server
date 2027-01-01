@@ -3596,21 +3596,35 @@ impl Map {
         // single school conjunct below is the whole gate.
         let att_school_normal =
             self.melee_damage_school(attacker) == mangos_spells::defines::school::NORMAL;
+        // JEF-504b: C++ `RollMeleeOutcomeAgainst` (`Unit.cpp:2268-2294`,
+        // `fromBehind = !pVictim.HasInArc(this)`, default PI arc)
+        // suppresses dodge for player victims and parry/block for every
+        // victim from behind. Same PI-arc `has_in_arc` read as the
+        // melee-spell path; the dodge gate is white-specific (any player
+        // victim), unlike the melee-spell PvP-only arm. This closes
+        // EXC-CBT-4 (the whole behind block is dodge/parry/block; the
+        // white crit band has no rear arm in C++). Missing positions read
+        // as behind (shared `has_in_arc` fail-closed shape).
+        let from_behind = !self.has_in_arc(victim, attacker, std::f32::consts::PI);
 
         #[allow(clippy::cast_possible_wrap)]
         let roll = self.rng.urand(0, 9999) as i32;
         // Cumulative bands in outcome order.
         let bands: [(bool, i32, MeleeOutcome); 7] = [
             (miss_c > 0, miss_c, MeleeOutcome::Miss),
-            (dodge_c > 0, dodge_c, MeleeOutcome::Dodge),
             (
-                parry_base > 0 && !no_parry && parry_c > 0,
+                dodge_c > 0 && !(victim.is_player() && from_behind),
+                dodge_c,
+                MeleeOutcome::Dodge,
+            ),
+            (
+                parry_base > 0 && !no_parry && parry_c > 0 && !from_behind,
                 parry_c,
                 MeleeOutcome::Parry,
             ),
             (glancing_c > 0, glancing_c, MeleeOutcome::Glancing),
             (
-                block_base > 0 && !no_block && att_school_normal && block_c > 0,
+                block_base > 0 && !no_block && att_school_normal && block_c > 0 && !from_behind,
                 block_c,
                 MeleeOutcome::Block,
             ),
@@ -3633,7 +3647,7 @@ impl Map {
         // (`Unit.cpp:2261-2266`) always crits a sitting player
         // victim with positive crit chance (or any creature
         // attacker) right after the miss band. Rear-arc rules
-        // (EXC-CBT-4) stay unmodeled.
+        // (EXC-CBT-4) are gated on the bands below (JEF-504b).
         if outcome != MeleeOutcome::Miss
             && victim.is_player()
             && (crit_c > 0 || !attacker.is_player())

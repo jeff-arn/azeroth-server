@@ -554,8 +554,11 @@ players always true at extraction, pets always true on the Rust
 thread); `victimIsPet`/`victimIsTotem` are the victim managed-pet
 flag and the victim totem kind (`creature_type == 11`);
 `victimSitting` is the victim not-standing-up flag
-(`!is_standing_up`, JEF-504a sitting arm; rear arc EXC-CBT-4
-stays out); `noParry`/`noBlock` are the victim creature
+(`!is_standing_up`, JEF-504a sitting arm); `fromBehind` is the
+CBT-18 extraction verdict for the white swing
+(`!has_in_arc(victim, attacker, PI)`, JEF-504b behind arm,
+shared name with `MeleeSpellInputs.fromBehind`);
+`noParry`/`noBlock` are the victim creature
 `flags_extra` bits (`0x4`/`0x10`, false for players). -/
 structure WhiteInputs where
   evading : Bool
@@ -566,6 +569,7 @@ structure WhiteInputs where
   victimIsPet : Bool
   victimIsTotem : Bool
   victimSitting : Bool
+  fromBehind : Bool
   victimLevel : Nat
   skillDiff : Int
   cappedSkillDiff : Int
@@ -640,7 +644,7 @@ sitting player victim is crit when the white crit width is
 positive or the attacker is not a player (creatures and pets,
 C++ `IsCreature()`), checked right after the miss band. Rust
 `melee_swing` (`ai.rs`) applies the same gate over `crit_c`.
-Rear-arc rules (EXC-CBT-4) stay unmodeled. -/
+Rear-arc suppression lives in `whiteOutcome` (JEF-504b). -/
 def whiteSittingCrit (inp : WhiteInputs) : Bool :=
   inp.victimIsPlayer && inp.victimSitting
     && (trunc100 inp.critChance > 0 || !inp.attackerIsPlayer)
@@ -656,11 +660,12 @@ creature flags, contribute nothing. EXC-CBT-3 CLOSED by JEF-504a:
 C++ always crits a sitting player victim with positive crit
 chance (or any creature attacker) right after the miss band
 (:2262-2266); `victimSitting` carries the gate into
-`whiteOutcome` via `whiteSittingCrit`. EXC-CBT-4: C++ suppresses dodge (player
-victims only), parry, and block from behind via CBT-18
-(`HasInArc` with the default arc, `Objects/Object.cpp:1803-1828`);
-Rust white swings never test facing, so there is no
-`fromBehind` input. EXC-CBT-12 CLOSED by the 512 fix (was:
+`whiteOutcome` via `whiteSittingCrit`. EXC-CBT-4 CLOSED by
+JEF-504b: C++ suppresses dodge (player victims only), parry,
+and block from behind via CBT-18 (`HasInArc` with the default
+arc, `Objects/Object.cpp:1803-1828`); `fromBehind` carries the
+verdict into `whiteOutcome`, gating the same three bands Rust
+`melee_swing` (`ai.rs`) gates. EXC-CBT-12 CLOSED by the 512 fix (was:
 C++ refuses block against elemental-school creature melee
 (:2343) while Rust blocked it; now the
 `attackerSchoolIsNormal` extraction input reaches the block
@@ -676,20 +681,26 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
       let w := trunc100 inp.missChance
       if w > 0 then w else 0
     let wDodge : Int :=
-      let w := whiteDodge100 inp
-      if w > 0 then w else 0
+      if inp.fromBehind && inp.victimIsPlayer then 0
+      else
+        let w := whiteDodge100 inp
+        if w > 0 then w else 0
     let wParry : Int :=
-      let w := whiteParry100 inp
-      if !inp.noParry && w > 0 then w else 0
+      if inp.fromBehind then 0
+      else
+        let w := whiteParry100 inp
+        if !inp.noParry && w > 0 then w else 0
     let wGlancing : Int :=
       glancingChance100 inp.attackerIsPlayer inp.attackerIsPet
         inp.victimIsPlayer inp.victimIsPet inp.victimIsTotem
         inp.skillDiff
     let wBlock : Int :=
-      let w := whiteBlock100 inp
-      if !inp.noBlock
-          && excCbt12CppMeleeBlockable inp.attackerIsPlayer
-            inp.attackerSchoolIsNormal && w > 0 then w else 0
+      if inp.fromBehind then 0
+      else
+        let w := whiteBlock100 inp
+        if !inp.noBlock
+            && excCbt12CppMeleeBlockable inp.attackerIsPlayer
+              inp.attackerSchoolIsNormal && w > 0 then w else 0
     let wCrit : Int :=
       let w := trunc100 inp.critChance
       if w > 0 then w else 0

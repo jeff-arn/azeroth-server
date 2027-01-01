@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 813;
+const EXPECTED_VECTORS: u32 = 833;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1792,6 +1792,7 @@ fn check_white_outcome(
     let vic_ctype = req_u32!("vic_ctype");
     let vic_pet: bool = req_bool!("vic_pet");
     let vic_sitting: bool = req_bool!("vic_sitting");
+    let vic_behind: bool = req_bool!("vic_behind");
     let evading: bool = req_bool!("evading");
     let casting: bool = req_bool!("casting");
     let dual: bool = req_bool!("dual");
@@ -1876,6 +1877,14 @@ fn check_white_outcome(
     install_sources(&mut stores, &sources);
     let mut fix = test_map(u64::from(id) + 1, stores);
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    // JEF-504b behind plant: victim faces east at PX; the attacker
+    // stands 2yd behind (PX-2, facing east) or 2yd ahead (PX+2,
+    // facing west), mirroring the melee-spell harness geometry.
+    let (ax, ao) = if vic_behind {
+        (PX - 2.0, 0.0)
+    } else {
+        (PX + 2.0, std::f32::consts::PI)
+    };
     let attacker = spawn_actor(
         &mut fix,
         bystander,
@@ -1883,10 +1892,10 @@ fn check_white_outcome(
         att_lvl as u8,
         att_player,
         ATT_ENTRY,
-        PX,
+        ax,
         PY,
         PZ,
-        0.0,
+        ao,
     );
     let victim = spawn_actor(
         &mut fix,
@@ -2061,6 +2070,15 @@ fn check_white_outcome(
         .expect("bystander")
         .visible
         .insert(attacker);
+    // Facing fixture check: the golden `vic_behind` must match
+    // Rust's own arc verdict (same PI read as `melee_swing`).
+    let in_arc = fix.map.has_in_arc(victim, attacker, std::f32::consts::PI);
+    if in_arc == vic_behind {
+        return ctx.fail(vec_tag(
+            id,
+            &format!("facing fixture broken: vic_behind={vic_behind} but has_in_arc={in_arc}"),
+        ));
+    }
     // Miss cross-check through the direct entry before swinging.
     let got_miss = fix.map.melee_miss_chance(attacker, victim, false);
     check_rat_close(
@@ -8525,5 +8543,145 @@ fn probe_504a_sitting_creature_zero_crit_forces() {
     assert_eq!(
         outcome, "crit",
         "creature attacker vs sitting victim at roll 9999 must crit, got {outcome}"
+    );
+}
+
+// PARITY-PROBE JEF-504b (staged RED): white-swing rear-arc rules.
+// C++ `RollMeleeOutcomeAgainst` (`Unit.cpp:2268-2290`,
+// `fromBehind = !pVictim.HasInArc(this)`, default PI arc) suppresses
+// dodge for player victims, and parry + block for every victim, when
+// the attacker stands behind the victim. Rust `melee_swing`
+// (`ai.rs`) never tests facing, so behind victims still roll the
+// normal bands. Scene: attacker 60 (player, crit 5) vs victim 60;
+// player victims read dodge/parry 5 (no shield, block 0), creature
+// victims read the fixed 5.0 dodge/parry/block. Miss is 500 both
+// sides (even levels, no bonuses). Player-victim bands pre-fix:
+// miss [0,500), dodge [500,1000), parry [1000,1500), crit
+// [1500,2000), normal. Creature-victim bands pre-fix: miss
+// [0,500), dodge [500,1000), parry [1000,1500), glance
+// [1500,2500), block [2500,3000), crit [3000,3500), normal.
+// Behind geometry mirrors the melee-spell harness: victim at
+// (PX, facing east 0.0), attacker 2yd behind at (PX-2, facing east).
+// RED pre-fix: dodge / parry / dodge / block. Want post-fix:
+// crit / normal / dodge / normal.
+fn probe_504b_scene(
+    roll: u32,
+    attacker_crit: f32,
+    victim_creature: bool,
+    behind: bool,
+) -> (Fixture, ObjectGuid) {
+    let seed = seed_for_urand_roll(roll);
+    let stores = if victim_creature {
+        stores_with_creatures(&[(VIC_ENTRY, 60, 1, 0)])
+    } else {
+        empty_stores()
+    };
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let (ax, ao) = if behind {
+        (PX - 2.0, 0.0)
+    } else {
+        (PX + 2.0, std::f32::consts::PI)
+    };
+    let attacker = spawn_player(&mut fix, CASTER_GUID, 60, ax, PY, PZ, ao);
+    let victim = if victim_creature {
+        spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0)
+    } else {
+        spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0)
+    };
+    for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, attacker_crit), (victim, 5.0, 5.0, 0.0)]
+    {
+        if guid.is_player() {
+            let entry = fix.map.players.get_mut(&guid).expect("player");
+            entry
+                .player
+                .unit
+                .values()
+                .set_f32(offsets::PLAYER_DODGE_PERCENTAGE, dodge);
+            entry
+                .player
+                .unit
+                .values()
+                .set_f32(offsets::PLAYER_PARRY_PERCENTAGE, parry);
+            entry
+                .player
+                .unit
+                .values()
+                .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, crit);
+            entry
+                .player
+                .unit
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+            entry
+                .player
+                .unit
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+        } else {
+            fix.map
+                .unit_base_mut(guid)
+                .expect("unit")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+            fix.map
+                .unit_base_mut(guid)
+                .expect("unit")
+                .values()
+                .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+        }
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    (fix, attacker)
+}
+
+#[test]
+fn probe_504b_player_victim_dodge_suppressed() {
+    let (mut fix, attacker) = probe_504b_scene(750, 5.0, false, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 750);
+    assert_eq!(
+        outcome, "crit",
+        "player victim attacked from behind at roll 750 must crit (dodge suppressed), got {outcome}"
+    );
+}
+
+#[test]
+fn probe_504b_player_victim_parry_suppressed() {
+    let (mut fix, attacker) = probe_504b_scene(1250, 5.0, false, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 1250);
+    assert_eq!(
+        outcome, "normal",
+        "player victim attacked from behind at roll 1250 must be normal (parry suppressed), got {outcome}"
+    );
+}
+
+#[test]
+fn probe_504b_creature_victim_dodge_preserved() {
+    let (mut fix, attacker) = probe_504b_scene(750, 5.0, true, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 750);
+    assert_eq!(
+        outcome, "dodge",
+        "creature victim attacked from behind at roll 750 must still dodge, got {outcome}"
+    );
+}
+
+#[test]
+fn probe_504b_creature_victim_block_suppressed() {
+    let (mut fix, attacker) = probe_504b_scene(2500, 5.0, true, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 2500);
+    assert_eq!(
+        outcome, "normal",
+        "creature victim attacked from behind at roll 2500 must be normal (block suppressed), got {outcome}"
     );
 }

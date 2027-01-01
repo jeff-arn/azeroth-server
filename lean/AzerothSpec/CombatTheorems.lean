@@ -55,6 +55,7 @@ def whiteFixture : WhiteInputs where
   victimIsPet := false
   victimIsTotem := false
   victimSitting := false
+  fromBehind := false
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
@@ -76,6 +77,7 @@ def whiteZeroFixture : WhiteInputs where
   victimIsPet := false
   victimIsTotem := false
   victimSitting := false
+  fromBehind := false
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
@@ -1030,6 +1032,34 @@ theorem whiteOutcome_sitting_pins :
               victimIsPlayer := true, victimSitting := true,
               skillDiff := -125, cappedSkillDiff := -125 } 9999
           = .crit := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
+    excCbt12CppMeleeBlockable,
+    whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
+    crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
+    clampInt]
+
+/-- JEF-504b outcome pins: a player victim attacked from behind
+loses dodge and parry (roll 750 falls through to crit, roll 1250
+to normal); a creature victim keeps dodging from behind (roll 500
+still dodges) but loses block (with dodge/parry zeroed, roll 750
+falls through to crit). -/
+theorem whiteOutcome_behind_pins :
+    whiteOutcome
+        { whiteFixture with
+          attackerIsPlayer := true, victimIsPlayer := true,
+          fromBehind := true, blockChance := 0 } 750 = .crit ∧
+      whiteOutcome
+        { whiteFixture with
+          attackerIsPlayer := true, victimIsPlayer := true,
+          fromBehind := true, blockChance := 0 } 1250 = .normal ∧
+        whiteOutcome
+          { whiteFixture with fromBehind := true } 500
+          = .dodge ∧
+          whiteOutcome
+            { whiteFixture with
+              fromBehind := true, dodgeChance := 0,
+              parryChance := 0 } 750 = .crit := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
     whiteSittingCrit,
     excCbt12CppMeleeBlockable,
