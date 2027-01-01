@@ -2981,9 +2981,12 @@ impl Map {
     /// Critical chance: players read the percentage
     /// field, creatures 5% plus their `MOD_CRIT_PERCENT`
     /// (52) aura sum (`Unit::GetUnitCriticalChance`,
-    /// `Unit.cpp:2800-2802`, JEF-342), plus the
-    /// defense-skill adjustment. Victim attacker-crit
-    /// auras (187/188) stay unmodeled (JEF-511).
+    /// `Unit.cpp:2800-2802`, JEF-342), plus the victim
+    /// `MOD_ATTACKER_MELEE_CRIT_CHANCE` (187) flat
+    /// (`Unit.cpp:2808`, JEF-511; white swings are
+    /// BASE/OFF melee, so the 188 ranged arm never
+    /// fires here — it lives on the melee-spell path,
+    /// JEF-507), plus the defense-skill adjustment.
     #[allow(clippy::cast_precision_loss)]
     fn unit_crit_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
         let mut crit = if attacker.is_player() {
@@ -2995,6 +2998,11 @@ impl Map {
                 None,
             ) as f32
         };
+        crit += self.total_aura_modifier(
+            victim,
+            mangos_spells::defines::aura::MOD_ATTACKER_MELEE_CRIT_CHANCE,
+            None,
+        ) as f32;
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
         #[allow(clippy::cast_precision_loss)]
         {

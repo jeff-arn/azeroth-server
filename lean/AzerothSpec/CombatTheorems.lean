@@ -673,32 +673,36 @@ theorem unitBlockChance_player (c t : Bool) :
   simp [unitBlockChance]
 
 /-- Melee crit is floored at 0 percent for every field value,
-skill difference, and attacker aura bonus. -/
-theorem unitCritChance_nonneg (a v : Bool) (f : Rat) (d b : Int) :
-    0 ≤ unitCritChance a v f d b := by
+skill difference, attacker aura bonus, and victim aura bonus. -/
+theorem unitCritChance_nonneg (a v : Bool) (f : Rat) (d b c : Int) :
+    0 ≤ unitCritChance a v f d b c := by
   simp only [unitCritChance]
   exact le_max_right _ _
 
-/-- Melee crit pins (EXC-CBT-11 keeps the missing victim aura
-terms; JEF-342 closes the attacker aura arm): the creature 5 at
-even skill; uphill against a creature still on the `1/25` slope
-(`27/5` at 10); downhill against a creature on the `1/5` slope
-(3 at -10) and floored (0 at -100); against a player the `1/25`
-slope runs downhill too (4 at -25); a player attacker reads its
-field (10 at even, 5 at -25 into a creature, aura bonus ignored
-on the player arm); and a creature attacker adds its aura 52 sum
-(15 at +10, floored at -100). -/
+/-- Melee crit pins (EXC-CBT-11 CLOSED for the white arm by
+JEF-511; JEF-342 closes the attacker aura arm): the creature 5
+at even skill; uphill against a creature still on the `1/25`
+slope (`27/5` at 10); downhill against a creature on the `1/5`
+slope (3 at -10) and floored (0 at -100); against a player the
+`1/25` slope runs downhill too (4 at -25); a player attacker
+reads its field (10 at even, 5 at -25 into a creature, attacker
+aura ignored on the player arm); a creature attacker adds its
+aura 52 sum (15 at +10); and the victim 187 flat adds on both
+arms (15 at +10 victim into a creature, 20 into a player field
+arm, floored at -100 victim). -/
 theorem unitCritChance_pins :
-    unitCritChance false false 0 0 0 = 5 ∧
-      unitCritChance false false 0 10 0 = 27 / 5 ∧
-        unitCritChance false false 0 (-10) 0 = 3 ∧
-          unitCritChance false false 0 (-100) 0 = 0 ∧
-            unitCritChance false true 0 (-25) 0 = 4 ∧
-              unitCritChance true true 10 0 0 = 10 ∧
-                unitCritChance true false 10 (-25) 0 = 5 ∧
-                  unitCritChance false false 0 0 10 = 15 ∧
-                    unitCritChance true true 10 0 10 = 10 := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [unitCritChance]
+    unitCritChance false false 0 0 0 0 = 5 ∧
+      unitCritChance false false 0 10 0 0 = 27 / 5 ∧
+        unitCritChance false false 0 (-10) 0 0 = 3 ∧
+          unitCritChance false false 0 (-100) 0 0 = 0 ∧
+            unitCritChance false true 0 (-25) 0 0 = 4 ∧
+              unitCritChance true true 10 0 0 0 = 10 ∧
+                unitCritChance true false 10 (-25) 0 0 = 5 ∧
+                  unitCritChance false false 0 0 10 0 = 15 ∧
+                    unitCritChance true true 10 0 0 10 = 20 ∧
+                      unitCritChance false false 0 0 0 10 = 15 ∧
+                        unitCritChance false false 0 (-100) 0 (-100) = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [unitCritChance]
 
 /-! ## Glancing and crushing band widths -/
 
