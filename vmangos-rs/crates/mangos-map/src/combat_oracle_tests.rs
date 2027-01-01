@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 893;
+const EXPECTED_VECTORS: u32 = 927;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1828,6 +1828,10 @@ fn check_white_outcome(
     let att_lvl = req_u32!("att_lvl");
     let att_school = req_u32!("att_school");
     let att_pet: bool = req_bool!("att_pet");
+    // JEF-513: attacker crushing flags (template bits; players
+    // never carry them, pets only via the managed-pet path).
+    let att_always_crush: bool = req_bool!("att_always_crush");
+    let att_no_crushing: bool = req_bool!("att_no_crushing");
     let vic_player: bool = req_bool!("vic_player");
     let vic_lvl = req_u32!("vic_lvl");
     let vic_flags = req_u32!("vic_flags");
@@ -2051,6 +2055,31 @@ fn check_white_outcome(
             .expect("attacker creature")
             .info
             .damage_school = att_school;
+    }
+    // JEF-513: plant the attacker crushing-flag bits on the
+    // creature template (players never carry creature flags).
+    if att_player && (att_always_crush || att_no_crushing) {
+        return ctx.fail(vec_tag(
+            id,
+            "crushing flags with player attacker (extraction breach)",
+        ));
+    }
+    if !att_player {
+        let info = &mut fix
+            .map
+            .creature_mut(attacker)
+            .expect("attacker creature")
+            .info;
+        if att_always_crush {
+            // `CREATURE_FLAG_EXTRA_ALWAYS_CRUSH`
+            // (`CreatureDefines.h:171`).
+            info.flags_extra |= 0x0000_2000;
+        }
+        if att_no_crushing {
+            // `CREATURE_STATIC_FLAG_2_NO_CRUSHING_BLOWS`
+            // (`CreatureDefines.h:139`).
+            info.static_flags2 |= 0x0000_0010;
+        }
     }
     install_holders(&mut fix.map, attacker, &hit_holders);
     install_holders(&mut fix.map, victim, &vic184_holders);

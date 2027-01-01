@@ -50,6 +50,10 @@ use crate::spells::{CastOptions, CastOutcome, CastTarget};
 const FLAG_EXTRA_NO_AGGRO: u32 = 0x0000_0002;
 /// `CREATURE_FLAG_EXTRA_NO_LEASH_EVADE`.
 const FLAG_EXTRA_NO_LEASH_EVADE: u32 = 0x0000_0001;
+/// `CREATURE_FLAG_EXTRA_ALWAYS_CRUSH` (`CreatureDefines.h:171`).
+const FLAG_EXTRA_ALWAYS_CRUSH: u32 = 0x0000_2000;
+/// `CREATURE_STATIC_FLAG_2_NO_CRUSHING_BLOWS` (`CreatureDefines.h:139`).
+const STATIC_FLAG2_NO_CRUSHING_BLOWS: u32 = 0x0000_0010;
 /// `CREATURE_TYPE_CRITTER`.
 const CREATURE_TYPE_CRITTER: u32 = 8;
 /// `CREATURE_TYPE_TOTEM`.
@@ -3665,7 +3669,35 @@ impl Map {
         } else {
             0
         };
-        let crushing_c = if !attacker.is_player() && skill_diff >= 15 {
+        // JEF-513: C++ `RollMeleeOutcomeAgainst`
+        // (`Objects/Unit.cpp:2383-2410`) crushes only for non-player,
+        // non-pet autoattackers whose `NO_CRUSHING_BLOWS` static-2
+        // bit is clear. `ALWAYS_CRUSH` forces the crush outright
+        // once the roll reaches the crush position, encoded here as
+        // a `10000` band (every roll in `0..9999` wins past the
+        // earlier bands). Capped-defense adjudication: C++ diffs
+        // attacker max against `min(victimDefense, victimMax)`;
+        // under the EXC-CBT-1 maxed-skills collapse the port has no
+        // skill values, so `victimDefense = victimMax` and the cap
+        // is vacuous — the raw level-maxima difference stands
+        // (no separate arm). Residuals, named not modeled:
+        // boss-aware maxima (`GetLevelForTarget`, boss attacker vs
+        // near-level victims diverges), `NO_DEFENSE` victims (defense
+        // zeroed), and `!SpellCasted` (vacuous on this autoattack
+        // path). Pets reuse the JEF-344 `attacker_is_pet` input.
+        let attacker_always_crush = self
+            .creatures
+            .get(&attacker)
+            .is_some_and(|c| c.info.flags_extra & FLAG_EXTRA_ALWAYS_CRUSH != 0);
+        let attacker_no_crushing = self
+            .creatures
+            .get(&attacker)
+            .is_some_and(|c| c.info.static_flags2 & STATIC_FLAG2_NO_CRUSHING_BLOWS != 0);
+        let crushing_c = if attacker.is_player() || attacker_is_pet || attacker_no_crushing {
+            0
+        } else if attacker_always_crush {
+            10_000
+        } else if skill_diff >= 15 {
             skill_diff * 200 - 1500
         } else {
             0

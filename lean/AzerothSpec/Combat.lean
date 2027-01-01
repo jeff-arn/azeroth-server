@@ -545,17 +545,32 @@ def glancingChance100 (attackerIsPlayer attackerIsPet victimIsPlayer
   else 0
 
 /-- Crushing-blow band width in hundredths (Rust
-`ai.rs:2932-2936`; C++ `Objects/Unit.cpp:2383-2410`): creature
-attackers at `skillDiff ≥ 15` crush `2` percent per point past
-a `15` percent floor (`diff * 200 - 1500`, no upper clamp on
-either side). C++ differences attacker max against capped victim
-defense. EXC-CBT-13: Rust lets pets crush (any non-player
-attacker) and has neither `ALWAYS_CRUSH` (immediate crushing,
-no band) nor `NO_CRUSHING_BLOWS`; C++ excludes pets and honors
-both flags. -/
-def crushingChance100 (attackerIsPlayer : Bool)
-    (skillDiff : Int) : Int :=
-  if !attackerIsPlayer && skillDiff ≥ 15 then skillDiff * 200 - 1500
+`ai.rs:melee_swing`; C++ `Objects/Unit.cpp:2383-2410`): a
+non-player, non-pet attacker whose `NO_CRUSHING_BLOWS`
+(`CREATURE_STATIC_FLAG_2_NO_CRUSHING_BLOWS`,
+`CreatureDefines.h:139`) bit is clear crushes at `skillDiff ≥ 15`
+for `2` percent per point past a `15` percent floor
+(`diff * 200 - 1500`, no upper clamp on either side).
+`ALWAYS_CRUSH` (`CREATURE_FLAG_EXTRA_ALWAYS_CRUSH`,
+`CreatureDefines.h:171`) forces the crush outright once the roll
+reaches the crush position, encoded here as width `10000` (every
+roll in `0..9999` wins past the earlier bands). C++ differences
+attacker max against capped victim defense
+(`attackerMax - min(victimDefense, victimMax)`); under the
+EXC-CBT-1 maxed-skills collapse `victimDefense = victimMax`, so
+the cap is vacuous and the port differences level maxima
+directly (adjudicated identical, no separate arm). EXC-CBT-13
+CLOSED by the JEF-513 fix: the port now excludes pets and honors
+both flags. Residuals (named, not modeled): boss-aware maxima
+(`GetLevelForTarget`, `SpellCaster.cpp:70-114` — boss attacker
+vs near-level victims diverges), `NO_DEFENSE` victims
+(`CREATURE_STATIC_FLAG_NO_DEFENSE` zeroes victim defense), and
+the `!SpellCasted` arm (vacuous on the white autoattack path). -/
+def crushingChance100 (attackerIsPlayer attackerIsPet attackerAlwaysCrush
+    attackerNoCrushing : Bool) (skillDiff : Int) : Int :=
+  if attackerIsPlayer || attackerIsPet || attackerNoCrushing then 0
+  else if attackerAlwaysCrush then 10000
+  else if skillDiff ≥ 15 then skillDiff * 200 - 1500
   else 0
 
 /-- Inputs for one white swing's outcome roll (Rust
@@ -564,7 +579,10 @@ def crushingChance100 (attackerIsPlayer : Bool)
 `cappedSkillDiff` feeds only the parry adjustment (Rust
 extraction passes its single difference, EXC-CBT-1);
 `attackerIsPet` is the managed-pet flag (`World.is_pet`; shared
-with the JEF-513 crushing gate); `attackerSchoolIsNormal` is the
+with the JEF-513 crushing gate); `attackerAlwaysCrush`/
+`attackerNoCrushing` are the attacker creature template flag bits
+(`flags_extra 0x2000` / `static_flags2 0x10`, false for players
+and pets without the bits; JEF-513); `attackerSchoolIsNormal` is the
 attacker melee school NORMAL bit (template `damage_school == 0`;
 players always true at extraction, pets always true on the Rust
 thread); `victimIsPet`/`victimIsTotem` are the victim managed-pet
@@ -580,6 +598,12 @@ structure WhiteInputs where
   evading : Bool
   attackerIsPlayer : Bool
   attackerIsPet : Bool
+  /-- Attacker `ALWAYS_CRUSH` extra flag (JEF-513 crushing gate;
+  forces the crush band once reached). -/
+  attackerAlwaysCrush : Bool
+  /-- Attacker `NO_CRUSHING_BLOWS` static-2 flag (JEF-513;
+  shuts the crush band outright). -/
+  attackerNoCrushing : Bool
   attackerSchoolIsNormal : Bool
   victimIsPlayer : Bool
   victimIsPet : Bool
@@ -721,7 +745,8 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
       let w := trunc100 inp.critChance
       if w > 0 then w else 0
     let wCrushing : Int :=
-      crushingChance100 inp.attackerIsPlayer inp.skillDiff
+      crushingChance100 inp.attackerIsPlayer inp.attackerIsPet
+        inp.attackerAlwaysCrush inp.attackerNoCrushing inp.skillDiff
     if r < wMiss then .miss
     else if whiteSittingCrit inp then .crit
     else if r < wMiss + wDodge then .dodge

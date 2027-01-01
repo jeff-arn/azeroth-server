@@ -111,6 +111,7 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.glancingChance100_pins
 #print axioms AzerothSpec.Combat.crushingChance100_nonneg
 #print axioms AzerothSpec.Combat.crushingChance100_pins
+#print axioms AzerothSpec.Combat.crushingChance100_flag_pins
 #print axioms AzerothSpec.Combat.crushingChance100_mono_creature
 
 /-! ## CBT-15 white-swing band widths and outcome -/
@@ -127,6 +128,7 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.whiteOutcome_elemblock_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_glancing_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_crushing_pins
+#print axioms AzerothSpec.Combat.whiteOutcome_crushing_flag_pins
 #print axioms AzerothSpec.Combat.whiteSittingCrit_gates
 #print axioms AzerothSpec.Combat.whiteOutcome_sitting_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_behind_pins

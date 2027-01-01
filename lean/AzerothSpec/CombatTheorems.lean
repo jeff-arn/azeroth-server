@@ -50,6 +50,8 @@ def whiteFixture : WhiteInputs where
   evading := false
   attackerIsPlayer := false
   attackerIsPet := false
+  attackerAlwaysCrush := false
+  attackerNoCrushing := false
   attackerSchoolIsNormal := true
   victimIsPlayer := false
   victimIsPet := false
@@ -72,6 +74,8 @@ def whiteZeroFixture : WhiteInputs where
   evading := false
   attackerIsPlayer := false
   attackerIsPet := false
+  attackerAlwaysCrush := false
+  attackerNoCrushing := false
   attackerSchoolIsNormal := true
   victimIsPlayer := false
   victimIsPet := false
@@ -788,10 +792,11 @@ theorem glancingChance100_pins :
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     norm_num [glancingChance100, clampInt]
 
-/-- The crushing width is never negative (EXC-CBT-13: the pet and
-flag gates have no inputs here). -/
-theorem crushingChance100_nonneg (a : Bool) (d : Int) :
-    0 ≤ crushingChance100 a d := by
+/-- The crushing width is never negative (JEF-513: the pet and
+flag gates shut the band to `0`, the `ALWAYS_CRUSH` arm floors
+at `10000`). -/
+theorem crushingChance100_nonneg (a p c n : Bool) (d : Int) :
+    0 ≤ crushingChance100 a p c n d := by
   unfold crushingChance100
   split_ifs <;> simp_all
   omega
@@ -801,15 +806,31 @@ threshold, the 15 percent floor exactly at it, 2 percent per
 point past it, and never for a player attacker. No upper clamp
 exists on either side, and none is claimed. -/
 theorem crushingChance100_pins :
-    crushingChance100 false 14 = 0 ∧ crushingChance100 false 15 = 1500 ∧
-      crushingChance100 false 16 = 1700 ∧
-        crushingChance100 true 100 = 0 := by
+    crushingChance100 false false false false 14 = 0 ∧
+      crushingChance100 false false false false 15 = 1500 ∧
+        crushingChance100 false false false false 16 = 1700 ∧
+          crushingChance100 true false false false 100 = 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [crushingChance100]
+
+/-- JEF-513 crushing flag pins (`Objects/Unit.cpp:2383-2388`):
+a pet attacker never crushes (even far uphill), a
+`NO_CRUSHING_BLOWS` attacker never crushes, an `ALWAYS_CRUSH`
+attacker crushes at full width even at even skill, and the
+player gate dominates the always arm. -/
+theorem crushingChance100_flag_pins :
+    crushingChance100 false true false false 100 = 0 ∧
+      crushingChance100 false false false true 100 = 0 ∧
+        crushingChance100 false false true false 0 = 10000 ∧
+          crushingChance100 false false true false 100 = 10000 ∧
+            crushingChance100 true false true false 100 = 0 ∧
+              crushingChance100 false true true false 100 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [crushingChance100]
 
 /-- For a creature attacker the crushing width is monotone in the
 skill difference, threshold step included. -/
 theorem crushingChance100_mono_creature {d1 d2 : Int} (h : d1 ≤ d2) :
-    crushingChance100 false d1 ≤ crushingChance100 false d2 := by
+    crushingChance100 false false false false d1 ≤
+      crushingChance100 false false false false d2 := by
   unfold crushingChance100
   split_ifs <;> simp_all <;> omega
 
@@ -1023,6 +1044,32 @@ theorem whiteOutcome_crushing_pins :
               { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 }
               3400 = .normal := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
+    excCbt12CppMeleeBlockable,
+    whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
+    crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
+    clampInt]
+
+/-- JEF-513 crushing outcome pins on `whiteFixture`: an
+`ALWAYS_CRUSH` attacker owns the top roll (and the first crush
+roll), while a pet or `NO_CRUSHING_BLOWS` attacker at `+15`
+falls through to normal on the old crush rolls. -/
+theorem whiteOutcome_crushing_flag_pins :
+    whiteOutcome { whiteFixture with attackerAlwaysCrush := true } 2499
+        = .crit ∧
+      whiteOutcome { whiteFixture with attackerAlwaysCrush := true } 2500
+          = .crushing ∧
+        whiteOutcome { whiteFixture with attackerAlwaysCrush := true } 9999
+            = .crushing ∧
+          whiteOutcome
+              {{{ whiteFixture with attackerIsPet := true } with
+                skillDiff := 15 } with cappedSkillDiff := 15 } 1900
+              = .normal ∧
+            whiteOutcome
+              {{{ whiteFixture with attackerNoCrushing := true } with
+                skillDiff := 15 } with cappedSkillDiff := 15 } 1900
+                = .normal := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
     whiteSittingCrit,
     excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
