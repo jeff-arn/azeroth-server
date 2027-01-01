@@ -581,33 +581,37 @@ def whiteDodge100 (inp : WhiteInputs) : Int :=
 /-- Adjusted white parry width: `4` per point against players,
 `60` deep in the red else `20` (on the capped difference),
 low-level scaled (Rust `ai.rs:2910-2917`; C++
-`Objects/Unit.cpp:2298-2305`). C++ additionally requires the
-pre-adjustment chance to be positive before entering the band
-(:2294); Rust checks only the adjusted width, so a zero base
-boosted by a negative difference parries in Rust only —
-recorded here, modeled as Rust. -/
+`Objects/Unit.cpp:2298-2305`). C++ requires the pre-adjustment
+chance to be positive before entering the band (:2294); JEF-343
+ports the gate (Rust `ai.rs` `parry_base > 0`), so a zero base
+boosted by a negative difference no longer parries. -/
 def whiteParry100 (inp : WhiteInputs) : Int :=
-  let adj : Int :=
-    if inp.victimIsPlayer then 4 * inp.skillDiff
-    else if inp.cappedSkillDiff < -10 then 60 * inp.cappedSkillDiff
-    else 20 * inp.cappedSkillDiff
-  lowLevelScale100 inp.victimIsPlayer inp.victimLevel
-    (trunc100 inp.parryChance - adj)
+  if trunc100 inp.parryChance ≤ 0 then 0
+  else
+    let adj : Int :=
+      if inp.victimIsPlayer then 4 * inp.skillDiff
+      else if inp.cappedSkillDiff < -10 then 60 * inp.cappedSkillDiff
+      else 20 * inp.cappedSkillDiff
+    lowLevelScale100 inp.victimIsPlayer inp.victimLevel
+      (trunc100 inp.parryChance - adj)
 
 /-- Adjusted white block width: hundredths minus `4`/`10` per
 skill point, creature victims capped at `500` before the
 low-level scale (Rust `ai.rs:2918-2924`; C++
-`Objects/Unit.cpp:2345-2356`, same order). The C++
-pre-adjustment-positivity gate note at `whiteParry100` applies
-here too (:2341). -/
+`Objects/Unit.cpp:2345-2356`, same order). C++ requires the
+pre-adjustment chance to be positive (:2341); JEF-343 ports the
+gate (Rust `ai.rs` `block_base > 0`), so a zero base boosted by a
+negative difference no longer blocks. -/
 def whiteBlock100 (inp : WhiteInputs) : Int :=
-  let adj : Int :=
-    if inp.victimIsPlayer then 4 * inp.skillDiff
-    else 10 * inp.skillDiff
-  let raw : Int := trunc100 inp.blockChance - adj
-  let capped : Int :=
-    if !inp.victimIsPlayer && raw > 500 then 500 else raw
-  lowLevelScale100 inp.victimIsPlayer inp.victimLevel capped
+  if trunc100 inp.blockChance ≤ 0 then 0
+  else
+    let adj : Int :=
+      if inp.victimIsPlayer then 4 * inp.skillDiff
+      else 10 * inp.skillDiff
+    let raw : Int := trunc100 inp.blockChance - adj
+    let capped : Int :=
+      if !inp.victimIsPlayer && raw > 500 then 500 else raw
+    lowLevelScale100 inp.victimIsPlayer inp.victimLevel capped
 
 /-- C++ contrast gate for EXC-CBT-12: white melee is
 blockable iff the attacker is a player or its melee school is

@@ -115,7 +115,10 @@ so `lake build` prints the full audit on every build.
 /-! ## CBT-15 white-swing band widths and outcome -/
 #print axioms AzerothSpec.Combat.whiteDodge100_pins
 #print axioms AzerothSpec.Combat.whiteParry100_pins
+#print axioms AzerothSpec.Combat.whiteParry100_zero_base_downhill
 #print axioms AzerothSpec.Combat.whiteBlock100_pins
+#print axioms AzerothSpec.Combat.whiteBlock100_zero_base_downhill
+#print axioms AzerothSpec.Combat.whiteOutcome_positivity_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_evading
 #print axioms AzerothSpec.Combat.whiteOutcome_zero_chances
 #print axioms AzerothSpec.Combat.whiteOutcome_band_thresholds

@@ -799,6 +799,52 @@ theorem whiteBlock100_pins :
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteBlock100, whiteFixture,
     trunc100, ratTrunc, ratFloor, lowLevelScale100]
 
+/-- JEF-343 positivity pins: a zero parry base stays shut even
+downhill (creature deep-red would add 3000 pre-fix; player would
+add 200 pre-fix). Nested single-field updates keep the negative
+literals parser-clean. -/
+theorem whiteParry100_zero_base_downhill :
+    whiteParry100
+        {{{ whiteFixture with parryChance := 0 } with skillDiff := -50 }
+          with cappedSkillDiff := -50 } = 0 ∧
+      whiteParry100
+        {{{ whiteFixture with parryChance := 0 } with
+          victimIsPlayer := true } with skillDiff := -50 } = 0 := by
+  refine ⟨?_, ?_⟩ <;> norm_num [whiteParry100, whiteFixture,
+    trunc100, ratTrunc, ratFloor, lowLevelScale100]
+
+/-- JEF-343 positivity pins for block: zero bases stay shut
+downhill on both victim arms (would add 500 creature / 200 player
+pre-fix). -/
+theorem whiteBlock100_zero_base_downhill :
+    whiteBlock100
+      {{ whiteFixture with blockChance := 0 } with skillDiff := -50 } = 0 ∧
+      whiteBlock100
+        {{{ whiteFixture with blockChance := 0 } with
+          victimIsPlayer := true } with skillDiff := -50 } = 0 := by
+  refine ⟨?_, ?_⟩ <;> norm_num [whiteBlock100, whiteFixture,
+    trunc100, ratTrunc, ratFloor, lowLevelScale100]
+
+/-- JEF-343 outcome pins: with zero parry/block bases downhill the
+old parry/block bands fall through (creature roll 2000 normal,
+roll 1000 dodge), while the positive-base fixture still parries
+at 1000. -/
+theorem whiteOutcome_positivity_pins :
+    whiteOutcome
+      {{{{ whiteFixture with parryChance := 0 } with blockChance := 0 }
+        with skillDiff := -50 } with cappedSkillDiff := -50 } 2000
+        = .normal ∧
+      whiteOutcome
+        {{{{ whiteFixture with parryChance := 0 } with blockChance := 0 }
+          with skillDiff := -50 } with cappedSkillDiff := -50 } 1000
+          = .dodge ∧
+        whiteOutcome whiteFixture 1000 = .parry := by
+  refine ⟨?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    excCbt12CppMeleeBlockable,
+    whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
+    crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
+    clampInt]
+
 /-- Evading victims short-circuit the white roll entirely, for
 any roll and any other inputs. -/
 theorem whiteOutcome_evading (inp : WhiteInputs) (roll : Nat) :

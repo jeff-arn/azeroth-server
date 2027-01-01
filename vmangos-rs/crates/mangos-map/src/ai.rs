@@ -3512,8 +3512,14 @@ impl Map {
         // `melee_miss_chance`).
         let miss_c = (self.melee_miss_chance(attacker, victim, offhand) * 100.0) as i32;
         let mut dodge_c = (self.unit_dodge_chance(victim) * 100.0) as i32;
-        let mut parry_c = (self.unit_parry_chance(victim) * 100.0) as i32;
-        let mut block_c = (self.unit_block_chance(victim) * 100.0) as i32;
+        // JEF-343: C++ `RollMeleeOutcomeAgainst` (`Unit.cpp:2294` parry,
+        // `:2341` block) enters those bands only when the base chance is
+        // positive; the skill adjustment runs inside. A zero base boosted
+        // by a downhill difference must not parry/block.
+        let parry_base = (self.unit_parry_chance(victim) * 100.0) as i32;
+        let mut parry_c = parry_base;
+        let block_base = (self.unit_block_chance(victim) * 100.0) as i32;
+        let mut block_c = block_base;
         let crit_c = (self.unit_crit_chance(attacker, victim) * 100.0) as i32;
 
         let low_level_scale = |chance: i32| -> i32 {
@@ -3581,10 +3587,14 @@ impl Map {
         let bands: [(bool, i32, MeleeOutcome); 7] = [
             (miss_c > 0, miss_c, MeleeOutcome::Miss),
             (dodge_c > 0, dodge_c, MeleeOutcome::Dodge),
-            (!no_parry && parry_c > 0, parry_c, MeleeOutcome::Parry),
+            (
+                parry_base > 0 && !no_parry && parry_c > 0,
+                parry_c,
+                MeleeOutcome::Parry,
+            ),
             (glancing_c > 0, glancing_c, MeleeOutcome::Glancing),
             (
-                !no_block && att_school_normal && block_c > 0,
+                block_base > 0 && !no_block && att_school_normal && block_c > 0,
                 block_c,
                 MeleeOutcome::Block,
             ),

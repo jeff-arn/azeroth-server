@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 759;
+const EXPECTED_VECTORS: u32 = 755;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -8037,4 +8037,130 @@ fn probe_511_white_crit_reads_victim187() {
         outcome, "crit",
         "victim +10 aura187 at roll 3000 must crit, got {outcome}"
     );
+}
+
+// PARITY-PROBE JEF-343 (staged RED): white-swing parry/block
+// pre-adjustment positivity gates. C++ `RollMeleeOutcomeAgainst`
+// (`Unit.cpp:2294` parry, `:2341` block) requires the base chance
+// to be positive before the skill adjustment; Rust `melee_swing`
+// (`ai.rs:3532-3548`) checks only the adjusted width, so a zero
+// base boosted by a downhill difference parries/blocks in Rust
+// only. Parry leg: player-vs-player downhill (attacker 50 vs
+// victim 60, skillDiff -50): miss 700, dodge 200 (base 0, no gate),
+// parry 200 pre-fix from the 0 base, 0 post-fix; roll 950 parry
+// pre-fix, normal post-fix. Block leg: casting creature victim
+// (bases 0) downhill 50 vs 60: miss 1500, dodge 500, parry 3000
+// pre-fix, block 500 pre-fix (capped) / 0 post-fix; roll 5200 block
+// pre-fix, normal post-fix (creature block value keeps it observable).
+// RED pre-fix: parry at 950 / block at 5200; want normal.
+// Golden flips pre-enumerated: 2 fixtures move on re-emit
+// (`white-player-vic`, `white-block-player` block bands drop out;
+// 759 -> 755 rows: 8 block-band edge rolls removed, 4 post-collapse
+// edges added, 2 verdict flips block->crit inputs-identical, 14
+// width-only flips same verdict).
+fn probe_343_scene(roll: u32) -> (Fixture, ObjectGuid, u32) {
+    let seed = seed_for_urand_roll(roll);
+    let mut fix = test_map(seed, empty_stores());
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_player(&mut fix, CASTER_GUID, 50, PX, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, 0.0), (victim, 0.0, 0.0, 0.0)] {
+        let entry = fix.map.players.get_mut(&guid).expect("player");
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_DODGE_PERCENTAGE, dodge);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_PARRY_PERCENTAGE, parry);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, crit);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    (fix, attacker, roll)
+}
+
+#[test]
+fn probe_343_white_parry_needs_positive_base() {
+    let (mut fix, attacker, roll) = probe_343_scene(950);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, roll);
+    assert_eq!(
+        outcome, "normal",
+        "zero-base parry at roll 950 must not parry, got {outcome}"
+    );
+}
+
+#[test]
+fn probe_343_white_block_needs_positive_base() {
+    // Casting creature victim: bases 0 (casting zeroes dodge/parry/block),
+    // downhill attacker 50 vs victim 60 (skillDiff -50): miss 1500,
+    // dodge 500, parry 3000 pre-fix, block 500 pre-fix (capped), 0 post-fix.
+    // Roll 5200 sits in the block band pre-fix, normal post-fix. The
+    // creature block value (level/2 + str/20) keeps the band observable,
+    // unlike the player no-shield 0-value mask.
+    let roll = 5200u32;
+    let seed = seed_for_urand_roll(roll);
+    let stores = stores_with_creatures(&[(ATT_ENTRY, 50, 1, 0), (VIC_ENTRY, 60, 1, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_creature(&mut fix, ATT_ENTRY, bystander, PX, PY, PZ, 0.0);
+    let victim = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    for guid in [attacker, victim] {
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    fix.map.casts.insert(victim, fabricated_cast(70001, victim));
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    let (outcome, blocked) = probe_512_swing(&mut fix, attacker, roll);
+    assert_eq!(
+        outcome, "normal",
+        "zero-base block at roll 5200 must not block, got {outcome}"
+    );
+    assert_eq!(blocked, 0, "no blocked amount when the band is shut");
 }
