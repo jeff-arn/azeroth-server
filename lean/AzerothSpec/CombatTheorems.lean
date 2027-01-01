@@ -54,6 +54,7 @@ def whiteFixture : WhiteInputs where
   victimIsPlayer := false
   victimIsPet := false
   victimIsTotem := false
+  victimSitting := false
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
@@ -74,6 +75,7 @@ def whiteZeroFixture : WhiteInputs where
   victimIsPlayer := false
   victimIsPet := false
   victimIsTotem := false
+  victimSitting := false
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
@@ -851,6 +853,7 @@ theorem whiteOutcome_positivity_pins :
           = .dodge ∧
         whiteOutcome whiteFixture 1000 = .parry := by
   refine ⟨?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
     excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
@@ -867,7 +870,8 @@ bands are width 0, so the cumulative walk falls through. -/
 theorem whiteOutcome_zero_chances (roll : Nat) :
     whiteOutcome whiteZeroFixture roll = .normal := by
   have hr : ¬ ((roll : Int) < 0) := by omega
-  norm_num [whiteOutcome, whiteZeroFixture, excCbt12CppMeleeBlockable,
+  norm_num [whiteOutcome, whiteZeroFixture, whiteSittingCrit,
+    excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100,
     whiteBlock100, glancingChance100, crushingChance100, trunc100,
     ratTrunc, ratFloor, lowLevelScale100, clampInt, hr]
@@ -891,7 +895,8 @@ theorem whiteOutcome_band_thresholds :
                         whiteOutcome whiteFixture 2500 = .normal ∧
                           whiteOutcome whiteFixture 9999 = .normal := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
-    norm_num [whiteOutcome, whiteFixture, excCbt12CppMeleeBlockable,
+    norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit, excCbt12CppMeleeBlockable,
       whiteDodge100, whiteParry100,
       whiteBlock100, glancingChance100, crushingChance100, trunc100,
       ratTrunc, ratFloor, lowLevelScale100, clampInt]
@@ -907,6 +912,7 @@ theorem whiteOutcome_flag_pins :
           { whiteFixture with noParry := true, noBlock := true } 1000
           = .crit := by
   refine ⟨?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
     excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
@@ -931,6 +937,7 @@ theorem whiteOutcome_elemblock_pins :
               { whiteFixture with attackerSchoolIsNormal := false }
               2000 = .normal := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
     excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
@@ -947,6 +954,7 @@ theorem whiteOutcome_glancing_pins :
         whiteOutcome { whiteFixture with attackerIsPlayer := true } 2500
             = .block := by
   refine ⟨?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
     excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
@@ -970,6 +978,60 @@ theorem whiteOutcome_crushing_pins :
               { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 }
               3400 = .normal := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
+    excCbt12CppMeleeBlockable,
+    whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
+    crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,
+    clampInt]
+
+/-- JEF-504a gate pins: the sitting force needs a sitting player
+victim plus (positive crit width or a non-player attacker). -/
+theorem whiteSittingCrit_gates :
+    whiteSittingCrit
+        { whiteFixture with
+          victimIsPlayer := true, victimSitting := true,
+          attackerIsPlayer := true } = true ∧
+      whiteSittingCrit
+        { whiteFixture with
+          victimIsPlayer := true, victimSitting := true } = true ∧
+        whiteSittingCrit
+          { whiteFixture with victimSitting := true } = false ∧
+          whiteSittingCrit
+            { whiteFixture with victimIsPlayer := true } = false ∧
+            whiteSittingCrit
+              { whiteFixture with
+                victimIsPlayer := true, victimSitting := true,
+                attackerIsPlayer := true,
+                critChance := 0 } = false := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [whiteSittingCrit,
+    whiteFixture, trunc100, ratTrunc, ratFloor]
+
+/-- JEF-504a outcome pins: a sitting player victim crits past the
+miss band (roll 500 would dodge pre-fix); the miss band itself
+still misses; the zero-crit player attacker skips the force
+(roll 500 still dodges); the creature attacker forces even with
+the crit width floored to 0. -/
+theorem whiteOutcome_sitting_pins :
+    whiteOutcome
+        { whiteFixture with
+          victimIsPlayer := true, victimSitting := true,
+          attackerIsPlayer := true } 500 = .crit ∧
+      whiteOutcome
+        { whiteFixture with
+          victimIsPlayer := true, victimSitting := true,
+          attackerIsPlayer := true } 499 = .miss ∧
+        whiteOutcome
+          { whiteFixture with
+            victimIsPlayer := true, victimSitting := true,
+            attackerIsPlayer := true, critChance := 0 } 500
+          = .dodge ∧
+          whiteOutcome
+            { whiteFixture with
+              victimIsPlayer := true, victimSitting := true,
+              skillDiff := -125, cappedSkillDiff := -125 } 9999
+          = .crit := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
+    whiteSittingCrit,
     excCbt12CppMeleeBlockable,
     whiteDodge100, whiteParry100, whiteBlock100, glancingChance100,
     crushingChance100, trunc100, ratTrunc, ratFloor, lowLevelScale100,

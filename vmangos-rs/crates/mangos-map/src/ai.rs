@@ -3629,6 +3629,20 @@ impl Map {
                 break;
             }
         }
+        // JEF-504a: C++ `RollMeleeOutcomeAgainst`
+        // (`Unit.cpp:2261-2266`) always crits a sitting player
+        // victim with positive crit chance (or any creature
+        // attacker) right after the miss band. Rear-arc rules
+        // (EXC-CBT-4) stay unmodeled.
+        if outcome != MeleeOutcome::Miss
+            && victim.is_player()
+            && (crit_c > 0 || !attacker.is_player())
+            && !self
+                .unit_base(victim)
+                .is_some_and(mangos_entities::unit::UnitBase::is_standing_up)
+        {
+            outcome = MeleeOutcome::Crit;
+        }
 
         match outcome {
             MeleeOutcome::Miss => {

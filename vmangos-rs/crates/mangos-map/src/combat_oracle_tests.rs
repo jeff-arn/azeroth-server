@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 787;
+const EXPECTED_VECTORS: u32 = 813;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1791,6 +1791,7 @@ fn check_white_outcome(
     let vic_flags = req_u32!("vic_flags");
     let vic_ctype = req_u32!("vic_ctype");
     let vic_pet: bool = req_bool!("vic_pet");
+    let vic_sitting: bool = req_bool!("vic_sitting");
     let evading: bool = req_bool!("evading");
     let casting: bool = req_bool!("casting");
     let dual: bool = req_bool!("dual");
@@ -1915,6 +1916,15 @@ fn check_white_outcome(
             "vic_pet with player victim (extraction breach)",
         ));
     }
+    // JEF-504a: sitting is a player-victim arm of the oracle gate
+    // (`Unit.cpp:2262`); a sitting creature victim is an extraction
+    // breach, not a silent no-force golden.
+    if vic_sitting && !vic_player {
+        return ctx.fail(vec_tag(
+            id,
+            "vic_sitting with creature victim (extraction breach)",
+        ));
+    }
     if att_pet {
         probe_344_make_pet(&mut fix, bystander, attacker);
     }
@@ -2026,6 +2036,20 @@ fn check_white_outcome(
             return ctx.fail(vec_tag(id, "evading player victim (unreachable)"));
         }
         fix.map.ai.get_mut(&victim).expect("victim ai").evading = true;
+    }
+    // JEF-504a sitting plant: stand state 1 (sit) in byte 0 of
+    // UNIT_FIELD_BYTES_1 (`!is_standing_up`, same whole-field write
+    // as the `standing` golden arm; spawn defaults keep the other
+    // bytes 0).
+    if vic_sitting {
+        fix.map
+            .players
+            .get_mut(&victim)
+            .expect("sitting victim player")
+            .player
+            .unit
+            .values()
+            .set_u32(offsets::UNIT_FIELD_BYTES_1, 1);
     }
     if casting {
         fix.map.casts.insert(victim, fabricated_cast(70001, victim));
@@ -8329,5 +8353,177 @@ fn probe_344_totem_victim_no_glance() {
     assert_eq!(
         outcome, "crit",
         "totem victim at roll 600 must not glance (crit band), got {outcome}"
+    );
+}
+
+// PARITY-PROBE JEF-504a (staged RED): white-swing sitting
+// always-crit. C++ `RollMeleeOutcomeAgainst`
+// (`Unit.cpp:2261-2266`) returns MELEE_HIT_CRIT right after the
+// miss band when the victim is a sitting player with positive
+// crit chance (or any creature attacker); Rust `melee_swing`
+// (`ai.rs`) has no sitting input, so sitting player victims roll
+// the normal bands. Rear-arc rules (EXC-CBT-4) are explicitly out
+// of this slice. Scene: player 60 vs player 60, victim
+// dodge/parry 5, attacker crit 5, no shield (player-victim block
+// 0): miss [0,500), dodge [500,1000), parry [1000,1500), crit
+// [1500,2000), normal past 2000. Sitting main leg at roll 500:
+// dodge pre-fix, crit post-fix. Miss-order leg at roll 0: miss
+// both sides (the sitting gate runs after miss). Zero-crit edge
+// leg (attacker crit 0.0) at roll 500: dodge both sides — the
+// (crit>0 || creature) conjunct, guarding an unconditional port.
+// RED pre-fix: dodge / miss / dodge; want crit / miss / dodge.
+// Golden flips pre-enumerated: 0 moves on old vectors (all plant
+// vic_sitting false). 3 new fixtures pin the gate (sitting force,
+// zero-crit player-attacker skip, creature zero-crit force).
+fn probe_504a_scene(roll: u32, attacker_crit: f32, sitting: bool) -> (Fixture, ObjectGuid) {
+    let seed = seed_for_urand_roll(roll);
+    let mut fix = test_map(seed, empty_stores());
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_player(&mut fix, CASTER_GUID, 60, PX, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, attacker_crit), (victim, 5.0, 5.0, 0.0)]
+    {
+        let entry = fix.map.players.get_mut(&guid).expect("player");
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_DODGE_PERCENTAGE, dodge);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_PARRY_PERCENTAGE, parry);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, crit);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    if sitting {
+        fix.map
+            .players
+            .get_mut(&victim)
+            .expect("victim player")
+            .player
+            .unit
+            .values()
+            .set_u32(offsets::UNIT_FIELD_BYTES_1, 1);
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    (fix, attacker)
+}
+
+#[test]
+fn probe_504a_sitting_victim_always_crits() {
+    let (mut fix, attacker) = probe_504a_scene(500, 5.0, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 500);
+    assert_eq!(
+        outcome, "crit",
+        "sitting player victim at roll 500 must crit, got {outcome}"
+    );
+}
+
+#[test]
+fn probe_504a_sitting_still_misses() {
+    let (mut fix, attacker) = probe_504a_scene(0, 5.0, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 0);
+    assert_eq!(
+        outcome, "miss",
+        "sitting player victim at roll 0 must still miss, got {outcome}"
+    );
+}
+
+#[test]
+fn probe_504a_sitting_zero_crit_player_attacker_skips() {
+    let (mut fix, attacker) = probe_504a_scene(500, 0.0, true);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 500);
+    assert_eq!(
+        outcome, "dodge",
+        "zero-crit player attacker vs sitting victim must not force crit, got {outcome}"
+    );
+}
+
+#[test]
+fn probe_504a_sitting_creature_zero_crit_forces() {
+    // Creature attacker level 35 vs player victim 60: skillDiff -125
+    // floors the 5.0 creature crit to exactly 0 (f32-verified), but
+    // the IsCreature arm of the oracle gate still forces the crit.
+    // Bands: miss 1000, dodge 1000, parry 1000, crit 0; roll 9999 is
+    // normal pre-fix, crit post-fix.
+    let roll = 9999u32;
+    let seed = seed_for_urand_roll(roll);
+    let stores = stores_with_creatures(&[(ATT_ENTRY, 35, 1, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_creature(&mut fix, ATT_ENTRY, bystander, PX, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    for guid in [attacker, victim] {
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    {
+        let entry = fix.map.players.get_mut(&victim).expect("victim player");
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_DODGE_PERCENTAGE, 5.0);
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_PARRY_PERCENTAGE, 5.0);
+        entry
+            .player
+            .unit
+            .values()
+            .set_u32(offsets::UNIT_FIELD_BYTES_1, 1);
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, roll);
+    assert_eq!(
+        outcome, "crit",
+        "creature attacker vs sitting victim at roll 9999 must crit, got {outcome}"
     );
 }

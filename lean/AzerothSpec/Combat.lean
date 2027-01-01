@@ -553,8 +553,10 @@ attacker melee school NORMAL bit (template `damage_school == 0`;
 players always true at extraction, pets always true on the Rust
 thread); `victimIsPet`/`victimIsTotem` are the victim managed-pet
 flag and the victim totem kind (`creature_type == 11`);
-`noParry`/`noBlock` are the victim creature `flags_extra` bits
-(`0x4`/`0x10`, false for players). -/
+`victimSitting` is the victim not-standing-up flag
+(`!is_standing_up`, JEF-504a sitting arm; rear arc EXC-CBT-4
+stays out); `noParry`/`noBlock` are the victim creature
+`flags_extra` bits (`0x4`/`0x10`, false for players). -/
 structure WhiteInputs where
   evading : Bool
   attackerIsPlayer : Bool
@@ -563,6 +565,7 @@ structure WhiteInputs where
   victimIsPlayer : Bool
   victimIsPet : Bool
   victimIsTotem : Bool
+  victimSitting : Bool
   victimLevel : Nat
   skillDiff : Int
   cappedSkillDiff : Int
@@ -631,6 +634,17 @@ def excCbt12CppMeleeBlockable (attackerIsPlayer
     attackerSchoolIsNormal : Bool) : Bool :=
   attackerIsPlayer || attackerSchoolIsNormal
 
+/-- Sitting-victim always-crit gate (JEF-504a; C++
+`RollMeleeOutcomeAgainst`, `Objects/Unit.cpp:2261-2266`): a
+sitting player victim is crit when the white crit width is
+positive or the attacker is not a player (creatures and pets,
+C++ `IsCreature()`), checked right after the miss band. Rust
+`melee_swing` (`ai.rs`) applies the same gate over `crit_c`.
+Rear-arc rules (EXC-CBT-4) stay unmodeled. -/
+def whiteSittingCrit (inp : WhiteInputs) : Bool :=
+  inp.victimIsPlayer && inp.victimSitting
+    && (trunc100 inp.critChance > 0 || !inp.attackerIsPlayer)
+
 /-- CBT-15 white-swing outcome: one `Nat` roll in `0..9999`
 (Rust `urand(0, 9999)`, `ai.rs:2950`; C++ same,
 `Objects/Unit.cpp:2248`) walked through cumulative bands in the
@@ -638,10 +652,11 @@ order miss, dodge, parry, glancing, block, crit, crushing, else
 normal (Rust `ai.rs:2951-2965`; C++ :2253-2413, same order).
 Evading creature victims short-circuit before the roll (both).
 Bands with non-positive width, and parry/block under their
-creature flags, contribute nothing. EXC-CBT-3: C++ always crits
-a sitting player victim with positive crit chance (or any
-creature attacker) right after the miss band (:2262-2266); Rust
-has no sitting input. EXC-CBT-4: C++ suppresses dodge (player
+creature flags, contribute nothing. EXC-CBT-3 CLOSED by JEF-504a:
+C++ always crits a sitting player victim with positive crit
+chance (or any creature attacker) right after the miss band
+(:2262-2266); `victimSitting` carries the gate into
+`whiteOutcome` via `whiteSittingCrit`. EXC-CBT-4: C++ suppresses dodge (player
 victims only), parry, and block from behind via CBT-18
 (`HasInArc` with the default arc, `Objects/Object.cpp:1803-1828`);
 Rust white swings never test facing, so there is no
@@ -681,6 +696,7 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
     let wCrushing : Int :=
       crushingChance100 inp.attackerIsPlayer inp.skillDiff
     if r < wMiss then .miss
+    else if whiteSittingCrit inp then .crit
     else if r < wMiss + wDodge then .dodge
     else if r < wMiss + wDodge + wParry then .parry
     else if r < wMiss + wDodge + wParry + wGlancing then .glancing

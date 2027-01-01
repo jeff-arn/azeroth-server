@@ -126,6 +126,8 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.whiteOutcome_elemblock_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_glancing_pins
 #print axioms AzerothSpec.Combat.whiteOutcome_crushing_pins
+#print axioms AzerothSpec.Combat.whiteSittingCrit_gates
+#print axioms AzerothSpec.Combat.whiteOutcome_sitting_pins
 
 /-! ## CBT-3 melee-spell miss and hit chance -/
 #print axioms AzerothSpec.Combat.meleeSpellMiss_sitting
