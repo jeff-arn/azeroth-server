@@ -2979,14 +2979,21 @@ impl Map {
     }
 
     /// Critical chance: players read the percentage
-    /// field, creatures 5%, plus the defense-skill
-    /// adjustment.
+    /// field, creatures 5% plus their `MOD_CRIT_PERCENT`
+    /// (52) aura sum (`Unit::GetUnitCriticalChance`,
+    /// `Unit.cpp:2800-2802`, JEF-342), plus the
+    /// defense-skill adjustment. Victim attacker-crit
+    /// auras (187/188) stay unmodeled (JEF-511).
     #[allow(clippy::cast_precision_loss)]
     fn unit_crit_chance(&self, attacker: ObjectGuid, victim: ObjectGuid) -> f32 {
         let mut crit = if attacker.is_player() {
             f32::from_bits(self.unit_value_u32(attacker, offsets::PLAYER_CRIT_PERCENTAGE))
         } else {
-            5.0
+            5.0 + self.total_aura_modifier(
+                attacker,
+                mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+                None,
+            ) as f32
         };
         let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
         #[allow(clippy::cast_precision_loss)]

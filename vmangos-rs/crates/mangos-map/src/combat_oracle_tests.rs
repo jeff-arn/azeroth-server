@@ -7352,3 +7352,62 @@ fn probe_341_heal_ignores_still_crits() {
         "IGNORE_MODS heal must still crit (150, true), got ({heal_amount}, {heal_crit})"
     );
 }
+
+// PARITY-PROBE JEF-342 (staged RED): creature melee crit reads attacker
+// MOD_CRIT_PERCENT (52). C++ `Unit::GetUnitCriticalChance`
+// (`Unit.cpp:2800-2802`): creature crit = 5 + aura52.
+// White-even creature-vs-creature (miss/dodge/parry/block 500 each,
+// crit 500, crush 0): roll 3000 is normal pre-fix, crit post-fix
+// (+10 aura => crit width 1500, band ends 3500).
+// RED pre-fix: normal; want crit.
+// Golden flips pre-enumerated: 0 (no existing combat.jsonl vector plants
+// attacker aura 52; 745 rows byte-identical expected on re-emit).
+#[test]
+fn probe_342_creature_crit_reads_attacker_aura() {
+    let roll = 3000u32;
+    let seed = seed_for_urand_roll(roll);
+    let stores = stores_with_creatures(&[(ATT_ENTRY, 60, 1, 0), (VIC_ENTRY, 60, 1, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_creature(&mut fix, ATT_ENTRY, bystander, PX, PY, PZ, 0.0);
+    let victim = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    install_holders(
+        &mut fix.map,
+        attacker,
+        &[(
+            72_001,
+            mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+            10,
+            0,
+        )],
+    );
+    for guid in [attacker, victim] {
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, roll);
+    assert_eq!(
+        outcome, "crit",
+        "creature +10 aura52 at roll 3000 must crit, got {outcome}"
+    );
+}

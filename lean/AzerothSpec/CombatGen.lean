@@ -530,7 +530,7 @@ def whiteInputs (c : WhiteCase) : WhiteInputs :=
     miss, unitDodgeChance c.casting c.vicPlayer isTotem c.dodge,
     unitParryChance c.casting c.vicPlayer isTotem c.parry,
     unitBlockChance c.casting c.vicPlayer isTotem,
-    unitCritChance c.attPlayer c.vicPlayer c.crit skillDiff,
+    unitCritChance c.attPlayer c.vicPlayer c.crit skillDiff 0,
     c.vicFlags &&& 4 ≠ 0, c.vicFlags &&& 16 ≠ 0⟩
 
 /-- Effective band widths exactly as `whiteOutcome` applies them

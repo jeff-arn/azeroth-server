@@ -488,18 +488,21 @@ def unitBlockChance (isCasting isPlayer isTotem : Bool) : Rat :=
 
 /-- Melee critical chance in percent (Rust `unit_crit_chance`,
 `ai.rs:2712-2732`; C++ `GetUnitCriticalChance`,
-`Objects/Unit.cpp:2777-2820`): player field or creature `5`,
-plus the skill adjustment (`0.04`/point against players or
-uphill, `0.2` downhill against creatures), floored at `0`.
-`skillDiff` is weapon minus defense. EXC-CBT-11: C++ adds the
-victim's attacker melee/ranged crit auras (and reads the ranged
-field for ranged attacks); Rust omits both, and also omits the
-creature attacker's own `MOD_CRIT_PERCENT` (52) sum — those
-inputs do not exist here. C++ uses the capped difference in the
-`0.2` arm (:2815); under EXC-CBT-1 the two coincide. -/
+`Objects/Unit.cpp:2777-2820`): player field or creature `5`
+plus the attacker `MOD_CRIT_PERCENT` (52) sum (JEF-342;
+`Unit.cpp:2800-2802`, live `total_aura_modifier` on the
+creature attacker; the player arm already folds aura 52 into
+the materialized field), plus the skill adjustment
+(`0.04`/point against players or uphill, `0.2` downhill
+against creatures), floored at `0`. `skillDiff` is weapon
+minus defense. EXC-CBT-11: C++ adds the victim's attacker
+melee/ranged crit auras (and reads the ranged field for ranged
+attacks); Rust omits both (JEF-511) — only the victim side is
+missing now. C++ uses the capped difference in the `0.2` arm
+(:2815); under EXC-CBT-1 the two coincide. -/
 def unitCritChance (attackerIsPlayer victimIsPlayer : Bool)
-    (playerField : Rat) (skillDiff : Int) : Rat :=
-  let base : Rat := if attackerIsPlayer then playerField else 5
+    (playerField : Rat) (skillDiff : Int) (attackerCritBonus : Int) : Rat :=
+  let base : Rat := if attackerIsPlayer then playerField else 5 + (attackerCritBonus : Rat)
   let adj : Rat :=
     if victimIsPlayer || skillDiff > 0 then
       (skillDiff : Rat) * (1 / 25 : Rat)
