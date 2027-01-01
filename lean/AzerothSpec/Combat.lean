@@ -511,18 +511,20 @@ def unitCritChance (attackerIsPlayer victimIsPlayer : Bool)
     else (skillDiff : Rat) * (1 / 5 : Rat)
   max (base + adj + (victimCritBonus : Rat)) 0
 
-/-- Glancing-blow band width in hundredths (Rust `ai.rs:2925-2931`;
-C++ `Objects/Unit.cpp:2313-2337`): player attackers against
-creature victims glance `(10 - 2 * skillDiff)` percent, clamped
-to `[0, 4000]`. `skillDiff` here is weapon minus victim max in
-Rust; C++ differences victim defense against the capped weapon
-skill (EXC-CBT-1 collapse) and additionally gates on non-ranged,
-non-spell, pet attackers allowed, pet/totem victims excluded —
-Rust has none of those gates, so pet attackers never glance and
-totem victims can be glanced. Recorded, not smoothed. -/
-def glancingChance100 (attackerIsPlayer victimIsPlayer : Bool)
-    (skillDiff : Int) : Int :=
-  if attackerIsPlayer && !victimIsPlayer then
+/-- Glancing-blow band width in hundredths (Rust `ai.rs:3556-3577`;
+C++ `Objects/Unit.cpp:2313-2337`): (player or pet) attackers against
+non-player, non-pet, non-totem victims glance `(10 - 2 * skillDiff)`
+percent, clamped to `[0, 4000]`. `skillDiff` here is weapon minus
+victim max in Rust; C++ differences victim defense against the
+capped weapon skill (EXC-CBT-1 collapse). JEF-344 ports the
+pet/totem eligibility gates (Rust `ai.rs` `attacker_is_pet` /
+`victim_is_pet` / `victim_is_totem`); the `attackerIsPet` input is
+shared with the JEF-513 crushing gate. C++ additionally gates on
+non-ranged, non-spell — recorded, not smoothed. -/
+def glancingChance100 (attackerIsPlayer attackerIsPet victimIsPlayer
+    victimIsPet victimIsTotem : Bool) (skillDiff : Int) : Int :=
+  if (attackerIsPlayer || attackerIsPet)
+      && !victimIsPlayer && !victimIsPet && !victimIsTotem then
     clampInt 0 4000 ((10 + (-skillDiff) * 2) * 100)
   else 0
 
@@ -545,16 +547,22 @@ def crushingChance100 (attackerIsPlayer : Bool)
 `meleeMissChance`/`unitDodgeChance`/etc. return them;
 `cappedSkillDiff` feeds only the parry adjustment (Rust
 extraction passes its single difference, EXC-CBT-1);
-`attackerSchoolIsNormal` is the attacker melee school NORMAL
-bit (template `damage_school == 0`; players always true at
-extraction, pets always true on the Rust thread);
+`attackerIsPet` is the managed-pet flag (`World.is_pet`; shared
+with the JEF-513 crushing gate); `attackerSchoolIsNormal` is the
+attacker melee school NORMAL bit (template `damage_school == 0`;
+players always true at extraction, pets always true on the Rust
+thread); `victimIsPet`/`victimIsTotem` are the victim managed-pet
+flag and the victim totem kind (`creature_type == 11`);
 `noParry`/`noBlock` are the victim creature `flags_extra` bits
 (`0x4`/`0x10`, false for players). -/
 structure WhiteInputs where
   evading : Bool
   attackerIsPlayer : Bool
+  attackerIsPet : Bool
   attackerSchoolIsNormal : Bool
   victimIsPlayer : Bool
+  victimIsPet : Bool
+  victimIsTotem : Bool
   victimLevel : Nat
   skillDiff : Int
   cappedSkillDiff : Int
@@ -659,7 +667,8 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
       let w := whiteParry100 inp
       if !inp.noParry && w > 0 then w else 0
     let wGlancing : Int :=
-      glancingChance100 inp.attackerIsPlayer inp.victimIsPlayer
+      glancingChance100 inp.attackerIsPlayer inp.attackerIsPet
+        inp.victimIsPlayer inp.victimIsPet inp.victimIsTotem
         inp.skillDiff
     let wBlock : Int :=
       let w := whiteBlock100 inp

@@ -49,8 +49,11 @@ is 500 hundredths wide and glancing/crushing are 0. -/
 def whiteFixture : WhiteInputs where
   evading := false
   attackerIsPlayer := false
+  attackerIsPet := false
   attackerSchoolIsNormal := true
   victimIsPlayer := false
+  victimIsPet := false
+  victimIsTotem := false
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
@@ -66,8 +69,11 @@ def whiteFixture : WhiteInputs where
 def whiteZeroFixture : WhiteInputs where
   evading := false
   attackerIsPlayer := false
+  attackerIsPet := false
   attackerSchoolIsNormal := true
   victimIsPlayer := false
+  victimIsPet := false
+  victimIsTotem := false
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
@@ -707,8 +713,8 @@ theorem unitCritChance_pins :
 /-! ## Glancing and crushing band widths -/
 
 /-- The glancing width always lies in `[0, 4000]` hundredths. -/
-theorem glancingChance100_bounds (a v : Bool) (d : Int) :
-    0 ≤ glancingChance100 a v d ∧ glancingChance100 a v d ≤ 4000 := by
+theorem glancingChance100_bounds (a p v q t : Bool) (d : Int) :
+    0 ≤ glancingChance100 a p v q t d ∧ glancingChance100 a p v q t d ≤ 4000 := by
   unfold glancingChance100
   split
   · exact clampInt_bounds (by norm_num)
@@ -718,16 +724,21 @@ theorem glancingChance100_bounds (a v : Bool) (d : Int) :
 creature, gone by 5 points uphill, at the 40 percent cap exactly
 15 points downhill and clamped beyond it (raw 42 percent at -16),
 clamped at 0 far uphill (raw -10 percent at 10), and no band at
-all for a creature attacker or a player victim. -/
+all for a plain creature attacker or a player victim. JEF-344
+eligibility pins: a pet attacker glances like a player, while pet
+and totem victims shut the band even for a player. -/
 theorem glancingChance100_pins :
-    glancingChance100 true false 0 = 1000 ∧
-      glancingChance100 true false 5 = 0 ∧
-        glancingChance100 true false (-15) = 4000 ∧
-          glancingChance100 true false (-16) = 4000 ∧
-            glancingChance100 true false 10 = 0 ∧
-              glancingChance100 false false 0 = 0 ∧
-                glancingChance100 true true 0 = 0 := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    glancingChance100 true false false false false 0 = 1000 ∧
+      glancingChance100 true false false false false 5 = 0 ∧
+        glancingChance100 true false false false false (-15) = 4000 ∧
+          glancingChance100 true false false false false (-16) = 4000 ∧
+            glancingChance100 true false false false false 10 = 0 ∧
+              glancingChance100 false false false false false 0 = 0 ∧
+                glancingChance100 true false true false false 0 = 0 ∧
+                  glancingChance100 false true false false false 0 = 1000 ∧
+                    glancingChance100 true false false true false 0 = 0 ∧
+                      glancingChance100 true false false false true 0 = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     norm_num [glancingChance100, clampInt]
 
 /-- The crushing width is never negative (EXC-CBT-13: the pet and

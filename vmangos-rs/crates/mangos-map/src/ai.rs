@@ -3553,7 +3553,23 @@ impl Map {
         }
         block_c = low_level_scale(block_c);
 
-        let glancing_c = if attacker.is_player() && !victim.is_player() {
+        // JEF-344: C++ `RollMeleeOutcomeAgainst` (`Unit.cpp:2313-2314`)
+        // glances only for (player || pet) attackers against non-player,
+        // non-pet, non-totem victims. Pets swing as `UNIT` guids tracked
+        // in the pets map (`HighGuid::PET` is never minted), so the
+        // managed-pet predicate is `self.is_pet`, matching the
+        // `melee_damage_school` thread (`ai.rs:3370`).
+        let attacker_is_pet = self.is_pet(attacker);
+        let victim_is_pet = self.is_pet(victim);
+        let victim_is_totem = self
+            .creatures
+            .get(&victim)
+            .is_some_and(|c| c.info.creature_type == CREATURE_TYPE_TOTEM);
+        let glancing_c = if (attacker.is_player() || attacker_is_pet)
+            && !victim.is_player()
+            && !victim_is_pet
+            && !victim_is_totem
+        {
             // (10 + (defense - weapon) * 2) percent.
             ((10 + (-skill_diff) * 2) * 100).clamp(0, 4000)
         } else {

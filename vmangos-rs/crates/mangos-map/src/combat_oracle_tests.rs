@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 755;
+const EXPECTED_VECTORS: u32 = 787;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1785,10 +1785,12 @@ fn check_white_outcome(
     let att_player: bool = req_bool!("att_player");
     let att_lvl = req_u32!("att_lvl");
     let att_school = req_u32!("att_school");
+    let att_pet: bool = req_bool!("att_pet");
     let vic_player: bool = req_bool!("vic_player");
     let vic_lvl = req_u32!("vic_lvl");
     let vic_flags = req_u32!("vic_flags");
     let vic_ctype = req_u32!("vic_ctype");
+    let vic_pet: bool = req_bool!("vic_pet");
     let evading: bool = req_bool!("evading");
     let casting: bool = req_bool!("casting");
     let dual: bool = req_bool!("dual");
@@ -1897,6 +1899,28 @@ fn check_white_outcome(
         PZ,
         0.0,
     );
+    // JEF-344: pet sides. A pet with a player flag (or vice versa)
+    // is an extraction breach; pets swing NORMAL on the shared
+    // thread (`melee_damage_school`), so a nonzero school plant
+    // with a pet attacker is a breach too.
+    if att_pet && att_player {
+        return ctx.fail(vec_tag(
+            id,
+            "att_pet with player attacker (extraction breach)",
+        ));
+    }
+    if vic_pet && vic_player {
+        return ctx.fail(vec_tag(
+            id,
+            "vic_pet with player victim (extraction breach)",
+        ));
+    }
+    if att_pet {
+        probe_344_make_pet(&mut fix, bystander, attacker);
+    }
+    if vic_pet {
+        probe_344_make_pet(&mut fix, bystander, victim);
+    }
     // EXC-CBT-12: attacker template school. Creatures swing
     // it; players are weapon-driven (always NORMAL on the
     // shared thread), so a nonzero plant with a player
@@ -1905,6 +1929,12 @@ fn check_white_outcome(
         return ctx.fail(vec_tag(
             id,
             &format!("att_school {att_school} out of range"),
+        ));
+    }
+    if att_pet && att_school != 0 {
+        return ctx.fail(vec_tag(
+            id,
+            "att_school with pet attacker (extraction breach)",
         ));
     }
     if att_player {
@@ -8163,4 +8193,141 @@ fn probe_343_white_block_needs_positive_base() {
         "zero-base block at roll 5200 must not block, got {outcome}"
     );
     assert_eq!(blocked, 0, "no blocked amount when the band is shut");
+}
+
+// PARITY-PROBE JEF-344 (staged RED): white-swing glancing pet/totem
+// eligibility gates. C++ `RollMeleeOutcomeAgainst`
+// (`Unit.cpp:2313-2337`) glances only for (player || pet) attackers
+// against non-player, non-pet, non-totem victims; Rust `melee_swing`
+// (`ai.rs:3556`) checks `attacker.is_player()` only, so pet attackers
+// never glance while pet/totem victims can be glanced. All three legs
+// run at level 60 even skill (skillDiff 0, glance width 1000).
+// Pet-attacker leg: pet vs creature: miss 500, dodge 500, parry 500,
+// glance 1000 post-fix at [1500,2500), block 500, crit 500. Roll 1600
+// blocks pre-fix, glances post-fix.
+// Pet-victim leg: player (crit field 5) vs pet: same bands; roll 1600
+// glances pre-fix, blocks post-fix.
+// Totem-victim leg: player (crit field 5) vs totem: miss 500, glance
+// 1000 pre-fix at [500,1500), crit 500; roll 600 glances pre-fix,
+// crits post-fix.
+// RED pre-fix: block / glancing / glancing; want glancing / block / crit.
+// Golden flips pre-enumerated: 0 moves on old vectors (all plant
+// att_pet/vic_pet false; the lone totem-victim fixture has a creature
+// attacker so its glance band is 0 both sides). 3 new fixtures pin the
+// gates (pet-attacker glance, pet-victim skip, totem-victim skip).
+fn probe_344_make_pet(fix: &mut Fixture, owner: ObjectGuid, guid: ObjectGuid) {
+    use crate::pets::PetState;
+    use mangos_db::pet::PET_TYPE_SUMMON;
+    fix.map.pets.insert(
+        guid,
+        PetState {
+            owner,
+            pet_number: 1,
+            pet_type: PET_TYPE_SUMMON,
+            created_by_spell: 0,
+            react_state: 0,
+            command_state: 0,
+            commanded_victim: None,
+            action_bar: [(0, 0); 10],
+            spells: Vec::new(),
+            teach_spells: Vec::new(),
+            loyalty_points: 0,
+            training_points: 0,
+            reset_talents_cost: 0,
+            reset_talents_time: 0,
+            enabled: true,
+        },
+    );
+}
+
+/// JEF-344 scene: single main-hand swing wired at `roll`. `att_player`
+/// selects a player attacker (crit field pinned 5.0) or a pet attacker
+/// (creature + `PetState`); `vic_pet` registers the creature victim as
+/// a pet; `vic_ctype` plants the victim template kind (11 = totem).
+#[allow(clippy::too_many_lines)]
+fn probe_344_scene(
+    att_player: bool,
+    vic_pet: bool,
+    vic_ctype: u32,
+    roll: u32,
+) -> (Fixture, ObjectGuid) {
+    let seed = seed_for_urand_roll(roll);
+    let stores = stores_with_creatures(&[(ATT_ENTRY, 60, 1, 0), (VIC_ENTRY, 60, vic_ctype, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = if att_player {
+        spawn_player(&mut fix, CASTER_GUID, 60, PX, PY, PZ, 0.0)
+    } else {
+        spawn_creature(&mut fix, ATT_ENTRY, bystander, PX, PY, PZ, 0.0)
+    };
+    let victim = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    if !att_player {
+        probe_344_make_pet(&mut fix, bystander, attacker);
+    }
+    if vic_pet {
+        probe_344_make_pet(&mut fix, bystander, victim);
+    }
+    if att_player {
+        let entry = fix.map.players.get_mut(&attacker).expect("attacker");
+        entry
+            .player
+            .unit
+            .values()
+            .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, 5.0);
+    }
+    for guid in [attacker, victim] {
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+        fix.map
+            .unit_base_mut(guid)
+            .expect("unit")
+            .values()
+            .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    }
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    (fix, attacker)
+}
+
+#[test]
+fn probe_344_pet_attacker_glances() {
+    let (mut fix, attacker) = probe_344_scene(false, false, 1, 1600);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 1600);
+    assert_eq!(
+        outcome, "glancing",
+        "pet attacker at roll 1600 must glance, got {outcome}"
+    );
+}
+
+#[test]
+fn probe_344_pet_victim_no_glance() {
+    let (mut fix, attacker) = probe_344_scene(true, true, 1, 1600);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 1600);
+    assert_eq!(
+        outcome, "block",
+        "pet victim at roll 1600 must not glance (block band), got {outcome}"
+    );
+}
+
+#[test]
+fn probe_344_totem_victim_no_glance() {
+    let (mut fix, attacker) = probe_344_scene(true, false, 11, 600);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 600);
+    assert_eq!(
+        outcome, "crit",
+        "totem victim at roll 600 must not glance (crit band), got {outcome}"
+    );
 }

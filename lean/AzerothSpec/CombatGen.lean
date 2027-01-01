@@ -497,10 +497,15 @@ structure WhiteCase where
   /-- Attacker template `damage_school` id (0 NORMAL; the
   elemblock fixture plants 2 FIRE). -/
   attSchool : Nat
+  /-- Attacker is a managed pet (`World.is_pet`; JEF-344, shared
+  with the JEF-513 crushing gate). -/
+  attPet : Bool
   vicPlayer : Bool
   vicLvl : Nat
   vicFlags : Nat
   vicCtype : Nat
+  /-- Victim is a managed pet (JEF-344 glancing exclusion). -/
+  vicPet : Bool
   evading : Bool
   casting : Bool
   dual : Bool
@@ -517,7 +522,8 @@ structure WhiteCase where
 real `meleeMissChance`, avoidance/crit through the real `unitDodgeChance`
 et al (so creature-fixed values and casting zeroes come from the model,
 not the golden field echoes), capped diff collapsed per EXC-CBT-1,
-school bit from the template id (`attSchool == 0`; EXC-CBT-12). -/
+school bit from the template id (`attSchool == 0`; EXC-CBT-12),
+pet/totem gates from `attPet`/`vicPet`/`vicCtype` (JEF-344). -/
 def whiteInputs (c : WhiteCase) : WhiteInputs :=
   let skillDiff := (c.attLvl : Int) * 5 - (c.vicLvl : Int) * 5
   let weaponBonus := c.hitAmounts.foldl (· + ·) 0
@@ -525,7 +531,8 @@ def whiteInputs (c : WhiteCase) : WhiteInputs :=
   let miss := meleeMissChance c.vicPlayer skillDiff c.dual c.vicLvl
     weaponBonus v184
   let isTotem := !c.vicPlayer && c.vicCtype = 11
-  ⟨c.evading, c.attPlayer, c.attSchool == 0, c.vicPlayer, c.vicLvl,
+  ⟨c.evading, c.attPlayer, c.attPet, c.attSchool == 0, c.vicPlayer,
+    c.vicPet, isTotem, c.vicLvl,
     skillDiff, skillDiff,
     miss, unitDodgeChance c.casting c.vicPlayer isTotem c.dodge,
     unitParryChance c.casting c.vicPlayer isTotem c.parry,
@@ -540,7 +547,8 @@ def whiteEffWidths (inp : WhiteInputs) : List Int :=
   let wDodge := whiteDodge100 inp
   let wParry := whiteParry100 inp
   let wGlancing :=
-    glancingChance100 inp.attackerIsPlayer inp.victimIsPlayer inp.skillDiff
+    glancingChance100 inp.attackerIsPlayer inp.attackerIsPet
+      inp.victimIsPlayer inp.victimIsPet inp.victimIsTotem inp.skillDiff
   let wBlock := whiteBlock100 inp
   let wCrit := trunc100 inp.critChance
   let wCrushing :=
@@ -591,10 +599,12 @@ def whitePayload (c : WhiteCase) (roll : Nat)
     jObj [("att_player", jBool c.attPlayer),
       ("att_lvl", toString c.attLvl),
       ("att_school", toString c.attSchool),
+      ("att_pet", jBool c.attPet),
       ("vic_player", jBool c.vicPlayer),
       ("vic_lvl", toString c.vicLvl),
       ("vic_flags", toString c.vicFlags),
       ("vic_ctype", toString c.vicCtype),
+      ("vic_pet", jBool c.vicPet),
       ("evading", jBool c.evading), ("casting", jBool c.casting),
       ("dual", jBool c.dual),
       ("dodge", jRat c.dodge), ("parry", jRat c.parry),
@@ -619,58 +629,70 @@ def whitePayload (c : WhiteCase) (roll : Nat)
     c.pins)
 
 def whiteFixtures : List WhiteCase :=
-  [⟨false, 60, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-even"]⟩,
-    ⟨false, 60, 0, true, 60, 0, 1, false, false, false, 0, 0, 0, 5, 2000,
-      [5], [], ["white-zero"]⟩,
-    ⟨false, 60, 0, false, 60, 0, 1, false, true, false, 0, 0, 0, 5, 20,
-      [], [], ["white-casting"]⟩,
-    ⟨false, 60, 0, false, 60, 0, 11, false, false, false, 0, 0, 0, 5, 20,
-      [], [], ["white-totem"]⟩,
-    ⟨false, 55, 0, true, 60, 0, 1, false, false, false, 10, 8, 0, 5, 2000,
-      [], [], ["white-player-vic"]⟩,
-    ⟨true, 60, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-glance"]⟩,
-    ⟨true, 55, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-glance-cap"]⟩,
-    ⟨true, 60, 0, false, 55, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-glance-zero"]⟩,
-    ⟨true, 60, 0, true, 60, 0, 1, false, false, false, 5, 5, 0, 5, 2000,
-      [], [], ["white-glance-pvp"]⟩,
-    ⟨false, 60, 0, false, 57, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-crush-edge"]⟩,
-    ⟨false, 60, 0, false, 55, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-crush"]⟩,
-    ⟨false, 60, 0, false, 58, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-crush-zero"]⟩,
-    ⟨false, 60, 0, false, 60, 4, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-no-parry"]⟩,
-    ⟨false, 60, 0, false, 60, 16, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-no-block"]⟩,
-    ⟨false, 60, 0, false, 60, 0, 1, true, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-evade"]⟩,
-    ⟨false, 60, 0, false, 5, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-lowlevel"]⟩,
-    ⟨true, 60, 0, false, 60, 0, 1, false, false, true, 5, 5, 5, 5, 20,
-      [], [], ["white-dual"]⟩,
-    ⟨true, 60, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 20, 20,
-      [], [], ["white-crit-field"]⟩,
-    ⟨false, 1, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-miss-clamp"]⟩,
-    ⟨false, 55, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-parry-deep"]⟩,
-    ⟨false, 60, 0, false, 55, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-block-small"]⟩,
-    ⟨false, 50, 0, true, 60, 0, 1, false, false, false, 5, 5, 0, 5, 2000,
-      [], [], ["white-block-player"]⟩,
-    ⟨false, 60, 0, true, 60, 0, 1, false, true, false, 10, 8, 0, 5, 2000,
-      [], [], ["white-casting-player"]⟩,
-    ⟨false, 60, 0, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [5], [], ["white-miss-zero"]⟩,
+  [⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-even"]⟩,
+    ⟨false, 60, 0, false, true, 60, 0, 1, false, false, false, false,
+      0, 0, 0, 5, 2000, [5], [], ["white-zero"]⟩,
+    ⟨false, 60, 0, false, false, 60, 0, 1, false, false, true, false,
+      0, 0, 0, 5, 20, [], [], ["white-casting"]⟩,
+    ⟨false, 60, 0, false, false, 60, 0, 11, false, false, false, false,
+      0, 0, 0, 5, 20, [], [], ["white-totem"]⟩,
+    ⟨false, 55, 0, false, true, 60, 0, 1, false, false, false, false,
+      10, 8, 0, 5, 2000, [], [], ["white-player-vic"]⟩,
+    ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-glance"]⟩,
+    ⟨true, 55, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-glance-cap"]⟩,
+    ⟨true, 60, 0, false, false, 55, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-glance-zero"]⟩,
+    ⟨true, 60, 0, false, true, 60, 0, 1, false, false, false, false,
+      5, 5, 0, 5, 2000, [], [], ["white-glance-pvp"]⟩,
+    -- JEF-344: pet attacker glances like a player (even skill,
+    -- same bands as `white-glance`).
+    ⟨false, 60, 0, true, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-glance-pet"]⟩,
+    -- JEF-344: pet victim shuts the glance band (glance-band
+    -- rolls fall through to block).
+    ⟨true, 60, 0, false, false, 60, 0, 1, true, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-glance-pet-victim"]⟩,
+    -- JEF-344: totem victim shuts the glance band (glance-band
+    -- rolls fall through to crit).
+    ⟨true, 60, 0, false, false, 60, 0, 11, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-glance-totem-victim"]⟩,
+    ⟨false, 60, 0, false, false, 57, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-crush-edge"]⟩,
+    ⟨false, 60, 0, false, false, 55, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-crush"]⟩,
+    ⟨false, 60, 0, false, false, 58, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-crush-zero"]⟩,
+    ⟨false, 60, 0, false, false, 60, 4, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-no-parry"]⟩,
+    ⟨false, 60, 0, false, false, 60, 16, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-no-block"]⟩,
+    ⟨false, 60, 0, false, false, 60, 0, 1, false, true, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-evade"]⟩,
+    ⟨false, 60, 0, false, false, 5, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-lowlevel"]⟩,
+    ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, true,
+      5, 5, 5, 5, 20, [], [], ["white-dual"]⟩,
+    ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 20, 20, [], [], ["white-crit-field"]⟩,
+    ⟨false, 1, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-miss-clamp"]⟩,
+    ⟨false, 55, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-parry-deep"]⟩,
+    ⟨false, 60, 0, false, false, 55, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-block-small"]⟩,
+    ⟨false, 50, 0, false, true, 60, 0, 1, false, false, false, false,
+      5, 5, 0, 5, 2000, [], [], ["white-block-player"]⟩,
+    ⟨false, 60, 0, false, true, 60, 0, 1, false, false, true, false,
+      10, 8, 0, 5, 2000, [], [], ["white-casting-player"]⟩,
+    ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [5], [], ["white-miss-zero"]⟩,
     -- EXC-CBT-12: white-even with a FIRE-template attacker; the
     -- block band drops out and block-band rolls crit instead.
-    ⟨false, 60, 2, false, 60, 0, 1, false, false, false, 5, 5, 5, 5, 20,
-      [], [], ["white-elemblock"]⟩]
+    ⟨false, 60, 2, false, false, 60, 0, 1, false, false, false, false,
+      5, 5, 5, 5, 20, [], [], ["white-elemblock"]⟩]
 
 def whitePayloads : List (String × String × String × List String) :=
   whiteFixtures.flatMap fun c =>
