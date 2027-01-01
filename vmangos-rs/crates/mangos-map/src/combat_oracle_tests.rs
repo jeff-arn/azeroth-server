@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 835;
+const EXPECTED_VECTORS: u32 = 893;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1837,6 +1837,12 @@ fn check_white_outcome(
     let vic_behind: bool = req_bool!("vic_behind");
     let evading: bool = req_bool!("evading");
     let casting: bool = req_bool!("casting");
+    // JEF-510: stunned victims read 0 on every avoidance
+    // (`Unit.cpp:2691-2775`); the stun bit rides the shared
+    // unit state (`UNIT_STATE_STUNNED`), planted below.
+    // `UNIT_STATE_PENDING_STUNNED` has no Rust counterpart
+    // (named residual, not staged).
+    let vic_stunned: bool = req_bool!("vic_stunned");
     let dual: bool = req_bool!("dual");
     let dodge = req_rat!("dodge");
     let parry = req_rat!("parry");
@@ -1866,6 +1872,40 @@ fn check_white_outcome(
     let vic184_holders = match get(inj, "vic184_holders") {
         Ok(v) => match as_arr(v, "vic184_holders") {
             Ok(items) => match parse_holders(items, "vic184_holders") {
+                Ok(h) => h,
+                Err(err) => return ctx.fail(vec_tag(id, &err)),
+            },
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    // JEF-510: creature avoidance auras (`MOD_DODGE/PARRY/BLOCK_PERCENT`,
+    // auras 49/47/51; `Unit.cpp:2691-2775`). Installed on the victim
+    // like the 184 holders; the DRT cross-check is self-pinning (a
+    // wrong aura id would not move the band the Lean side predicts).
+    let dodge_holders = match get(inj, "dodge_holders") {
+        Ok(v) => match as_arr(v, "dodge_holders") {
+            Ok(items) => match parse_holders(items, "dodge_holders") {
+                Ok(h) => h,
+                Err(err) => return ctx.fail(vec_tag(id, &err)),
+            },
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let parry_holders = match get(inj, "parry_holders") {
+        Ok(v) => match as_arr(v, "parry_holders") {
+            Ok(items) => match parse_holders(items, "parry_holders") {
+                Ok(h) => h,
+                Err(err) => return ctx.fail(vec_tag(id, &err)),
+            },
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let block_holders = match get(inj, "block_holders") {
+        Ok(v) => match as_arr(v, "block_holders") {
+            Ok(items) => match parse_holders(items, "block_holders") {
                 Ok(h) => h,
                 Err(err) => return ctx.fail(vec_tag(id, &err)),
             },
@@ -2014,6 +2054,11 @@ fn check_white_outcome(
     }
     install_holders(&mut fix.map, attacker, &hit_holders);
     install_holders(&mut fix.map, victim, &vic184_holders);
+    // JEF-510: creature avoidance auras ride the same holder store
+    // the fixed `unit_*_chance` fns sum over.
+    install_holders(&mut fix.map, victim, &dodge_holders);
+    install_holders(&mut fix.map, victim, &parry_holders);
+    install_holders(&mut fix.map, victim, &block_holders);
     // Chance fields (players only; creatures use fixed rules).
     if vic_player {
         let entry = fix.map.players.get_mut(&victim).expect("victim player");
@@ -2104,6 +2149,15 @@ fn check_white_outcome(
     }
     if casting {
         fix.map.casts.insert(victim, fabricated_cast(70001, victim));
+    }
+    // JEF-510: stunned victims read 0 on every avoidance
+    // (`Unit.cpp:2691-2775`). The bit rides the shared unit
+    // state both paths read through `victim_avoidance_zeroed`.
+    if vic_stunned {
+        fix.map
+            .unit_base_mut(victim)
+            .expect("victim base")
+            .add_unit_state(mangos_entities::unit::UNIT_STATE_STUNNED);
     }
     // Observer sees creature attackers (broadcast delivery).
     fix.map

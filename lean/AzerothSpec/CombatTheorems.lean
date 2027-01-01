@@ -644,55 +644,86 @@ theorem meleeMissChance_boss_victim_pin :
 
 /-! ## Unit dodge, parry, block, and crit chances -/
 
-/-- Dodge branch equations: casting zeroes it, players read their
-field, totems are 0, other creatures are the flat 5 (EXC-CBT-10:
-the oracle's aura and stun terms have no inputs here). -/
+/-- Dodge branch equations: casting or stun zeroes every victim,
+players read their field, totems are 0, other creatures add
+their aura-49 bonus to 5 floored at 0 (JEF-510 closes
+EXC-CBT-10 for this arm; pending-stun stays unmodeled). -/
 theorem unitDodgeChance_branches (t : Bool) (f : Rat) :
-    unitDodgeChance true true t f = 0 ∧
-      unitDodgeChance false true t f = f ∧
-        unitDodgeChance false false true f = 0 ∧
-          unitDodgeChance false false false f = 5 := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [unitDodgeChance]
+    unitDodgeChance true false true t f 10 = 0 ∧
+      unitDodgeChance false true false t f 10 = 0 ∧
+        unitDodgeChance false false true t f 10 = f ∧
+          unitDodgeChance false false false true f 10 = 0 ∧
+            unitDodgeChance false false false false f 0 = 5 ∧
+              unitDodgeChance false false false false f 10 = 15 ∧
+                unitDodgeChance false false false false f (-80) = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [unitDodgeChance]
 
-/-- Dodge stays in `[0, 100]` whenever the player field does. -/
-theorem unitDodgeChance_bounds (c p t : Bool) {f : Rat} (h0 : 0 ≤ f)
-    (h100 : f ≤ 100) :
-    0 ≤ unitDodgeChance c p t f ∧ unitDodgeChance c p t f ≤ 100 := by
+/-- Dodge is nonnegative whenever the player field is (the
+creature arm floors at 0; no upper clamp exists on either
+side, matching the oracle). -/
+theorem unitDodgeChance_bounds (c s p t : Bool) {f : Rat} (h0 : 0 ≤ f)
+    (b : Int) :
+    0 ≤ unitDodgeChance c s p t f b := by
   unfold unitDodgeChance
-  split_ifs <;> constructor <;> linarith
+  split_ifs with h1 h2 h3
+  · norm_num
+  · exact h0
+  · norm_num
+  · exact le_max_right _ _
 
-/-- Parry branch equations, same shape as dodge (EXC-CBT-10 as
-there). -/
+/-- Parry branch equations, same shape as dodge with the aura-47
+bonus (JEF-510 closes EXC-CBT-10 for this arm). -/
 theorem unitParryChance_branches (t : Bool) (f : Rat) :
-    unitParryChance true true t f = 0 ∧
-      unitParryChance false true t f = f ∧
-        unitParryChance false false true f = 0 ∧
-          unitParryChance false false false f = 5 := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [unitParryChance]
+    unitParryChance true false true t f 8 = 0 ∧
+      unitParryChance false true false t f 8 = 0 ∧
+        unitParryChance false false true t f 8 = f ∧
+          unitParryChance false false false true f 8 = 0 ∧
+            unitParryChance false false false false f 0 = 5 ∧
+              unitParryChance false false false false f 8 = 13 ∧
+                unitParryChance false false false false f (-80) = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [unitParryChance]
 
-/-- Parry stays in `[0, 100]` whenever the player field does. -/
-theorem unitParryChance_bounds (c p t : Bool) {f : Rat} (h0 : 0 ≤ f)
-    (h100 : f ≤ 100) :
-    0 ≤ unitParryChance c p t f ∧ unitParryChance c p t f ≤ 100 := by
+/-- Parry is nonnegative whenever the player field is (same
+floor, same missing upper clamp as dodge). -/
+theorem unitParryChance_bounds (c s p t : Bool) {f : Rat} (h0 : 0 ≤ f)
+    (b : Int) :
+    0 ≤ unitParryChance c s p t f b := by
   unfold unitParryChance
-  split_ifs <;> constructor <;> linarith
+  split_ifs with h1 h2 h3
+  · norm_num
+  · exact h0
+  · norm_num
+  · exact le_max_right _ _
 
-/-- Block takes exactly two values: the flat creature 5 and 0
-everywhere else (players included — the shield inputs do not
-exist, EXC-CBT-10). -/
-theorem unitBlockChance_values (c p t : Bool) :
-    unitBlockChance c p t = 0 ∨ unitBlockChance c p t = 5 := by
-  cases c <;> cases p <;> cases t <;> norm_num [unitBlockChance]
+/-- Block pins: casting or stun zeroes every victim, players
+read 0 (the gated shield field has no model input), totems
+are 0, other creatures add their aura-51 bonus to 5 floored
+at 0 (JEF-510 closes EXC-CBT-10 for this arm). -/
+theorem unitBlockChance_values (t : Bool) (b : Int) :
+    unitBlockChance true false true t b = 0 ∧
+      unitBlockChance false true false t b = 0 ∧
+        unitBlockChance false false true t b = 0 ∧
+          unitBlockChance false false false true b = 0 ∧
+            unitBlockChance false false false false 0 = 5 ∧
+              unitBlockChance false false false false 6 = 11 ∧
+                unitBlockChance false false false false (-80) = 0 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [unitBlockChance]
 
-/-- Block bounds follow from the two values. -/
-theorem unitBlockChance_bounds (c p t : Bool) :
-    0 ≤ unitBlockChance c p t ∧ unitBlockChance c p t ≤ 5 := by
-  rcases unitBlockChance_values c p t with h | h <;> rw [h] <;> norm_num
+/-- Block is nonnegative on every arm (the creature arm floors
+at 0; the player/totem/zeroed arms are exactly 0). -/
+theorem unitBlockChance_bounds (c s p t : Bool) (b : Int) :
+    0 ≤ unitBlockChance c s p t b := by
+  unfold unitBlockChance
+  split_ifs with h1 h2 h3
+  · norm_num
+  · norm_num
+  · norm_num
+  · exact le_max_right _ _
 
-/-- Player block chance is always 0, casting or not. -/
-theorem unitBlockChance_player (c t : Bool) :
-    unitBlockChance c true t = 0 := by
-  simp [unitBlockChance]
+/-- Player block chance is always 0, casting or stunned or not. -/
+theorem unitBlockChance_player (c s t : Bool) (b : Int) :
+    unitBlockChance c s true t b = 0 := by
+  cases c <;> cases s <;> simp [unitBlockChance]
 
 /-- Melee crit is floored at 0 percent for every field value,
 skill difference, attacker aura bonus, and victim aura bonus. -/

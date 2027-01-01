@@ -2869,10 +2869,34 @@ impl Map {
         miss.clamp(0.0, 60.0)
     }
 
-    /// Dodge chance: players read the percentage
-    /// field (set at materialization), creatures 5%.
-    fn unit_dodge_chance(&self, guid: ObjectGuid) -> f32 {
+    /// Victim avoidance zero gate (JEF-510, EXC-CBT-10):
+    /// every victim reads 0 avoidance while a non-melee
+    /// cast runs or while stunned (`Unit.cpp:2693`,
+    /// `:2712`, `:2738`). The `casts` map holds no melee
+    /// casts — the next-swing slot lives in `melee_spells`,
+    /// never in `casts` (`cast.rs:321-324`) — so the map
+    /// read is the non-melee arm (`SpellCaster.cpp:1727-1745`,
+    /// channeled/autorepeat/delayed refinements unmodeled).
+    /// `UNIT_STATE_STUNNED` rides the shared unit state;
+    /// `UNIT_STATE_PENDING_STUNNED` (`UnitDefines.h:421`)
+    /// has no Rust counterpart — named residual, not modeled.
+    fn victim_avoidance_zeroed(&self, guid: ObjectGuid) -> bool {
         if self.casts.contains_key(&guid) {
+            return true;
+        }
+        self.unit_base(guid)
+            .is_some_and(|u| u.has_unit_state(mangos_entities::unit::UNIT_STATE_STUNNED))
+    }
+
+    /// Dodge chance (`Unit::GetUnitDodgeChance`,
+    /// `Unit.cpp:2691-2708`): 0 while casting or stunned,
+    /// else the player percentage field, else 0 for totems,
+    /// else 5.0 plus the creature `MOD_DODGE_PERCENT` (49)
+    /// aura sum, floored at 0. Player arm untouched (DRV
+    /// territory).
+    #[allow(clippy::cast_precision_loss)]
+    fn unit_dodge_chance(&self, guid: ObjectGuid) -> f32 {
+        if self.victim_avoidance_zeroed(guid) {
             return 0.0;
         }
         if guid.is_player() {
@@ -2884,13 +2908,24 @@ impl Map {
         {
             0.0
         } else {
-            5.0
+            (5.0 + self.total_aura_modifier(
+                guid,
+                mangos_spells::defines::aura::MOD_DODGE_PERCENT,
+                None,
+            ) as f32)
+                .max(0.0)
         }
     }
 
-    /// Parry chance.
+    /// Parry chance (`Unit::GetUnitParryChance`,
+    /// `Unit.cpp:2710-2734`): same victim-zero gate as
+    /// dodge; creature arm 5.0 plus the `MOD_PARRY_PERCENT`
+    /// (47) aura sum, floored at 0. Player `CanParry` +
+    /// parry-weapon gates stay folded into the field read
+    /// (no new inputs — DRV territory).
+    #[allow(clippy::cast_precision_loss)]
     fn unit_parry_chance(&self, guid: ObjectGuid) -> f32 {
-        if self.casts.contains_key(&guid) {
+        if self.victim_avoidance_zeroed(guid) {
             return 0.0;
         }
         if guid.is_player() {
@@ -2902,14 +2937,20 @@ impl Map {
         {
             0.0
         } else {
-            5.0
+            (5.0 + self.total_aura_modifier(
+                guid,
+                mangos_spells::defines::aura::MOD_PARRY_PERCENT,
+                None,
+            ) as f32)
+                .max(0.0)
         }
     }
 
-    /// Block chance: players run the gated
-    /// field read (C++ `GetUnitBlockChance`
-    /// player arm, `Unit.cpp:2741-2763`) — the
-    /// `can_block` latch plus a live unbroken
+    /// Block chance (`Unit::GetUnitBlockChance`,
+    /// `Unit.cpp:2736-2775`, JEF-510 EXC-CBT-10): same
+    /// victim-zero gate as dodge/parry; players run the
+    /// gated field read (C++ player arm, `Unit.cpp:2741-2763`)
+    /// — the `can_block` latch plus a live unbroken
     /// offhand shield with a Block value, then
     /// `PLAYER_BLOCK_PERCENTAGE`. No sheath
     /// model exists in Rust (C++ reads 0 for
@@ -2917,10 +2958,12 @@ impl Map {
     /// and the feral-form `OFF_ATTACK` arm
     /// (`SharedDefines.h:1469`) is not sensed,
     /// so both stay open residuals on the
-    /// closed EXC-DRV-6; creatures keep the
-    /// fixed arm.
+    /// closed EXC-DRV-6; creatures add the
+    /// `MOD_BLOCK_PERCENT` (51) aura sum to 5.0,
+    /// floored at 0.
+    #[allow(clippy::cast_precision_loss)]
     fn unit_block_chance(&self, guid: ObjectGuid) -> f32 {
-        if self.casts.contains_key(&guid) {
+        if self.victim_avoidance_zeroed(guid) {
             return 0.0;
         }
         if guid.is_player() {
@@ -2940,7 +2983,12 @@ impl Map {
         {
             0.0
         } else {
-            5.0
+            (5.0 + self.total_aura_modifier(
+                guid,
+                mangos_spells::defines::aura::MOD_BLOCK_PERCENT,
+                None,
+            ) as f32)
+                .max(0.0)
         }
     }
 
@@ -7098,6 +7146,127 @@ mod tests {
             (eqsp_strength(&map, guid) - before).abs() < 1e-6,
             "strength must restore, {before} -> {}",
             eqsp_strength(&map, guid),
+        );
+    }
+
+    // PARITY-PROBE JEF-510 EXC-CBT-10 (staged RED, fixer adopts):
+    // creature victims must add their MOD_DODGE/PARRY/BLOCK_PERCENT
+    // aura sums to the flat 5.0 (floored at 0), and every victim
+    // must read 0 while stunned (`Unit.cpp:2691-2775`).
+    const CBT10_DODGE_SPELL: u32 = 91_010;
+    const CBT10_PARRY_SPELL: u32 = 91_011;
+    const CBT10_BLOCK_SPELL: u32 = 91_012;
+
+    fn cbt10_creature_victim(stores: WorldStores) -> (Map, ObjectGuid) {
+        let (mut map, _) = drv_probe_map(stores);
+        let creature = drv15_spawn_creature();
+        let victim = creature.unit.guid();
+        assert!(!victim.is_player(), "fixture must be a creature");
+        map.creatures.insert(victim, creature);
+        (map, victim)
+    }
+
+    #[test]
+    fn probe_cbt10_creature_dodge_reads_aura() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            CBT10_DODGE_SPELL,
+            drv_aura_spell(CBT10_DODGE_SPELL, aura_type::MOD_DODGE_PERCENT, 10, 0),
+        );
+        let (mut map, victim) = cbt10_creature_victim(stores);
+        map.apply_aura_by_id(victim, CBT10_DODGE_SPELL, victim);
+        let chance = map.unit_dodge_chance(victim);
+        assert!(
+            (chance - 15.0).abs() < 1e-6,
+            "creature dodge must add aura 49 (+10 to 5.0), got {chance}"
+        );
+    }
+
+    #[test]
+    fn probe_cbt10_creature_parry_reads_aura() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            CBT10_PARRY_SPELL,
+            drv_aura_spell(CBT10_PARRY_SPELL, aura_type::MOD_PARRY_PERCENT, 8, 0),
+        );
+        let (mut map, victim) = cbt10_creature_victim(stores);
+        map.apply_aura_by_id(victim, CBT10_PARRY_SPELL, victim);
+        let chance = map.unit_parry_chance(victim);
+        assert!(
+            (chance - 13.0).abs() < 1e-6,
+            "creature parry must add aura 47 (+8 to 5.0), got {chance}"
+        );
+    }
+
+    #[test]
+    fn probe_cbt10_creature_block_reads_aura() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            CBT10_BLOCK_SPELL,
+            drv_aura_spell(CBT10_BLOCK_SPELL, aura_type::MOD_BLOCK_PERCENT, 6, 0),
+        );
+        let (mut map, victim) = cbt10_creature_victim(stores);
+        map.apply_aura_by_id(victim, CBT10_BLOCK_SPELL, victim);
+        let chance = map.unit_block_chance(victim);
+        assert!(
+            (chance - 11.0).abs() < 1e-6,
+            "creature block must add aura 51 (+6 to 5.0), got {chance}"
+        );
+    }
+
+    #[test]
+    fn probe_cbt10_creature_avoidance_floors_at_zero() {
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            CBT10_DODGE_SPELL,
+            drv_aura_spell(CBT10_DODGE_SPELL, aura_type::MOD_DODGE_PERCENT, -80, 0),
+        );
+        let (mut map, victim) = cbt10_creature_victim(stores);
+        map.apply_aura_by_id(victim, CBT10_DODGE_SPELL, victim);
+        let chance = map.unit_dodge_chance(victim);
+        assert!(
+            (chance - 0.0).abs() < 1e-6,
+            "creature dodge must floor at 0 (5.0 - 80), got {chance}"
+        );
+    }
+
+    #[test]
+    fn probe_cbt10_stunned_victim_avoidance_zeroed() {
+        use mangos_entities::unit::UNIT_STATE_STUNNED;
+        let mut stores = WorldStores::empty();
+        stores.spells.spells.insert(
+            CBT10_DODGE_SPELL,
+            drv_aura_spell(CBT10_DODGE_SPELL, aura_type::MOD_DODGE_PERCENT, 10, 0),
+        );
+        stores.spells.spells.insert(
+            CBT10_PARRY_SPELL,
+            drv_aura_spell(CBT10_PARRY_SPELL, aura_type::MOD_PARRY_PERCENT, 8, 0),
+        );
+        stores.spells.spells.insert(
+            CBT10_BLOCK_SPELL,
+            drv_aura_spell(CBT10_BLOCK_SPELL, aura_type::MOD_BLOCK_PERCENT, 6, 0),
+        );
+        let (mut map, victim) = cbt10_creature_victim(stores);
+        map.apply_aura_by_id(victim, CBT10_DODGE_SPELL, victim);
+        map.apply_aura_by_id(victim, CBT10_PARRY_SPELL, victim);
+        map.apply_aura_by_id(victim, CBT10_BLOCK_SPELL, victim);
+        map.unit_base_mut(victim)
+            .expect("creature base")
+            .add_unit_state(UNIT_STATE_STUNNED);
+        let dodge = map.unit_dodge_chance(victim);
+        assert!(
+            (dodge - 0.0).abs() < 1e-6,
+            "stunned victim dodge must read 0 (Unit.cpp:2691-2694), got {dodge}"
+        );
+        let parry = map.unit_parry_chance(victim);
+        assert!(
+            (parry - 0.0).abs() < 1e-6,
+            "stunned victim parry must read 0 (Unit.cpp:2710-2714), got {parry}"
+        );
+        let block = map.unit_block_chance(victim);
+        assert!(
+            (block - 0.0).abs() < 1e-6,
+            "stunned victim block must read 0 (Unit.cpp:2736-2740), got {block}"
         );
     }
 

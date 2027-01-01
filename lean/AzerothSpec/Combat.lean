@@ -454,46 +454,53 @@ def meleeMissChance (victimIsPlayer : Bool) (fullSkillDiff : Int)
   clampRat 0 60 (scaled - (bonus1 + (victimAttackerMeleeHit : Rat)))
 
 /-- Unit dodge chance in percent (Rust `unit_dodge_chance`,
-`ai.rs:2625-2641`; C++ `GetUnitDodgeChance`,
-`Objects/Unit.cpp:2691-2708`): `0` while casting, else the
-materialized player field, else `5` for creatures (totems `0`).
-EXC-CBT-10: C++ zeroes dodge for stunned victims and adds the
-creature `MOD_DODGE_PERCENT` (49) aura sum (floored at `0`);
-Rust tests only its cast map (any active cast, a wider test than
-C++ non-melee-cast-or-stunned) and ignores both aura and stun.
+`ai.rs`; C++ `GetUnitDodgeChance`,
+`Objects/Unit.cpp:2691-2708`): `0` while casting or stunned,
+else the materialized player field, else `0` for totems, else
+`5` plus the creature `MOD_DODGE_PERCENT` (49) aura sum
+(floored at `0`; JEF-510 closes EXC-CBT-10 for this arm).
+Residuals: `UNIT_STATE_PENDING_STUNNED`
+(`UnitDefines.h:421`) has no Rust counterpart (named, not
+modeled); the Rust cast-map read is wider than C++
+non-melee-cast-or-stunned (any active cast zeroes).
 U5: whether the Rust percentage fields are maintained with aura
 changes decides how far the player arm tracks C++. -/
-def unitDodgeChance (isCasting isPlayer isTotem : Bool)
-    (playerField : Rat) : Rat :=
-  if isCasting then 0
+def unitDodgeChance (isCasting isStunned isPlayer isTotem : Bool)
+    (playerField : Rat) (creatureBonus : Int) : Rat :=
+  if isCasting || isStunned then 0
   else if isPlayer then playerField
   else if isTotem then 0
-  else 5
+  else max (5 + (creatureBonus : Rat)) 0
 
 /-- Unit parry chance in percent (Rust `unit_parry_chance`,
-`ai.rs:2643-2660`; C++ `GetUnitParryChance`,
-`Objects/Unit.cpp:2710-2734`): same shape as dodge. EXC-CBT-10
-applies as there (`MOD_PARRY_PERCENT`, stun); the C++ player arm
-additionally needs `CanParry()` and a parry weapon, which in
-Rust must already be folded into the field/extraction. -/
-def unitParryChance (isCasting isPlayer isTotem : Bool)
-    (playerField : Rat) : Rat :=
-  if isCasting then 0
+`ai.rs`; C++ `GetUnitParryChance`,
+`Objects/Unit.cpp:2710-2734`): same shape as dodge with the
+creature `MOD_PARRY_PERCENT` (47) aura sum (JEF-510 closes
+EXC-CBT-10 for this arm; same pending-stun residual). The C++
+player arm additionally needs `CanParry()` and a parry weapon,
+which in Rust must already be folded into the field/extraction. -/
+def unitParryChance (isCasting isStunned isPlayer isTotem : Bool)
+    (playerField : Rat) (creatureBonus : Int) : Rat :=
+  if isCasting || isStunned then 0
   else if isPlayer then playerField
   else if isTotem then 0
-  else 5
+  else max (5 + (creatureBonus : Rat)) 0
 
 /-- Unit block chance in percent (Rust `unit_block_chance`,
-`ai.rs:2662-2675`; C++ `GetUnitBlockChance`,
-`Objects/Unit.cpp:2736-2775`): players are `0` (no shield
-detection yet), creatures `5`, totems and casting units `0`.
-EXC-CBT-10 applies (`MOD_BLOCK_PERCENT`, stun); the C++ player
-arm (shield equipped and unbroken, sheath state, field value)
-has no Rust counterpart inputs, so there is no field parameter. -/
-def unitBlockChance (isCasting isPlayer isTotem : Bool) : Rat :=
-  if isCasting || isPlayer then 0
+`ai.rs`; C++ `GetUnitBlockChance`,
+`Objects/Unit.cpp:2736-2775`): `0` while casting or stunned,
+`0` for players without the latched shield read, `0` for
+totems, else `5` plus the creature `MOD_BLOCK_PERCENT` (51)
+aura sum (floored at `0`; JEF-510 closes EXC-CBT-10 for this
+arm; same pending-stun residual). The C++ player arm (shield
+equipped and unbroken, sheath state, field value) reads the
+gated Rust field, so there is no field parameter. -/
+def unitBlockChance (isCasting isStunned isPlayer isTotem : Bool)
+    (creatureBonus : Int) : Rat :=
+  if isCasting || isStunned then 0
+  else if isPlayer then 0
   else if isTotem then 0
-  else 5
+  else max (5 + (creatureBonus : Rat)) 0
 
 /-- Melee critical chance in percent (Rust `unit_crit_chance`,
 `ai.rs`; C++ `GetUnitCriticalChance`,
