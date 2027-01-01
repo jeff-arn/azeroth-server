@@ -236,6 +236,10 @@ so `lake build` prints the full audit on every build.
 #print axioms AzerothSpec.Combat.rustSpellCritPercent_not_player
 #print axioms AzerothSpec.Combat.rustSpellCritPercent_zero_mods
 #print axioms AzerothSpec.Combat.rustSpellCritPercent_no_floor_pin
+#print axioms AzerothSpec.Combat.rustSpellCritPercent_aura57_71_add
+#print axioms AzerothSpec.Combat.rustSpellCritPercent_victim179_hits
+#print axioms AzerothSpec.Combat.rustSpellCritPercent_victim179_positive_drops
+#print axioms AzerothSpec.Combat.rustSpellCritPercent_shatter_adds
 #print axioms AzerothSpec.Combat.damageSpellCrit_gates
 #print axioms AzerothSpec.Combat.damageSpellCrit_of_roll_ge
 #print axioms AzerothSpec.Combat.damageSpellCrit_of_roll_lt

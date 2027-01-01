@@ -1864,26 +1864,54 @@ theorem spellCritFromIntellect_floor_pin :
   norm_num [spellCritFromIntellect, critData]
 
 /-- The Rust spell-crit percent for a non-player caster is the
-intellect value plus the `MOD_CRIT_PERCENT` sum, mods skipped
-(EXC-CBT-5: the oracle's school terms are not in this value). -/
+intellect value plus the store and roll-time terms, mods skipped
+(JEF-505: 57 plus school-masked 71, the victim 179 flat on
+non-positive spells, and the Shatter total). -/
 theorem rustSpellCritPercent_not_player (i : Bool) (mods : ModSums)
-    (f : Rat) (a : Int) :
-    rustSpellCritPercent false i mods f a = f + (a : Rat) := by
+    (f : Rat) (a57 a71 v179 : Int) (s : Rat) :
+    rustSpellCritPercent false i mods f a57 a71 v179 false s
+      = f + (a57 : Rat) + (a71 : Rat) + (v179 : Rat) + s := by
   simp [rustSpellCritPercent, moddedValue]
 
 /-- Zero mods make the Rust spell-crit percent the plain sum on
-either side of the gate. -/
+either side of the gate, the positive spell dropping the victim
+term. -/
 theorem rustSpellCritPercent_zero_mods (p i : Bool) (f : Rat)
-    (a : Int) :
-    rustSpellCritPercent p i ⟨0, 0⟩ f a = f + (a : Rat) := by
+    (a57 a71 v179 : Int) (s : Rat) :
+    rustSpellCritPercent p i ⟨0, 0⟩ f a57 a71 v179 true s
+      = f + (a57 : Rat) + (a71 : Rat) + s := by
   simp [rustSpellCritPercent, moddedValue_zero_mods]
 
 /-- No final floor on the Rust percent, pinned as-is: a -10 aura
 sum on a zero intellect value reads -10 (the roll against it
 simply never crits). -/
 theorem rustSpellCritPercent_no_floor_pin :
-    rustSpellCritPercent false false ⟨0, 0⟩ 0 (-10) = -10 := by
+    rustSpellCritPercent false false ⟨0, 0⟩ 0 (-10) 0 0 false 0
+      = -10 := by
   simp [rustSpellCritPercent, moddedValue]
+
+/-- JEF-505 composition: the live store reads 57 plus the
+school-masked 71 under zero mods. -/
+theorem rustSpellCritPercent_aura57_71_add :
+    rustSpellCritPercent true false ⟨0, 0⟩ 3 4 5 0 false 0 = 12 := by
+  norm_num [rustSpellCritPercent, moddedValue_zero_mods, spellModApply]
+
+/-- JEF-505 victim term: the 179 flat lands on a non-positive
+spell. -/
+theorem rustSpellCritPercent_victim179_hits {M : ModSums} :
+    rustSpellCritPercent true true M 3 0 0 6 false 0 = 9 := by
+  norm_num [rustSpellCritPercent, moddedValue]
+
+/-- JEF-505 victim term: a positive spell drops the 179 flat. -/
+theorem rustSpellCritPercent_victim179_positive_drops {M : ModSums} :
+    rustSpellCritPercent true true M 3 0 0 6 true 0 = 3 := by
+  norm_num [rustSpellCritPercent, moddedValue]
+
+/-- JEF-505 Shatter term: the frozen-victim script total lands in
+the percent. -/
+theorem rustSpellCritPercent_shatter_adds {M : ModSums} :
+    rustSpellCritPercent true true M 3 0 0 0 false 7 = 10 := by
+  norm_num [rustSpellCritPercent, moddedValue]
 
 /-- Damage crit gates, each one sufficient to refuse the roll: a
 DoT, a non-magic class (melee shown), the CANT_CRIT bit, and

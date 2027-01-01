@@ -1169,7 +1169,8 @@ impl Map {
             && spell.attributes_ex2 & 0x2000_0000 == 0
             && damage_f > 0.0
         {
-            let crit_chance = self.spell_crit_percent(caster, spell, applied_mods.as_deref_mut());
+            let crit_chance =
+                self.spell_crit_percent(caster, victim, spell, applied_mods.as_deref_mut());
             let roll = self.spell_rng().frand01() * 100.0;
             if roll < crit_chance {
                 crit = true;
@@ -2685,16 +2686,19 @@ impl Map {
     }
 
     /// Spell crit from the maintained per-school store
-    /// (`GetSpellCritPercent`, `Unit.h:439`) with the crit-chance
-    /// spellmod applied over it (`ApplySpellMod`,
+    /// (`GetSpellCritPercent`, `Unit.h:439`) plus the roll-time
+    /// victim and script terms, with the crit-chance spellmod
+    /// applied over the total (`ApplySpellMod`,
     /// `SPELLMOD_CRITICAL_CHANCE`, `Unit.cpp:5479-5480` — the C++
     /// order: the mod scales the aura-inclusive value). The store
-    /// carries intellect crit plus the aura-52 sum (EXC-CBT-5
-    /// inputs); the normal-school slot reads 0. Missing casters
-    /// keep the old live arms (players 0.0, others flat 5.0).
+    /// carries intellect crit plus the aura-57 sum plus the
+    /// school-masked aura-71 sum (JEF-505); the normal-school slot
+    /// reads 0. Missing casters keep the old live arms (players
+    /// 0.0, others flat 5.0).
     pub(crate) fn spell_crit_percent(
         &mut self,
         caster: ObjectGuid,
+        victim: ObjectGuid,
         spell: &SpellEntry,
         applied_mods: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
@@ -2706,14 +2710,93 @@ impl Map {
             .map_or(if caster.is_player() { 0.0 } else { 5.0 }, |unit| {
                 unit.spell_crit_chance[school]
             });
+        #[allow(clippy::cast_possible_wrap)]
+        let school_mask = 1i32 << school;
+        // Victim attacker-spell-crit flat on non-positive spells
+        // (`Unit::IsSpellCrit`, `Unit.cpp:5417-5421`; JEF-505).
+        let mut chance = stored;
+        if !spell.is_positive_spell() {
+            #[allow(clippy::cast_precision_loss)]
+            {
+                chance += self.total_aura_modifier(
+                    victim,
+                    aura_type::MOD_ATTACKER_SPELL_CRIT_CHANCE,
+                    Some(school_mask),
+                ) as f32;
+            }
+        }
+        // Scripted Shatter ranks on frozen victims
+        // (`Unit.cpp:5424-5461`; JEF-505).
+        chance += self.shatter_crit_bonus(caster, victim, spell);
         self.apply_spell_mod(
             caster,
             spell,
             spellmod::CRITICAL_CHANCE,
-            stored,
+            chance,
             true,
             applied_mods,
         )
+    }
+
+    /// Frozen check (`Unit::IsFrozen`, `Unit.h:812`): the FROZEN
+    /// aura state, set by Frost-school stun/root auras
+    /// (`SpellAuras.cpp:3456/3697`) and cleared when none remain.
+    /// Live scan — the bit is a pure function of the present
+    /// holders at every read site, so no maintained bit is kept.
+    fn is_frozen(&self, victim: ObjectGuid) -> bool {
+        self.aura_holders(victim).iter().any(|holder| {
+            holder
+                .effects
+                .iter()
+                .flatten()
+                .any(|e| e.aura_type == aura_type::MOD_STUN || e.aura_type == aura_type::MOD_ROOT)
+                && self
+                    .stores
+                    .spells
+                    .get(holder.spell_id)
+                    .is_some_and(|source| source.school == school::FROST)
+        })
+    }
+
+    /// Shatter script bonus in percent (`Unit::IsSpellCrit`,
+    /// `Unit.cpp:5424-5461`; JEF-505): each
+    /// `OVERRIDE_CLASS_SCRIPTS` aura on the caster whose spell
+    /// shares the crit spell's family contributes its rank bonus
+    /// (misc 849/910/911/912/913 → 10/20/30/40/50) when the victim
+    /// is frozen. The 1.10.2 `EffectItemType` guard is compiled
+    /// out at 1.12.1, so only the family match remains.
+    fn shatter_crit_bonus(
+        &self,
+        caster: ObjectGuid,
+        victim: ObjectGuid,
+        spell: &SpellEntry,
+    ) -> f32 {
+        if !self.is_frozen(victim) {
+            return 0.0;
+        }
+        let mut bonus = 0.0;
+        for holder in self.aura_holders(caster) {
+            let Some(source) = self.stores.spells.get(holder.spell_id) else {
+                continue;
+            };
+            if source.spell_family_name != spell.spell_family_name {
+                continue;
+            }
+            for eff in holder.effects.iter().flatten() {
+                if eff.aura_type != aura_type::OVERRIDE_CLASS_SCRIPTS {
+                    continue;
+                }
+                bonus += match eff.misc_value {
+                    849 => 10.0,
+                    910 => 20.0,
+                    911 => 30.0,
+                    912 => 40.0,
+                    913 => 50.0,
+                    _ => 0.0,
+                };
+            }
+        }
+        bonus
     }
 
     /// Stat word read oracle-true (`GetStat`, `Unit.h:390`: u32 ->
@@ -3113,7 +3196,7 @@ mod damage_log_tests {
     // post-fix store read off the normal-school zero arm.
     #[test]
     fn spell_crit_reads_raw_int_word() {
-        let (mut map, caster, _) = probe_map();
+        let (mut map, caster, victim) = probe_map();
         map.unit_base_mut(caster)
             .expect("caster base")
             .values()
@@ -3127,7 +3210,7 @@ mod damage_log_tests {
             school: school::FIRE,
             ..Default::default()
         };
-        let got = map.spell_crit_percent(caster, &spell, None);
+        let got = map.spell_crit_percent(caster, victim, &spell, None);
         let want = 300.0f32 / (10.0 * 60.0);
         assert!(
             (got - want).abs() < 0.01,

@@ -1835,6 +1835,7 @@ impl Map {
                             if spell.attributes_ex2 & 0x2000_0000 == 0 {
                                 let chance = self.spell_crit_percent(
                                     caster,
+                                    victim,
                                     spell,
                                     applied_mods.as_deref_mut(),
                                 );

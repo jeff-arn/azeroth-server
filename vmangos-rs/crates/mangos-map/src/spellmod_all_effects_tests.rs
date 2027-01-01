@@ -308,7 +308,7 @@ fn test_load(guid: u32) -> CharacterLoad {
     }
 }
 
-fn test_map(seed: u64) -> (Map, Arc<WorldStores>, ObjectGuid) {
+fn test_map(seed: u64) -> (Map, Arc<WorldStores>, ObjectGuid, ObjectGuid) {
     let infos = test_infos();
     let stores = Arc::new(mod_stores());
     let mut map = Map::new(
@@ -322,8 +322,11 @@ fn test_map(seed: u64) -> (Map, Arc<WorldStores>, ObjectGuid) {
     let caster = player.unit.guid();
     let respawns = mangos_world_data::spawn_support::RespawnTimes::default();
     map.add_player(player, &respawns, 1_800_000_000, 0);
+    let second = materialize(8, &infos);
+    let victim = second.unit.guid();
+    map.add_player(second, &respawns, 1_800_000_000, 0);
     let _ = map.drain_events();
-    (map, stores, caster)
+    (map, stores, caster, victim)
 }
 
 /// Directly-applied talent-stand-in holder: permanent
@@ -402,7 +405,7 @@ fn set_intellect(map: &mut Map, guid: ObjectGuid, value: u32) {
 
 #[test]
 fn all_effects_scales_effect_value_with_caster() {
-    let (mut map, stores, caster) = test_map(11);
+    let (mut map, stores, caster, _) = test_map(11);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
     let plain = map.effect_value_bp(&spell, 0, 60, None, None, None);
     push_all_mod(&mut map, caster, 0);
@@ -420,7 +423,7 @@ fn all_effects_scales_effect_value_with_caster() {
 
 #[test]
 fn all_effects_skipped_without_caster() {
-    let (mut map, stores, _) = test_map(12);
+    let (mut map, stores, _, _) = test_map(12);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
     let plain = map.effect_value_bp(&spell, 0, 60, None, None, None);
     // `effect_value` is the target-only path (null unit).
@@ -433,7 +436,7 @@ fn all_effects_skipped_without_caster() {
 
 #[test]
 fn all_effects_ignores_family_mismatch() {
-    let (mut map, stores, caster) = test_map(13);
+    let (mut map, stores, caster, _) = test_map(13);
     push_all_mod(&mut map, caster, 0);
     let spell = stores.spells.get(OFF_SPELL).expect("off spell").clone();
     let plain = map.effect_value_bp(&spell, 0, 60, None, None, None);
@@ -448,7 +451,7 @@ fn all_effects_ignores_family_mismatch() {
 
 #[test]
 fn all_effects_ignores_non_player_caster() {
-    let (mut map, stores, caster) = test_map(14);
+    let (mut map, stores, caster, _) = test_map(14);
     push_all_mod(&mut map, caster, 0);
     // Pet/creature casters have no spell-mod owner (the owner lookup
     // returns null for non-players, and pets are not modeled here).
@@ -466,7 +469,7 @@ fn all_effects_ignores_non_player_caster() {
 
 #[test]
 fn all_effects_charge_consumes_once() {
-    let (mut map, stores, caster) = test_map(15);
+    let (mut map, stores, caster, _) = test_map(15);
     // Amplify-Curse-shaped single charge.
     push_all_mod(&mut map, caster, 1);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
@@ -489,7 +492,7 @@ fn all_effects_charge_consumes_once() {
 
 #[test]
 fn heal_crit_scales_with_overwhelming_chance() {
-    let (mut map, _, caster) = test_map(16);
+    let (mut map, _, caster, _) = test_map(16);
     set_intellect(&mut map, caster, 300);
     // Overwhelming crit chance: every roll crits regardless
     // of the seeded RNG stream.
@@ -509,14 +512,14 @@ fn heal_crit_scales_with_overwhelming_chance() {
 
 #[test]
 fn crit_chance_carries_matching_pct_mod() {
-    let (mut map, stores, caster) = test_map(18);
+    let (mut map, stores, caster, victim) = test_map(18);
     set_intellect(&mut map, caster, 300);
     let spell = stores.spells.get(DMG_SPELL).expect("dmg spell").clone();
     let mut no_mods = Vec::new();
-    let base = map.spell_crit_percent(caster, &spell, Some(&mut no_mods));
+    let base = map.spell_crit_percent(caster, victim, &spell, Some(&mut no_mods));
     push_crit_mod(&mut map, caster, 14);
     let mut applied = Vec::new();
-    let modded = map.spell_crit_percent(caster, &spell, Some(&mut applied));
+    let modded = map.spell_crit_percent(caster, victim, &spell, Some(&mut applied));
     assert!(
         (modded - base - 14.0).abs() < 0.01,
         "CRITICAL_CHANCE +14 flat must add 14pp: base={base} modded={modded}"
@@ -526,7 +529,7 @@ fn crit_chance_carries_matching_pct_mod() {
 
 #[test]
 fn heal_cant_crit_blocks_bonus() {
-    let (mut map, _, caster) = test_map(17);
+    let (mut map, _, caster, _) = test_map(17);
     push_crit_mod(&mut map, caster, 10_000);
     let base = map.unit_base_mut(caster).expect("caster base");
     base.set_max_health(1000);

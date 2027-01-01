@@ -1271,6 +1271,8 @@ impl Map {
                     | aura_type::MOD_DODGE_PERCENT
                     | aura_type::MOD_BLOCK_PERCENT
                     | aura_type::MOD_CRIT_PERCENT
+                    | aura_type::MOD_SPELL_CRIT_CHANCE
+                    | aura_type::MOD_SPELL_CRIT_CHANCE_SCHOOL
             )
         })
     }
@@ -5105,6 +5107,8 @@ impl Map {
                 | aura_type::MOD_DODGE_PERCENT
                 | aura_type::MOD_BLOCK_PERCENT
                 | aura_type::MOD_CRIT_PERCENT
+                | aura_type::MOD_SPELL_CRIT_CHANCE
+                | aura_type::MOD_SPELL_CRIT_CHANCE_SCHOOL
         );
         // Predatory Strikes mult (same gate as the funnel's
         // presence arm, keyed off the removed effect; the
@@ -8049,7 +8053,8 @@ mod spell_crit_dispatch_tests {
     use crate::map::{Map, MapConfig};
     use crate::stores::WorldStores;
 
-    const CRIT52_SPELL: u32 = 99052;
+    const CRIT57_SPELL: u32 = 99057;
+    const CRIT71_SPELL: u32 = 99071;
 
     fn test_infos() -> PlayerInfos {
         PlayerInfos::from_maps_for_tests(
@@ -8201,48 +8206,77 @@ mod spell_crit_dispatch_tests {
         map.unit_base(guid).expect("unit").spell_crit_chance
     }
 
-    fn crit52_holder(caster: ObjectGuid, amount: i32) -> AuraHolder {
-        let mut holder = AuraHolder::new(CRIT52_SPELL, caster, 60, -1, true, false);
+    fn spell_crit_holder(
+        spell: u32,
+        caster: ObjectGuid,
+        aura: u32,
+        amount: i32,
+        misc: i32,
+    ) -> AuraHolder {
+        let mut holder = AuraHolder::new(spell, caster, 60, -1, true, false);
         holder.effects[0] = Some(AuraEffectState {
-            aura_type: aura_type::MOD_CRIT_PERCENT,
+            aura_type: aura,
             amount,
             base_points: 0,
             period_ms: 0,
             periodic_timer: 0,
             periodic_ticks: 0,
-            misc_value: 0,
+            misc_value: misc,
             mod_charges: 0,
         });
         holder
     }
 
-    /// Aura-52 apply/remove through the real dispatch must move the
-    /// maintained spell-crit store (the `has_pct` gate runs the
-    /// refresh, which recomputes the store from the live holders).
+    /// Aura-57/71 apply/remove through the real dispatch must move
+    /// the maintained spell-crit store (the `has_pct` gate runs the
+    /// refresh, which recomputes the store from the live holders;
+    /// JEF-505: 57 unmasked on every magic school, 71 on its masked
+    /// schools only).
     #[test]
-    fn aura52_apply_remove_moves_store() {
+    fn aura57_71_apply_remove_moves_store() {
         let (mut map, guid) = setup();
         let before = store(&map, guid)[1];
-        map.add_aura_holder(guid, crit52_holder(guid, 9));
+        map.add_aura_holder(
+            guid,
+            spell_crit_holder(CRIT57_SPELL, guid, aura_type::MOD_SPELL_CRIT_CHANCE, 9, 0),
+        );
+        // Fire-masked 71 (school 2) lands on fire, not holy.
+        map.add_aura_holder(
+            guid,
+            spell_crit_holder(
+                CRIT71_SPELL,
+                guid,
+                aura_type::MOD_SPELL_CRIT_CHANCE_SCHOOL,
+                6,
+                1 << 2,
+            ),
+        );
         let applied = store(&map, guid);
         assert!(
             (applied[1] - (before + 9.0)).abs() < 1e-5,
-            "52 apply must add 9, got {}",
+            "57 apply must add 9 on holy, got {}",
             applied[1]
         );
-        assert!(applied[0].abs() < 1e-6, "normal school stays forced 0");
-        let idx = map
-            .unit_base(guid)
-            .expect("unit")
-            .auras
-            .iter()
-            .position(|h| h.spell_id == CRIT52_SPELL)
-            .expect("landed holder");
-        map.remove_aura_at(guid, idx);
-        let removed = store(&map, guid)[1];
         assert!(
-            (removed - before).abs() < 1e-5,
-            "52 remove must restore {before}, got {removed}"
+            (applied[2] - (before + 9.0 + 6.0)).abs() < 1e-5,
+            "57 + fire-masked 71 must add 15 on fire, got {}",
+            applied[2]
+        );
+        assert!(applied[0].abs() < 1e-6, "normal school stays forced 0");
+        for spell in [CRIT71_SPELL, CRIT57_SPELL] {
+            let idx = map
+                .unit_base(guid)
+                .expect("unit")
+                .auras
+                .iter()
+                .position(|h| h.spell_id == spell)
+                .expect("landed holder");
+            map.remove_aura_at(guid, idx);
+        }
+        let removed = store(&map, guid);
+        assert!(
+            (removed[1] - before).abs() < 1e-5 && (removed[2] - before).abs() < 1e-5,
+            "57/71 remove must restore {before}, got {removed:?}"
         );
     }
 }

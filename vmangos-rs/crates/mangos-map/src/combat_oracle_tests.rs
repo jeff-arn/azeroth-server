@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 745;
+const EXPECTED_VECTORS: u32 = 759;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -2153,6 +2153,28 @@ fn install_mod_sources(stores: &mut WorldStores, sources: &[ModSourceRow]) {
     }
 }
 
+/// Minimal spell entries for frozen holder sources (JEF-505):
+/// frozen sources are Frost school (frozen = frost stun/root,
+/// `SpellAuras.cpp:3456/3697`). Shatter script sources need no
+/// entry here: they ride the golden mod-source lists (family set,
+/// affect 0), installed by `install_mod_sources`, and the family
+/// match (`Unit.cpp:5427`) reads them. The golden holder lists
+/// carry (src, aura, amount, misc); school rides these entries
+/// because holder specs have no room for it.
+fn install_frozen_source_entries(stores: &mut WorldStores, frozen: &[HolderSpec]) {
+    use mangos_spells::defines::school;
+    for (src, _, _, _) in frozen {
+        stores.spells.spells.insert(
+            *src,
+            SpellEntry {
+                id: *src,
+                school: school::FROST,
+                ..Default::default()
+            },
+        );
+    }
+}
+
 /// Mod-scan cross-check through the real composer: `apply_spell_mod`
 /// over the installed holders must equal `spell_mod_apply` over the
 /// golden sums, bit for bit (or the identity base when gated out).
@@ -2792,16 +2814,25 @@ fn check_spell_crit_pct(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
-    let crit52_holders = match get(inj, "crit52_holders") {
-        Ok(v) => match as_arr(v, "crit52_holders") {
-            Ok(items) => match parse_holders(items, "crit52_holders") {
-                Ok(h) => h,
+    macro_rules! req_holders {
+        ($key:expr) => {
+            match get(inj, $key) {
+                Ok(v) => match as_arr(v, $key) {
+                    Ok(items) => match parse_holders(items, $key) {
+                        Ok(h) => h,
+                        Err(err) => return ctx.fail(vec_tag(id, &err)),
+                    },
+                    Err(err) => return ctx.fail(vec_tag(id, &err)),
+                },
                 Err(err) => return ctx.fail(vec_tag(id, &err)),
-            },
-            Err(err) => return ctx.fail(vec_tag(id, &err)),
-        },
-        Err(err) => return ctx.fail(vec_tag(id, &err)),
-    };
+            }
+        };
+    }
+    let crit57_holders = req_holders!("crit57_holders");
+    let crit71_holders = req_holders!("crit71_holders");
+    let victim179_holders = req_holders!("victim179_holders");
+    let shatter_holders = req_holders!("shatter_holders");
+    let frozen_holders = req_holders!("frozen_holders");
     let want_crit = match get(lean, "crit") {
         Ok(v) => match as_rat(v, "crit") {
             Ok(r) => r,
@@ -2823,8 +2854,22 @@ fn check_spell_crit_pct(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
-    let want_52 = match get(lean, "aura52") {
-        Ok(v) => match as_i32(v, "aura52") {
+    let want_57 = match get(lean, "aura57") {
+        Ok(v) => match as_i32(v, "aura57") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_71 = match get(lean, "aura71") {
+        Ok(v) => match as_i32(v, "aura71") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_179 = match get(lean, "victim179") {
+        Ok(v) => match as_i32(v, "victim179") {
             Ok(n) => n,
             Err(err) => return ctx.fail(vec_tag(id, &err)),
         },
@@ -2838,6 +2883,7 @@ fn check_spell_crit_pct(
         stores = stores_with_creatures(&[(ATT_ENTRY, level, 1, 0)]);
     }
     install_mod_sources(&mut stores, &mod_sources);
+    install_frozen_source_entries(&mut stores, &frozen_holders);
     let mut fix = test_map(u64::from(id) + 1, stores);
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
     let caster = spawn_actor(
@@ -2852,6 +2898,7 @@ fn check_spell_crit_pct(
         PZ,
         0.0,
     );
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
     // Class byte (byte 1 of `UNIT_FIELD_BYTES_0`) and intellect
     // (`UNIT_FIELD_STAT3`, production int word) install the golden inputs.
     if caster_player {
@@ -2884,7 +2931,11 @@ fn check_spell_crit_pct(
         }
     }
     install_holders(&mut fix.map, caster, &mod_holders);
-    install_holders(&mut fix.map, caster, &crit52_holders);
+    install_holders(&mut fix.map, caster, &crit57_holders);
+    install_holders(&mut fix.map, caster, &crit71_holders);
+    install_holders(&mut fix.map, caster, &shatter_holders);
+    install_holders(&mut fix.map, victim, &victim179_holders);
+    install_holders(&mut fix.map, victim, &frozen_holders);
     refresh_spell_crit(&mut fix.map, caster);
     check_mod_scan(
         ctx,
@@ -2897,19 +2948,45 @@ fn check_spell_crit_pct(
         want_flat,
         want_pct,
     );
-    let got_52 = aura_sum(
+    let got_57 = aura_sum(
         &fix.map,
         caster,
-        mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+        mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE,
         None,
     );
-    if got_52 != want_52 {
+    if got_57 != want_57 {
         ctx.fail(vec_tag(
             id,
-            &format!("caster 52 sum: rust {got_52} vs lean {want_52}"),
+            &format!("caster 57 sum: rust {got_57} vs lean {want_57}"),
         ));
     }
-    let got = fix.map.spell_crit_percent(caster, &spell, None);
+    #[allow(clippy::cast_possible_wrap)]
+    let school_mask = 1i32 << spell.school;
+    let got_71 = aura_sum(
+        &fix.map,
+        caster,
+        mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE_SCHOOL,
+        Some(school_mask),
+    );
+    if got_71 != want_71 {
+        ctx.fail(vec_tag(
+            id,
+            &format!("caster 71 sum: rust {got_71} vs lean {want_71}"),
+        ));
+    }
+    let got_179 = aura_sum(
+        &fix.map,
+        victim,
+        mangos_spells::defines::aura::MOD_ATTACKER_SPELL_CRIT_CHANCE,
+        Some(school_mask),
+    );
+    if got_179 != want_179 {
+        ctx.fail(vec_tag(
+            id,
+            &format!("victim 179 sum: rust {got_179} vs lean {want_179}"),
+        ));
+    }
+    let got = fix.map.spell_crit_percent(caster, victim, &spell, None);
     check_rat_close(ctx, id, "spell_crit_percent", got, want_crit, CHANCE_TOL);
 }
 
@@ -4182,7 +4259,11 @@ fn check_damage_crit(
     };
     let mod7 = req_holders!("mod7_holders");
     let mod15 = req_holders!("mod15_holders");
-    let crit52 = req_holders!("crit52_holders");
+    let crit57_holders = req_holders!("crit57_holders");
+    let crit71_holders = req_holders!("crit71_holders");
+    let victim179_holders = req_holders!("victim179_holders");
+    let shatter_holders = req_holders!("shatter_holders");
+    let frozen_holders = req_holders!("frozen_holders");
     let mod7src = match get(inj, "mod7_sources") {
         Ok(v) => match as_arr(v, "mod7_sources") {
             Ok(items) => match parse_mod_sources(items) {
@@ -4257,8 +4338,22 @@ fn check_damage_crit(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
-    let want_52 = match get(lean, "aura52") {
-        Ok(v) => match as_i32(v, "aura52") {
+    let want_57 = match get(lean, "aura57") {
+        Ok(v) => match as_i32(v, "aura57") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_71 = match get(lean, "aura71") {
+        Ok(v) => match as_i32(v, "aura71") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_179 = match get(lean, "victim179") {
+        Ok(v) => match as_i32(v, "victim179") {
             Ok(n) => n,
             Err(err) => return ctx.fail(vec_tag(id, &err)),
         },
@@ -4287,6 +4382,7 @@ fn check_damage_crit(
     let mut all_sources = mod7src;
     all_sources.extend(mod15src);
     install_mod_sources(&mut stores, &all_sources);
+    install_frozen_source_entries(&mut stores, &frozen_holders);
     let mut fix = test_map(seed, stores);
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
     let caster = spawn_actor(
@@ -4350,7 +4446,11 @@ fn check_damage_crit(
     }
     install_holders(&mut fix.map, caster, &mod7);
     install_holders(&mut fix.map, caster, &mod15);
-    install_holders(&mut fix.map, caster, &crit52);
+    install_holders(&mut fix.map, caster, &crit57_holders);
+    install_holders(&mut fix.map, caster, &crit71_holders);
+    install_holders(&mut fix.map, caster, &shatter_holders);
+    install_holders(&mut fix.map, victim, &victim179_holders);
+    install_holders(&mut fix.map, victim, &frozen_holders);
     refresh_spell_crit(&mut fix.map, caster);
     check_mod_scan(
         ctx,
@@ -4374,19 +4474,45 @@ fn check_damage_crit(
         want_flat15,
         want_pct15,
     );
-    let got_52 = aura_sum(
+    let got_57 = aura_sum(
         &fix.map,
         caster,
-        mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+        mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE,
         None,
     );
-    if got_52 != want_52 {
+    if got_57 != want_57 {
         ctx.fail(vec_tag(
             id,
-            &format!("caster 52 sum: rust {got_52} vs lean {want_52}"),
+            &format!("caster 57 sum: rust {got_57} vs lean {want_57}"),
         ));
     }
-    let got_chance = fix.map.spell_crit_percent(caster, &spell, None);
+    #[allow(clippy::cast_possible_wrap)]
+    let school_mask = 1i32 << spell.school;
+    let got_71 = aura_sum(
+        &fix.map,
+        caster,
+        mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE_SCHOOL,
+        Some(school_mask),
+    );
+    if got_71 != want_71 {
+        ctx.fail(vec_tag(
+            id,
+            &format!("caster 71 sum: rust {got_71} vs lean {want_71}"),
+        ));
+    }
+    let got_179 = aura_sum(
+        &fix.map,
+        victim,
+        mangos_spells::defines::aura::MOD_ATTACKER_SPELL_CRIT_CHANCE,
+        Some(school_mask),
+    );
+    if got_179 != want_179 {
+        ctx.fail(vec_tag(
+            id,
+            &format!("victim 179 sum: rust {got_179} vs lean {want_179}"),
+        ));
+    }
+    let got_chance = fix.map.spell_crit_percent(caster, victim, &spell, None);
     check_rat_close(
         ctx,
         id,
@@ -4500,7 +4626,11 @@ fn check_heal_crit(
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
     let mod7 = req_holders!("mod7_holders");
-    let crit52 = req_holders!("crit52_holders");
+    let crit57_holders = req_holders!("crit57_holders");
+    let crit71_holders = req_holders!("crit71_holders");
+    let victim179_holders = req_holders!("victim179_holders");
+    let shatter_holders = req_holders!("shatter_holders");
+    let frozen_holders = req_holders!("frozen_holders");
     let mod7src = match get(inj, "mod7_sources") {
         Ok(v) => match as_arr(v, "mod7_sources") {
             Ok(items) => match parse_mod_sources(items) {
@@ -4551,8 +4681,22 @@ fn check_heal_crit(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
-    let want_52 = match get(lean, "aura52") {
-        Ok(v) => match as_i32(v, "aura52") {
+    let want_57 = match get(lean, "aura57") {
+        Ok(v) => match as_i32(v, "aura57") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_71 = match get(lean, "aura71") {
+        Ok(v) => match as_i32(v, "aura71") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let want_179 = match get(lean, "victim179") {
+        Ok(v) => match as_i32(v, "victim179") {
             Ok(n) => n,
             Err(err) => return ctx.fail(vec_tag(id, &err)),
         },
@@ -4694,6 +4838,7 @@ fn check_heal_crit(
     }
     let mut stores = stores_with_creatures(&templates);
     install_mod_sources(&mut stores, &mod7src);
+    install_frozen_source_entries(&mut stores, &frozen_holders);
     stores.spells.spells.insert(spell.id, spell.clone());
     let mut fix = test_map(seed, stores);
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
@@ -4784,7 +4929,11 @@ fn check_heal_crit(
         }
     }
     install_holders(&mut fix.map, caster, &mod7);
-    install_holders(&mut fix.map, caster, &crit52);
+    install_holders(&mut fix.map, caster, &crit57_holders);
+    install_holders(&mut fix.map, caster, &crit71_holders);
+    install_holders(&mut fix.map, caster, &shatter_holders);
+    install_holders(&mut fix.map, victim, &victim179_holders);
+    install_holders(&mut fix.map, victim, &frozen_holders);
     refresh_spell_crit(&mut fix.map, caster);
     check_mod_scan(
         ctx,
@@ -4797,19 +4946,45 @@ fn check_heal_crit(
         want_flat7,
         want_pct7,
     );
-    let got_52 = aura_sum(
+    let got_57 = aura_sum(
         &fix.map,
         caster,
-        mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+        mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE,
         None,
     );
-    if got_52 != want_52 {
+    if got_57 != want_57 {
         ctx.fail(vec_tag(
             id,
-            &format!("caster 52 sum: rust {got_52} vs lean {want_52}"),
+            &format!("caster 57 sum: rust {got_57} vs lean {want_57}"),
         ));
     }
-    let got_chance = fix.map.spell_crit_percent(caster, &spell, None);
+    #[allow(clippy::cast_possible_wrap)]
+    let school_mask = 1i32 << spell.school;
+    let got_71 = aura_sum(
+        &fix.map,
+        caster,
+        mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE_SCHOOL,
+        Some(school_mask),
+    );
+    if got_71 != want_71 {
+        ctx.fail(vec_tag(
+            id,
+            &format!("caster 71 sum: rust {got_71} vs lean {want_71}"),
+        ));
+    }
+    let got_179 = aura_sum(
+        &fix.map,
+        victim,
+        mangos_spells::defines::aura::MOD_ATTACKER_SPELL_CRIT_CHANCE,
+        Some(school_mask),
+    );
+    if got_179 != want_179 {
+        ctx.fail(vec_tag(
+            id,
+            &format!("victim 179 sum: rust {got_179} vs lean {want_179}"),
+        ));
+    }
+    let got_chance = fix.map.spell_crit_percent(caster, victim, &spell, None);
     check_rat_close(
         ctx,
         id,
@@ -5830,7 +6005,15 @@ fn check_pins(ctx: &mut Ctx) {
         "crit-mods-pct",
         "crit-mods-ignore",
         "crit-mods-decoy-op",
-        "crit-aura52",
+        "crit-aura57",
+        "crit-ignores-52",
+        "crit-aura71",
+        "crit-victim179",
+        "crit-positive-drops-179",
+        "crit-shatter",
+        "crit-shatter-unfrozen",
+        "crit-shatter-mismatch",
+        "crit-shatter-decoy",
         "crit-negfinal",
         "dc-gates-dot",
         "dc-gates-melee",
@@ -5840,7 +6023,10 @@ fn check_pins(ctx: &mut Ctx) {
         "dc-roll-no",
         "dc-bonus-flat",
         "dc-bonus-pct",
-        "dc-chance-52",
+        "dc-chance-57",
+        "dc-chance-71",
+        "dc-victim179",
+        "dc-shatter",
         "dc-creature",
         "dc-cantcrit-unchecked",
         "dc-chance-neg",
@@ -5920,7 +6106,10 @@ fn check_pins(ctx: &mut Ctx) {
         "hc-gates-base0",
         "hc-roll-yes",
         "hc-roll-no",
-        "hc-chance-52",
+        "hc-chance-57",
+        "hc-chance-71",
+        "hc-179-positive-drops",
+        "hc-shatter",
         "hc-creature",
         "hc-mods7-flat-yes",
         "hc-chance-neg",
@@ -7350,6 +7539,199 @@ fn probe_341_heal_ignores_still_crits() {
         (heal_amount, heal_crit),
         (150, true),
         "IGNORE_MODS heal must still crit (150, true), got ({heal_amount}, {heal_crit})"
+    );
+}
+
+fn probe_505_spell(id: u32, family: u32) -> SpellEntry {
+    use mangos_spells::defines::{dmg_class, effect, target};
+    SpellEntry {
+        id,
+        dmg_class: dmg_class::MAGIC,
+        school: 2,
+        spell_family_name: family,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+fn probe_505_scene(seed: u64, extra_spells: &[SpellEntry]) -> (Fixture, ObjectGuid, ObjectGuid) {
+    let mut stores = stores_with_creatures(&[]);
+    for spell in extra_spells {
+        stores.spells.spells.insert(spell.id, spell.clone());
+    }
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let caster = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    let _ = bystander;
+    let cur = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0);
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_BYTES_0, (cur & !(0xFF << 8)) | (8 << 8));
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_STAT0 + 3, stat_word(200.0));
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_MAXHEALTH, 100_000);
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_HEALTH, 100_000);
+    refresh_spell_crit(&mut fix.map, caster);
+    let _ = fix.map.drain_events();
+    (fix, caster, victim)
+}
+
+fn probe_505_delta(
+    seed: u64,
+    spell: &SpellEntry,
+    extra_spells: &[SpellEntry],
+    caster_holders: &[(u32, u32, i32, i32)],
+    victim_holders: &[(u32, u32, i32, i32)],
+) -> u32 {
+    let (mut fix, caster, victim) = probe_505_scene(seed, extra_spells);
+    install_holders(&mut fix.map, caster, caster_holders);
+    install_holders(&mut fix.map, victim, victim_holders);
+    refresh_spell_crit(&mut fix.map, caster);
+    let _ = fix.map.drain_events();
+    fix.map.rng = WorldRng::from_seed(seed);
+    let hp_before = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    fix.map
+        .school_damage(caster, spell, victim, 100, 0, None, None, None);
+    let hp_after = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    hp_before.saturating_sub(hp_after)
+}
+
+// PARITY-PROBE JEF-505 store aura 57 (staged RED): C++
+// `UpdateSpellCritChance` sums `MOD_SPELL_CRIT_CHANCE` (57,
+// `Unit.cpp:2878-2879`); Rust sums melee-crit aura 52 instead.
+// Mage int-200 chance ~7.42, +9 => ~16.42; coin in [8,16) misses
+// pre-fix (delta 100), crits post-fix (delta 150).
+// RED pre-fix: delta 100; want 150.
+#[test]
+fn probe_505_store57_moves_chance() {
+    use mangos_spells::defines::aura;
+    let spell = probe_505_spell(71_501, 8);
+    let seed = seed_for_coin(8.0, 16.0);
+    let delta = probe_505_delta(
+        seed,
+        &spell,
+        &[],
+        &[(72_501, aura::MOD_SPELL_CRIT_CHANCE, 9, 0)],
+        &[],
+    );
+    assert_eq!(delta, 150, "aura-57 +9 must crit, got delta {delta}");
+}
+
+// PARITY-PROBE JEF-505 store aura 71 school-masked (staged RED):
+// C++ adds `MOD_SPELL_CRIT_CHANCE_SCHOOL` (71) masked by school
+// (`Unit.cpp:2880-2881`); Rust reads nothing school-masked. +6 on
+// the fire mask lands, +100 on the frost mask must not; coin in
+// [8,13): pre-fix delta 100, post-fix 150.
+// RED pre-fix: delta 100; want 150.
+#[test]
+fn probe_505_store71_school_mask() {
+    let spell = probe_505_spell(71_502, 8);
+    let seed = seed_for_coin(8.0, 13.0);
+    let delta = probe_505_delta(
+        seed,
+        &spell,
+        &[],
+        &[(72_502, 71, 6, 1 << 2), (72_503, 71, 100, 1 << 4)],
+        &[],
+    );
+    assert_eq!(
+        delta, 150,
+        "aura-71 fire-masked +6 must crit, got delta {delta}"
+    );
+}
+
+// PARITY-PROBE JEF-505 victim aura 179 (staged RED): C++ adds the
+// victim `MOD_ATTACKER_SPELL_CRIT_CHANCE` school-masked sum on
+// non-positive spells (`Unit.cpp:5417-5421`); Rust has no victim
+// term. +7 on the fire mask, coin in [8,14): pre-fix delta 100,
+// post-fix 150.
+// RED pre-fix: delta 100; want 150.
+#[test]
+fn probe_505_victim179_moves_chance() {
+    use mangos_spells::defines::aura;
+    let spell = probe_505_spell(71_504, 8);
+    let seed = seed_for_coin(8.0, 14.0);
+    let delta = probe_505_delta(
+        seed,
+        &spell,
+        &[],
+        &[],
+        &[(72_504, aura::MOD_ATTACKER_SPELL_CRIT_CHANCE, 7, 1 << 2)],
+    );
+    assert_eq!(
+        delta, 150,
+        "victim aura-179 +7 must crit, got delta {delta}"
+    );
+}
+
+// PARITY-PROBE JEF-505 Shatter rank 2 (staged RED): C++ adds +20
+// for override-script misc 910 on a frozen victim
+// (`Unit.cpp:5435-5445`, family-match only at 1.12.1); Rust has no
+// script term. Frost-stun holder freezes the victim
+// (`SpellAuras.cpp:3456`, `Unit.h:812`). Coin in [8,27):
+// pre-fix delta 100, post-fix 150.
+// RED pre-fix: delta 100; want 150.
+#[test]
+fn probe_505_shatter_frozen_bonus() {
+    use mangos_spells::defines::aura;
+    let spell = probe_505_spell(71_505, 3);
+    let shatter_src = SpellEntry {
+        id: 73_001,
+        spell_family_name: 3,
+        ..Default::default()
+    };
+    let frost_stun = SpellEntry {
+        id: 73_002,
+        school: 4,
+        ..Default::default()
+    };
+    let seed = seed_for_coin(8.0, 27.0);
+    let delta = probe_505_delta(
+        seed,
+        &spell,
+        &[shatter_src, frost_stun],
+        &[(73_001, aura::OVERRIDE_CLASS_SCRIPTS, 0, 910)],
+        &[(73_002, aura::MOD_STUN, 0, 0)],
+    );
+    assert_eq!(
+        delta, 150,
+        "shatter +20 on frozen victim must crit, got delta {delta}"
     );
 }
 

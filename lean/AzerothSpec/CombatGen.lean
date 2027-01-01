@@ -1499,6 +1499,53 @@ def magPayloads : List (String × String × String × List String) :=
 
 def magIgnore : CombatSpell := mkMag 71020 2 0 0 0 0x20000000 0 0 [dmg6]
 
+/-- JEF-505 shared extraction: the school bit from the spell's
+school index. -/
+def critSchoolBit (spell : CombatSpell) : Nat := 2 ^ spell.school
+
+/-- JEF-505 shared extraction: unmasked 57 sum from caster holders. -/
+def critAura57 (crit57 : List HolderSpec) : Int :=
+  (crit57.filter (·.aura = 57)).foldl
+    (fun acc h => acc + h.amount) 0
+
+/-- JEF-505 shared extraction: school-masked 71 sum from caster
+holders. -/
+def critAura71 (spell : CombatSpell) (crit71 : List HolderSpec) : Int :=
+  (crit71.filter (fun h => h.aura = 71
+    && (h.misc.toNat &&& critSchoolBit spell) ≠ 0)).foldl
+    (fun acc h => acc + h.amount) 0
+
+/-- JEF-505 shared extraction: raw school-masked 179 victim sum.
+The positivity drop lives inside `rustSpellCritPercent` (via the
+`isPositive` input, custom&4 dispatch convention), so the golden
+`victim179` key pins the installed sum while the chance pins the
+gate. -/
+def critVictim179 (spell : CombatSpell)
+    (victim179 : List HolderSpec) : Int :=
+  (victim179.filter (fun h => h.aura = 179
+    && (h.misc.toNat &&& critSchoolBit spell) ≠ 0)).foldl
+    (fun acc h => acc + h.amount) 0
+
+/-- JEF-505 shared extraction: frozen reads frost stun/root holders
+(12/26); the harness inserts Frost-school entries for those srcs so
+the Rust live scan agrees. Non-stun holders never freeze on either
+side. -/
+def critFrozen (frozenHeld : List HolderSpec) : Bool :=
+  frozenHeld.any (fun h => h.aura = 12 || h.aura == 26)
+
+/-- JEF-505 shared extraction: Shatter total over family-matched
+override-script ranks. Shatter srcs ride the case's mod-source list
+(family set, affect 0 — mod sums ignore them since no mod holder
+references those srcs); the harness installs the same entries, so
+the Rust family match agrees. -/
+def critShatter (spell : CombatSpell) (shatter : List HolderSpec)
+    (sources : List ModSource) (frozen : Bool) : Rat :=
+  if !frozen then (0 : Rat)
+  else (shatter.filter (fun h => h.aura = 112
+    && ((sources.find? (·.id == h.src)).getD ⟨0, 0, 0⟩).family
+      == spell.family)).foldl
+    (fun acc h => acc + shatterBonus h.misc.toNat true) (0 : Rat)
+
 structure CritCase where
   spell : CombatSpell
   casterPlayer : Bool
@@ -1507,7 +1554,11 @@ structure CritCase where
   level : Nat
   modHolders : List HolderSpec
   modSources : List ModSource
-  crit52 : List HolderSpec
+  crit57 : List HolderSpec
+  crit71 : List HolderSpec
+  victim179 : List HolderSpec
+  shatter : List HolderSpec
+  frozenHeld : List HolderSpec
   pins : List String
 
 def critPayload (c : CritCase)
@@ -1515,11 +1566,15 @@ def critPayload (c : CritCase)
   let mods := modSums c.spell 7 c.modHolders c.modSources
   let fromInt := spellCritFromIntellect c.casterPlayer c.classId
     c.intellect c.level
-  let aura52 : Int := (c.crit52.filter (·.aura = 52)).foldl
-    (fun acc h => acc + h.amount) 0
+  let aura57 := critAura57 c.crit57
+  let aura71 := critAura71 c.spell c.crit71
+  let victim179 := critVictim179 c.spell c.victim179
+  let frozen := critFrozen c.frozenHeld
+  let shatter := critShatter c.spell c.shatter c.modSources frozen
+  let isPositive := c.spell.custom &&& 4 ≠ 0
   let ignores := c.spell.ex3 &&& 0x20000000 ≠ 0
   let crit := rustSpellCritPercent c.casterPlayer ignores mods
-    fromInt aura52
+    fromInt aura57 aura71 victim179 isPositive shatter
   ("spell_crit_pct",
     jObj [("spell", jSpellEcho c.spell),
       ("caster_player", jBool c.casterPlayer),
@@ -1528,50 +1583,117 @@ def critPayload (c : CritCase)
       ("level", toString c.level),
       ("mod_holders", jHolders c.modHolders),
       ("mod_sources", jArr (c.modSources.map jModSource)),
-      ("crit52_holders", jHolders c.crit52)],
+      ("crit57_holders", jHolders c.crit57),
+      ("crit71_holders", jHolders c.crit71),
+      ("victim179_holders", jHolders c.victim179),
+      ("shatter_holders", jHolders c.shatter),
+      ("frozen_holders", jHolders c.frozenHeld)],
     jObj [("crit", jRat crit), ("from_intellect", jRat fromInt),
       ("mod_flat", toString mods.totalFlat),
       ("mod_pct", toString mods.totalPct),
-      ("aura52", toString aura52),
+      ("aura57", toString aura57),
+      ("aura71", toString aura71),
+      ("victim179", toString victim179),
+      ("shatter", jRat shatter),
       ("class_idx", toString (Nat.min c.classId 11))],
     c.pins)
+
+/-- JEF-505: positive test spell (custom 4) for the 179 gate pin. -/
+def magPositiveFire : CombatSpell :=
+  ⟨71021, .magic, 2, 0, 0, 0, 0, 0, 0, 0, 8, 1, 4, 0, [dmg6]⟩
 
 def critCases : List CritCase :=
   let noHolders : List HolderSpec := []
   let noModSrc : List ModSource := []
-  let h52 : Int → HolderSpec := (⟨72001, 52, ·, 0⟩)
+  let h57 : Int → HolderSpec := (⟨72001, 57, ·, 0⟩)
+  let h71 : Int → Int → HolderSpec := fun a m => ⟨72002, 71, a, m⟩
+  let h179 : Int → Int → HolderSpec := fun a m => ⟨72201, 179, a, m⟩
+  let hscript : Int → HolderSpec := (⟨72301, 112, 0, ·⟩)
+  let hstun : HolderSpec := ⟨72401, 12, 0, 0⟩
+  let hdecoy : HolderSpec := ⟨72402, 57, 0, 0⟩
+  let shatterSrc : ModSource := ⟨72301, 8, 0⟩
+  let shatterSrcOff : ModSource := ⟨72302, 9, 0⟩
   let classes := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
   (classes.map fun cls =>
     ⟨magFire, true, cls, 300, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       ["crit-class-" ++ toString cls]⟩)
   ++ [⟨magFire, true, 12, 300, 60, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-class-clamp12"]⟩,
       ⟨magFire, true, 255, 300, 60, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-class-clamp255"]⟩,
       ⟨magFire, false, 0, 0, 60, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-creature"]⟩,
       ⟨magFire, false, 0, 0, 60, [⟨72101, 107, 5, 7⟩], [modMatch],
-        [h52 2], ["crit-creature-modsskip"]⟩,
+        [h57 2], noHolders, noHolders, noHolders, noHolders,
+        ["crit-creature-modsskip"]⟩,
       ⟨magFire, true, 0, -5, 60, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-floor-neg"]⟩,
       ⟨magFire, true, 0, 5, 60, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-floor-pos"]⟩,
       ⟨magFire, true, 2, 100, 1, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-level1"]⟩,
       ⟨magFire, true, 2, 100, 60, noHolders, noModSrc, noHolders,
+        noHolders, noHolders, noHolders, noHolders,
         ["crit-level60"]⟩,
       ⟨magFire, true, 8, 200, 60, [⟨72101, 107, 3, 7⟩], [modMatch],
-        noHolders, ["crit-mods-flat"]⟩,
+        noHolders, noHolders, noHolders, noHolders, noHolders,
+        ["crit-mods-flat"]⟩,
       ⟨magFire, true, 8, 200, 60, [⟨72101, 108, 20, 7⟩], [modMatch],
-        noHolders, ["crit-mods-pct"]⟩,
+        noHolders, noHolders, noHolders, noHolders, noHolders,
+        ["crit-mods-pct"]⟩,
       ⟨magIgnore, true, 8, 200, 60, [⟨72101, 107, 3, 7⟩], [modMatch],
-        noHolders, ["crit-mods-ignore"]⟩,
+        noHolders, noHolders, noHolders, noHolders, noHolders,
+        ["crit-mods-ignore"]⟩,
       ⟨magFire, true, 8, 200, 60, [⟨72101, 107, 3, 16⟩], [modMatch],
-        noHolders, ["crit-mods-decoy-op"]⟩,
-      ⟨magFire, true, 8, 200, 60, noHolders, noModSrc, [h52 4],
-        ["crit-aura52"]⟩,
-      ⟨magFire, true, 0, 0, 60, noHolders, noModSrc, [h52 (-3)],
-        ["crit-negfinal"]⟩]
+        noHolders, noHolders, noHolders, noHolders, noHolders,
+        ["crit-mods-decoy-op"]⟩,
+      ⟨magFire, true, 8, 200, 60, noHolders, noModSrc, [h57 4],
+        noHolders, noHolders, noHolders, noHolders,
+        ["crit-aura57"]⟩,
+      -- JEF-505: the melee-crit aura 52 no longer feeds the store.
+      ⟨magFire, true, 8, 200, 60, noHolders, noModSrc,
+        [⟨72001, 52, 10, 0⟩], noHolders, noHolders, noHolders,
+        noHolders, ["crit-ignores-52"]⟩,
+      ⟨magFire, true, 0, 0, 60, noHolders, noModSrc, [h57 (-3)],
+        noHolders, noHolders, noHolders, noHolders,
+        ["crit-negfinal"]⟩,
+      -- JEF-505: 71 lands on the fire mask only (frost decoy
+      -- excluded).
+      ⟨magFire, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+        [h71 6 4, h71 100 16], noHolders, noHolders, noHolders,
+        ["crit-aura71"]⟩,
+      -- JEF-505: 179 victim flat on a non-positive spell.
+      ⟨magFire, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+        noHolders, [h179 7 4], noHolders, noHolders,
+        ["crit-victim179"]⟩,
+      -- JEF-505: positive spells drop the 179 term.
+      ⟨magPositiveFire, true, 8, 200, 60, noHolders, noModSrc,
+        noHolders, noHolders, [h179 7 4], noHolders, noHolders,
+        ["crit-positive-drops-179"]⟩,
+      -- JEF-505: Shatter rank 2 (+20) on a frozen victim.
+      ⟨magFire, true, 8, 200, 60, noHolders, [shatterSrc],
+        noHolders, noHolders, noHolders, [hscript 910], [hstun],
+        ["crit-shatter"]⟩,
+      -- JEF-505: same script with no frozen holder pays nothing.
+      ⟨magFire, true, 8, 200, 60, noHolders, [shatterSrc],
+        noHolders, noHolders, noHolders, [hscript 910], noHolders,
+        ["crit-shatter-unfrozen"]⟩,
+      -- JEF-505: family mismatch pays nothing.
+      ⟨magFire, true, 8, 200, 60, noHolders, [shatterSrcOff],
+        noHolders, noHolders, noHolders,
+        [⟨72302, 112, 0, 910⟩], [hstun],
+        ["crit-shatter-mismatch"]⟩,
+      -- JEF-505: a non-stun frozen-list holder never freezes.
+      ⟨magFire, true, 8, 200, 60, noHolders, [shatterSrc],
+        noHolders, noHolders, noHolders, [hscript 910], [hdecoy],
+        ["crit-shatter-decoy"]⟩]
 
 def critPayloads : List (String × String × String × List String) :=
   critCases.map critPayload
@@ -1597,7 +1719,11 @@ structure DmgCritCase where
   mod7src : List ModSource
   mod15 : List HolderSpec
   mod15src : List ModSource
-  crit52 : List HolderSpec
+  crit57 : List HolderSpec
+  crit71 : List HolderSpec
+  victim179 : List HolderSpec
+  shatter : List HolderSpec
+  frozenHeld : List HolderSpec
   coinLo : Rat
   coinHi : Rat
   pins : List String
@@ -1608,12 +1734,17 @@ def dmgCritPayload (c : DmgCritCase)
   let mods15 := modSums c.spell 15 c.mod15 c.mod15src
   let fromInt := spellCritFromIntellect c.casterPlayer c.classId
     c.intellect c.level
-  let aura52 : Int := (c.crit52.filter (·.aura = 52)).foldl
-    (fun acc h => acc + h.amount) 0
+  let aura57 := critAura57 c.crit57
+  let aura71 := critAura71 c.spell c.crit71
+  let victim179 := critVictim179 c.spell c.victim179
+  let frozen := critFrozen c.frozenHeld
+  let sources := c.mod7src ++ c.mod15src
+  let shatter := critShatter c.spell c.shatter sources frozen
+  let isPositive := c.spell.custom &&& 4 ≠ 0
   let ignores := c.spell.ex3 &&& 0x20000000 ≠ 0
   let cantCrit := c.spell.ex2 &&& 0x20000000 ≠ 0
   let chance := rustSpellCritPercent c.casterPlayer ignores mods7
-    fromInt aura52
+    fromInt aura57 aura71 victim179 isPositive shatter
   -- The roll is the interval ceiling: yes-vectors pin `coinHi < chance`
   -- (every coin in `[lo, hi)` crits), no-vectors `coinLo >= chance`,
   -- gate-blocked vectors false at any roll. The verifier enforces this.
@@ -1635,7 +1766,11 @@ def dmgCritPayload (c : DmgCritCase)
       ("mod7_sources", jArr (c.mod7src.map jModSource)),
       ("mod15_holders", jHolders c.mod15),
       ("mod15_sources", jArr (c.mod15src.map jModSource)),
-      ("crit52_holders", jHolders c.crit52),
+      ("crit57_holders", jHolders c.crit57),
+      ("crit71_holders", jHolders c.crit71),
+      ("victim179_holders", jHolders c.victim179),
+      ("shatter_holders", jHolders c.shatter),
+      ("frozen_holders", jHolders c.frozenHeld),
       ("coin_lo", jRat c.coinLo), ("coin_hi", jRat c.coinHi)],
     jObj [("crit", jBool crit), ("chance", jRat chance),
       ("delta", jRat delta), ("from_intellect", jRat fromInt),
@@ -1643,51 +1778,88 @@ def dmgCritPayload (c : DmgCritCase)
       ("mod7_pct", toString mods7.totalPct),
       ("mod15_flat", toString mods15.totalFlat),
       ("mod15_pct", toString mods15.totalPct),
-      ("aura52", toString aura52)],
+      ("aura57", toString aura57),
+      ("aura71", toString aura71),
+      ("victim179", toString victim179),
+      ("shatter", jRat shatter)],
     c.pins)
 
 def dmgCritCases : List DmgCritCase :=
   let noHolders : List HolderSpec := []
   let noModSrc : List ModSource := []
-  let h52 : Int → HolderSpec := (⟨72001, 52, ·, 0⟩)
+  let h57 : Int → HolderSpec := (⟨72001, 57, ·, 0⟩)
+  let h71 : Int → Int → HolderSpec := fun a m => ⟨72002, 71, a, m⟩
+  let h179 : Int → Int → HolderSpec := fun a m => ⟨72201, 179, a, m⟩
+  let hscript : Int → HolderSpec := (⟨72301, 112, 0, ·⟩)
+  let hstun : HolderSpec := ⟨72401, 12, 0, 0⟩
+  let shatterSrc : ModSource := ⟨72301, 8, 0⟩
   let fear := mkMagBinary 71232 7
   [⟨fear, true, 8, 200, 60, 100, true, noHolders, noModSrc,
-      noHolders, noModSrc, noHolders, 0, 100, ["dc-gates-dot"]⟩,
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      noHolders, noHolders, 0, 100, ["dc-gates-dot"]⟩,
     ⟨mkMeleeFear 71233, true, 8, 200, 60, 100, false, noHolders,
-      noModSrc, noHolders, noModSrc, noHolders, 0, 100,
+      noModSrc, noHolders, noModSrc, noHolders, noHolders,
+      noHolders, noHolders, noHolders, 0, 100,
       ["dc-gates-melee"]⟩,
     ⟨magBinaryIgnore, true, 8, 200, 60, 100, false, noHolders,
-      noModSrc, noHolders, noModSrc, noHolders, 0, 100,
+      noModSrc, noHolders, noModSrc, noHolders, noHolders,
+      noHolders, noHolders, noHolders, 0, 100,
       ["dc-gates-ignores"]⟩,
     ⟨fear, true, 8, 200, 60, 0, false, noHolders, noModSrc,
-      noHolders, noModSrc, noHolders, 0, 100, ["dc-gates-base0"]⟩,
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      noHolders, noHolders, 0, 100, ["dc-gates-base0"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
-      noHolders, noModSrc, noHolders, 0, 7, ["dc-roll-yes"]⟩,
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      noHolders, noHolders, 0, 7, ["dc-roll-yes"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
-      noHolders, noModSrc, noHolders, 8, 100, ["dc-roll-no"]⟩,
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      noHolders, noHolders, 8, 100, ["dc-roll-no"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
-      [⟨72101, 107, 10, 15⟩], [modMatch], noHolders, 0, 7,
+      [⟨72101, 107, 10, 15⟩], [modMatch], noHolders, noHolders,
+      noHolders, noHolders, noHolders, 0, 7,
       ["dc-bonus-flat"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
-      [⟨72101, 108, 50, 15⟩], [modMatch], noHolders, 0, 7,
+      [⟨72101, 108, 50, 15⟩], [modMatch], noHolders, noHolders,
+      noHolders, noHolders, noHolders, 0, 7,
       ["dc-bonus-pct"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
-      noHolders, noModSrc, [h52 10], 17, 69 / 4,
-      ["dc-chance-52"]⟩,
+      noHolders, noModSrc, [h57 10], noHolders, noHolders,
+      noHolders, noHolders, 17, 69 / 4,
+      ["dc-chance-57"]⟩,
+    -- JEF-505: 71 lands on the fire mask only.
+    ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
+      noHolders, noModSrc, noHolders, [h71 6 4, h71 100 16],
+      noHolders, noHolders, noHolders, 8, 13,
+      ["dc-chance-71"]⟩,
+    -- JEF-505: 179 victim flat on a non-positive spell.
+    ⟨fear, true, 8, 200, 60, 100, false, noHolders, noModSrc,
+      noHolders, noModSrc, noHolders, noHolders, [h179 7 4],
+      noHolders, noHolders, 8, 14,
+      ["dc-victim179"]⟩,
+    -- JEF-505: Shatter rank 2 (+20) on a frozen victim.
+    ⟨fear, true, 8, 200, 60, 100, false, noHolders, [shatterSrc],
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      [hscript 910], [hstun], 8, 27,
+      ["dc-shatter"]⟩,
     ⟨fear, false, 0, 0, 60, 100, false, noHolders, noModSrc,
-      noHolders, noModSrc, noHolders, 0, 19 / 4,
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      noHolders, noHolders, 0, 19 / 4,
       ["dc-creature"]⟩,
     ⟨magBinaryCantCrit, true, 8, 200, 60, 100, false, noHolders,
-      noModSrc, noHolders, noModSrc, noHolders, 0, 7,
+      noModSrc, noHolders, noModSrc, noHolders, noHolders,
+      noHolders, noHolders, noHolders, 0, 7,
       ["dc-cantcrit-unchecked"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, [⟨72101, 107, -20, 7⟩],
-      [modMatch], noHolders, noModSrc, noHolders, 0, 100,
+      [modMatch], noHolders, noModSrc, noHolders, noHolders,
+      noHolders, noHolders, noHolders, 0, 100,
       ["dc-chance-neg"]⟩,
     ⟨fear, true, 8, 200, 60, 100, false, [⟨72101, 107, 3, 7⟩],
-      [modMatch], noHolders, noModSrc, noHolders, 10, 41 / 4,
+      [modMatch], noHolders, noModSrc, noHolders, noHolders,
+      noHolders, noHolders, noHolders, 10, 41 / 4,
       ["dc-mods7-flat-yes"]⟩,
     ⟨fear, true, 2, 100, 1, 100, false, noHolders, noModSrc,
-      noHolders, noModSrc, noHolders, 19 / 2, 10,
+      noHolders, noModSrc, noHolders, noHolders, noHolders,
+      noHolders, noHolders, 19 / 2, 10,
       ["dc-level1"]⟩]
 
 def dmgCritPayloads
@@ -2228,7 +2400,11 @@ structure HealCase where
   level : Nat
   mod7 : List HolderSpec
   mod7src : List ModSource
-  crit52 : List HolderSpec
+  crit57 : List HolderSpec
+  crit71 : List HolderSpec
+  victim179 : List HolderSpec
+  shatter : List HolderSpec
+  frozenHeld : List HolderSpec
   coinLo : Rat
   coinHi : Rat
   melee : Option OutCase
@@ -2239,12 +2415,16 @@ def healPayload (c : HealCase)
   let mods7 := modSums c.spell 7 c.mod7 c.mod7src
   let fromInt := spellCritFromIntellect c.casterPlayer c.classId
     c.intellect c.level
-  let aura52 : Int := (c.crit52.filter (·.aura = 52)).foldl
-    (fun acc h => acc + h.amount) 0
+  let aura57 := critAura57 c.crit57
+  let aura71 := critAura71 c.spell c.crit71
+  let victim179 := critVictim179 c.spell c.victim179
+  let frozen := critFrozen c.frozenHeld
+  let shatter := critShatter c.spell c.shatter c.mod7src frozen
+  let isPositive := c.spell.custom &&& 4 ≠ 0
   let ignores := c.spell.ex3 &&& 0x20000000 ≠ 0
   let cantCrit := c.spell.ex2 &&& 0x20000000 ≠ 0
   let chance := rustSpellCritPercent c.casterPlayer ignores mods7
-    fromInt aura52
+    fromInt aura57 aura71 victim179 isPositive shatter
   -- JEF-341: CANT_CRIT gates the roll; IGNORE_MODS still rolls.
   let crit := healSpellCrit cantCrit (c.spell.base0 > 0)
     chance c.coinHi
@@ -2264,22 +2444,35 @@ def healPayload (c : HealCase)
       ("level", toString c.level),
       ("mod7_holders", jHolders c.mod7),
       ("mod7_sources", jArr (c.mod7src.map jModSource)),
-      ("crit52_holders", jHolders c.crit52),
+      ("crit57_holders", jHolders c.crit57),
+      ("crit71_holders", jHolders c.crit71),
+      ("victim179_holders", jHolders c.victim179),
+      ("shatter_holders", jHolders c.shatter),
+      ("frozen_holders", jHolders c.frozenHeld),
       ("coin_lo", jRat c.coinLo), ("coin_hi", jRat c.coinHi),
       ("melee", meleeIn)],
     jObj [("crit", jBool crit), ("chance", jRat chance),
       ("delta", jRat delta), ("from_intellect", jRat fromInt),
       ("mod7_flat", toString mods7.totalFlat),
       ("mod7_pct", toString mods7.totalPct),
-      ("aura52", toString aura52),
+      ("aura57", toString aura57),
+      ("aura71", toString aura71),
+      ("victim179", toString victim179),
+      ("shatter", jRat shatter),
       ("melee_lean", meleeLean)],
     c.pins)
 
 def healCases : List HealCase :=
   let noHolders : List HolderSpec := []
   let noModSrc : List ModSource := []
-  let h52 : Int → HolderSpec := (⟨72001, 52, ·, 0⟩)
+  let h57 : Int → HolderSpec := (⟨72001, 57, ·, 0⟩)
+  let h71 : Int → Int → HolderSpec := fun a m => ⟨72002, 71, a, m⟩
+  let h179 : Int → Int → HolderSpec := fun a m => ⟨72201, 179, a, m⟩
+  let hscript : Int → HolderSpec := (⟨72301, 112, 0, ·⟩)
+  let hstun : HolderSpec := ⟨72401, 12, 0, 0⟩
+  let shatterSrc : ModSource := ⟨72301, 8, 0⟩
   [⟨healCantCrit, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       0, 100, none, ["hc-gates-cantcrit"]⟩,
     -- No damage-class gate on the heal path (unlike damage): a
     -- melee-class heal still crits. Both sides agree (effects.rs).
@@ -2290,25 +2483,47 @@ def healCases : List HealCase :=
     -- seeds it coin-only and the nested sub-case pins the
     -- would-be inputs.
     ⟨healMelee, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       0, 7, some (dispMeleeSub healMelee 5000 "m"),
       ["hc-noclassgate"]⟩,
     ⟨healIgnore, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       0, 100, none, ["hc-gates-ignores"]⟩,
     ⟨healBase0, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       0, 100, none, ["hc-gates-base0"]⟩,
     ⟨healBase, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       0, 7, none, ["hc-roll-yes"]⟩,
     ⟨healBase, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       8, 100, none, ["hc-roll-no"]⟩,
-    ⟨healBase, true, 8, 200, 60, noHolders, noModSrc, [h52 10],
-      17, 69 / 4, none, ["hc-chance-52"]⟩,
+    ⟨healBase, true, 8, 200, 60, noHolders, noModSrc, [h57 10],
+      noHolders, noHolders, noHolders, noHolders,
+      17, 69 / 4, none, ["hc-chance-57"]⟩,
+    -- JEF-505: 71 lands on the fire mask only.
+    ⟨healBase, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      [h71 6 4, h71 100 16], noHolders, noHolders, noHolders,
+      8, 13, none, ["hc-chance-71"]⟩,
+    -- JEF-505: positive heals drop the 179 term (gate pin).
+    ⟨healBase, true, 8, 200, 60, noHolders, noModSrc, noHolders,
+      noHolders, [h179 7 4], noHolders, noHolders,
+      0, 7, none, ["hc-179-positive-drops"]⟩,
+    -- JEF-505: Shatter rank 2 (+20) on a frozen victim.
+    ⟨healBase, true, 8, 200, 60, noHolders, [shatterSrc],
+      noHolders, noHolders, noHolders, [hscript 910], [hstun],
+      8, 27, none, ["hc-shatter"]⟩,
     ⟨healBase, false, 0, 0, 60, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       0, 19 / 4, none, ["hc-creature"]⟩,
     ⟨healBase, true, 8, 200, 60, [⟨72101, 107, 3, 7⟩], [modMatch],
-      noHolders, 10, 41 / 4, none, ["hc-mods7-flat-yes"]⟩,
+      noHolders, noHolders, noHolders, noHolders, noHolders,
+      10, 41 / 4, none, ["hc-mods7-flat-yes"]⟩,
     ⟨healBase, true, 8, 200, 60, [⟨72101, 107, -20, 7⟩], [modMatch],
-      noHolders, 0, 100, none, ["hc-chance-neg"]⟩,
+      noHolders, noHolders, noHolders, noHolders, noHolders,
+      0, 100, none, ["hc-chance-neg"]⟩,
     ⟨healBase, true, 2, 100, 1, noHolders, noModSrc, noHolders,
+      noHolders, noHolders, noHolders, noHolders,
       19 / 2, 10, none, ["hc-level1"]⟩]
 
 def healPayloads : List (String × String × String × List String) :=

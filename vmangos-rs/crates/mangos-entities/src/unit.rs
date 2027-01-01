@@ -418,14 +418,12 @@ pub struct UnitBase {
     pub predatory_strikes_mult: f32,
     /// Maintained per-school spell-crit percentages
     /// (`m_modSpellCritChance`, `Unit.h:375`): normal forced 0,
-    /// magic schools the intellect crit plus the aura-52 sum
-    /// (EXC-CBT-5: Rust reads `MOD_CRIT_PERCENT` where C++
-    /// `UpdateSpellCritChance` reads `MOD_SPELL_CRIT_CHANCE` 57
-    /// plus the school-masked 71 — the store keeps the Rust inputs,
-    /// only the architecture is new). Maintained by
+    /// magic schools the intellect crit plus the aura-57 sum plus
+    /// the school-masked aura-71 sum (JEF-505:
+    /// `UpdateSpellCritChance`, `Unit.cpp:2875-2884`). Maintained by
     /// [`UnitBase::update_all_spell_crit_chances`] on the stat /
     /// level / equip refresh paths and (via the `has_pct` gate)
-    /// aura-52 add/remove; read by the damage/heal crit rolls and
+    /// aura-57/71 add/remove; read by the damage/heal crit rolls and
     /// the save. Creatures carry the flat 5.0 base like the oracle
     /// (`Creature::UpdateAllStats`, `StatSystem.cpp:730`).
     pub spell_crit_chance: [f32; MAX_SPELL_SCHOOL],
@@ -1061,16 +1059,35 @@ impl UnitBase {
         (Self::CRIT_DATA[idx][0] + intellect / ratio).max(0.0)
     }
 
-    /// Unfiltered `MOD_CRIT_PERCENT` (52) holder-amount sum — the same
-    /// holders the map-side `total_aura_modifier` sums (EXC-CBT-5
-    /// input, kept by the store slice).
-    fn aura_crit_percent_sum(&self) -> f32 {
+    /// Unfiltered `MOD_SPELL_CRIT_CHANCE` (57) holder-amount sum —
+    /// the same holders the map-side `total_aura_modifier` sums
+    /// (`UpdateSpellCritChance`, `Unit.cpp:2878-2879`; JEF-505:
+    /// the store reads 57, not the melee-crit aura 52).
+    fn aura_spell_crit_sum(auras: &[crate::aura::AuraHolder]) -> f32 {
         #[allow(clippy::cast_precision_loss)]
         {
-            self.auras
+            auras
                 .iter()
                 .flat_map(|h| h.effects.iter().flatten())
-                .filter(|e| e.aura_type == mangos_spells::defines::aura::MOD_CRIT_PERCENT)
+                .filter(|e| e.aura_type == mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE)
+                .map(|e| e.amount)
+                .sum::<i32>() as f32
+        }
+    }
+
+    /// School-masked `MOD_SPELL_CRIT_CHANCE_SCHOOL` (71) sum for one
+    /// school bit (`UpdateSpellCritChance`, `Unit.cpp:2880-2881`;
+    /// JEF-505).
+    fn aura_spell_crit_school_sum(auras: &[crate::aura::AuraHolder], school_mask: i32) -> f32 {
+        #[allow(clippy::cast_precision_loss)]
+        {
+            auras
+                .iter()
+                .flat_map(|h| h.effects.iter().flatten())
+                .filter(|e| {
+                    e.aura_type == mangos_spells::defines::aura::MOD_SPELL_CRIT_CHANCE_SCHOOL
+                        && e.misc_value & school_mask != 0
+                })
                 .map(|e| e.amount)
                 .sum::<i32>() as f32
         }
@@ -1079,17 +1096,22 @@ impl UnitBase {
     /// Recompute the maintained per-school spell-crit store
     /// (`UpdateAllSpellCritChances`, `Unit.cpp:2887-2891`): normal
     /// forced 0, every magic school the intellect crit plus the
-    /// aura-52 sum. Called from the player/creature refresh paths
-    /// (stat/level/equip) and — via the map `has_pct` gate — aura-52
-    /// add/remove. No final floor (the oracle stores the raw sum);
-    /// spellmods stay live at the roll (`IsSpellCrit`,
-    /// `Unit.cpp:5479-5480`).
+    /// aura-57 sum plus the school-masked aura-71 sum (JEF-505:
+    /// `Unit.cpp:2875-2884`). Called from the player/creature
+    /// refresh paths (stat/level/equip) and — via the map `has_pct`
+    /// gate — aura-57/71 add/remove. No final floor (the oracle
+    /// stores the raw sum); the roll-time victim/shatter terms and
+    /// the critical-chance spellmod compose at the roll
+    /// (`IsSpellCrit`, `Unit.cpp:5414-5480`).
     pub fn update_all_spell_crit_chances(&mut self) {
-        let crit = self.spell_crit_from_intellect() + self.aura_crit_percent_sum();
-        self.spell_crit_chance[0] = 0.0;
-        for slot in self.spell_crit_chance.iter_mut().skip(1) {
-            *slot = crit;
+        let base = self.spell_crit_from_intellect() + Self::aura_spell_crit_sum(&self.auras);
+        let mut slots = [0.0f32; MAX_SPELL_SCHOOL];
+        for (slot, entry) in slots.iter_mut().enumerate().skip(1) {
+            #[allow(clippy::cast_possible_wrap)]
+            let mask = 1i32 << slot;
+            *entry = base + Self::aura_spell_crit_school_sum(&self.auras, mask);
         }
+        self.spell_crit_chance = slots;
     }
 
     /// Updates one stat group's modifier register; the caller runs
@@ -1804,18 +1826,18 @@ mod tests {
         unit
     }
 
-    fn crit52_holder(amount: i32) -> crate::aura::AuraHolder {
+    fn spell_crit_holder(aura: u32, amount: i32, misc: i32) -> crate::aura::AuraHolder {
         use crate::aura::{AuraEffectState, AuraHolder};
         use mangos_guid::ObjectGuid;
         let mut holder = AuraHolder::new(99001, ObjectGuid::EMPTY, 60, -1, true, false);
         holder.effects[0] = Some(AuraEffectState {
-            aura_type: mangos_spells::defines::aura::MOD_CRIT_PERCENT,
+            aura_type: aura,
             amount,
             base_points: 0,
             period_ms: 0,
             periodic_timer: 0,
             periodic_ticks: 0,
-            misc_value: 0,
+            misc_value: misc,
             mod_charges: 0,
         });
         holder
@@ -1857,26 +1879,52 @@ mod tests {
     }
 
     #[test]
-    fn spell_crit_store_aura52_adds() {
+    fn spell_crit_store_aura57_adds() {
+        use mangos_spells::defines::aura;
         let mut unit = player_unit(8, 1, 20);
         unit.update_all_spell_crit_chances();
         let base = unit.spell_crit_chance[1];
-        unit.auras.push(crit52_holder(7));
+        unit.auras
+            .push(spell_crit_holder(aura::MOD_SPELL_CRIT_CHANCE, 7, 0));
         unit.update_all_spell_crit_chances();
         assert!(
             (unit.spell_crit_chance[1] - (base + 7.0)).abs() < 1e-5,
-            "aura 52 must add its amount, got {}",
+            "aura 57 must add its amount, got {}",
             unit.spell_crit_chance[1]
         );
-        // A non-52 holder leaves the store alone.
-        let mut other = crit52_holder(100);
-        other.effects[0].as_mut().expect("effect").aura_type =
-            mangos_spells::defines::aura::MOD_DAMAGE_DONE;
+        // The melee-crit aura 52 no longer feeds the store (JEF-505).
+        let other = spell_crit_holder(aura::MOD_CRIT_PERCENT, 100, 0);
         unit.auras.push(other);
         unit.update_all_spell_crit_chances();
         assert!(
             (unit.spell_crit_chance[1] - (base + 7.0)).abs() < 1e-5,
-            "non-52 aura must not move the store, got {}",
+            "aura 52 must not move the store, got {}",
+            unit.spell_crit_chance[1]
+        );
+    }
+
+    #[test]
+    fn spell_crit_store_aura71_school_mask() {
+        use mangos_spells::defines::aura;
+        let mut unit = player_unit(8, 1, 20);
+        unit.update_all_spell_crit_chances();
+        let base = unit.spell_crit_chance[1];
+        let base2 = unit.spell_crit_chance[2];
+        // Fire-masked 71 lands on the fire slot only.
+        unit.auras.push(spell_crit_holder(
+            aura::MOD_SPELL_CRIT_CHANCE_SCHOOL,
+            6,
+            1 << 2,
+        ));
+        unit.update_all_spell_crit_chances();
+        assert!(
+            (unit.spell_crit_chance[2] - (base2 + 6.0)).abs() < 1e-5,
+            "fire-masked aura 71 must add 6 on the fire slot, got {}",
+            unit.spell_crit_chance[2]
+        );
+        assert!(
+            (unit.spell_crit_chance[1] - base).abs() < 1e-5,
+            "fire-masked aura 71 must not move the holy slot, got {}",
             unit.spell_crit_chance[1]
         );
     }

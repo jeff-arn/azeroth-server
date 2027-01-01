@@ -5938,54 +5938,55 @@ theorem rustResistChance_cap_pins :
 /-! ## P-DRV-15: spell-crit store (EXC-DRV-14 closed) -/
 
 /-- Normal school reads 0 from the store. -/
-theorem spellCritStoreEntry_normal_zero (f : Rat) (a : Int) :
-    spellCritStoreEntry f a 0 = 0 := by
+theorem spellCritStoreEntry_normal_zero (f : Rat) (a57 a71 : Int) :
+    spellCritStoreEntry f a57 a71 0 = 0 := by
   simp [spellCritStoreEntry]
 
-/-- Every nonzero school reads intellect-plus-aura. -/
-theorem spellCritStoreEntry_magic_eq (f : Rat) (a : Int)
+/-- Every nonzero school reads intellect-plus-57-plus-71. -/
+theorem spellCritStoreEntry_magic_eq (f : Rat) (a57 a71 : Int)
     (s : Nat) (h : s ≠ 0) :
-    spellCritStoreEntry f a s = f + (a : Rat) := by
+    spellCritStoreEntry f a57 a71 s
+      = f + (a57 : Rat) + (a71 : Rat) := by
   simp [spellCritStoreEntry, h]
 
 /-- The save reads the Holy slot of the updated store. -/
 theorem spellCritSaveRead_is_holy (p : Bool) (c : Nat)
-    (w l : Nat) (a : Int) :
-    spellCritSaveRead p c w l a
+    (w l : Nat) (a57 a71 : Int) :
+    spellCritSaveRead p c w l a57 a71
       = spellCritStoreEntry
         (AzerothSpec.Combat.spellCritFromIntellect p c (w : Rat)
           l)
-        a 1 := by
+        a57 a71 1 := by
   simp [spellCritSaveRead, updateSpellCritStore]
 
 /-- Maintained-vs-live equivalence: the updated store on a
 magic school is the live intellect formula plus the aura
-sum, for the same inputs. -/
+sums, for the same inputs. -/
 theorem updateSpellCritStore_matches_live (p : Bool) (c : Nat)
-    (w l : Nat) (a : Int) (s : Nat) (h : s ≠ 0) :
-    updateSpellCritStore p c w l a s
+    (w l : Nat) (a57 a71 : Int) (s : Nat) (h : s ≠ 0) :
+    updateSpellCritStore p c w l a57 a71 s
       = AzerothSpec.Combat.spellCritFromIntellect p c (w : Rat)
           l
-        + (a : Rat) := by
+        + (a57 : Rat) + (a71 : Rat) := by
   unfold updateSpellCritStore
-  exact spellCritStoreEntry_magic_eq _ _ _ h
+  exact spellCritStoreEntry_magic_eq _ _ _ _ h
 
 /-- The roll over the store is `rustSpellCritPercent`: the
 spell-mod scales the aura-inclusive value on both sides. -/
 theorem spellCritRoll_matches_rustSpellCritPercent (p i : Bool)
-    (mods : AzerothSpec.Combat.ModSums) (f : Rat) (a : Int)
-    (s : Nat) (h : s ≠ 0) :
+    (mods : AzerothSpec.Combat.ModSums) (f : Rat)
+    (a57 a71 : Int) (s : Nat) (h : s ≠ 0) :
     AzerothSpec.Combat.moddedValue p i mods
-        (spellCritStoreEntry f a s)
-      = AzerothSpec.Combat.rustSpellCritPercent p i mods f
-        a := by
-  rw [spellCritStoreEntry_magic_eq _ _ _ h]
+        (spellCritStoreEntry f a57 a71 s)
+      = AzerothSpec.Combat.rustSpellCritPercent p i mods f a57
+        a71 0 false 0 := by
+  rw [spellCritStoreEntry_magic_eq _ _ _ _ h]
   simp [AzerothSpec.Combat.rustSpellCritPercent]
 
 /-- Mage L1, INT-word 20, no auras, Holy slot: the exact
 store value (save-bytes wiring pin). -/
 theorem spellCritStore_mage_pin :
-    updateSpellCritStore true 8 20 1 0 1
+    updateSpellCritStore true 8 20 1 0 0 1
       = 37 / 10 + 20 / (1477 / 100 + 13 / 20) := by
   norm_num [updateSpellCritStore, spellCritStoreEntry,
     AzerothSpec.Combat.spellCritFromIntellect,

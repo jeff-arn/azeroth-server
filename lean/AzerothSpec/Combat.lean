@@ -1269,26 +1269,33 @@ def spellCritFromIntellect (isPlayer : Bool) (classId : Nat)
 
 /-- Rust spell crit percent (Rust `spell_crit_percent`,
 `damage.rs`): the critical-chance spell-mod (CBT-12) applied
-over the maintained per-school store value — intellect crit
-plus the `MOD_CRIT_PERCENT` (52) aura sum, with no final
-floor. The mod-over-store order mirrors C++
+over the maintained per-school store value plus the roll-time
+victim and script terms, with no final floor. The store reads
+intellect crit plus the `MOD_SPELL_CRIT_CHANCE` (57) sum plus
+the school-masked `MOD_SPELL_CRIT_CHANCE_SCHOOL` (71) sum
+(JEF-505: `UpdateSpellCritChance`, `Unit.cpp:2875-2884`,
+normal forced `0` extraction-side); the roll adds the victim
+`MOD_ATTACKER_SPELL_CRIT_CHANCE` (179) school-masked sum on
+non-positive spells (`Unit.cpp:5417-5421`) and the Shatter
+script total over frozen victims (`Unit.cpp:5424-5461`). The
+mod-over-total order mirrors C++
 (`ApplySpellMod(SPELLMOD_CRITICAL_CHANCE, critChance)`,
-`Objects/Unit.cpp:5479-5480`, over the
-`UpdateSpellCritChance` value); EXC-CBT-5, in full: C++'s
-store reads `MOD_SPELL_CRIT_CHANCE` plus the school-masked
-variant with normal forced `0`, further adjusted at roll time
-in `IsSpellCrit` below. Rust instead sums the melee crit aura
-`MOD_CRIT_PERCENT` and omits the school terms, the victim
-attacker-spell-crit aura, and the Shatter script bonuses —
-all modeled in `cppIsSpellCrit`, none folded into this
-definition. The store itself (`m_modSpellCritChance`) is
-modeled in `AzerothSpec.PlayerStats` (`spellCritStoreEntry`,
+`Objects/Unit.cpp:5479-5480`). EXC-CBT-5 NARROWED to the
+melee/ranged arms (JEF-507: sitting always-crit, melee crit
+plus school sum), the potion flat, the creature-owner gate,
+and the none-class arm — all still modeled only in
+`cppIsSpellCrit` below. The store itself
+(`m_modSpellCritChance`) is modeled in
+`AzerothSpec.PlayerStats` (`spellCritStoreEntry`,
 EXC-DRV-14 closed). -/
 def rustSpellCritPercent (casterIsPlayer ignoresCasterMods : Bool)
     (critMods : ModSums) (fromIntellect : Rat)
-    (modCritPercent : Int) : Rat :=
+    (aura57 aura71 victim179 : Int) (isPositive : Bool)
+    (shatterTotal : Rat) : Rat :=
+  let victimTerm : Int := if isPositive then 0 else victim179
   moddedValue casterIsPlayer ignoresCasterMods critMods
-    (fromIntellect + (modCritPercent : Rat))
+    (fromIntellect + (aura57 : Rat) + (aura71 : Rat)
+      + (victimTerm : Rat) + shatterTotal)
 
 /-- Rust damage-path spell crit roll (Rust `damage.rs:1165-1185`):
 direct (non-DoT) magic damage crits when the `Rat` roll in

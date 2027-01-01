@@ -1720,13 +1720,14 @@ def playerRefreshOrder : List RefreshPhase :=
 /-- Maintained per-school spell-crit store entry (Rust
 `UnitBase::spell_crit_chance`, `unit.rs`; C++
 `m_modSpellCritChance`, `Unit.h:375`): normal forced `0`,
-every magic school the intellect crit plus the aura-52 sum
-(EXC-CBT-5 inputs kept: Rust sums `MOD_CRIT_PERCENT` where
-C++ `UpdateSpellCritChance` sums 57 plus school-masked 71).
+every magic school the intellect crit plus the aura-57 sum
+plus the school-masked aura-71 sum (JEF-505:
+`UpdateSpellCritChance`, `Unit.cpp:2875-2884`).
 EXC-DRV-14 CLOSED. P-DRV-15. -/
-def spellCritStoreEntry (fromIntellect : Rat) (aura52 : Int)
+def spellCritStoreEntry (fromIntellect : Rat) (aura57 aura71 : Int)
     (school : Nat) : Rat :=
-  if school = 0 then 0 else fromIntellect + (aura52 : Rat)
+  if school = 0 then 0
+  else fromIntellect + (aura57 : Rat) + (aura71 : Rat)
 
 /-- Store update from live words (Rust
 `UnitBase::update_all_spell_crit_chances`, `unit.rs`; C++
@@ -1736,21 +1737,21 @@ the DRV-14 stat-word read correction, modeled by the
 `Nat`-to-`Rat` cast), then feeds `spellCritFromIntellect`;
 no final floor. -/
 def updateSpellCritStore (isPlayer : Bool) (classId : Nat)
-    (intellectWord level : Nat) (aura52 : Int)
+    (intellectWord level : Nat) (aura57 aura71 : Int)
     (school : Nat) : Rat :=
   spellCritStoreEntry
     (AzerothSpec.Combat.spellCritFromIntellect isPlayer classId
       (intellectWord : Rat) level)
-    aura52 school
+    aura57 aura71 school
 
 /-- Save read: the Holy slot of the store (Rust `stats_row`,
 `character_save.rs`; C++
 `GetSpellCritPercent(SPELL_SCHOOL_HOLY)`,
 `Player.cpp:16873`). -/
 def spellCritSaveRead (isPlayer : Bool) (classId : Nat)
-    (intellectWord level : Nat) (aura52 : Int) : Rat :=
+    (intellectWord level : Nat) (aura57 aura71 : Int) : Rat :=
   updateSpellCritStore isPlayer classId intellectWord level
-    aura52 1
+    aura57 aura71 1
 
 end AzerothSpec.PlayerStats
 

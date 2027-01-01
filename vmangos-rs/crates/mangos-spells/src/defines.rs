@@ -240,6 +240,13 @@ pub mod aura {
     /// (`SpellAuraDefines.h:195`): exclusive-eligible
     /// (`_IsExclusiveSpellAura`, `SpellAuras.cpp:8137`).
     pub const MOD_SPELL_CRIT_CHANCE: u32 = 57;
+    /// `SPELL_AURA_MOD_SPELL_CRIT_CHANCE_SCHOOL`
+    /// (`SpellAuraDefines.h:209`): school-masked
+    /// spell-crit aura, summed by the store per
+    /// school (`Unit.cpp:2880-2881`) and read live
+    /// on the melee/ranged crit arms
+    /// (`Unit.cpp:5470`).
+    pub const MOD_SPELL_CRIT_CHANCE_SCHOOL: u32 = 71;
     pub const MOD_INCREASE_HEALTH: u32 = 34;
     pub const MOD_INCREASE_ENERGY: u32 = 35;
     /// Reputation gain mod.
