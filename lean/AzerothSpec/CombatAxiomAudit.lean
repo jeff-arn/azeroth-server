@@ -93,6 +93,7 @@ so `lake build` prints the full audit on every build.
 /-! ## CBT-2 white-swing miss chance -/
 #print axioms AzerothSpec.Combat.meleeMissChance_bounds
 #print axioms AzerothSpec.Combat.meleeMissChance_pins
+#print axioms AzerothSpec.Combat.meleeMissChance_boss_victim_pin
 
 /-! ## Unit dodge, parry, block, and crit chances -/
 #print axioms AzerothSpec.Combat.unitDodgeChance_branches

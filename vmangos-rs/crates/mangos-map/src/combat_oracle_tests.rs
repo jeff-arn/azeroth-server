@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 833;
+const EXPECTED_VECTORS: u32 = 835;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1372,6 +1372,13 @@ fn check_melee_miss(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
+    let vic_boss = match get(inj, "vic_boss") {
+        Ok(v) => match as_bool(v, "vic_boss") {
+            Ok(b) => b,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
     let hit_holders = match get(inj, "hit_holders") {
         Ok(v) => match as_arr(v, "hit_holders") {
             Ok(items) => match parse_holders(items, "hit_holders") {
@@ -1432,15 +1439,50 @@ fn check_melee_miss(
             "dual with creature attacker (extraction breach)",
         ));
     }
-    // One template entry per creature actor (exact levels).
-    let mut templates = Vec::new();
+    if vic_boss && vic_player {
+        return ctx.fail(vec_tag(
+            id,
+            "boss victim must be a creature (extraction breach)",
+        ));
+    }
+    // One template entry per creature actor (exact levels; JEF-503:
+    // world-boss victims carry rank 3 so `is_world_boss` fires).
+    // Rank 3 = `CREATURE_ELITE_WORLDBOSS` (`CreatureDefines.h:93`).
+    let mut infos: Vec<CreatureInfo> = Vec::new();
     if !att_player {
-        templates.push((ATT_ENTRY, att_lvl, 1, 0));
+        infos.push(CreatureInfo {
+            entry: ATT_ENTRY,
+            level_min: att_lvl,
+            level_max: att_lvl,
+            creature_type: 1,
+            flags_extra: 0,
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            ..Default::default()
+        });
     }
     if !vic_player {
-        templates.push((VIC_ENTRY, vic_lvl, 1, 0));
+        infos.push(CreatureInfo {
+            entry: VIC_ENTRY,
+            level_min: vic_lvl,
+            level_max: vic_lvl,
+            creature_type: 1,
+            flags_extra: 0,
+            rank: if vic_boss { 3 } else { 0 },
+            display_id: [100, 0, 0, 0],
+            display_probability: [100, 0, 0, 0],
+            display_total_probability: 100,
+            ..Default::default()
+        });
     }
-    let mut stores = stores_with_creatures(&templates);
+    let mut stores = WorldStores::empty();
+    stores.creature_templates = CreatureTemplates::from_entries_for_tests(infos);
+    stores.display_addons =
+        DisplayInfoAddons::from_creature_addons_for_tests(vec![CreatureDisplayInfoAddon {
+            display_id: 100,
+            ..Default::default()
+        }]);
     install_sources(&mut stores, &sources);
     let mut fix = test_map(u64::from(id) + 1, stores);
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);

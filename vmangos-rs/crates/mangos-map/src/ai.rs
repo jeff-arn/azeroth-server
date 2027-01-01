@@ -54,6 +54,10 @@ const FLAG_EXTRA_NO_LEASH_EVADE: u32 = 0x0000_0001;
 const CREATURE_TYPE_CRITTER: u32 = 8;
 /// `CREATURE_TYPE_TOTEM`.
 const CREATURE_TYPE_TOTEM: u32 = 11;
+/// `CREATURE_ELITE_WORLDBOSS` (`CreatureDefines.h:93`).
+const RANK_WORLDBOSS: u32 = 3;
+/// `WorldBossLevelDiff` (`World.cpp:725`, default 3).
+const WORLD_BOSS_LEVEL_DIFF: u32 = 3;
 /// `UNIT_FLAG_IN_COMBAT`.
 const UNIT_FLAG_IN_COMBAT: u32 = 0x0008_0000;
 /// `UNIT_FLAG_DISARMED` (`UnitDefines.h:562`).
@@ -2775,6 +2779,30 @@ impl Map {
         }
     }
 
+    fn is_world_boss(&self, guid: ObjectGuid) -> bool {
+        // `Creature::IsWorldBoss` (`Creature.h:206-212`): pets never
+        // count; rank `CREATURE_ELITE_WORLDBOSS`.
+        if guid.is_player() || self.is_pet(guid) {
+            return false;
+        }
+        self.creatures
+            .get(&guid)
+            .is_some_and(|c| c.info.rank == RANK_WORLDBOSS)
+    }
+
+    fn level_for_target(&self, self_guid: ObjectGuid, target: ObjectGuid) -> u32 {
+        // `SpellCaster::GetLevelForTarget` unit-caster arms
+        // (`SpellCaster.cpp:70-114`): a world-boss creature counts as
+        // the target unit's level + `WORLD_BOSS_LEVEL_DIFF`, clamped
+        // to `[1, 255]`; every other unit counts at its own level.
+        // Gameobject arms stay out (white swings are unit-vs-unit).
+        if self.is_world_boss(self_guid) && target.is_unit() {
+            (self.unit_level(target) + WORLD_BOSS_LEVEL_DIFF).clamp(1, 255)
+        } else {
+            self.unit_level(self_guid)
+        }
+    }
+
     /// Melee miss chance at maxed weapon/defense
     /// skills (no skill system yet). Dual-wield white
     /// swings carry the +19% penalty (`Unit.cpp:2613`),
@@ -2787,7 +2815,14 @@ impl Map {
     /// swinging hand, `Unit.cpp:2653`) with the deep-red
     /// first-1%-ignored rule, then the victim
     /// attacker-melee-hit aura — oracle order, like the
-    /// melee-spell roll.
+    /// melee-spell roll. JEF-503: world-boss victims defend at
+    /// attacker level +3 (`GetLevelForTarget`,
+    /// `SpellCaster.cpp:70-114`, via `GetUnitMeleeSkill`,
+    /// `SpellCaster.h:320-322`, into `skillDiff`,
+    /// `Unit.cpp:2637`); the symmetric attacker-side boss arm
+    /// (boss attacker weapon at victim +3, same function) stays
+    /// residual — named, not landed (JEF-507 owns the
+    /// melee-spell path, 510/513 wait behind).
     #[allow(clippy::cast_precision_loss)]
     pub(crate) fn melee_miss_chance(
         &self,
@@ -2795,7 +2830,14 @@ impl Map {
         victim: ObjectGuid,
         offhand: bool,
     ) -> f32 {
-        let skill_diff = self.skill_max_for_level(attacker) - self.skill_max_for_level(victim);
+        // Victim-side boss defense only (JEF-503 scope):
+        // attacker skill stays raw maxima (EXC-CBT-1); victim
+        // defense runs through `level_for_target` so a world-boss
+        // victim defends at attacker level +3.
+        let attacker_skill = self.skill_max_for_level(attacker);
+        #[allow(clippy::cast_possible_wrap)]
+        let victim_defense = (self.level_for_target(victim, attacker) * 5) as i32;
+        let skill_diff = attacker_skill - victim_defense;
         let mut miss = if victim.is_player() {
             5.0 - skill_diff as f32 * 0.04
         } else if skill_diff < -10 {

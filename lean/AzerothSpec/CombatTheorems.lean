@@ -630,6 +630,18 @@ theorem meleeMissChance_pins :
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
     norm_num [meleeMissChance, lowLevelScaleRat, clampRat]
 
+/-- JEF-503 victim-side boss pin: a level-60 attacker vs a world-boss
+victim defends at 63 (`levelForTarget` +3, `World.cpp:725`) for
+315 skill vs 300, diff -15, deep-red creature miss
+`5 - (-15)/5 = 8`; the extraction composes `levelForTarget`,
+`skillMaxForLevel`, and `skillDif` to that diff. -/
+theorem meleeMissChance_boss_victim_pin :
+    skillDif ((60 : Int) * 5)
+        (skillMaxForLevel (levelForTarget true true 60 60 3)) = -15 ∧
+      meleeMissChance false (-15) false 60 0 0 = 8 := by
+  refine ⟨?_, ?_⟩ <;> norm_num [skillDif, skillMaxForLevel,
+    levelForTarget, meleeMissChance, lowLevelScaleRat, clampRat]
+
 /-! ## Unit dodge, parry, block, and crit chances -/
 
 /-- Dodge branch equations: casting zeroes it, players read their

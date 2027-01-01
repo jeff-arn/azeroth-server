@@ -910,6 +910,31 @@ fn white_swing_offhand_uses_offhand_fit() {
     );
 }
 
+/// JEF-503 RED probe (staged, must fail before the boss fix):
+/// player 60 vs world-boss victim (rank 3) misses per oracle math
+/// (`SpellCaster.cpp:70-114` level-for-target + `Unit.cpp:2637-2646`
+/// skill bands): attacker 300 vs defense (60+3)*5=315, diff -15,
+/// creature victim deep-red 5-(-15)*0.2=8.0. Current code reads raw
+/// levels (diff 0 => 5.0).
+#[test]
+fn probe_503_boss_victim_miss() {
+    let Fixture {
+        mut map,
+        caster,
+        victim,
+    } = setup(503, 1, Vec::new());
+    if let Some(creature) = map.creatures.get_mut(&victim) {
+        creature.info.rank = 3;
+    } else {
+        panic!("boss victim creature missing");
+    }
+    assert_f32_eq(
+        map.melee_miss_chance(caster, victim, false),
+        8.0,
+        "player 60 vs world-boss victim: oracle 8.0 miss",
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Creature-rank melee Done (`SpellCaster.cpp:1081`).
 // ---------------------------------------------------------------------------

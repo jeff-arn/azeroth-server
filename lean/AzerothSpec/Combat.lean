@@ -260,15 +260,19 @@ def moddedValue (isPlayer ignoresCasterMods : Bool) (mods : ModSums)
 /-- Effective level against a target, C++
 `SpellCaster::GetLevelForTarget` (`Objects/SpellCaster.cpp:70-114`),
 unit-caster arms: a world boss counts as the target unit's level
-plus `bossDiff` (`CONFIG_UINT32_WORLD_BOSS_LEVEL_DIFF`, clamped to
-`[1, 255]`); every other unit counts at its own level. The
-gameobject arms (chest/trap level, `GAMEOBJECT_LEVEL`, target-level
-fallback, `PLAYER_MAX_LEVEL`) have no Rust unit-level counterpart
-and stay extraction-side (U7: a level-0 caster reaches the resist
-factor's division). EXC-CBT-2: Rust has no boss arm at all — every
-Rust formula below reads raw `unit_level` — so faithful Rust
-extraction passes `isWorldBoss = false`; the boss arm is modeled
-because every C++ level difference in this seam goes through it. -/
+plus `bossDiff` (`CONFIG_UINT32_WORLD_BOSS_LEVEL_DIFF`,
+`World.cpp:725`, default `3`, clamped to `[1, 255]`); every other
+unit counts at its own level. The gameobject arms (chest/trap
+level, `GAMEOBJECT_LEVEL`, target-level fallback,
+`PLAYER_MAX_LEVEL`) have no Rust unit-level counterpart and stay
+extraction-side (U7: a level-0 caster reaches the resist factor's
+division). EXC-CBT-2: Rust had no boss arm — every formula read
+raw `unit_level` — so faithful extraction passed
+`isWorldBoss = false`; JEF-503 lands the victim-side white-miss
+arm (boss victim defends at attacker level +3), so `melee_miss`
+extraction passes `vicBoss` through; the attacker-side arm (boss
+attacker weapon at victim +3, same function) and all other seams
+stay `false` (residual). -/
 def levelForTarget (isWorldBoss targetIsUnit : Bool)
     (selfLevel targetLevel bossDiff : Nat) : Nat :=
   if isWorldBoss && targetIsUnit then
@@ -410,8 +414,11 @@ def weaponHitChance (auras : List HitAura) : Int :=
       else acc + a.amount) 0
 
 /-- CBT-2 white-swing miss chance in percent (Rust
-`melee_miss_chance`, `ai.rs:2589-2621`; C++
-`Unit::MeleeMissChanceCalc`, `Objects/Unit.cpp:2613-2689`).
+`melee_miss_chance`, `ai.rs`; C++
+`Unit::MeleeMissChanceCalc`, `Objects/Unit.cpp:2613-2689`, with the
+skill pair through `SpellCaster::GetLevelForTarget`
+(`Objects/SpellCaster.cpp:70-114`) and `GetUnitMeleeSkill`
+(`Objects/SpellCaster.h:320-322`)).
 Base `5` adjusted by the skill difference (player victims
 `0.04`/point; creature victims `0.2`/point deep in the red,
 `0.1` otherwise), plus the `19` dual-wield penalty, times the
@@ -419,7 +426,9 @@ low-level scale, minus the hit bonus — the weapon-fit sum first
 loses its first point deep in the red (`diff < -10`, positive
 bonus only), then the victim's attacker-melee-hit aura (184)
 joins — clamped to `[0, 60]`. `fullSkillDiff` is weapon minus
-defense skill (Rust supplies max minus max, EXC-CBT-1).
+defense skill (Rust supplies max minus boss-adjusted max on the
+victim side, JEF-503; EXC-CBT-1 for the maxima, EXC-CBT-2
+narrowed to the attacker-side residual).
 `haveOffhand` must already exclude ranged attacks (C++
 `attType != RANGED_ATTACK`, :2622; Rust white swings are melee
 hands only, and the C++ while-casting suppression of the penalty

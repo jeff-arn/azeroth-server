@@ -432,10 +432,17 @@ structure MissCase where
   offhand : Bool
   hitAmounts : List Int
   vic184 : List Int
+  /-- Victim is a world boss (rank 3, never a pet): its defense runs
+  through `levelForTarget` at attacker level +3 (JEF-503 victim-side;
+  `World.cpp:725` diff `3`). -/
+  vicBoss : Bool
   pins : List String
 
 def missPayload (c : MissCase) : (String × String × String × List String) :=
-  let skillDiff := (c.attLvl : Int) * 5 - (c.vicLvl : Int) * 5
+  let attSkill : Int := (c.attLvl : Int) * 5
+  let vicEff := levelForTarget c.vicBoss true c.vicLvl c.attLvl 3
+  let vicDefense := skillMaxForLevel vicEff
+  let skillDiff := skillDif attSkill vicDefense
   let weaponBonus := c.hitAmounts.foldl (· + ·) 0
   let v184 := c.vic184.foldl (· + ·) 0
   let miss := meleeMissChance c.vicPlayer skillDiff c.dual c.vicLvl
@@ -446,6 +453,7 @@ def missPayload (c : MissCase) : (String × String × String × List String) :=
       ("vic_player", jBool c.vicPlayer),
       ("att_player", jBool c.attPlayer), ("dual", jBool c.dual),
       ("offhand", jBool c.offhand),
+      ("vic_boss", jBool c.vicBoss),
       ("hit_holders",
         jHolders (c.hitAmounts.map (⟨72001, 54, ·, 0⟩))),
       ("sources", jArr [jSourceEcho srcUnrestricted]),
@@ -456,35 +464,42 @@ def missPayload (c : MissCase) : (String × String × String × List String) :=
     c.pins)
 
 def missCases : List MissCase :=
-  [⟨60, 60, false, false, false, false, [], [], ["miss-even"]⟩,
-    ⟨60, 60, true, false, false, false, [], [], ["miss-player-arm"]⟩,
-    ⟨60, 55, false, false, false, false, [], [], ["miss-uphill"]⟩,
-    ⟨55, 60, false, false, false, false, [], [], ["miss-deep"]⟩,
-    ⟨58, 60, false, false, false, false, [], [],
+  [⟨60, 60, false, false, false, false, [], [], false, ["miss-even"]⟩,
+    ⟨60, 60, true, false, false, false, [], [], false, ["miss-player-arm"]⟩,
+    ⟨60, 55, false, false, false, false, [], [], false, ["miss-uphill"]⟩,
+    ⟨55, 60, false, false, false, false, [], [], false, ["miss-deep"]⟩,
+    ⟨58, 60, false, false, false, false, [], [], false,
       ["miss-deep-boundary-10"]⟩,
-    ⟨57, 60, false, false, false, false, [], [],
+    ⟨57, 60, false, false, false, false, [], [], false,
       ["miss-deep-boundary-15"]⟩,
-    ⟨60, 50, false, true, false, false, [], [], ["miss-shallow"]⟩,
-    ⟨50, 60, false, true, false, false, [], [], ["miss-deep-player-att"]⟩,
-    ⟨60, 60, false, true, true, true, [], [], ["miss-dual"]⟩,
-    ⟨60, 60, true, true, true, false, [], [], ["miss-dual-player-vic"]⟩,
-    ⟨60, 5, false, false, false, false, [], [], ["miss-lowlevel"]⟩,
-    ⟨60, 9, false, false, false, false, [], [], ["miss-lowlevel-9"]⟩,
-    ⟨60, 10, false, false, false, false, [], [], ["miss-adult-10"]⟩,
-    ⟨60, 5, true, false, false, false, [], [], ["miss-lowlevel-player"]⟩,
-    ⟨57, 60, false, false, false, false, [5], [], ["miss-first-point"]⟩,
-    ⟨57, 60, false, false, false, false, [-2], [],
+    ⟨60, 50, false, true, false, false, [], [], false, ["miss-shallow"]⟩,
+    ⟨50, 60, false, true, false, false, [], [], false, ["miss-deep-player-att"]⟩,
+    ⟨60, 60, false, true, true, true, [], [], false, ["miss-dual"]⟩,
+    ⟨60, 60, true, true, true, false, [], [], false, ["miss-dual-player-vic"]⟩,
+    ⟨60, 5, false, false, false, false, [], [], false, ["miss-lowlevel"]⟩,
+    ⟨60, 9, false, false, false, false, [], [], false, ["miss-lowlevel-9"]⟩,
+    ⟨60, 10, false, false, false, false, [], [], false, ["miss-adult-10"]⟩,
+    ⟨60, 5, true, false, false, false, [], [], false, ["miss-lowlevel-player"]⟩,
+    ⟨57, 60, false, false, false, false, [5], [], false, ["miss-first-point"]⟩,
+    ⟨57, 60, false, false, false, false, [-2], [], false,
       ["miss-first-point-neg"]⟩,
-    ⟨57, 60, false, false, false, false, [], [], ["miss-deep-nobonus"]⟩,
-    ⟨60, 60, false, false, false, false, [3], [2], ["miss-bonus-aura"]⟩,
-    ⟨60, 60, false, false, false, false, [3], [-4],
+    ⟨57, 60, false, false, false, false, [], [], false, ["miss-deep-nobonus"]⟩,
+    ⟨60, 60, false, false, false, false, [3], [2], false, ["miss-bonus-aura"]⟩,
+    ⟨60, 60, false, false, false, false, [3], [-4], false,
       ["miss-bonus-neg184"]⟩,
-    ⟨1, 60, false, false, false, false, [], [], ["miss-clamp-hi"]⟩,
-    ⟨60, 60, false, false, false, false, [70], [], ["miss-clamp-lo"]⟩,
-    ⟨1, 60, true, false, false, false, [], [], ["miss-player-deep"]⟩,
-    ⟨60, 1, false, false, false, false, [], [], ["miss-viclvl1"]⟩,
-    ⟨60, 60, false, false, false, false, [5], [],
-      ["miss-creature-att-bonus"]⟩]
+    ⟨1, 60, false, false, false, false, [], [], false, ["miss-clamp-hi"]⟩,
+    ⟨60, 60, false, false, false, false, [70], [], false, ["miss-clamp-lo"]⟩,
+    ⟨1, 60, true, false, false, false, [], [], false, ["miss-player-deep"]⟩,
+    ⟨60, 1, false, false, false, false, [], [], false, ["miss-viclvl1"]⟩,
+    ⟨60, 60, false, false, false, false, [5], [], false,
+      ["miss-creature-att-bonus"]⟩,
+    -- JEF-503: player 60 vs world-boss victim 60 — defense
+    -- (60+3)*5=315, diff -15, deep-red 5+3=8.0.
+    ⟨60, 60, false, true, false, false, [], [], true, ["miss-boss-victim"]⟩,
+    -- JEF-503: creature 60 vs world-boss victim 60 — same
+    -- victim-side math through the creature defense arm.
+    ⟨60, 60, false, false, false, false, [], [], true,
+      ["miss-boss-victim-creature-att"]⟩]
 
 def missPayloads : List (String × String × String × List String) :=
   missCases.map missPayload
