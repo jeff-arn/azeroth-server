@@ -1156,33 +1156,62 @@ impl Map {
             );
         }
 
-        // Crit: direct magic damage only (periodic ticks
-        // never crit in 1.12.1); CANT_CRIT spells never crit
+        // Crit: direct damage only (periodic ticks never crit
+        // in 1.12.1); CANT_CRIT spells never crit
         // (`Unit.cpp:5391-5393`). IGNORE_CASTER_MODIFIERS still
-        // rolls — only the spell-mod is skipped inside
-        // `spell_crit_percent` (`Player.cpp:22149-22203`). Bonus is
-        // +50% for magic (crit-damage-bonus default arm,
-        // spellmod on the bonus).
+        // rolls — only the spell-mod is skipped inside the chance
+        // fns (`Player.cpp:22149-22203`). Magic bonus is +50%
+        // (crit-damage-bonus default arm, spellmod on the bonus);
+        // melee/ranged bonus is +100% (`SpellCriticalDamageBonus`,
+        // `SpellCaster.cpp:683-712`). Melee/ranged arm: sitting
+        // player victims always crit (`Unit.cpp:5467-5468`, JEF-507),
+        // else the `GetUnitCriticalChance`-path roll.
         let mut crit = false;
         if !dot
-            && spell.dmg_class == dmg_class::MAGIC
+            && (spell.dmg_class == dmg_class::MAGIC || spell_meleedamage(spell.dmg_class))
             && spell.attributes_ex2 & 0x2000_0000 == 0
             && damage_f > 0.0
         {
-            let crit_chance =
-                self.spell_crit_percent(caster, victim, spell, applied_mods.as_deref_mut());
-            let roll = self.spell_rng().frand01() * 100.0;
-            if roll < crit_chance {
+            // Sitting always-crit is melee/ranged-only (no magic
+            // arm in the oracle).
+            let sitting_crit = spell_meleedamage(spell.dmg_class)
+                && victim.is_player()
+                && !self.unit_base(victim).is_some_and(UnitBase::is_standing_up);
+            if sitting_crit {
                 crit = true;
                 let bonus = self.apply_spell_mod(
                     caster,
                     spell,
                     spellmod::CRIT_DAMAGE_BONUS,
-                    damage_f / 2.0,
+                    damage_f,
                     true,
                     applied_mods.as_deref_mut(),
                 );
                 damage_f += bonus;
+            } else {
+                let crit_chance = if spell.dmg_class == dmg_class::MAGIC {
+                    self.spell_crit_percent(caster, victim, spell, applied_mods.as_deref_mut())
+                } else {
+                    self.melee_spell_crit_chance(caster, victim, spell, applied_mods.as_deref_mut())
+                };
+                let roll = self.spell_rng().frand01() * 100.0;
+                if roll < crit_chance {
+                    crit = true;
+                    let base_bonus = if spell.dmg_class == dmg_class::MAGIC {
+                        damage_f / 2.0
+                    } else {
+                        damage_f
+                    };
+                    let bonus = self.apply_spell_mod(
+                        caster,
+                        spell,
+                        spellmod::CRIT_DAMAGE_BONUS,
+                        base_bonus,
+                        true,
+                        applied_mods.as_deref_mut(),
+                    );
+                    damage_f += bonus;
+                }
             }
         }
 
@@ -2733,6 +2762,75 @@ impl Map {
             spell,
             spellmod::CRITICAL_CHANCE,
             chance,
+            true,
+            applied_mods,
+        )
+    }
+
+    /// Melee/ranged-spell crit chance (`Unit::IsSpellCrit`
+    /// melee/ranged arm, `Unit.cpp:5469-5475`): `GetUnitCriticalChance`
+    /// (`Unit.cpp:2777-2820`) plus the live school-masked
+    /// `MOD_SPELL_CRIT_CHANCE_SCHOOL` (71) sum, through the
+    /// crit-chance spellmod (`Player.cpp:22149-22203`, same order as
+    /// the magic arm — the mod scales the aura-inclusive value).
+    /// Ranged spells read `PLAYER_RANGED_CRIT_PERCENTAGE`, melee
+    /// spells read `PLAYER_CRIT_PERCENTAGE`; creature attackers read
+    /// flat 5 plus the `MOD_CRIT_PERCENT` (52) sum. The victim
+    /// 187/188 flat sums ride the `GetUnitCriticalChance` flat arm
+    /// (carried here for JEF-511 white reuse — first consumer).
+    /// Skill sits at level maxima (no skill system), mirroring
+    /// `unit_crit_chance` (`ai.rs`), whose capped downhill arm
+    /// coincides under level maxima. Sitting always-crit is
+    /// caller-side. Creature-without-player-owner, potion, and
+    /// none-class arms stay open (named residuals).
+    #[allow(clippy::cast_precision_loss)]
+    pub(crate) fn melee_spell_crit_chance(
+        &mut self,
+        caster: ObjectGuid,
+        victim: ObjectGuid,
+        spell: &SpellEntry,
+        applied_mods: Option<&mut Vec<(u32, u8)>>,
+    ) -> f32 {
+        let ranged = spell.dmg_class == dmg_class::RANGED;
+        let mut crit = if caster.is_player() {
+            let field = if ranged {
+                offsets::PLAYER_RANGED_CRIT_PERCENTAGE
+            } else {
+                offsets::PLAYER_CRIT_PERCENTAGE
+            };
+            f32::from_bits(self.unit_value_u32(caster, field))
+        } else {
+            5.0 + self.total_aura_modifier(caster, aura_type::MOD_CRIT_PERCENT, None) as f32
+        };
+        crit += self.total_aura_modifier(
+            victim,
+            if ranged {
+                aura_type::MOD_ATTACKER_RANGED_CRIT_CHANCE
+            } else {
+                aura_type::MOD_ATTACKER_MELEE_CRIT_CHANCE
+            },
+            None,
+        ) as f32;
+        #[allow(clippy::cast_possible_wrap)]
+        let skill_diff =
+            (self.unit_level(caster) * 5) as i32 - (self.unit_level(victim) * 5) as i32;
+        crit += if victim.is_player() || skill_diff > 0 {
+            skill_diff as f32 * 0.04
+        } else {
+            skill_diff as f32 * 0.2
+        };
+        #[allow(clippy::cast_possible_wrap)]
+        let school_mask = 1i32 << spell.school;
+        crit += self.total_aura_modifier(
+            caster,
+            aura_type::MOD_SPELL_CRIT_CHANCE_SCHOOL,
+            Some(school_mask),
+        ) as f32;
+        self.apply_spell_mod(
+            caster,
+            spell,
+            spellmod::CRITICAL_CHANCE,
+            crit,
             true,
             applied_mods,
         )

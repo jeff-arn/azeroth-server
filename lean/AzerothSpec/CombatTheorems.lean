@@ -1914,9 +1914,11 @@ theorem rustSpellCritPercent_shatter_adds {M : ModSums} :
   norm_num [rustSpellCritPercent, moddedValue]
 
 /-- Damage crit gates, each one sufficient to refuse the roll: a
-DoT, a non-magic class (melee shown), the CANT_CRIT bit, and
-non-positive damage (EXC-CBT-7 covers the class gate; JEF-341
-adds the CANT_CRIT gate, IGNORE_MODS still rolls). -/
+DoT, a non-magic class (melee shown — JEF-507 closed EXC-CBT-7
+for the damage path via `meleeSpellCrit` below; this def stays
+the magic-only roll), the CANT_CRIT bit, and non-positive
+damage (JEF-341 adds the CANT_CRIT gate, IGNORE_MODS still
+rolls). -/
 theorem damageSpellCrit_gates (ch r : Rat) :
     damageSpellCrit true .magic false true ch r = false ∧
       damageSpellCrit false .melee false true ch r = false ∧
@@ -1937,6 +1939,56 @@ crits. -/
 theorem damageSpellCrit_of_roll_lt {ch r : Rat} (h : r < ch) :
     damageSpellCrit false .magic false true ch r = true := by
   simp [damageSpellCrit, h]
+
+/-- JEF-507 melee percent: a player attacker reads its field
+plus the skill adjustment, victim, and school terms under zero
+mods (victim player shown, diff 0). -/
+theorem rustMeleeSpellCritPercent_player_zero_mods :
+    rustMeleeSpellCritPercent true true 20 0 0 7 3 true false ⟨0, 0⟩
+      = 30 := by
+  norm_num [rustMeleeSpellCritPercent, moddedValue_zero_mods, spellModApply]
+
+/-- JEF-507 melee percent: a creature attacker reads flat 5
+plus its 52 sum (JEF-342 arm), then adjustment, victim, and
+school. -/
+theorem rustMeleeSpellCritPercent_creature :
+    rustMeleeSpellCritPercent false true 0 0 4 7 3 true false ⟨0, 0⟩
+      = 19 := by
+  norm_num [rustMeleeSpellCritPercent, moddedValue_zero_mods, spellModApply]
+
+/-- JEF-507 melee percent: the downhill skill arm scales the
+difference at a fifth against creature victims. -/
+theorem rustMeleeSpellCritPercent_downhill :
+    rustMeleeSpellCritPercent true false 10 (-15) 0 0 0 true false ⟨0, 0⟩
+      = 7 := by
+  norm_num [rustMeleeSpellCritPercent, moddedValue_zero_mods, spellModApply]
+
+/-- Melee-spell crit gates: CANT_CRIT suppresses even a sitting
+victim, and non-positive damage refuses (oracle order: the
+CANT_CRIT gate precedes the class arms). -/
+theorem meleeSpellCrit_gates (ch r : Rat) :
+    meleeSpellCrit true true true ch r = false ∧
+      meleeSpellCrit false false false ch r = false := by
+  refine ⟨?_, ?_⟩ <;> simp [meleeSpellCrit]
+
+/-- A sitting player victim always crits with every other gate
+open, even with the roll above the chance. -/
+theorem meleeSpellCrit_sitting {ch r : Rat} :
+    meleeSpellCrit true false true ch r = true := by
+  simp [meleeSpellCrit]
+
+/-- A roll at or above the chance never crits without the
+sitting verdict (strict threshold). -/
+theorem meleeSpellCrit_of_roll_ge {ch r : Rat} (h : ch ≤ r)
+    (cc dp : Bool) : meleeSpellCrit false cc dp ch r = false := by
+  have hn : ¬ r < ch := not_lt.mpr h
+  simp [meleeSpellCrit, hn]
+
+/-- With every melee gate open and no sitting verdict, a roll
+strictly under the chance crits. -/
+theorem meleeSpellCrit_of_roll_lt {ch r : Rat} (h : r < ch) :
+    meleeSpellCrit false false true ch r = true := by
+  simp [meleeSpellCrit, h]
 
 /-- Heal crit gates: CANT_CRIT and non-positive healing
 (JEF-341: IGNORE_MODS still rolls, only the mod is skipped). -/

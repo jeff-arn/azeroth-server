@@ -7735,6 +7735,191 @@ fn probe_505_shatter_frozen_bonus() {
     );
 }
 
+fn probe_507_spell(id: u32, dmg_class: u32, school: u32) -> SpellEntry {
+    use mangos_spells::defines::{effect, target};
+    SpellEntry {
+        id,
+        dmg_class,
+        school,
+        spell_family_name: 8,
+        effects: [
+            mangos_spells::entry::SpellEffectData {
+                effect: effect::SCHOOL_DAMAGE,
+                implicit_target_a: target::UNIT_ENEMY,
+                base_points: 100,
+                die_sides: 1,
+                ..Default::default()
+            },
+            mangos_spells::entry::SpellEffectData::default(),
+            mangos_spells::entry::SpellEffectData::default(),
+        ],
+        ..Default::default()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn probe_507_delta(
+    seed: u64,
+    spell: &SpellEntry,
+    extra_spells: &[SpellEntry],
+    caster_crit: f32,
+    caster_ranged_crit: f32,
+    caster_holders: &[(u32, u32, i32, i32)],
+    victim_holders: &[(u32, u32, i32, i32)],
+    victim_sitting: bool,
+) -> u32 {
+    let mut stores = stores_with_creatures(&[]);
+    for spell in extra_spells {
+        stores.spells.spells.insert(spell.id, spell.clone());
+    }
+    let mut fix = test_map(seed, stores);
+    let _bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let caster = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    let cur = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0);
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_BYTES_0, (cur & !(0xFF << 8)) | (8 << 8));
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, caster_crit);
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster player")
+        .player
+        .unit
+        .values()
+        .set_f32(offsets::PLAYER_RANGED_CRIT_PERCENTAGE, caster_ranged_crit);
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_MAXHEALTH, 100_000);
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .unit
+        .values()
+        .set_u32(offsets::UNIT_FIELD_HEALTH, 100_000);
+    if victim_sitting {
+        fix.map
+            .players
+            .get_mut(&victim)
+            .expect("victim player")
+            .player
+            .unit
+            .values()
+            .set_u32(offsets::UNIT_FIELD_BYTES_1, 1);
+    }
+    install_holders(&mut fix.map, caster, caster_holders);
+    install_holders(&mut fix.map, victim, victim_holders);
+    let _ = fix.map.drain_events();
+    fix.map.rng = WorldRng::from_seed(seed);
+    let hp_before = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    fix.map
+        .school_damage(caster, spell, victim, 100, 0, None, None, None);
+    let hp_after = fix.map.unit_value_u32(victim, offsets::UNIT_FIELD_HEALTH);
+    hp_before.saturating_sub(hp_after)
+}
+
+// PARITY-PROBE JEF-507 melee spell crit (staged RED): C++
+// `Unit::IsSpellCrit` melee/ranged arm (`Unit.cpp:5465-5475`) rolls
+// `GetUnitCriticalChance` + the school-71 sum through the
+// crit-chance spellmod; Rust `school_damage` only crits MAGIC
+// (`damage.rs:1167`). MELEE spell, caster PLAYER_CRIT 20, coin in
+// [15,19): pre-fix delta 100, post-fix 200 (x2 melee bonus).
+// RED pre-fix: delta 100; want 200.
+#[test]
+fn probe_507_melee_spell_crits() {
+    use mangos_spells::defines::dmg_class;
+    let spell = probe_507_spell(71_507, dmg_class::MELEE, 2);
+    let seed = seed_for_coin(15.0, 19.0);
+    let delta = probe_507_delta(seed, &spell, &[], 20.0, 0.0, &[], &[], false);
+    assert_eq!(
+        delta, 200,
+        "melee spell with 20% crit must crit x2, got delta {delta}"
+    );
+}
+
+// PARITY-PROBE JEF-507 ranged spell crit field (staged RED): C++
+// `GetUnitCriticalChance` reads `PLAYER_RANGED_CRIT_PERCENTAGE` for
+// `RANGED_ATTACK` (`Unit.cpp:2786-2793`); Rust `unit_crit_chance`
+// always reads the melee field. RANGED spell, melee field 0,
+// ranged field 20, coin in [15,19).
+// RED pre-fix: delta 100; want 200.
+#[test]
+fn probe_507_ranged_spell_uses_ranged_field() {
+    use mangos_spells::defines::dmg_class;
+    let spell = probe_507_spell(71_508, dmg_class::RANGED, 2);
+    let seed = seed_for_coin(15.0, 19.0);
+    let delta = probe_507_delta(seed, &spell, &[], 0.0, 20.0, &[], &[], false);
+    assert_eq!(
+        delta, 200,
+        "ranged spell must read the ranged crit field, got delta {delta}"
+    );
+}
+
+// PARITY-PROBE JEF-507 sitting always-crit (staged RED): C++ returns
+// true before any roll for a sitting player victim
+// (`Unit.cpp:5467-5468`); Rust has no sitting input. Zero chance
+// everywhere, coin near 100 (seed pins [99,100)).
+// RED pre-fix: delta 100; want 200.
+#[test]
+fn probe_507_sitting_victim_always_crits() {
+    use mangos_spells::defines::dmg_class;
+    let spell = probe_507_spell(71_509, dmg_class::MELEE, 2);
+    let seed = seed_for_coin(99.0, 100.0);
+    let delta = probe_507_delta(seed, &spell, &[], 0.0, 0.0, &[], &[], true);
+    assert_eq!(
+        delta, 200,
+        "sitting player victim must always eat the melee-spell crit, got delta {delta}"
+    );
+}
+
+// PARITY-PROBE JEF-507 victim 187 (staged RED, carried for JEF-511
+// reuse — first-consumer rule): C++ `GetUnitCriticalChance` adds the
+// victim `MOD_ATTACKER_MELEE_CRIT_CHANCE` sum (187,
+// `Unit.cpp:2808`); Rust reads no victim aura. Named constant
+// (carried by this slice; JEF-511 reuses). Field 5, coin in [10,14):
+// pre-fix chance 5 misses, post-fix 5 + 10 = 15 hits.
+// RED pre-fix: delta 100; want 200.
+#[test]
+fn probe_507_victim187_moves_melee_crit() {
+    use mangos_spells::defines::{aura, dmg_class};
+    let spell = probe_507_spell(71_510, dmg_class::MELEE, 2);
+    let seed = seed_for_coin(10.0, 14.0);
+    let delta = probe_507_delta(
+        seed,
+        &spell,
+        &[],
+        5.0,
+        0.0,
+        &[],
+        &[(72_510, aura::MOD_ATTACKER_MELEE_CRIT_CHANCE, 10, 0)],
+        false,
+    );
+    assert_eq!(
+        delta, 200,
+        "victim aura 187 +10 must move melee crit, got delta {delta}"
+    );
+}
+
 // PARITY-PROBE JEF-342 (staged RED): creature melee crit reads attacker
 // MOD_CRIT_PERCENT (52). C++ `Unit::GetUnitCriticalChance`
 // (`Unit.cpp:2800-2802`): creature crit = 5 + aura52.

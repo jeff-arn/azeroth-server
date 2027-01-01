@@ -1771,8 +1771,27 @@ fn melee_ap_bonus_converts_through_attack_time() {
         ..
     } = setup(50, 1, Vec::new());
     zero_armor(&mut map, victim);
+    // JEF-507: melee spells now roll the `GetUnitCriticalChance`
+    // path, and this materialized warrior carries nonzero crit —
+    // zero both fields so the AP-conversion pin reads exact
+    // (a crit would double the delta).
+    if let Some(u) = map.unit_base_mut(caster) {
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, 0.0);
+        u.world
+            .object
+            .values_mut()
+            .set_f32(offsets::PLAYER_RANGED_CRIT_PERCENTAGE, 0.0);
+    }
     set_melee_ap(&mut map, caster, 140, 2000.0);
-    let spell = map.stores.spells.spells[&MELEE_SPELL].clone();
+    let mut spell = map.stores.spells.spells[&MELEE_SPELL].clone();
+    // CANT_CRIT (`AttributesEx2` bit 29): this 60-vs-1 fixture
+    // carries live melee crit chance (materialized field plus the
+    // uphill skill adjustment), and JEF-507 rolls it — pin the bit
+    // on the clone (store untouched) so the AP pin reads exact.
+    spell.attributes_ex2 |= 0x2000_0000;
     // No AP-bonus auras: weapon-based melee lands the
     // bare base.
     let before = health(&map, victim);

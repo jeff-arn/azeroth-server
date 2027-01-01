@@ -403,6 +403,20 @@ pub mod aura {
     /// the attacker's spell-hit chance by school mask,
     /// in `MagicSpellHitChance` (`SpellCaster.cpp:583`).
     pub const MOD_ATTACKER_SPELL_HIT_CHANCE: u32 = 186;
+    /// `SPELL_AURA_MOD_ATTACKER_MELEE_CRIT_CHANCE`
+    /// (`SpellAuraDefines.h:325`): victim aura raising
+    /// the attacker's melee crit chance, flat in
+    /// `GetUnitCriticalChance` (`Unit.cpp:2808`). Carried
+    /// by JEF-507 for the melee-spell crit arm; JEF-511
+    /// reuses it on the white path (first-consumer rule).
+    pub const MOD_ATTACKER_MELEE_CRIT_CHANCE: u32 = 187;
+    /// `SPELL_AURA_MOD_ATTACKER_RANGED_CRIT_CHANCE`
+    /// (`SpellAuraDefines.h:326`): victim aura raising
+    /// the attacker's ranged crit chance, flat in
+    /// `GetUnitCriticalChance` (`Unit.cpp:2806`). Carried
+    /// by JEF-507 for the ranged-spell crit arm; JEF-511
+    /// reuses it on the white path (first-consumer rule).
+    pub const MOD_ATTACKER_RANGED_CRIT_CHANCE: u32 = 188;
     /// `SPELL_AURA_MOD_TARGET_RESISTANCE`
     /// (`SpellAuraDefines.h:261`): attacker spell
     /// penetration by school mask, summed live into

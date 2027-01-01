@@ -691,8 +691,8 @@ EXC-CBT-19: C++ uses the real weapon skill only for combat-range
 or weapon-class spells (`attackerWeaponSkill`, :381), else the
 level maximum; Rust always differences level maxima
 (EXC-CBT-1), so the gate is invisible in Rust extraction.
-EXC-CBT-7 touches the missing crit roll after a hit, not this
-miss value. -/
+EXC-CBT-7 (CLOSED by JEF-507 for the damage path) touches the
+crit roll after a hit, not this miss value. -/
 def meleeSpellMiss (victimStanding victimIsPlayer : Bool)
     (fullSkillDiff : Int) (victimLevel : Nat)
     (casterIsPlayer ignoresCasterMods : Bool)
@@ -1281,10 +1281,11 @@ script total over frozen victims (`Unit.cpp:5424-5461`). The
 mod-over-total order mirrors C++
 (`ApplySpellMod(SPELLMOD_CRITICAL_CHANCE, critChance)`,
 `Objects/Unit.cpp:5479-5480`). EXC-CBT-5 NARROWED to the
-melee/ranged arms (JEF-507: sitting always-crit, melee crit
-plus school sum), the potion flat, the creature-owner gate,
-and the none-class arm — all still modeled only in
-`cppIsSpellCrit` below. The store itself
+potion flat, the creature-owner gate, and the none-class arm —
+JEF-507 closed the melee/ranged arms (sitting always-crit,
+`GetUnitCriticalChance`-path crit plus the live school-71 sum),
+modeled in `rustMeleeSpellCritPercent`/`meleeSpellCrit` below;
+the remainders stay modeled only in `cppIsSpellCrit`. The store itself
 (`m_modSpellCritChance`) is modeled in
 `AzerothSpec.PlayerStats` (`spellCritStoreEntry`,
 EXC-DRV-14 closed). -/
@@ -1304,16 +1305,64 @@ direct (non-DoT) magic damage crits when the `Rat` roll in
 `Unit.cpp:5391-5393`); IGNORE_CASTER_MODIFIERS still rolls —
 only the spell-mod is skipped inside `spell_crit_percent`
 (JEF-341; C++ `Player.cpp:22149-22203` + `roll_chance_f`
-`Unit.cpp:5479-5484`). EXC-CBT-7: melee/ranged-class spells never
-reach a crit roll in Rust (the gate is `dmg_class == MAGIC`);
-C++ rolls them through `GetUnitCriticalChance` in
-`cppIsSpellCrit`. `damagePositive` is the only trace of the
+`Unit.cpp:5479-5484`). EXC-CBT-7 CLOSED by JEF-507 for the
+damage path: melee/ranged-class spells roll through
+`rustMeleeSpellCritPercent`/`meleeSpellCrit` below (the
+`GetUnitCriticalChance` path); this def stays the magic-only
+roll. `damagePositive` is the only trace of the
 damage amount (gate `damage_f > 0`). -/
 def damageSpellCrit (isDot : Bool) (dmgClass : DmgClass)
     (cantCrit damagePositive : Bool)
     (chance roll : Rat) : Bool :=
   !isDot && dmgClass = .magic && !cantCrit && damagePositive
     && roll < chance
+
+/-- Rust melee/ranged-spell crit percent (Rust
+`melee_spell_crit_chance`, `damage.rs`; C++
+`Unit::IsSpellCrit` melee/ranged arm, `Unit.cpp:5469-5475`,
+over `GetUnitCriticalChance`, `Unit.cpp:2777-2820`): the
+critical-chance spell-mod (CBT-12) applied over the unit-crit
+base plus the roll-time victim and school terms, with no final
+floor (a negative chance never beats a `[0, 100)` roll, same
+verdict as the C++ floor). The base is the player melee/ranged
+field by attack type (ranged spells read
+`PLAYER_RANGED_CRIT_PERCENTAGE`) or flat `5` plus the attacker
+`MOD_CRIT_PERCENT` (52) sum for creatures (JEF-342); the skill
+adjustment mirrors `unitCritChance` (capped downhill arm
+coincides under EXC-CBT-1); the victim `MOD_ATTACKER_*_CRIT`
+(187/188) flat sum rides the C++ flat arm (carried by JEF-507
+for JEF-511 white reuse); the live school-masked
+`MOD_SPELL_CRIT_CHANCE_SCHOOL` (71) sum lands after
+(`Unit.cpp:5470`). The mod-over-total order mirrors C++
+(`ApplySpellMod(SPELLMOD_CRITICAL_CHANCE, critChance)`,
+`Objects/Unit.cpp:5479-5480`). -/
+def rustMeleeSpellCritPercent (attackerIsPlayer victimIsPlayer : Bool)
+    (playerField : Rat) (skillDiff : Int)
+    (attackerCritBonus victimCritBonus schoolCritSum : Int)
+    (casterIsPlayer ignoresCasterMods : Bool)
+    (critMods : ModSums) : Rat :=
+  let base : Rat :=
+    if attackerIsPlayer then playerField
+    else 5 + (attackerCritBonus : Rat)
+  let adj : Rat :=
+    if victimIsPlayer || skillDiff > 0 then
+      (skillDiff : Rat) * (1 / 25 : Rat)
+    else (skillDiff : Rat) * (1 / 5 : Rat)
+  moddedValue casterIsPlayer ignoresCasterMods critMods
+    (base + adj + (victimCritBonus : Rat) + (schoolCritSum : Rat))
+
+/-- Rust melee/ranged damage-path spell crit roll (Rust
+`damage.rs`, JEF-507; C++ `Unit::IsSpellCrit` melee/ranged arm,
+`Unit.cpp:5465-5475`): CANT_CRIT suppresses even the sitting
+arm (oracle order: the CANT_CRIT gate precedes the class arms,
+`:5391-5393`); a sitting player victim otherwise always crits
+(`:5467-5468`); else the `Rat` roll in `[0, 100)` falls under
+`rustMeleeSpellCritPercent`. `damagePositive` is the only trace
+of the damage amount (gate `damage_f > 0`); DoTs never reach
+this roll (caller-side `!dot` gate, same as the magic arm). -/
+def meleeSpellCrit (sittingAlwaysCrit cantCrit damagePositive : Bool)
+    (chance roll : Rat) : Bool :=
+  !cantCrit && damagePositive && (sittingAlwaysCrit || roll < chance)
 
 /-- Rust heal-path spell crit roll (Rust `effects.rs:1823-1843`):
 positive heals crit under the same chance/roll shape, gated on
@@ -1367,7 +1416,10 @@ deriving DecidableEq
 /-- C++ `Unit::IsSpellCrit` chance structure
 (`Objects/Unit.cpp:5381-5485`), ORACLE ONLY — Rust executes
 `damageSpellCrit`/`healSpellCrit` over `rustSpellCritPercent`
-instead (EXC-CBT-5, EXC-CBT-7). Per-damage-class arms: creature
+for magic and `meleeSpellCrit` over
+`rustMeleeSpellCritPercent` for melee/ranged (JEF-507) instead
+(EXC-CBT-5 narrowed, EXC-CBT-7 closed for the damage path).
+Per-damage-class arms: creature
 casters without a player owner and CANT_CRIT spells never crit;
 potions/healthstones crit at flat `10`; wand shoots take the
 ranged arm; `none` class never crits; the magic arm reads `0`
