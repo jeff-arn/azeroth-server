@@ -25,7 +25,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use mangos_db::character_load::{CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow};
+use mangos_db::character_load::{
+    CharacterLoad, CharacterRow, InventoryRow, ItemInstanceRow, SkillRow,
+};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_entities::player::{MaterializeInputs, Player, RestRates};
 use mangos_entities::unit::DeathState;
@@ -580,6 +582,21 @@ fn setup_with(
     }
     let _ = map.drain_events();
     let caster = map.players.keys().next().copied().expect("caster");
+    // JEF-519: maxed attacker weapon skills (unarmed 162 for the
+    // bare main hand, swords 43 for equipped blades), preserving
+    // the pre-skill collapse every fixture here was written under.
+    if let Some(entry) = map.players.get_mut(&caster) {
+        entry.player.deferred.skills.push(SkillRow {
+            skill: 162,
+            value: 300,
+            max: 300,
+        });
+        entry.player.deferred.skills.push(SkillRow {
+            skill: 43,
+            value: 300,
+            max: 300,
+        });
+    }
     Fixture {
         map,
         caster,

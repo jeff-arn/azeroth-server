@@ -1628,6 +1628,37 @@ impl Player {
         self.unit.level() * 5
     }
 
+    /// Current weapon skill for an attack type 0/1/2
+    /// (main/offhand/ranged), the `Player::GetWeaponSkillValue`
+    /// arm (`SpellCaster.cpp:116-140`, JEF-519): feral forms
+    /// read maxed; an empty mainhand falls back to unarmed;
+    /// an empty offhand/ranged arm reads 0; otherwise the
+    /// current value of the equipped proficiency skill (never
+    /// the max — the `PvP` max-read is commented out in the
+    /// oracle: "pas en preBC").
+    #[must_use]
+    pub fn weapon_skill_value(&self, att: usize) -> u32 {
+        let form = self
+            .unit
+            .world
+            .object
+            .values()
+            .get_byte(offsets::UNIT_FIELD_BYTES_1, 2);
+        if matches!(form, FORM_CAT | FORM_BEAR | FORM_DIREBEAR) {
+            return self.skill_max_for_level();
+        }
+        let skill = self.equipped.weapon_skill[att.min(2)];
+        if skill == 0 {
+            if att == 0 {
+                self.skill_value(SKILL_UNARMED)
+            } else {
+                0
+            }
+        } else {
+            self.skill_value(skill)
+        }
+    }
+
     /// Oracle `Player::SetSkill` subset: insert, update, or erase
     /// a deferred skill row, then re-project the skill fields. A
     /// zero value erases the row (the save diff then emits the

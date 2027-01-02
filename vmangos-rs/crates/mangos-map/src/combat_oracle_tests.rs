@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 927;
+const EXPECTED_VECTORS: u32 = 943;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -703,7 +703,7 @@ fn check_mod_apply(ctx: &mut Ctx, id: u32, inj: &BTreeMap<String, Json>, lean: &
 
 // Fixture installation: sources, holders, items, creatures.
 
-use mangos_db::character_load::{InventoryRow, ItemInstanceRow};
+use mangos_db::character_load::{InventoryRow, ItemInstanceRow, SkillRow};
 use mangos_entities::aura::{AuraEffectState, AuraHolder};
 use mangos_movement::movement_info::Position;
 use mangos_protocol::update_field_table::offsets;
@@ -972,6 +972,51 @@ fn spawn_actor(
 
 fn aura_sum(map: &Map, guid: ObjectGuid, aura: u32, mask: Option<i32>) -> i32 {
     map.total_aura_modifier(guid, aura, mask)
+}
+
+/// Unarmed skill id (`SKILL_UNARMED`, `SharedDefines.h:986`): the
+/// JEF-519 plant target — probe/fixture attackers equip no weapon,
+/// so the main-hand read falls back here.
+const UNARMED_SKILL: u32 = 162;
+
+/// Swords skill id (subclass 7 proficiency): the JEF-519 off-hand
+/// plant target for the dual-wield miss fixture.
+const SWORDS_SKILL: u32 = 43;
+
+/// JEF-519: read the golden attacker weapon skill (`att_skill`),
+/// defaulting to the level maxima on every old vector (the key is
+/// absent there — old vectors stay byte-identical).
+macro_rules! req_att_skill {
+    ($ctx:expr, $id:expr, $inj:expr, $att_lvl:expr) => {
+        match get($inj, "att_skill") {
+            Ok(v) => match as_u32(v, "att_skill") {
+                Ok(n) => n,
+                Err(err) => return $ctx.fail(vec_tag($id, &err)),
+            },
+            Err(_) => $att_lvl * 5,
+        }
+    };
+}
+
+/// JEF-519: plant the golden attacker weapon skill on a player
+/// attacker with no weapon equipped (main-hand unarmed fallback).
+/// Creature attackers read the level maxima and plant nothing.
+fn plant_attacker_skill(fix: &mut Fixture, attacker: ObjectGuid, att_skill: u32, att_lvl: u32) {
+    if !attacker.is_player() {
+        return;
+    }
+    fix.map
+        .players
+        .get_mut(&attacker)
+        .expect("attacker player")
+        .player
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill: UNARMED_SKILL,
+            value: att_skill,
+            max: att_lvl * 5,
+        });
 }
 
 // Entries: weapon fit, swing hit, resist read, melee miss.
@@ -1484,6 +1529,12 @@ fn check_melee_miss(
             ..Default::default()
         }]);
     install_sources(&mut stores, &sources);
+    if att_player && offhand {
+        // Dual-wield off-hand fixture: equip a real sword so the
+        // off-hand read has a proficiency skill (JEF-519); the
+        // vector keeps testing the +19 penalty at maxima.
+        install_item(&mut stores, ITEM_ENTRY, 2, 7, 13);
+    }
     let mut fix = test_map(u64::from(id) + 1, stores);
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
     let attacker = spawn_actor(
@@ -1510,6 +1561,31 @@ fn check_melee_miss(
         PZ,
         0.0,
     );
+    let att_skill = req_att_skill!(ctx, id, inj, att_lvl);
+    if att_player && offhand {
+        equip(&mut fix, attacker, 16, ITEM_ENTRY);
+        let stores = fix.map.stores.clone();
+        fix.map
+            .players
+            .get_mut(&attacker)
+            .expect("attacker")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+        fix.map
+            .players
+            .get_mut(&attacker)
+            .expect("attacker")
+            .player
+            .deferred
+            .skills
+            .push(SkillRow {
+                skill: SWORDS_SKILL,
+                value: att_skill,
+                max: att_lvl * 5,
+            });
+    } else {
+        plant_attacker_skill(&mut fix, attacker, att_skill, att_lvl);
+    }
     install_holders(&mut fix.map, attacker, &hit_holders);
     install_holders(&mut fix.map, victim, &vic184_holders);
     if dual {
@@ -1995,6 +2071,11 @@ fn check_white_outcome(
         PZ,
         0.0,
     );
+    // JEF-519: plant the golden attacker weapon skill on player
+    // attackers (main-hand unarmed fallback; off-hand never
+    // swings in white vectors).
+    let att_skill = req_att_skill!(ctx, id, inj, att_lvl);
+    plant_attacker_skill(&mut fix, attacker, att_skill, att_lvl);
     // JEF-344: pet sides. A pet with a player flag (or vice versa)
     // is an extraction breach; pets swing NORMAL on the shared
     // thread (`melee_damage_school`), so a nonzero school plant
@@ -2412,7 +2493,7 @@ fn check_melee_spell_hit(
     inj: &BTreeMap<String, Json>,
     lean: &BTreeMap<String, Json>,
 ) {
-    let spell = match get(inj, "spell") {
+    let mut spell = match get(inj, "spell") {
         Ok(v) => match as_obj(v, "spell") {
             Ok(o) => match spell_from_echo(o) {
                 Ok(s) => s,
@@ -2598,6 +2679,22 @@ fn check_melee_spell_hit(
         PZ,
         0.0,
     );
+    // JEF-519: plant the golden attacker weapon skill (main-hand
+    // unarmed fallback) and route weapon-path spells through the
+    // `SpellCaster.cpp:381` gate.
+    let att_skill = req_att_skill!(ctx, id, inj, att_lvl);
+    let weapon_path = match get(inj, "weapon_path") {
+        Ok(v) => match as_bool(v, "weapon_path") {
+            Ok(b) => b,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(_) => false,
+    };
+    if weapon_path {
+        spell.range_index = 2;
+        spell.equipped_item_class = 2;
+    }
+    plant_attacker_skill(&mut fix, caster, att_skill, att_lvl);
     install_holders(&mut fix.map, caster, &mod_holders);
     install_holders(&mut fix.map, caster, &hit_holders);
     install_holders(&mut fix.map, victim, &vic_holders);
@@ -5479,7 +5576,7 @@ fn check_melee_spell_outcome(
     inj: &BTreeMap<String, Json>,
     lean: &BTreeMap<String, Json>,
 ) {
-    let spell = match get(inj, "spell") {
+    let mut spell = match get(inj, "spell") {
         Ok(v) => match as_obj(v, "spell") {
             Ok(o) => match spell_from_echo(o) {
                 Ok(s) => s,
@@ -5716,6 +5813,22 @@ fn check_melee_spell_outcome(
         PZ,
         0.0,
     );
+    // JEF-519: plant the golden attacker weapon skill (main-hand
+    // unarmed fallback) and route weapon-path spells through the
+    // `SpellCaster.cpp:381` gate.
+    let att_skill = req_att_skill!(ctx, id, inj, att_lvl);
+    let weapon_path = match get(inj, "weapon_path") {
+        Ok(v) => match as_bool(v, "weapon_path") {
+            Ok(b) => b,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(_) => false,
+    };
+    if weapon_path {
+        spell.range_index = 2;
+        spell.equipped_item_class = 2;
+    }
+    plant_attacker_skill(&mut fix, caster, att_skill, att_lvl);
     install_holders(&mut fix.map, caster, &mod_holders);
     install_holders(&mut fix.map, caster, &hit_holders);
     install_holders(&mut fix.map, victim, &mech_holders);
@@ -6601,7 +6714,11 @@ fn probe_512_scene(
                 .info
                 .damage_school = school;
         }
-        Probe512Attacker::Player => {}
+        Probe512Attacker::Player => {
+            // JEF-519: maxed weapon skill, preserving the pre-skill
+            // collapse the fixture was written under.
+            plant_attacker_skill(&mut fix, attacker, 300, 60);
+        }
     }
     if matches!(attacker_kind, Probe512Attacker::Pet(_)) {
         use crate::pets::PetState;
@@ -7969,9 +8086,40 @@ fn probe_507_delta(
     for spell in extra_spells {
         stores.spells.spells.insert(spell.id, spell.clone());
     }
+    // JEF-519: a ranged caster needs a real ranged weapon for the
+    // ranged-arm skill read (`GetWeaponSkillValue` returns 0 with
+    // no ranged weapon); melee casters read the unarmed fallback.
+    let ranged_caster = spell.dmg_class == mangos_spells::defines::dmg_class::RANGED;
+    if ranged_caster {
+        install_item(&mut stores, ITEM_ENTRY, 2, 15, 15);
+    }
     let mut fix = test_map(seed, stores);
     let _bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
     let caster = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    if ranged_caster {
+        equip(&mut fix, caster, 17, ITEM_ENTRY);
+        let stores = fix.map.stores.clone();
+        fix.map
+            .players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .refresh_equipped_bonuses(Some(&stores.item_prototypes));
+        fix.map
+            .players
+            .get_mut(&caster)
+            .expect("caster")
+            .player
+            .deferred
+            .skills
+            .push(SkillRow {
+                skill: 173,
+                value: 300,
+                max: 300,
+            });
+    } else {
+        plant_attacker_skill(&mut fix, caster, 300, 60);
+    }
     let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
     let cur = fix.map.unit_value_u32(caster, offsets::UNIT_FIELD_BYTES_0);
     fix.map
@@ -8261,6 +8409,9 @@ fn probe_343_scene(roll: u32) -> (Fixture, ObjectGuid, u32) {
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
     let attacker = spawn_player(&mut fix, CASTER_GUID, 50, PX, PY, PZ, 0.0);
     let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    // JEF-519: maxed weapon skill for the level-50 attacker (250),
+    // preserving the downhill intent under current-skill reads.
+    plant_attacker_skill(&mut fix, attacker, 250, 50);
     for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, 0.0), (victim, 0.0, 0.0, 0.0)] {
         let entry = fix.map.players.get_mut(&guid).expect("player");
         entry
@@ -8441,6 +8592,9 @@ fn probe_344_scene(
             .unit
             .values()
             .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, 5.0);
+        // JEF-519: maxed weapon skill, preserving the pre-skill
+        // collapse the fixture was written under.
+        plant_attacker_skill(&mut fix, attacker, 300, 60);
     }
     for guid in [attacker, victim] {
         fix.map
@@ -8524,6 +8678,9 @@ fn probe_504a_scene(roll: u32, attacker_crit: f32, sitting: bool) -> (Fixture, O
     let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
     let attacker = spawn_player(&mut fix, CASTER_GUID, 60, PX, PY, PZ, 0.0);
     let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    // JEF-519: maxed weapon skill, preserving the pre-skill
+    // collapse the fixture was written under.
+    plant_attacker_skill(&mut fix, attacker, 300, 60);
     for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, attacker_crit), (victim, 5.0, 5.0, 0.0)]
     {
         let entry = fix.map.players.get_mut(&guid).expect("player");
@@ -8709,6 +8866,9 @@ fn probe_504b_scene(
         (PX + 2.0, std::f32::consts::PI)
     };
     let attacker = spawn_player(&mut fix, CASTER_GUID, 60, ax, PY, PZ, ao);
+    // JEF-519: maxed weapon skill, preserving the pre-skill
+    // collapse the fixture was written under.
+    plant_attacker_skill(&mut fix, attacker, 300, 60);
     let victim = if victim_creature {
         spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0)
     } else {
@@ -8808,5 +8968,176 @@ fn probe_504b_creature_victim_block_suppressed() {
     assert_eq!(
         outcome, "normal",
         "creature victim attacked from behind at roll 2500 must be normal (block suppressed), got {outcome}"
+    );
+}
+
+// ===== JEF-519 runtime RED legs (fixer-written, #[ignore]d for adoption).
+// All assert FIXED behavior: the attacker weapon skill reads the
+// player's current skill (`GetWeaponSkillValue`, `SpellCaster.cpp:116-140`),
+// not the level maxima. Victim defense stays maxed (JEF-502 owns it).
+
+/// Level-60 player attacker (no weapon: unarmed fallback) vs a
+/// level-60 beast, face-to-face, one main-hand swing armed.
+fn probe_519_scene(seed: u64, unarmed_value: u32) -> (Fixture, ObjectGuid, ObjectGuid) {
+    let stores = stores_with_creatures(&[(VIC_ENTRY, 60, 1, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_player(
+        &mut fix,
+        CASTER_GUID,
+        60,
+        PX + 2.0,
+        PY,
+        PZ,
+        std::f32::consts::PI,
+    );
+    let victim = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    fix.map
+        .players
+        .get_mut(&attacker)
+        .expect("attacker")
+        .player
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill: UNARMED_SKILL,
+            value: unarmed_value,
+            max: 300,
+        });
+    fix.map
+        .unit_base_mut(attacker)
+        .expect("attacker base")
+        .values()
+        .set_f32(offsets::UNIT_FIELD_MINDAMAGE, 1.0);
+    fix.map
+        .unit_base_mut(attacker)
+        .expect("attacker base")
+        .values()
+        .set_f32(offsets::UNIT_FIELD_MAXDAMAGE, 1.0);
+    {
+        let base = fix.map.unit_base_mut(attacker).expect("attacker base");
+        base.attack_timers[0] = 0;
+        base.attack_timers[1] = 999;
+        base.melee_victim = Some(victim);
+    }
+    fix.map
+        .players
+        .get_mut(&bystander)
+        .expect("bystander")
+        .visible
+        .insert(attacker);
+    (fix, attacker, victim)
+}
+
+/// Weapon-path melee spell (`rangeIndex == COMBAT`): reads the
+/// caster weapon skill. Non-weapon spells (`range_index` 0) read
+/// the level maxima (`SpellCaster.cpp:381`).
+fn probe_519_weapon_spell() -> SpellEntry {
+    SpellEntry {
+        id: 71901,
+        dmg_class: mangos_spells::defines::dmg_class::MELEE,
+        range_index: 2,
+        equipped_item_class: 2,
+        ..Default::default()
+    }
+}
+
+fn probe_519_nonweapon_spell() -> SpellEntry {
+    SpellEntry {
+        id: 71902,
+        dmg_class: mangos_spells::defines::dmg_class::MELEE,
+        ..Default::default()
+    }
+}
+
+// PARITY-PROBE JEF-519 miss arm: below-max unarmed skill (150 vs
+// max 300, diff -150 deep-red) misses at 5 + 150 * 0.2 = 35.0,
+// not the maxed 5.0.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-skill read
+fn probe_519_white_miss_below_max() {
+    let (fix, attacker, victim) = probe_519_scene(5190, 150);
+    assert_eq!(
+        fix.map.melee_miss_chance(attacker, victim, false),
+        35.0,
+        "below-max weapon skill must raise white miss (JEF-519)"
+    );
+}
+
+// PARITY-PROBE JEF-519 swing arm: roll 1000 sits past the maxed
+// miss band (500) but inside the below-max one (3500).
+#[test]
+fn probe_519_white_swing_flip() {
+    let (mut fix, attacker, _victim) = probe_519_scene(5191, 150);
+    let (outcome, _) = probe_512_swing(&mut fix, attacker, 1000);
+    assert_eq!(
+        outcome, "miss",
+        "below-max weapon skill must flip roll 1000 to miss, got {outcome}"
+    );
+}
+
+// PARITY-PROBE JEF-519 melee-spell miss arm: the weapon-path
+// spell reads current skill (hit 65.0), not the maxima (95.0).
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-skill read
+fn probe_519_melee_spell_miss_below_max() {
+    let (mut fix, caster, victim) = probe_519_scene(5192, 150);
+    let spell = probe_519_weapon_spell();
+    assert_eq!(
+        fix.map.melee_spell_hit_chance(caster, victim, &spell, None),
+        65.0,
+        "weapon-path melee spell must read current skill (JEF-519)"
+    );
+}
+
+// PARITY-PROBE JEF-519 gate arm: a non-weapon melee spell keeps
+// the maxima (95.0) whatever the weapon rows say. Green before
+// and after; guards the `SpellCaster.cpp:381` gate.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-skill read
+fn probe_519_melee_spell_gate_nonweapon() {
+    let (mut fix, caster, victim) = probe_519_scene(5193, 150);
+    let spell = probe_519_nonweapon_spell();
+    assert_eq!(
+        fix.map.melee_spell_hit_chance(caster, victim, &spell, None),
+        95.0,
+        "non-weapon melee spell must keep maxima (JEF-519 gate)"
+    );
+}
+
+// PARITY-PROBE JEF-519 melee-spell roll arm: roll 1000 misses
+// below-max (band 3500) but parries maxed (bands 500/500/500).
+#[test]
+fn probe_519_melee_spell_roll_flip() {
+    let (mut fix, caster, victim) = probe_519_scene(5194, 150);
+    let spell = probe_519_weapon_spell();
+    fix.map.rng = WorldRng::from_seed(seed_for_urand_roll(1000));
+    assert_eq!(
+        fix.map.melee_spell_hit_result(caster, victim, &spell, None),
+        crate::spells::SPELL_MISS_MISS,
+        "below-max weapon skill must flip roll 1000 to miss (JEF-519)"
+    );
+}
+
+// PARITY-PROBE JEF-519 melee-spell crit arm: crit field 35.0 with
+// diff -150 reads 35 - 30 = 5.0, not the maxed 35.0.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-skill read
+fn probe_519_melee_spell_crit_below_max() {
+    let (mut fix, caster, victim) = probe_519_scene(5195, 150);
+    let spell = probe_519_weapon_spell();
+    fix.map
+        .players
+        .get_mut(&caster)
+        .expect("caster")
+        .player
+        .unit
+        .values()
+        .set_f32(offsets::PLAYER_CRIT_PERCENTAGE, 35.0);
+    assert_eq!(
+        fix.map
+            .melee_spell_crit_chance(caster, victim, &spell, None),
+        5.0,
+        "weapon-path melee crit must read current skill (JEF-519)"
     );
 }

@@ -2655,8 +2655,10 @@ impl Map {
     /// `GetWeaponBasedAuraModifier`), and the victim
     /// attacker-hit aura cut the miss; the first 1% of
     /// hit is ignored deep in the red (`skillDiff <
-    /// -10`, 1.12.1 rule). Weapon/defense skills sit
-    /// at their level maxima (no skill system).
+    /// -10`, 1.12.1 rule). Caster weapon reads current
+    /// through the combat-range/weapon-class gate (JEF-519;
+    /// non-weapon spells read maxima) against maxed victim
+    /// defense (JEF-502 owns the defense arm).
     /// Ordering is oracle-exact: the deep-red -1%
     /// rule sees only the caster-side bonus, then
     /// the victim aura lands.
@@ -2668,15 +2670,29 @@ impl Map {
         spell: &SpellEntry,
         applied_mods: Option<&mut Vec<(u32, u8)>>,
     ) -> f32 {
+        const SPELL_RANGE_IDX_COMBAT: u32 = 2;
+        const ITEM_CLASS_WEAPON: i32 = 2;
         if spell.attributes_ex3 & ATTR_EX3_ALWAYS_HIT != 0 {
             return 100.0;
         }
         if !self.unit_base(victim).is_some_and(UnitBase::is_standing_up) {
             return 100.0;
         }
+        // Caster weapon gate (`SpellCaster.cpp:381`, JEF-519):
+        // combat-range or weapon-class spells read the current
+        // weapon skill (ranged arm for ranged spells); every
+        // other spell reads the level maxima. Victim defense
+        // stays maxed (JEF-502 owns that arm).
+        let ranged = spell.dmg_class == dmg_class::RANGED;
+        let caster_weapon = if spell.range_index == SPELL_RANGE_IDX_COMBAT
+            || spell.equipped_item_class == ITEM_CLASS_WEAPON
+        {
+            self.attacker_weapon_skill(caster, if ranged { 2 } else { 0 })
+        } else {
+            self.skill_max_for_level(caster)
+        };
         #[allow(clippy::cast_possible_wrap)]
-        let skill_diff =
-            (self.unit_level(caster) * 5) as i32 - (self.unit_level(victim) * 5) as i32;
+        let skill_diff = caster_weapon - (self.unit_level(victim) * 5) as i32;
         let mut miss = if victim.is_player() {
             5.0 - skill_diff as f32 * 0.04
         } else if skill_diff < -10 {
@@ -2778,9 +2794,11 @@ impl Map {
     /// flat 5 plus the `MOD_CRIT_PERCENT` (52) sum. The victim
     /// 187/188 flat sums ride the `GetUnitCriticalChance` flat arm
     /// (carried here for JEF-511 white reuse — first consumer).
-    /// Skill sits at level maxima (no skill system), mirroring
-    /// `unit_crit_chance` (`ai.rs`), whose capped downhill arm
-    /// coincides under level maxima. Sitting always-crit is
+    /// Caster weapon reads current (JEF-519, no maxima
+    /// gate on this path — `GetUnitCriticalChance` always
+    /// takes `GetWeaponSkillValue`) against maxed victim
+    /// defense (JEF-502 owns the defense arm), mirroring
+    /// `unit_crit_chance` (`ai.rs`). Sitting always-crit is
     /// caller-side. Creature-without-player-owner, potion, and
     /// none-class arms stay open (named residuals).
     #[allow(clippy::cast_precision_loss)]
@@ -2811,9 +2829,14 @@ impl Map {
             },
             None,
         ) as f32;
+        // No maxima gate on this path (`Unit.cpp:2811`,
+        // JEF-519): the skill diff always reads the current
+        // weapon skill (ranged arm for ranged spells) against
+        // maxed victim defense (JEF-502 owns that arm).
+        let att = if ranged { 2 } else { 0 };
         #[allow(clippy::cast_possible_wrap)]
         let skill_diff =
-            (self.unit_level(caster) * 5) as i32 - (self.unit_level(victim) * 5) as i32;
+            self.attacker_weapon_skill(caster, att) - (self.unit_level(victim) * 5) as i32;
         crit += if victim.is_player() || skill_diff > 0 {
             skill_diff as f32 * 0.04
         } else {
