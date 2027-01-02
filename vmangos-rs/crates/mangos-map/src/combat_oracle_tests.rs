@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 949;
+const EXPECTED_VECTORS: u32 = 989;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -1023,6 +1023,14 @@ const UNARMED_SKILL: u32 = 162;
 /// plant target for the dual-wield miss fixture.
 const SWORDS_SKILL: u32 = 43;
 
+/// Defense skill id (`SKILL_DEFENSE`, `SharedDefines.h:960`): the
+/// JEF-502 plant target — victim defense for player victims.
+const DEFENSE_SKILL: u32 = 95;
+
+/// `CREATURE_STATIC_FLAG_NO_DEFENSE` (`CreatureDefines.h:113`):
+/// JEF-502 — victim defense reads zero.
+const STATIC_FLAG_NO_DEFENSE: u32 = 0x0000_4000;
+
 /// JEF-519: read the golden attacker weapon skill (`att_skill`),
 /// defaulting to the level maxima on every old vector (the key is
 /// absent there — old vectors stay byte-identical).
@@ -1057,6 +1065,100 @@ fn plant_attacker_skill(fix: &mut Fixture, attacker: ObjectGuid, att_skill: u32,
             value: att_skill,
             max: att_lvl * 5,
         });
+}
+
+/// JEF-502: preserve the pre-defense collapse in older probe
+/// scenes — plant level-max defense (value = max = level * 5) on
+/// a player victim. Golden drivers use `plant_victim_defense`
+/// instead.
+fn plant_max_defense(fix: &mut Fixture, victim: ObjectGuid, vic_lvl: u32) {
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim player")
+        .player
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill: DEFENSE_SKILL,
+            value: vic_lvl * 5,
+            max: vic_lvl * 5,
+        });
+}
+
+/// JEF-502: plant the golden victim defense (`vic_def`, defaulting
+/// to the level maxima on every old vector — the key is absent
+/// there, old vectors stay byte-identical). Player victims get a
+/// defense row (value = `vic_def`, max = level maxima, so the `PvP`
+/// arm keeps reading max); creature victims plant nothing (level
+/// maxima, boss-aware) unless `vic_no_defense` sets the
+/// `NO_DEFENSE` static flag. Returns true when the vector fails.
+/// A `vic_def` value on a creature victim, or the flag on a player
+/// victim, is an extraction breach.
+fn plant_victim_defense(
+    ctx: &mut Ctx,
+    id: u32,
+    fix: &mut Fixture,
+    inj: &BTreeMap<String, Json>,
+    victim: ObjectGuid,
+    vic_lvl: u32,
+    vic_player: bool,
+) -> bool {
+    let vic_def = match get(inj, "vic_def") {
+        Ok(v) => match as_u32(v, "vic_def") {
+            Ok(n) => Some(n),
+            Err(err) => {
+                ctx.fail(vec_tag(id, &err));
+                return true;
+            }
+        },
+        Err(_) => None,
+    };
+    let vic_no_defense = match get(inj, "vic_no_defense") {
+        Ok(v) => match as_bool(v, "vic_no_defense") {
+            Ok(b) => b,
+            Err(err) => {
+                ctx.fail(vec_tag(id, &err));
+                return true;
+            }
+        },
+        Err(_) => false,
+    };
+    if vic_def.is_some() && !vic_player && !vic_no_defense {
+        ctx.fail(vec_tag(
+            id,
+            "vic_def on creature victim (extraction breach)",
+        ));
+        return true;
+    }
+    if vic_no_defense && vic_player {
+        ctx.fail(vec_tag(
+            id,
+            "vic_no_defense on player victim (extraction breach)",
+        ));
+        return true;
+    }
+    if vic_player {
+        fix.map
+            .players
+            .get_mut(&victim)
+            .expect("victim player")
+            .player
+            .deferred
+            .skills
+            .push(SkillRow {
+                skill: DEFENSE_SKILL,
+                value: vic_def.unwrap_or(vic_lvl * 5),
+                max: vic_lvl * 5,
+            });
+    } else if vic_no_defense {
+        fix.map
+            .creature_mut(victim)
+            .expect("victim creature")
+            .info
+            .static_flags1 = STATIC_FLAG_NO_DEFENSE;
+    }
+    false
 }
 
 // Entries: weapon fit, swing hit, resist read, melee miss.
@@ -1690,6 +1792,10 @@ fn check_melee_miss(
             .player
             .has_offhand_weapon = true;
     }
+    // JEF-502: victim defense (default maxima keep old vectors).
+    if plant_victim_defense(ctx, id, &mut fix, inj, victim, vic_lvl, vic_player) {
+        return;
+    }
     let got_bonus = fix.map.white_swing_hit_chance(attacker, offhand);
     if got_bonus != want_bonus {
         ctx.fail(vec_tag(
@@ -2256,6 +2362,10 @@ fn check_white_outcome(
             info.static_flags2 |= 0x0000_0010;
         }
     }
+    // JEF-502: victim defense (default maxima keep old vectors).
+    if plant_victim_defense(ctx, id, &mut fix, inj, victim, vic_lvl, vic_player) {
+        return;
+    }
     install_holders(&mut fix.map, attacker, &hit_holders);
     install_holders(&mut fix.map, victim, &vic184_holders);
     // JEF-510: creature avoidance auras ride the same holder store
@@ -2789,6 +2899,10 @@ fn check_melee_spell_hit(
         spell.equipped_item_class = 2;
     }
     plant_attacker_skill(&mut fix, caster, att_skill, att_lvl);
+    // JEF-502: victim defense (default maxima keep old vectors).
+    if plant_victim_defense(ctx, id, &mut fix, inj, victim, vic_lvl, vic_player) {
+        return;
+    }
     install_holders(&mut fix.map, caster, &mod_holders);
     install_holders(&mut fix.map, caster, &hit_holders);
     install_holders(&mut fix.map, victim, &vic_holders);
@@ -4266,6 +4380,14 @@ fn check_dispatch(
             0.0,
         )
     };
+    // JEF-502: victim defense at level maxima (all dispatch victims
+    // are level 60; nested melee sub-cases never carry `vic_def`,
+    // so the default plant keeps every old vector identical).
+    // `same_unit` victims plant on the caster (players only; a
+    // creature caster plants nothing, matching the maxima read).
+    if plant_victim_defense(ctx, id, &mut fix, inj, victim, 60, victim.is_player()) {
+        return;
+    }
     if vict_player || (same_unit && cast_player) {
         let entry = fix.map.players.get_mut(&victim).expect("victim player");
         entry
@@ -5250,6 +5372,14 @@ fn check_heal_crit(
     } else {
         caster
     };
+    if has_melee {
+        // JEF-502: victim defense at level maxima (the heal
+        // goldens never carry `vic_def`; the melee cross-check
+        // pins maxed defense).
+        if plant_victim_defense(ctx, id, &mut fix, inj, victim, 60, true) {
+            return;
+        }
+    }
     if has_melee || !caster_player {
         // Deep damaged pool: the HP delta is the verdict (703) or the
         // only witness (709, creature self-cast, no log packet).
@@ -5923,6 +6053,10 @@ fn check_melee_spell_outcome(
         spell.equipped_item_class = 2;
     }
     plant_attacker_skill(&mut fix, caster, att_skill, att_lvl);
+    // JEF-502: victim defense (default maxima keep old vectors).
+    if plant_victim_defense(ctx, id, &mut fix, inj, victim, vic_lvl, vic_player) {
+        return;
+    }
     install_holders(&mut fix.map, caster, &mod_holders);
     install_holders(&mut fix.map, caster, &hit_holders);
     install_holders(&mut fix.map, victim, &mech_holders);
@@ -6840,6 +6974,10 @@ fn probe_512_scene(
     }
     // White-even bands: dodge/parry 5, block 5 via the shield latch.
     latch_block_5(&mut fix, victim);
+    // JEF-502: maxed victim defense (300), preserving the
+    // pre-defense collapse the fixture was written under (the
+    // 512 victim is always a player).
+    plant_max_defense(&mut fix, victim, 60);
     let entry = fix.map.players.get_mut(&victim).expect("victim");
     entry
         .player
@@ -8506,6 +8644,9 @@ fn probe_343_scene(roll: u32) -> (Fixture, ObjectGuid, u32) {
     // JEF-519: maxed weapon skill for the level-50 attacker (250),
     // preserving the downhill intent under current-skill reads.
     plant_attacker_skill(&mut fix, attacker, 250, 50);
+    // JEF-502: maxed victim defense (300), preserving the
+    // pre-defense collapse the fixture was written under.
+    plant_max_defense(&mut fix, victim, 60);
     for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, 0.0), (victim, 0.0, 0.0, 0.0)] {
         let entry = fix.map.players.get_mut(&guid).expect("player");
         entry
@@ -8775,6 +8916,9 @@ fn probe_504a_scene(roll: u32, attacker_crit: f32, sitting: bool) -> (Fixture, O
     // JEF-519: maxed weapon skill, preserving the pre-skill
     // collapse the fixture was written under.
     plant_attacker_skill(&mut fix, attacker, 300, 60);
+    // JEF-502: maxed victim defense (300), preserving the
+    // pre-defense collapse the fixture was written under.
+    plant_max_defense(&mut fix, victim, 60);
     for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, attacker_crit), (victim, 5.0, 5.0, 0.0)]
     {
         let entry = fix.map.players.get_mut(&guid).expect("player");
@@ -8968,6 +9112,12 @@ fn probe_504b_scene(
     } else {
         spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0)
     };
+    if !victim_creature {
+        // JEF-502: maxed victim defense (300), preserving the
+        // pre-defense collapse the fixture was written under
+        // (creature victims read maxima automatically).
+        plant_max_defense(&mut fix, victim, 60);
+    }
     for (guid, dodge, parry, crit) in [(attacker, 0.0, 0.0, attacker_crit), (victim, 5.0, 5.0, 0.0)]
     {
         if guid.is_player() {
@@ -9233,6 +9383,169 @@ fn probe_519_melee_spell_crit_below_max() {
             .melee_spell_crit_chance(caster, victim, &spell, None),
         5.0,
         "weapon-path melee crit must read current skill (JEF-519)"
+    );
+}
+
+// ===== JEF-502 runtime RED legs: victim defense reads the current
+// value (`GetDefenseSkillValue`, `SpellCaster.cpp:143-157`), not the
+// level maxima. Player victims read max in PvP (attacker is a
+// player) else current; `NO_DEFENSE` creatures read zero; every other
+// victim reads the boss-aware level maxima (`GetUnitMeleeSkill`).
+
+/// Level-60 creature attacker vs a level-60 player victim with
+/// planted defense (value, max 300).
+fn probe_502_scene(seed: u64, def_value: u32) -> (Fixture, ObjectGuid, ObjectGuid, ObjectGuid) {
+    let stores = stores_with_creatures(&[(VIC_ENTRY, 60, 1, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX + 2.0, PY, PZ, 0.0);
+    let victim = spawn_player(&mut fix, VICTIM_GUID, 60, PX, PY, PZ, 0.0);
+    fix.map
+        .players
+        .get_mut(&victim)
+        .expect("victim")
+        .player
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill: DEFENSE_SKILL,
+            value: def_value,
+            max: 300,
+        });
+    (fix, attacker, victim, bystander)
+}
+
+// PARITY-PROBE JEF-502 white-miss arm: creature attacker (maxima
+// 300) vs player victim with below-max defense (150, non-PvP):
+// diff +150, miss 5 - 6 clamps 0, not the maxed 5.0.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-defense read
+fn probe_502_miss_below_max() {
+    let (fix, attacker, victim, _) = probe_502_scene(5021, 150);
+    assert_eq!(
+        fix.map.melee_miss_chance(attacker, victim, false),
+        0.0,
+        "below-max victim defense must flip white miss to 0 (JEF-502)"
+    );
+}
+
+// PARITY-PROBE JEF-502 `NO_DEFENSE` arm: creature attacker (maxima
+// 300) vs a `NO_DEFENSE` creature victim: defense 0, diff +300,
+// miss 5 - 30 clamps 0, not the maxed 5.0.
+#[test]
+#[allow(clippy::float_cmp)] // exact: level maxima pin the zero-defense read
+fn probe_502_miss_nodefense() {
+    let stores = stores_with_creatures(&[(VIC_ENTRY, 60, 1, 0)]);
+    let mut fix = test_map(5022, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let attacker = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX + 2.0, PY, PZ, 0.0);
+    let victim = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    fix.map
+        .creature_mut(victim)
+        .expect("victim")
+        .info
+        .static_flags1 = STATIC_FLAG_NO_DEFENSE;
+    assert_eq!(
+        fix.map.melee_miss_chance(attacker, victim, false),
+        0.0,
+        "NO_DEFENSE victim must defend at 0 (JEF-502)"
+    );
+}
+
+// PARITY-PROBE JEF-502 PvP arm (guard, green both sides): player
+// attacker (unarmed 300) vs player victim with below-max defense
+// (150) reads max (300), so miss stays 5.0.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima pin the PvP max read
+fn probe_502_miss_pvp_max() {
+    let (mut fix, _, victim, _) = probe_502_scene(5023, 150);
+    let attacker = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    fix.map
+        .players
+        .get_mut(&attacker)
+        .expect("attacker")
+        .player
+        .deferred
+        .skills
+        .push(SkillRow {
+            skill: UNARMED_SKILL,
+            value: 300,
+            max: 300,
+        });
+    assert_eq!(
+        fix.map.melee_miss_chance(attacker, victim, false),
+        5.0,
+        "PvP victim defense must read max (JEF-502)"
+    );
+}
+
+// PARITY-PROBE JEF-502 melee-spell hit arm: creature caster
+// (maxima 300), weapon-path spell, player victim with below-max
+// defense (150): full diff +150, miss 0, hit 100, not 95.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-defense read
+fn probe_502_melee_spell_hit_below_max() {
+    let (mut fix, caster, victim, _) = probe_502_scene(5024, 150);
+    let spell = probe_519_weapon_spell();
+    assert_eq!(
+        fix.map.melee_spell_hit_chance(caster, victim, &spell, None),
+        100.0,
+        "below-max victim defense must flip melee-spell hit to 100 (JEF-502)"
+    );
+}
+
+// PARITY-PROBE JEF-502 melee-spell crit arm: creature caster, base
+// crit 5.0, player victim with below-max defense (150): diff +150
+// on the player arm reads 5 + 6 = 11.0, not the maxed 5.0.
+#[test]
+#[allow(clippy::float_cmp)] // exact: maxima-derived whole values pin the current-defense read
+fn probe_502_melee_spell_crit_below_max() {
+    let (mut fix, caster, victim, _) = probe_502_scene(5025, 150);
+    let spell = probe_519_weapon_spell();
+    assert_eq!(
+        fix.map
+            .melee_spell_crit_chance(caster, victim, &spell, None),
+        11.0,
+        "below-max victim defense must lift melee-spell crit to 11 (JEF-502)"
+    );
+}
+
+// PARITY-PROBE JEF-502 read split: the defense helper itself —
+// PvP max, current, `NO_DEFENSE` zero, creature maxima.
+#[test]
+fn probe_502_defense_read_split() {
+    let (mut fix, creature, player_victim, bystander) = probe_502_scene(5026, 150);
+    let player_attacker = spawn_player(&mut fix, CASTER_GUID, 60, PX + 2.0, PY, PZ, 0.0);
+    let normal_creature = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX, PY, PZ, 0.0);
+    let nodef_creature = spawn_creature(&mut fix, VIC_ENTRY, bystander, PX + 4.0, PY, PZ, 0.0);
+    fix.map
+        .creature_mut(nodef_creature)
+        .expect("nodef victim")
+        .info
+        .static_flags1 = STATIC_FLAG_NO_DEFENSE;
+    // PvP (attacker is a player) reads max.
+    assert_eq!(
+        fix.map.victim_defense_skill(player_victim, player_attacker),
+        300,
+        "PvP victim defense must read max (JEF-502)"
+    );
+    // Non-PvP reads current.
+    assert_eq!(
+        fix.map.victim_defense_skill(player_victim, creature),
+        150,
+        "non-PvP victim defense must read current (JEF-502)"
+    );
+    // `NO_DEFENSE` creatures read zero.
+    assert_eq!(
+        fix.map.victim_defense_skill(nodef_creature, creature),
+        0,
+        "NO_DEFENSE victim must defend at 0 (JEF-502)"
+    );
+    // Other creatures read the boss-aware level maxima.
+    assert_eq!(
+        fix.map.victim_defense_skill(normal_creature, creature),
+        300,
+        "creature victim must defend at level maxima (JEF-502)"
     );
 }
 

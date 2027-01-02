@@ -489,11 +489,29 @@ structure MissCase where
   `none` means maxima (`attLvl * 5`, the pre-skill collapse
   every old vector pins). -/
   attSkill : Option Nat := none
+  /-- Victim current defense skill (JEF-502, EXC-CBT-1
+  `GetDefenseSkillValue`): `none` means level maxima (the
+  pre-defense collapse every old vector pins). Only read for
+  player victims outside PvP (attacker player reads max) —
+  a set value on a creature victim is an extraction breach.
+  Creature maxima stay automatic (boss-aware). -/
+  vicDef : Option Nat := none
+  /-- Victim is a `NO_DEFENSE` creature
+  (`CREATURE_STATIC_FLAG_NO_DEFENSE`, JEF-502): defense reads
+  zero. Creature victims only — with a player victim this is
+  an extraction breach. -/
+  vicNoDefense : Bool := false
 
 def missPayload (c : MissCase) : (String × String × String × List String) :=
   let attSkill : Int := c.attSkill.getD (c.attLvl * 5)
   let vicEff := levelForTarget c.vicBoss true c.vicLvl c.attLvl 3
-  let vicDefense := skillMaxForLevel vicEff
+  let vicMax := skillMaxForLevel vicEff
+  let vicDef : Int := ((c.vicDef.getD (c.vicLvl * 5) : Nat) : Int)
+  let vicDefense :=
+    if c.vicNoDefense then 0
+    else if c.vicPlayer && c.attPlayer then vicMax
+    else if c.vicPlayer then vicDef
+    else vicMax
   let skillDiff := skillDif attSkill vicDefense
   let weaponBonus := c.hitAmounts.foldl (· + ·) 0
   let v184 := c.vic184.foldl (· + ·) 0
@@ -511,56 +529,70 @@ def missPayload (c : MissCase) : (String × String × String × List String) :=
       ("sources", jArr [jSourceEcho srcUnrestricted]),
       ("vic184_holders",
         jHolders (c.vic184.map (⟨72001, 184, ·, 0⟩)))]
-      ++ (c.attSkill.toList.map fun s => ("att_skill", toString s))),
+      ++ (c.attSkill.toList.map fun s => ("att_skill", toString s))
+      ++ (c.vicDef.toList.map fun s => ("vic_def", toString s))
+      ++ (if c.vicNoDefense then [("vic_no_defense", jBool true)] else [])),
     jObj [("miss", jRat miss), ("skill_diff", toString skillDiff),
       ("weapon_bonus", toString weaponBonus), ("vic184", toString v184)],
     c.pins)
 
 def missCases : List MissCase :=
-  [⟨60, 60, false, false, false, false, [], [], false, ["miss-even"], none⟩,
-    ⟨60, 60, true, false, false, false, [], [], false, ["miss-player-arm"], none⟩,
-    ⟨60, 55, false, false, false, false, [], [], false, ["miss-uphill"], none⟩,
-    ⟨55, 60, false, false, false, false, [], [], false, ["miss-deep"], none⟩,
+  [⟨60, 60, false, false, false, false, [], [], false, ["miss-even"], none, none, false⟩,
+    ⟨60, 60, true, false, false, false, [], [], false, ["miss-player-arm"], none, none, false⟩,
+    ⟨60, 55, false, false, false, false, [], [], false, ["miss-uphill"], none, none, false⟩,
+    ⟨55, 60, false, false, false, false, [], [], false, ["miss-deep"], none, none, false⟩,
     ⟨58, 60, false, false, false, false, [], [], false,
-      ["miss-deep-boundary-10"], none⟩,
+      ["miss-deep-boundary-10"], none, none, false⟩,
     ⟨57, 60, false, false, false, false, [], [], false,
-      ["miss-deep-boundary-15"], none⟩,
-    ⟨60, 50, false, true, false, false, [], [], false, ["miss-shallow"], none⟩,
-    ⟨50, 60, false, true, false, false, [], [], false, ["miss-deep-player-att"], none⟩,
-    ⟨60, 60, false, true, true, true, [], [], false, ["miss-dual"], none⟩,
-    ⟨60, 60, true, true, true, false, [], [], false, ["miss-dual-player-vic"], none⟩,
-    ⟨60, 5, false, false, false, false, [], [], false, ["miss-lowlevel"], none⟩,
-    ⟨60, 9, false, false, false, false, [], [], false, ["miss-lowlevel-9"], none⟩,
-    ⟨60, 10, false, false, false, false, [], [], false, ["miss-adult-10"], none⟩,
-    ⟨60, 5, true, false, false, false, [], [], false, ["miss-lowlevel-player"], none⟩,
-    ⟨57, 60, false, false, false, false, [5], [], false, ["miss-first-point"], none⟩,
+      ["miss-deep-boundary-15"], none, none, false⟩,
+    ⟨60, 50, false, true, false, false, [], [], false, ["miss-shallow"], none, none, false⟩,
+    ⟨50, 60, false, true, false, false, [], [], false, ["miss-deep-player-att"], none, none, false⟩,
+    ⟨60, 60, false, true, true, true, [], [], false, ["miss-dual"], none, none, false⟩,
+    ⟨60, 60, true, true, true, false, [], [], false, ["miss-dual-player-vic"], none, none, false⟩,
+    ⟨60, 5, false, false, false, false, [], [], false, ["miss-lowlevel"], none, none, false⟩,
+    ⟨60, 9, false, false, false, false, [], [], false, ["miss-lowlevel-9"], none, none, false⟩,
+    ⟨60, 10, false, false, false, false, [], [], false, ["miss-adult-10"], none, none, false⟩,
+    ⟨60, 5, true, false, false, false, [], [], false, ["miss-lowlevel-player"], none, none, false⟩,
+    ⟨57, 60, false, false, false, false, [5], [], false, ["miss-first-point"], none, none, false⟩,
     ⟨57, 60, false, false, false, false, [-2], [], false,
-      ["miss-first-point-neg"], none⟩,
-    ⟨57, 60, false, false, false, false, [], [], false, ["miss-deep-nobonus"], none⟩,
-    ⟨60, 60, false, false, false, false, [3], [2], false, ["miss-bonus-aura"], none⟩,
+      ["miss-first-point-neg"], none, none, false⟩,
+    ⟨57, 60, false, false, false, false, [], [], false, ["miss-deep-nobonus"], none, none, false⟩,
+    ⟨60, 60, false, false, false, false, [3], [2], false, ["miss-bonus-aura"], none, none, false⟩,
     ⟨60, 60, false, false, false, false, [3], [-4], false,
-      ["miss-bonus-neg184"], none⟩,
-    ⟨1, 60, false, false, false, false, [], [], false, ["miss-clamp-hi"], none⟩,
-    ⟨60, 60, false, false, false, false, [70], [], false, ["miss-clamp-lo"], none⟩,
-    ⟨1, 60, true, false, false, false, [], [], false, ["miss-player-deep"], none⟩,
-    ⟨60, 1, false, false, false, false, [], [], false, ["miss-viclvl1"], none⟩,
+      ["miss-bonus-neg184"], none, none, false⟩,
+    ⟨1, 60, false, false, false, false, [], [], false, ["miss-clamp-hi"], none, none, false⟩,
+    ⟨60, 60, false, false, false, false, [70], [], false, ["miss-clamp-lo"], none, none, false⟩,
+    ⟨1, 60, true, false, false, false, [], [], false, ["miss-player-deep"], none, none, false⟩,
+    ⟨60, 1, false, false, false, false, [], [], false, ["miss-viclvl1"], none, none, false⟩,
     ⟨60, 60, false, false, false, false, [5], [], false,
-      ["miss-creature-att-bonus"], none⟩,
+      ["miss-creature-att-bonus"], none, none, false⟩,
     -- JEF-503: player 60 vs world-boss victim 60 — defense
     -- (60+3)*5=315, diff -15, deep-red 5+3=8.0.
-    ⟨60, 60, false, true, false, false, [], [], true, ["miss-boss-victim"], none⟩,
+    ⟨60, 60, false, true, false, false, [], [], true, ["miss-boss-victim"], none, none, false⟩,
     -- JEF-503: creature 60 vs world-boss victim 60 — same
     -- victim-side math through the creature defense arm.
     ⟨60, 60, false, false, false, false, [], [], true,
-      ["miss-boss-victim-creature-att"], none⟩,
+      ["miss-boss-victim-creature-att"], none, none, false⟩,
     -- JEF-519: player attacker with below-max unarmed skill
     -- (150 vs 300, deep-red diff -150): miss 35.0, not 5.0.
     ⟨60, 60, false, true, false, false, [], [], false,
-      ["miss-lowskill-150"], some 150⟩,
+      ["miss-lowskill-150"], some 150, none, false⟩,
     -- JEF-519: near-max boundary (290 vs 300, diff -10 is not
     -- deep-red): miss 5 + 10 * 0.1 = 6.0.
     ⟨60, 60, false, true, false, false, [], [], false,
-      ["miss-lowskill-290"], some 290⟩]
+      ["miss-lowskill-290"], some 290, none, false⟩,
+    -- JEF-502: player victim with below-max defense (150 vs
+    -- attacker 300, non-PvP): diff +150, miss 5 - 6 clamps 0.
+    ⟨60, 60, true, false, false, false, [], [], false,
+      ["miss-lowdef-150"], none, some 150, false⟩,
+    -- JEF-502: PvP arm — attacker player reads max defense
+    -- (300), so the planted 150 is ignored: miss stays 5.0.
+    ⟨60, 60, true, true, false, false, [], [], false,
+      ["miss-pvp-max"], none, some 150, false⟩,
+    -- JEF-502: `NO_DEFENSE` creature victim defends at 0
+    -- (diff +300): miss 5 - 30 clamps 0.
+    ⟨60, 60, false, false, false, false, [], [], false,
+      ["miss-nodefense"], none, none, true⟩]
 
 def missPayloads : List (String × String × String × List String) :=
   missCases.map missPayload
@@ -624,6 +656,14 @@ structure WhiteCase where
   every old vector pins). Main hand only — white off-hand
   swings never fire in the DRT. -/
   attSkill : Option Nat := none
+  /-- Victim current defense skill (JEF-502,
+  `GetDefenseSkillValue`): `none` means level maxima. Only
+  read for player victims outside PvP — a set value on a
+  creature victim is an extraction breach. -/
+  vicDef : Option Nat := none
+  /-- Victim is a `NO_DEFENSE` creature (JEF-502): defense
+  reads zero. Creature victims only. -/
+  vicNoDefense : Bool := false
 
 /-- The `WhiteInputs` one case feeds `whiteOutcome`: miss through the
 real `meleeMissChance`, avoidance/crit through the real `unitDodgeChance`
@@ -638,10 +678,19 @@ EXC-CBT-12), pet/totem gates from `attPet`/`vicPet`/`vicCtype`
 flag bits from `attAlwaysCrush`/`attNoCrushing` (JEF-513). -/
 def whiteInputs (c : WhiteCase) : WhiteInputs :=
   let attSkill : Int := c.attSkill.getD (c.attLvl * 5)
-  let skillDiff := skillDif attSkill ((c.vicLvl : Int) * 5)
+  let vicMax : Int := (c.vicLvl : Int) * 5
+  let skillDiff := skillDif attSkill vicMax
+  let vicDef : Int := ((c.vicDef.getD (c.vicLvl * 5) : Nat) : Int)
+  let vicDefense :=
+    if c.vicNoDefense then 0
+    else if c.vicPlayer && c.attPlayer then vicMax
+    else if c.vicPlayer then vicDef
+    else vicMax
+  let fullSkillDiff := skillDif attSkill vicDefense
+  let crushDiff := skillDif attSkill (min vicDefense vicMax)
   let weaponBonus := c.hitAmounts.foldl (· + ·) 0
   let v184 := c.vic184.foldl (· + ·) 0
-  let miss := meleeMissChance c.vicPlayer skillDiff c.dual c.vicLvl
+  let miss := meleeMissChance c.vicPlayer fullSkillDiff c.dual c.vicLvl
     weaponBonus v184
   let isTotem := !c.vicPlayer && c.vicCtype = 11
   let dodgeBonus := c.vicDodgeAura.foldl (· + ·) 0
@@ -650,12 +699,12 @@ def whiteInputs (c : WhiteCase) : WhiteInputs :=
   ⟨c.evading, c.attPlayer, c.attPet, c.attAlwaysCrush, c.attNoCrushing,
     c.attSchool == 0, c.vicPlayer,
     c.vicPet, isTotem, c.vicSitting, c.vicBehind, c.vicLvl,
-    skillDiff, skillDiff,
+    skillDiff, skillDiff, fullSkillDiff, crushDiff,
     miss,
     unitDodgeChance c.casting c.vicStunned c.vicPlayer isTotem c.dodge dodgeBonus,
     unitParryChance c.casting c.vicStunned c.vicPlayer isTotem c.parry parryBonus,
     unitBlockChance c.casting c.vicStunned c.vicPlayer isTotem blockBonus,
-    unitCritChance c.attPlayer c.vicPlayer c.crit skillDiff 0 0,
+    unitCritChance c.attPlayer c.vicPlayer c.crit fullSkillDiff 0 0,
     c.vicFlags &&& 4 ≠ 0, c.vicFlags &&& 16 ≠ 0⟩
 
 /-- Effective band widths exactly as `whiteOutcome` applies them
@@ -670,13 +719,13 @@ def whiteEffWidths (inp : WhiteInputs) : List Int :=
     if inp.fromBehind then 0 else whiteParry100 inp
   let wGlancing :=
     glancingChance100 inp.attackerIsPlayer inp.attackerIsPet
-      inp.victimIsPlayer inp.victimIsPet inp.victimIsTotem inp.skillDiff
+      inp.victimIsPlayer inp.victimIsPet inp.victimIsTotem inp.fullSkillDiff
   let wBlock :=
     if inp.fromBehind then 0 else whiteBlock100 inp
   let wCrit := trunc100 inp.critChance
   let wCrushing :=
     crushingChance100 inp.attackerIsPlayer inp.attackerIsPet
-      inp.attackerAlwaysCrush inp.attackerNoCrushing inp.skillDiff
+      inp.attackerAlwaysCrush inp.attackerNoCrushing inp.crushDiff
   [(if wMiss > 0 then wMiss else 0),
     (if wDodge > 0 then wDodge else 0),
     (if !inp.noParry && wParry > 0 then wParry else 0),
@@ -746,7 +795,9 @@ def whitePayload (c : WhiteCase) (roll : Nat)
       ("sources", jArr [jSourceEcho srcUnrestricted]),
       ("vic184_holders", jHolders (c.vic184.map (⟨72001, 184, ·, 0⟩))),
       ("roll", toString roll)]
-      ++ (c.attSkill.toList.map fun s => ("att_skill", toString s))),
+      ++ (c.attSkill.toList.map fun s => ("att_skill", toString s))
+      ++ (c.vicDef.toList.map fun s => ("vic_def", toString s))
+      ++ (if c.vicNoDefense then [("vic_no_defense", jBool true)] else [])),
     jObj [("miss", jRat inp.missChance),
       ("chances",
         jObj [("dodge", jRat inp.dodgeChance),
@@ -763,146 +814,162 @@ def whitePayload (c : WhiteCase) (roll : Nat)
 
 def whiteFixtures : List WhiteCase :=
   [⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-even"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-even"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, true, 60, 0, 1, false, false, false, false, false,
-      false, 0, 0, 0, 5, 2000, [5], [], ["white-zero"], false, [], [], [], false, false, none⟩,
+      false, 0, 0, 0, 5, 2000, [5], [], ["white-zero"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, true,
-      false, 0, 0, 0, 5, 20, [], [], ["white-casting"], false, [], [], [], false, false, none⟩,
+      false, 0, 0, 0, 5, 20, [], [], ["white-casting"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 60, 0, 11, false, false, false, false, false,
-      false, 0, 0, 0, 5, 20, [], [], ["white-totem"], false, [], [], [], false, false, none⟩,
+      false, 0, 0, 0, 5, 20, [], [], ["white-totem"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 55, 0, false, true, 60, 0, 1, false, false, false, false, false,
-      false, 10, 8, 0, 5, 2000, [], [], ["white-player-vic"], false, [], [], [], false, false, none⟩,
+      false, 10, 8, 0, 5, 2000, [], [], ["white-player-vic"], false, [], [], [], false, false, none, none, false⟩,
     ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-glance"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance"], false, [], [], [], false, false, none, none, false⟩,
     ⟨true, 55, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-glance-cap"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance-cap"], false, [], [], [], false, false, none, none, false⟩,
     ⟨true, 60, 0, false, false, 55, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-glance-zero"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance-zero"], false, [], [], [], false, false, none, none, false⟩,
     ⟨true, 60, 0, false, true, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 0, 5, 2000, [], [], ["white-glance-pvp"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 5, 2000, [], [], ["white-glance-pvp"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-344: pet attacker glances like a player (even skill,
     -- same bands as `white-glance`).
     ⟨false, 60, 0, true, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-glance-pet"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance-pet"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-344: pet victim shuts the glance band (glance-band
     -- rolls fall through to block).
     ⟨true, 60, 0, false, false, 60, 0, 1, true, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-glance-pet-victim"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance-pet-victim"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-344: totem victim shuts the glance band (glance-band
     -- rolls fall through to crit).
     ⟨true, 60, 0, false, false, 60, 0, 11, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-glance-totem-victim"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance-totem-victim"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 57, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-crush-edge"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-crush-edge"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 55, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-crush"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-crush"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 58, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-crush-zero"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-crush-zero"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 60, 4, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-no-parry"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-no-parry"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 60, 16, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-no-block"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-no-block"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, true, false, false,
-      5, 5, 5, 5, 20, [], [], ["white-evade"], false, [], [], [], false, false, none⟩,
+      5, 5, 5, 5, 20, [], [], ["white-evade"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 5, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-lowlevel"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-lowlevel"], false, [], [], [], false, false, none, none, false⟩,
     ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      true, 5, 5, 5, 5, 20, [], [], ["white-dual"], false, [], [], [], false, false, none⟩,
+      true, 5, 5, 5, 5, 20, [], [], ["white-dual"], false, [], [], [], false, false, none, none, false⟩,
     ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 20, 20, [], [], ["white-crit-field"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 20, 20, [], [], ["white-crit-field"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 1, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-miss-clamp"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-miss-clamp"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 55, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-parry-deep"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-parry-deep"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 55, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-block-small"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-block-small"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 50, 0, false, true, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 0, 5, 2000, [], [], ["white-block-player"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 5, 2000, [], [], ["white-block-player"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, true, 60, 0, 1, false, false, false, false, true,
-      false, 10, 8, 0, 5, 2000, [], [], ["white-casting-player"], false, [], [], [], false, false, none⟩,
+      false, 10, 8, 0, 5, 2000, [], [], ["white-casting-player"], false, [], [], [], false, false, none, none, false⟩,
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [5], [], ["white-miss-zero"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [5], [], ["white-miss-zero"], false, [], [], [], false, false, none, none, false⟩,
     -- EXC-CBT-12: white-even with a FIRE-template attacker; the
     -- block band drops out and block-band rolls crit instead.
     ⟨false, 60, 2, false, false, 60, 0, 1, false, false, false, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-elemblock"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-elemblock"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-504a: sitting player victim is crit past the miss band
     -- (rolls 500+ would dodge/parry/crit/normal pre-fix).
     ⟨true, 60, 0, false, true, 60, 0, 1, false, true, false, false, false,
-      false, 5, 5, 0, 5, 20, [], [], ["white-sitting"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 5, 20, [], [], ["white-sitting"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-504a: zero-crit player attacker skips the sitting force
     -- (the (crit>0 || creature) conjunct); roll 500 still dodges.
     ⟨true, 60, 0, false, true, 60, 0, 1, false, true, false, false, false,
-      false, 5, 5, 0, 0, 20, [], [], ["white-sitting-zero-crit"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 0, 20, [], [], ["white-sitting-zero-crit"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-504a: creature attacker forces the sitting crit even with
     -- the crit width floored to exactly 0 downhill (level 35 vs 60;
     -- the 0.04 slope lands whole here, f32-verified; a 55/vs/60
     -- shape would read 400 and pin nothing).
     ⟨false, 35, 0, false, true, 60, 0, 1, false, true, false, false, false,
-      false, 5, 5, 0, 0, 20, [], [], ["white-sitting-creature"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 0, 20, [], [], ["white-sitting-creature"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-504b: player attacker behind a player victim suppresses
     -- the dodge and parry bands (rolls 500+ fall to crit/normal).
     ⟨true, 60, 0, false, true, 60, 0, 1, false, false, true, false, false,
-      false, 5, 5, 0, 5, 20, [], [], ["white-behind"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 5, 20, [], [], ["white-behind"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-504b: behind suppression needs no crit width (unlike the
     -- sitting force); a zero-crit attacker behind a player victim
     -- leaves only the miss band (rolls 500+ are normal).
     ⟨true, 60, 0, false, true, 60, 0, 1, false, false, true, false, false,
-      false, 5, 5, 0, 0, 20, [], [], ["white-behind-zero-crit"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 0, 0, 20, [], [], ["white-behind-zero-crit"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-504b: player attacker behind a creature victim keeps the
     -- dodge band but loses parry and block (dodge-band rolls still
     -- dodge; block-band rolls fall through to crit).
     ⟨true, 60, 0, false, false, 60, 0, 1, false, false, true, false, false,
-      false, 5, 5, 5, 5, 20, [], [], ["white-behind-creature"], false, [], [], [], false, false, none⟩,
+      false, 5, 5, 5, 5, 20, [], [], ["white-behind-creature"], false, [], [], [], false, false, none, none, false⟩,
     -- JEF-510: creature victim with a +10 dodge aura reads 15
     -- (dodge-band rolls dodge instead of falling to parry).
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-dodge-aura"], false, [10],
-      [], [], false, false, none⟩,
+      [], [], false, false, none, none, false⟩,
     -- JEF-510: creature victim with a +8 parry aura reads 13.
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-parry-aura"], false, [],
-      [8], [], false, false, none⟩,
+      [8], [], false, false, none, none, false⟩,
     -- JEF-510: creature victim with a +6 block aura reads 11.
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-block-aura"], false, [],
-      [], [6], false, false, none⟩,
+      [], [6], false, false, none, none, false⟩,
     -- JEF-510: creature dodge floors at 0 under a -80 aura.
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-dodge-floor"], false, [-80],
-      [], [], false, false, none⟩,
+      [], [], false, false, none, none, false⟩,
     -- JEF-510: stunned creature victim reads 0 on every avoidance.
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-stunned"], true, [],
-      [], [], false, false, none⟩,
+      [], [], false, false, none, none, false⟩,
     -- JEF-510: stunned player victim with nonzero fields still reads 0.
     ⟨false, 60, 0, false, true, 60, 0, 1, false, false, false, false, false,
       false, 10, 8, 0, 5, 2000, [], [], ["white-stunned-player"], true, [],
-      [], [], false, false, none⟩,
+      [], [], false, false, none, none, false⟩,
     -- JEF-513: pet attacker at +3 levels (diff 15) never crushes
     -- (C++ `!IsPet()` gate, `Unit.cpp:2383`); crush-band rolls
     -- fall through to normal.
     ⟨false, 63, 0, true, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-crush-pet"], false, [],
-      [], [], false, false, none⟩,
+      [], [], false, false, none, none, false⟩,
     -- JEF-513: `ALWAYS_CRUSH` attacker crushes at even skill
     -- (C++ outright return, `Unit.cpp:2385-2388`); every roll past
     -- the earlier bands crushes.
     ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-crush-always"], false, [],
-      [], [], true, false, none⟩,
+      [], [], true, false, none, none, false⟩,
     -- JEF-513: `NO_CRUSHING_BLOWS` attacker at +5 levels (diff 25)
     -- never crushes (C++ static-2 gate, `Unit.cpp:2383`);
     -- crush-band rolls fall through to normal.
     ⟨false, 60, 0, false, false, 55, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-crush-no-crushing"], false, [],
-      [], [], false, true, none⟩,
+      [], [], false, true, none, none, false⟩,
     -- JEF-519: player attacker with below-max unarmed skill
     -- (150 vs 300, diff -150): miss 35.0, dodge/parry/block
     -- widened downhill, glance capped 4000.
     ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
       false, 5, 5, 5, 5, 20, [], [], ["white-lowskill-150"], false, [], [],
-      [], false, false, some 150⟩]
+      [], false, false, some 150, none, false⟩,
+    -- JEF-502: creature attacker vs player victim with
+    -- below-max defense (150 vs attacker 300): miss 0, crit
+    -- 11.0 (5 + 150 * 0.04), crush 28500 wide.
+    ⟨false, 60, 0, false, true, 60, 0, 1, false, false, false, false, false,
+      false, 10, 8, 0, 5, 2000, [], [], ["white-crit-lowdef"], false, [], [],
+      [], false, false, none, some 150, false⟩,
+    -- JEF-502: player attacker vs `NO_DEFENSE` creature victim:
+    -- glance collapses (10 + (0 - 300) * 2 clamps 0), miss 0.
+    ⟨true, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
+      false, 5, 5, 5, 5, 20, [], [], ["white-glance-nodefense"], false, [], [],
+      [], false, false, none, none, true⟩,
+    -- JEF-502: creature attacker vs `NO_DEFENSE` creature
+    -- victim: crush 58500 wide (300 - 0 ≥ 15), miss 0.
+    ⟨false, 60, 0, false, false, 60, 0, 1, false, false, false, false, false,
+      false, 5, 5, 5, 5, 20, [], [], ["white-crush-nodefense"], false, [], [],
+      [], false, false, none, none, true⟩]
 def whitePayloads : List (String × String × String × List String) :=
   whiteFixtures.flatMap fun c =>
     (whiteRolls (whiteInputs c)).map (whitePayload c)
@@ -995,12 +1062,27 @@ structure HitCase where
   carry neither field (decoded range 0 / class -1), so every
   old vector pins `false`. -/
   weaponPath : Bool := false
+  /-- Victim current defense skill (JEF-502,
+  `GetDefenseSkillValue`): `none` means level maxima. Only
+  read for player victims outside PvP — a set value on a
+  creature victim is an extraction breach. -/
+  vicDef : Option Nat := none
+  /-- Victim is a `NO_DEFENSE` creature (JEF-502): defense
+  reads zero. Creature victims only. -/
+  vicNoDefense : Bool := false
 
 def hitPayload (c : HitCase) : (String × String × String × List String) :=
   let attMax : Int := (c.attLvl : Int) * 5
   let attSkill : Int := c.attSkill.getD (c.attLvl * 5)
   let attackerWeapon := if c.weaponPath then attSkill else attMax
-  let skillDiff := skillDif attackerWeapon ((c.vicLvl : Int) * 5)
+  let vicMax : Int := (c.vicLvl : Int) * 5
+  let vicDef : Int := ((c.vicDef.getD (c.vicLvl * 5) : Nat) : Int)
+  let vicDefense :=
+    if c.vicNoDefense then 0
+    else if c.vicPlayer && c.attPlayer then vicMax
+    else if c.vicPlayer then vicDef
+    else vicMax
+  let skillDiff := skillDif attackerWeapon vicDefense
   let isRanged := c.spell.dmg = .ranged
   let kindAura := if isRanged then 185 else 184
   let hitAuras := (c.hitHolders.filter (·.aura = 54)).map fun h =>
@@ -1032,7 +1114,9 @@ def hitPayload (c : HitCase) : (String × String × String × List String) :=
       ("item_inv", toString c.itemInv),
       ("vic_holders", jHolders c.vicHolders)]
       ++ (c.attSkill.toList.map fun s => ("att_skill", toString s))
-      ++ (if c.weaponPath then [("weapon_path", jBool true)] else [])),
+      ++ (if c.weaponPath then [("weapon_path", jBool true)] else [])
+      ++ (c.vicDef.toList.map fun s => ("vic_def", toString s))
+      ++ (if c.vicNoDefense then [("vic_no_defense", jBool true)] else [])),
     jObj [("hit", jRat hit), ("miss", jRat miss),
       ("skill_diff", toString skillDiff),
       ("mod_flat", toString mods.totalFlat), ("mod_pct", toString mods.totalPct),
@@ -1046,95 +1130,110 @@ def hitCases : List HitCase :=
   let noHit : List HolderSpec := []
   let noVic : List HolderSpec := []
   [⟨spellMeleePlain, 60, 60, false, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-even"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-even"], none, false, none, false⟩,
     ⟨spellMeleeAlways, 60, 60, false, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-always"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-always"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, false, 1, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-sitting"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-sitting"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, false, 7, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-stand7"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-stand7"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, true, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-player-arm"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-player-arm"], none, false, none, false⟩,
     ⟨spellMeleePlain, 55, 60, false, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-deep"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-deep"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 50, true, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-shallow"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-shallow"], none, false, none, false⟩,
     ⟨spellMeleePlain, 58, 60, false, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, noVic,
-      ["hit-deep-boundary-10"], none, false⟩,
+      ["hit-deep-boundary-10"], none, false, none, false⟩,
     ⟨spellMeleePlain, 57, 60, false, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, noVic,
-      ["hit-deep-boundary-15"], none, false⟩,
+      ["hit-deep-boundary-15"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 9, false, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-lowlevel"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-lowlevel"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 10, false, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-adult10"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-adult10"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0,
       [⟨72101, 107, 5, 16⟩], [modMatch], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-mods-flat"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-mods-flat"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0,
       [⟨72101, 108, 20, 16⟩], [modMatch], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-mods-pct"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-mods-pct"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0,
       [⟨72101, 107, 5, 16⟩, ⟨72101, 108, 20, 16⟩], [modMatch], noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-mods-composed"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-mods-composed"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0,
       [⟨72101, 107, 5, 7⟩], [modMatch], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-mods-decoy-op"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-mods-decoy-op"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0,
       [⟨72102, 107, 5, 16⟩], [modNomatchFam], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-mods-nomatch-fam"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-mods-nomatch-fam"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0,
       [⟨72103, 107, 5, 16⟩], [modNomatchMask], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-mods-nomatch-mask"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-mods-nomatch-mask"], none, false, none, false⟩,
     ⟨spellMeleeIgnoreMods, 60, 60, true, false, 0,
       [⟨72101, 107, 50, 16⟩], [modMatch], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-ignore-mods"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-ignore-mods"], none, false, none, false⟩,
     ⟨spellMeleeIgnoreMods, 60, 60, false, false, 0,
       [⟨72101, 107, 50, 16⟩], [modMatch], noHit, [srcUnrestricted],
-      false, 0, 0, 0, noVic, ["hit-creature-unmodded"], none, false⟩,
+      false, 0, 0, 0, noVic, ["hit-creature-unmodded"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0, noMods, noModSrc,
       [⟨72001, 54, 5, 0⟩], [srcUnrestricted], false, 0, 0, 0, noVic,
-      ["hit-weapon-melee"], none, false⟩,
+      ["hit-weapon-melee"], none, false, none, false⟩,
     ⟨spellRangedPlain, 60, 60, true, false, 0, noMods, noModSrc,
       [⟨72002, 54, 5, 0⟩], [srcAxe], true, 2, 0, 13, noVic,
-      ["hit-weapon-ranged-fit"], none, false⟩,
+      ["hit-weapon-ranged-fit"], none, false, none, false⟩,
     ⟨spellRangedPlain, 60, 60, true, false, 0, noMods, noModSrc,
       [⟨72002, 54, 5, 0⟩], [srcAxe], false, 0, 0, 0, noVic,
-      ["hit-weapon-ranged-nofit"], none, false⟩,
+      ["hit-weapon-ranged-nofit"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, [⟨72001, 184, 3, 0⟩],
-      ["hit-aura184"], none, false⟩,
+      ["hit-aura184"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, [⟨72001, 185, 9, 0⟩],
-      ["hit-aura185-ignored"], none, false⟩,
+      ["hit-aura185-ignored"], none, false, none, false⟩,
     ⟨spellRangedPlain, 60, 60, false, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, [⟨72001, 185, 3, 0⟩],
-      ["hit-aura185"], none, false⟩,
+      ["hit-aura185"], none, false, none, false⟩,
     ⟨spellRangedPlain, 60, 60, false, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, [⟨72001, 184, 9, 0⟩],
-      ["hit-aura184-ignored"], none, false⟩,
+      ["hit-aura184-ignored"], none, false, none, false⟩,
     ⟨spellMeleePlain, 57, 60, false, false, 0, noMods, noModSrc,
       [⟨72001, 54, 5, 0⟩], [srcUnrestricted], false, 0, 0, 0, noVic,
-      ["hit-first-point"], none, false⟩,
+      ["hit-first-point"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, false, 0, noMods, noModSrc,
       [⟨72001, 54, 70, 0⟩], [srcUnrestricted], false, 0, 0, 0, noVic,
-      ["hit-clamp-lo"], none, false⟩,
+      ["hit-clamp-lo"], none, false, none, false⟩,
     ⟨spellMeleePlain, 1, 60, false, false, 0, noMods, noModSrc, noHit,
-      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-clamp-hi"], none, false⟩,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-clamp-hi"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, false, 0, noMods, noModSrc,
       [⟨72001, 55, 9, 0⟩], [srcUnrestricted], false, 0, 0, 0, noVic,
-      ["hit-decoy"], none, false⟩,
+      ["hit-decoy"], none, false, none, false⟩,
     -- JEF-519: weapon-path spell + below-max skill (150 vs 300):
     -- miss 35.0, hit 65.0.
     ⟨spellMeleePlain, 60, 60, true, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-lowskill-weapon"],
-      some 150, true⟩,
+      some 150, true, none, false⟩,
     -- JEF-519 gate pin: a non-weapon spell ignores the rows and
     -- stays maxed (hit 95.0) at the same below-max skill.
     ⟨spellMeleePlain, 60, 60, true, false, 0, noMods, noModSrc, noHit,
       [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-lowskill-nonweapon"],
-      some 150, false⟩]
+      some 150, false, none, false⟩,
+    -- JEF-502: creature caster, weapon-path spell, player victim
+    -- with below-max defense (150 vs 300): miss 0, hit 100.
+    ⟨spellMeleePlain, 60, 60, false, true, 0, noMods, noModSrc, noHit,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-lowdef"],
+      none, true, some 150, false⟩,
+    -- JEF-502: PvP arm — player caster reads max defense (300),
+    -- so the planted 150 is ignored: hit stays 95.0.
+    ⟨spellMeleePlain, 60, 60, true, true, 0, noMods, noModSrc, noHit,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-pvp-max"],
+      some 300, true, some 150, false⟩,
+    -- JEF-502: `NO_DEFENSE` creature victim defends at 0
+    -- (diff +300): miss 0, hit 100.
+    ⟨spellMeleePlain, 60, 60, false, false, 0, noMods, noModSrc, noHit,
+      [srcUnrestricted], false, 0, 0, 0, noVic, ["hit-nodefense"],
+      none, true, none, true⟩]
 
 def hitPayloads : List (String × String × String × List String) :=
   hitCases.map hitPayload
@@ -1175,6 +1274,14 @@ structure OutCase where
   /-- The spell takes the weapon-skill path: combat-range or
   weapon-class (`SpellCaster.cpp:381` gate). -/
   weaponPath : Bool := false
+  /-- Victim current defense skill (JEF-502,
+  `GetDefenseSkillValue`): `none` means level maxima. Only
+  read for player victims outside PvP — a set value on a
+  creature victim is an extraction breach. -/
+  vicDef : Option Nat := none
+  /-- Victim is a `NO_DEFENSE` creature (JEF-502): defense
+  reads zero. Creature victims only. -/
+  vicNoDefense : Bool := false
 
 def jSpellMiss : SpellMiss → String
   | .none => "none"
@@ -1201,7 +1308,15 @@ def outModel (c : OutCase)
   let attMax : Int := (c.attLvl : Int) * 5
   let attSkill : Int := c.attSkill.getD (c.attLvl * 5)
   let attackerWeapon := if c.weaponPath then attSkill else attMax
-  let skillDiff := skillDif attackerWeapon ((c.vicLvl : Int) * 5)
+  let vicMax : Int := (c.vicLvl : Int) * 5
+  let skillDiff := skillDif attackerWeapon vicMax
+  let vicDef : Int := ((c.vicDef.getD (c.vicLvl * 5) : Nat) : Int)
+  let vicDefense :=
+    if c.vicNoDefense then 0
+    else if c.vicPlayer && c.attPlayer then vicMax
+    else if c.vicPlayer then vicDef
+    else vicMax
+  let fullSkillDiff := skillDif attackerWeapon vicDefense
   let isRanged := c.spell.dmg = .ranged
   let kindAura := if isRanged then 185 else 184
   let hitAuras := (c.hitHolders.filter (·.aura = 54)).map fun h =>
@@ -1215,7 +1330,7 @@ def outModel (c : OutCase)
     (fun acc h => acc + h.amount) 0
   let alwaysHit := c.spell.ex3 &&& 0x40000 ≠ 0
   let ignoreMods := c.spell.ex3 &&& 0x20000000 ≠ 0
-  let miss := meleeSpellMiss (isStandingUp c.stand) c.vicPlayer skillDiff
+  let miss := meleeSpellMiss (isStandingUp c.stand) c.vicPlayer fullSkillDiff
     c.vicLvl c.attPlayer ignoreMods mods weaponBonus vicSum
   let hit := meleeSpellHitChance alwaysHit miss
   let mechSum := (c.mechHolders.filter
@@ -1282,7 +1397,9 @@ def outPayload (c : OutCase) : (String × String × String × List String) :=
       ("roll", toString c.roll),
       ("coin_lo", jRat c.coinLo), ("coin_hi", jRat c.coinHi)]
       ++ (c.attSkill.toList.map fun s => ("att_skill", toString s))
-      ++ (if c.weaponPath then [("weapon_path", jBool true)] else [])),
+      ++ (if c.weaponPath then [("weapon_path", jBool true)] else [])
+      ++ (c.vicDef.toList.map fun s => ("vic_def", toString s))
+      ++ (if c.vicNoDefense then [("vic_no_defense", jBool true)] else [])),
     jObj [("hit", jRat hit), ("skill_diff", toString skillDiff),
       ("mech_resist", toString mechSum),
       ("mod_flat", toString mods.totalFlat), ("mod_pct", toString mods.totalPct),
@@ -1361,71 +1478,79 @@ def outFixtures : List OutCase :=
   let noModSrc : List ModSource := []
   [⟨spellMeleePlain, 60, 60, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-even"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-even"], none, false, none, false⟩,
     ⟨spellMeleeMech7, 60, 60, false, false, false, 0, 5, 5, 5, 0,
       [⟨72001, 117, 3, 7⟩, ⟨72001, 160, 9, 7⟩, ⟨72001, 178, 9, 0⟩],
       noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-mech"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-mech"], none, false, none, false⟩,
     ⟨spellMeleeMech9, 60, 60, false, false, false, 0, 5, 5, 5, 0,
       [⟨72001, 117, 9, 7⟩], noHolders, noModSrc, noHolders,
       [srcUnrestricted], false, 0, 0, 0, noHolders, 0, 0, 0,
-      ["out-mech-mismatch"], none, false⟩,
+      ["out-mech-mismatch"], none, false, none, false⟩,
     ⟨spellMeleeNoAD, 60, 60, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-noad"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-noad"], none, false, none, false⟩,
     ⟨spellRangedPlain, 60, 60, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-ranged"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-ranged"], none, false, none, false⟩,
     ⟨spellRangedPlain, 60, 60, false, false, true, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-ranged-behind"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-ranged-behind"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 60, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-cb-edges"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-cb-edges"], none, false, none, false⟩,
     ⟨spellMeleePlain, 55, 60, true, true, false, 0, 5, 0, 0, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-nocanparry"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-nocanparry"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 60, false, true, false, 0, 5, 5, 0, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-nocanblock"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-nocanblock"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, true, true, 0, 5, 5, 0, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-pvp-behind"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-pvp-behind"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, true, true, 0, 5, 5, 0, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-pve-behind"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-pve-behind"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, false, true, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-behind-creature"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-behind-creature"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 60, false, false, false, 0, 5, 5, 5, 4,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-flag-noparry"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-flag-noparry"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 60, false, false, false, 0, 5, 5, 5, 16,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-flag-noblock"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-flag-noblock"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 9, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-lowlevel"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-lowlevel"], none, false, none, false⟩,
     ⟨spellMeleePlain, 55, 60, true, true, false, 0, 5, 5, 0, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-canparry"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-canparry"], none, false, none, false⟩,
     ⟨spellMeleePlain, 55, 60, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-parry-deep"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-parry-deep"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, false, true, false, 1, 5, 5, 0, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-sitting"], none, false⟩,
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-sitting"], none, false, none, false⟩,
     ⟨spellMeleePlain, 60, 60, true, true, false, 0, 5, 5, 0, 0,
       noHolders, [⟨72101, 107, 5, 16⟩], [modMatch],
       [⟨72001, 54, 5, 0⟩], [srcUnrestricted], false, 0, 0, 0,
-      [⟨72001, 184, 3, 0⟩], 0, 0, 0, ["out-composed"], none, false⟩,
+      [⟨72001, 184, 3, 0⟩], 0, 0, 0, ["out-composed"], none, false, none, false⟩,
     -- JEF-519: weapon-path spell + below-max skill (150 vs 300)
     -- against a creature victim: miss band 3500, so roll 1000
     -- misses where the maxed path parries.
     ⟨spellMeleePlain, 60, 60, true, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
       false, 0, 0, 0, noHolders, 0, 0, 0, ["out-lowskill-weapon"],
-      some 150, true⟩]
+      some 150, true, none, false⟩,
+    -- JEF-502: creature caster, non-weapon spell, player victim
+    -- with below-max defense (150 vs 300): the miss band
+    -- vanishes (width 0), so the outcome dodges where the
+    -- maxed path misses.
+    ⟨spellMeleePlain, 60, 60, false, true, false, 0, 5, 5, 0, 0,
+      noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
+      false, 0, 0, 0, noHolders, 0, 0, 0, ["out-lowdef"],
+      none, false, some 150, false⟩]
 
 /-- Coin vectors: roll past every band plus an explicit same-side
 coin interval (margins `>= 0.5pp` from the block width, or vacuous
@@ -1435,30 +1560,30 @@ def coinCases : List OutCase :=
   let noModSrc : List ModSource := []
   [⟨spellMeleeCB, 60, 51, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 9999, 48, 50, ["out-coin-block"], none, false⟩,
+      false, 0, 0, 0, noHolders, 9999, 48, 50, ["out-coin-block"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 51, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 9999, 50, 52, ["out-coin-none"], none, false⟩,
+      false, 0, 0, 0, noHolders, 9999, 50, 52, ["out-coin-none"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 50, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 9999, 0, 100, ["out-coin-zero"], none, false⟩,
+      false, 0, 0, 0, noHolders, 9999, 0, 100, ["out-coin-zero"], none, false, none, false⟩,
     ⟨spellMeleeCB, 55, 60, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 9999, 2, 4, ["out-coin-always"], none, false⟩,
+      false, 0, 0, 0, noHolders, 9999, 2, 4, ["out-coin-always"], none, false, none, false⟩,
     ⟨spellMeleeCB, 60, 9, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 9999, 0, 100, ["out-coin-scaled"], none, false⟩,
+      false, 0, 0, 0, noHolders, 9999, 0, 100, ["out-coin-scaled"], none, false, none, false⟩,
     ⟨spellMeleeCB, 12, 9, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
-      false, 0, 0, 0, noHolders, 9999, 1, 2, ["out-coin-scaled-nz"], none, false⟩,
+      false, 0, 0, 0, noHolders, 9999, 1, 2, ["out-coin-scaled-nz"], none, false, none, false⟩,
     ⟨spellMeleeCB, 18, 9, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
       false, 0, 0, 0, noHolders, 9999, 43, 45,
-      ["out-coin-scaled-block"], none, false⟩,
+      ["out-coin-scaled-block"], none, false, none, false⟩,
     ⟨spellMeleeCB, 18, 9, false, false, false, 0, 5, 5, 5, 0,
       noHolders, noHolders, noModSrc, noHolders, [srcUnrestricted],
       false, 0, 0, 0, noHolders, 9999, 45, 47,
-      ["out-coin-scaled-none"], none, false⟩]
+      ["out-coin-scaled-none"], none, false, none, false⟩]
 
 def outPayloads : List (String × String × String × List String) :=
   (outFixtures.flatMap fun c =>
@@ -2562,7 +2687,7 @@ def dispPayload (c : DispCase)
 def dispMeleeSub (spell : CombatSpell) (roll : Nat) (pin : String)
     : OutCase :=
   ⟨spell, 60, 60, true, true, false, 0, 5, 5, 0, 0, [], [], [], [],
-    [], false, 0, 0, 0, [], roll, 0, 0, [pin], none, false⟩
+    [], false, 0, 0, 0, [], roll, 0, 0, [pin], none, false, none, false⟩
 
 def dispCases : List DispCase :=
   let noHolders : List HolderSpec := []

@@ -291,33 +291,40 @@ def levelDif (victimForTarget casterForTarget : Nat) : Int :=
 
 /-- Max skill for an effective level: `level * 5` (Rust
 `skill_max_for_level`, `ai.rs:2571-2576`; C++
-`GetSkillMaxForLevel`, `Objects/SpellCaster.h:320`). EXC-CBT-1:
-Rust has no skill system, so every Rust weapon/defense skill in
-this seam is this maximum; C++ reads real skill values
-(`GetWeaponSkillValue`/`GetDefenseSkillValue`,
-`Objects/SpellCaster.cpp:116-157`, players only — creatures use
-the maximum through `GetUnitMeleeSkill`, with the
-`CREATURE_STATIC_FLAG_NO_DEFENSE` zero). Skill inputs below are
-precomputed `Int`; faithful Rust extraction supplies this
-maximum on both sides. -/
+`GetSkillMaxForLevel`, `Objects/SpellCaster.h:320`). EXC-CBT-1
+narrowed by the JEF-519/JEF-502 fixes: Rust attacker weapon
+skills read the current value (`Player::weapon_skill_value`,
+`GetWeaponSkillValue`, `Objects/SpellCaster.cpp:116-140`) and
+Rust victim defense reads the current value
+(`Map::victim_defense_skill`, `GetDefenseSkillValue`,
+`Objects/SpellCaster.cpp:143-157` — player victims read max in
+PvP else current, `NO_DEFENSE` creatures read zero, every other
+victim reads the boss-aware level maxima through
+`GetUnitMeleeSkill`). Avoidance-band maxima (`skillDiff` /
+`cappedSkillDiff` over victim max) stay maxed on both sides.
+Skill inputs below are precomputed `Int`; faithful Rust
+extraction supplies the current arm each definition pins. -/
 def skillMaxForLevel (levelForTarget : Nat) : Int :=
   (levelForTarget : Int) * 5
 
 /-- Skill difference `attacker - victim` (C++ `skillDiff` at
 `Objects/Unit.cpp:2242`, :2637, :2811 and
 `Objects/SpellCaster.cpp:382`): plain subtraction over whichever
-skill pair the call site names — weapon vs victim max, weapon vs
-defense (`fullSkillDiff`), or max vs max in Rust. The pair is part
-of each definition's pin; this helper only fixes the sign. -/
+skill pair the call site names — weapon vs victim max
+(avoidance bands), weapon vs defense (`fullSkillDiff`: miss,
+crit, glancing), weapon vs capped defense (`crushDiff`).
+The pair is part of each definition's pin; this helper only
+fixes the sign. -/
 def skillDif (attackerSkill victimSkill : Int) : Int :=
   attackerSkill - victimSkill
 
 /-- Capped skill difference: attacker skill clamped at the
 attacker's own max before differencing (C++
 `cappedSkillDiff`, `Objects/Unit.cpp:2243`, :2812-2813;
-`Objects/SpellCaster.cpp:384-385`). Rust collapses this to its
-single level-max difference (EXC-CBT-1), under which capped and
-uncapped agree. -/
+`Objects/SpellCaster.cpp:384-385`). Rust keeps the avoidance
+arms collapsed to the uncapped level-max difference (attacker
+maxima residual, named not modeled), under which capped and
+uncapped agree wherever weapon skill sits at or below max. -/
 def cappedSkillDif (attackerMax attackerSkill victimSkill : Int) : Int :=
   min attackerMax attackerSkill - victimSkill
 
@@ -518,10 +525,13 @@ the materialized field), plus the victim
 arm lives on the melee-spell path, JEF-507), plus the skill
 adjustment (`0.04`/point against players or uphill, `0.2`
 downhill against creatures), floored at `0`. `skillDiff` is
-weapon minus defense. EXC-CBT-11 CLOSED for the white arm
+weapon minus current victim defense (JEF-502,
+`GetDefenseSkillValue`). EXC-CBT-11 CLOSED for the white arm
 (the ranged-field read stays on the melee-spell path,
 `rustMeleeSpellCritPercent`). C++ uses the capped difference
-in the `0.2` arm (:2815); under EXC-CBT-1 the two coincide. -/
+in the `0.2` arm (:2815); Rust keeps the uncapped difference
+(attacker-maxima residual — the two coincide wherever weapon
+skill sits at or below max, named not modeled). -/
 def unitCritChance (attackerIsPlayer victimIsPlayer : Bool)
     (playerField : Rat) (skillDiff : Int) (attackerCritBonus victimCritBonus : Int) : Rat :=
   let base : Rat := if attackerIsPlayer then playerField else 5 + (attackerCritBonus : Rat)
@@ -534,13 +544,16 @@ def unitCritChance (attackerIsPlayer victimIsPlayer : Bool)
 /-- Glancing-blow band width in hundredths (Rust `ai.rs:3556-3577`;
 C++ `Objects/Unit.cpp:2313-2337`): (player or pet) attackers against
 non-player, non-pet, non-totem victims glance `(10 - 2 * skillDiff)`
-percent, clamped to `[0, 4000]`. `skillDiff` here is weapon minus
-victim max in Rust; C++ differences victim defense against the
-capped weapon skill (EXC-CBT-1 collapse). JEF-344 ports the
-pet/totem eligibility gates (Rust `ai.rs` `attacker_is_pet` /
-`victim_is_pet` / `victim_is_totem`); the `attackerIsPet` input is
-shared with the JEF-513 crushing gate. C++ additionally gates on
-non-ranged, non-spell — recorded, not smoothed. -/
+percent, clamped to `[0, 4000]`. `skillDiff` here is weapon
+minus current victim defense on both sides (JEF-502,
+`GetDefenseSkillValue`); C++ additionally caps the weapon at its
+max (`Objects/Unit.cpp:2324-2330`) — Rust keeps the uncapped
+weapon (attacker-maxima residual, named not modeled). JEF-344
+ports the pet/totem eligibility gates (Rust `ai.rs`
+`attacker_is_pet` / `victim_is_pet` / `victim_is_totem`); the
+`attackerIsPet` input is shared with the JEF-513 crushing gate.
+C++ additionally gates on non-ranged, non-spell — recorded, not
+smoothed. -/
 def glancingChance100 (attackerIsPlayer attackerIsPet victimIsPlayer
     victimIsPet victimIsTotem : Bool) (skillDiff : Int) : Int :=
   if (attackerIsPlayer || attackerIsPet)
@@ -558,18 +571,18 @@ for `2` percent per point past a `15` percent floor
 `ALWAYS_CRUSH` (`CREATURE_FLAG_EXTRA_ALWAYS_CRUSH`,
 `CreatureDefines.h:171`) forces the crush outright once the roll
 reaches the crush position, encoded here as width `10000` (every
-roll in `0..9999` wins past the earlier bands). C++ differences
-attacker max against capped victim defense
-(`attackerMax - min(victimDefense, victimMax)`); under the
-EXC-CBT-1 maxed-skills collapse `victimDefense = victimMax`, so
-the cap is vacuous and the port differences level maxima
-directly (adjudicated identical, no separate arm). EXC-CBT-13
-CLOSED by the JEF-513 fix: the port now excludes pets and honors
-both flags. Residuals (named, not modeled): boss-aware maxima
-(`GetLevelForTarget`, `SpellCaster.cpp:70-114` — boss attacker
-vs near-level victims diverges), `NO_DEFENSE` victims
-(`CREATURE_STATIC_FLAG_NO_DEFENSE` zeroes victim defense), and
-the `!SpellCasted` arm (vacuous on the white autoattack path). -/
+roll in `0..9999` wins past the earlier bands). `skillDiff` here
+is attacker weapon against capped current victim defense
+(weapon minus `min(victimDefense, victimMax)`, JEF-502,
+`GetDefenseSkillValue`); C++ differences attacker *max* against
+the same cap (`Objects/Unit.cpp:2399-2403`) — Rust keeps the
+current weapon (attacker-maxima residual, named not modeled).
+EXC-CBT-13 CLOSED by the JEF-513 fix: the port now excludes pets
+and honors both flags. Residuals (named, not modeled):
+boss-aware attacker maxima (`GetLevelForTarget`,
+`SpellCaster.cpp:70-114` — boss attacker vs near-level victims
+diverges) and the `!SpellCasted` arm (vacuous on the white
+autoattack path). -/
 def crushingChance100 (attackerIsPlayer attackerIsPet attackerAlwaysCrush
     attackerNoCrushing : Bool) (skillDiff : Int) : Int :=
   if attackerIsPlayer || attackerIsPet || attackerNoCrushing then 0
@@ -580,8 +593,14 @@ def crushingChance100 (attackerIsPlayer attackerIsPet attackerAlwaysCrush
 /-- Inputs for one white swing's outcome roll (Rust
 `melee_swing`, `ai.rs:2871-2965`). Chances are `Rat` percents as
 `meleeMissChance`/`unitDodgeChance`/etc. return them;
-`cappedSkillDiff` feeds only the parry adjustment (Rust
-extraction passes its single difference, EXC-CBT-1);
+`skillDiff` is weapon minus victim *max* (dodge/parry/block
+bands); `cappedSkillDiff` feeds only the parry adjustment (Rust
+extraction passes the max difference, attacker-maxima
+residual); `fullSkillDiff` is weapon minus *current* victim
+defense (miss/crit inputs are precomputed from it; the glance
+band reads it — JEF-502); `crushDiff` is weapon minus capped
+current defense (`min(victimDefense, victimMax)` — JEF-502,
+attacker-maxima residual);
 `attackerIsPet` is the managed-pet flag (`World.is_pet`; shared
 with the JEF-513 crushing gate); `attackerAlwaysCrush`/
 `attackerNoCrushing` are the attacker creature template flag bits
@@ -617,6 +636,10 @@ structure WhiteInputs where
   victimLevel : Nat
   skillDiff : Int
   cappedSkillDiff : Int
+  /-- Weapon minus current victim defense (JEF-502): glance band. -/
+  fullSkillDiff : Int
+  /-- Weapon minus capped current defense (JEF-502): crush band. -/
+  crushDiff : Int
   missChance : Rat
   dodgeChance : Rat
   parryChance : Rat
@@ -737,7 +760,7 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
     let wGlancing : Int :=
       glancingChance100 inp.attackerIsPlayer inp.attackerIsPet
         inp.victimIsPlayer inp.victimIsPet inp.victimIsTotem
-        inp.skillDiff
+        inp.fullSkillDiff
     let wBlock : Int :=
       if inp.fromBehind then 0
       else
@@ -750,7 +773,7 @@ def whiteOutcome (inp : WhiteInputs) (roll : Nat) : WhiteOutcome :=
       if w > 0 then w else 0
     let wCrushing : Int :=
       crushingChance100 inp.attackerIsPlayer inp.attackerIsPet
-        inp.attackerAlwaysCrush inp.attackerNoCrushing inp.skillDiff
+        inp.attackerAlwaysCrush inp.attackerNoCrushing inp.crushDiff
     if r < wMiss then .miss
     else if whiteSittingCrit inp then .crit
     else if r < wMiss + wDodge then .dodge
@@ -773,11 +796,13 @@ order — resist-miss spell-mod on a zero base, plus the
 weapon-fit hit sum, minus the deep-red first point, plus the
 victim attacker melee/ranged hit aura (184/185, pre-selected
 into `victimAttackerHit`) — clamped to `[0, 60]`.
-`fullSkillDiff` is weapon minus defense (C++ :383).
-EXC-CBT-19: C++ uses the real weapon skill only for combat-range
-or weapon-class spells (`attackerWeaponSkill`, :381), else the
-level maximum; Rust always differences level maxima
-(EXC-CBT-1), so the gate is invisible in Rust extraction.
+`fullSkillDiff` is weapon minus current victim defense
+(C++ :383; JEF-502, `GetDefenseSkillValue` — C++ :382
+`skillDiff` over victim max feeds only the
+dodge/parry/block bands). EXC-CBT-19 CLOSED by JEF-519 for the
+attacker arm: Rust reads the real weapon skill for
+combat-range or weapon-class spells (`attackerWeaponSkill`,
+:381), else the level maximum — same gate as C++.
 EXC-CBT-7 (CLOSED by JEF-507 for the damage path) touches the
 crit roll after a hit, not this miss value. -/
 def meleeSpellMiss (victimStanding victimIsPlayer : Bool)

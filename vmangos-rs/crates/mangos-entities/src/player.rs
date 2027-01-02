@@ -1659,6 +1659,20 @@ impl Player {
         }
     }
 
+    /// Current defense skill value, the player arm of
+    /// `SpellCaster::GetDefenseSkillValue`
+    /// (`SpellCaster.cpp:143-150`, JEF-502): in `PvP` (the
+    /// attacker is a player) the max, otherwise the current
+    /// value.
+    #[must_use]
+    pub fn defense_skill_value(&self, attacker_is_player: bool) -> u32 {
+        if attacker_is_player {
+            self.skill_max(SKILL_DEFENSE)
+        } else {
+            self.skill_value(SKILL_DEFENSE)
+        }
+    }
+
     /// Oracle `Player::SetSkill` subset: insert, update, or erase
     /// a deferred skill row, then re-project the skill fields. A
     /// zero value erases the row (the save diff then emits the

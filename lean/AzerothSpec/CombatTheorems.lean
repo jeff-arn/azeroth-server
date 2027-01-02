@@ -61,6 +61,8 @@ def whiteFixture : WhiteInputs where
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
+  fullSkillDiff := 0
+  crushDiff := 0
   missChance := 5
   dodgeChance := 5
   parryChance := 5
@@ -85,6 +87,8 @@ def whiteZeroFixture : WhiteInputs where
   victimLevel := 60
   skillDiff := 0
   cappedSkillDiff := 0
+  fullSkillDiff := 0
+  crushDiff := 0
   missChance := 0
   dodgeChance := 0
   parryChance := 0
@@ -1032,16 +1036,16 @@ crushing 1500, so crit owns roll 1899, crushing owns
 `[1900, 3400)`, and 3400 is normal. -/
 theorem whiteOutcome_crushing_pins :
     whiteOutcome
-        { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 } 1899
+        { whiteFixture with skillDiff := 15, cappedSkillDiff := 15, crushDiff := 15 } 1899
         = .crit ∧
       whiteOutcome
-          { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 } 1900
+          { whiteFixture with skillDiff := 15, cappedSkillDiff := 15, crushDiff := 15 } 1900
           = .crushing ∧
         whiteOutcome
-            { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 }
+            { whiteFixture with skillDiff := 15, cappedSkillDiff := 15, crushDiff := 15 }
             3399 = .crushing ∧
           whiteOutcome
-              { whiteFixture with skillDiff := 15, cappedSkillDiff := 15 }
+              { whiteFixture with skillDiff := 15, cappedSkillDiff := 15, crushDiff := 15 }
               3400 = .normal := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
     whiteSittingCrit,
@@ -1062,12 +1066,12 @@ theorem whiteOutcome_crushing_flag_pins :
         whiteOutcome { whiteFixture with attackerAlwaysCrush := true } 9999
             = .crushing ∧
           whiteOutcome
-              {{{ whiteFixture with attackerIsPet := true } with
-                skillDiff := 15 } with cappedSkillDiff := 15 } 1900
+              {{{{ whiteFixture with attackerIsPet := true } with
+                skillDiff := 15 } with cappedSkillDiff := 15 } with fullSkillDiff := 15 } 1900
               = .normal ∧
             whiteOutcome
-              {{{ whiteFixture with attackerNoCrushing := true } with
-                skillDiff := 15 } with cappedSkillDiff := 15 } 1900
+              {{{{ whiteFixture with attackerNoCrushing := true } with
+                skillDiff := 15 } with cappedSkillDiff := 15 } with fullSkillDiff := 15 } 1900
                 = .normal := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> norm_num [whiteOutcome, whiteFixture,
     whiteSittingCrit,

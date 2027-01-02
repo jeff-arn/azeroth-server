@@ -2688,8 +2688,8 @@ impl Map {
     /// hit is ignored deep in the red (`skillDiff <
     /// -10`, 1.12.1 rule). Caster weapon reads current
     /// through the combat-range/weapon-class gate (JEF-519;
-    /// non-weapon spells read maxima) against maxed victim
-    /// defense (JEF-502 owns the defense arm).
+    /// non-weapon spells read maxima) against current victim
+    /// defense (`GetDefenseSkillValue`, JEF-502).
     /// Ordering is oracle-exact: the deep-red -1%
     /// rule sees only the caster-side bonus, then
     /// the victim aura lands.
@@ -2713,7 +2713,8 @@ impl Map {
         // combat-range or weapon-class spells read the current
         // weapon skill (ranged arm for ranged spells); every
         // other spell reads the level maxima. Victim defense
-        // stays maxed (JEF-502 owns that arm).
+        // reads current (`GetDefenseSkillValue`, JEF-502:
+        // `fullSkillDiff`, `SpellCaster.cpp:383`).
         let ranged = spell.dmg_class == dmg_class::RANGED;
         let caster_weapon = if spell.range_index == SPELL_RANGE_IDX_COMBAT
             || spell.equipped_item_class == ITEM_CLASS_WEAPON
@@ -2722,8 +2723,7 @@ impl Map {
         } else {
             self.skill_max_for_level(caster)
         };
-        #[allow(clippy::cast_possible_wrap)]
-        let skill_diff = caster_weapon - (self.unit_level(victim) * 5) as i32;
+        let skill_diff = caster_weapon - self.victim_defense_skill(victim, caster);
         let mut miss = if victim.is_player() {
             5.0 - skill_diff as f32 * 0.04
         } else if skill_diff < -10 {
@@ -2827,8 +2827,8 @@ impl Map {
     /// (carried here for JEF-511 white reuse — first consumer).
     /// Caster weapon reads current (JEF-519, no maxima
     /// gate on this path — `GetUnitCriticalChance` always
-    /// takes `GetWeaponSkillValue`) against maxed victim
-    /// defense (JEF-502 owns the defense arm), mirroring
+    /// takes `GetWeaponSkillValue`) against current victim
+    /// defense (`GetDefenseSkillValue`, JEF-502), mirroring
     /// `unit_crit_chance` (`ai.rs`). Sitting always-crit is
     /// caller-side. Creature-without-player-owner, potion, and
     /// none-class arms stay open (named residuals).
@@ -2863,11 +2863,11 @@ impl Map {
         // No maxima gate on this path (`Unit.cpp:2811`,
         // JEF-519): the skill diff always reads the current
         // weapon skill (ranged arm for ranged spells) against
-        // maxed victim defense (JEF-502 owns that arm).
+        // current victim defense (`GetDefenseSkillValue`,
+        // JEF-502; attacker-maxima cap residual).
         let att = if ranged { 2 } else { 0 };
-        #[allow(clippy::cast_possible_wrap)]
         let skill_diff =
-            self.attacker_weapon_skill(caster, att) - (self.unit_level(victim) * 5) as i32;
+            self.attacker_weapon_skill(caster, att) - self.victim_defense_skill(victim, caster);
         crit += if victim.is_player() || skill_diff > 0 {
             skill_diff as f32 * 0.04
         } else {

@@ -54,6 +54,9 @@ const FLAG_EXTRA_NO_LEASH_EVADE: u32 = 0x0000_0001;
 const FLAG_EXTRA_ALWAYS_CRUSH: u32 = 0x0000_2000;
 /// `CREATURE_STATIC_FLAG_2_NO_CRUSHING_BLOWS` (`CreatureDefines.h:139`).
 const STATIC_FLAG2_NO_CRUSHING_BLOWS: u32 = 0x0000_0010;
+/// `CREATURE_STATIC_FLAG_NO_DEFENSE` (`CreatureDefines.h:113`,
+/// JEF-502): victim defense reads zero.
+const STATIC_FLAG_NO_DEFENSE: u32 = 0x0000_4000;
 /// `CREATURE_TYPE_CRITTER`.
 const CREATURE_TYPE_CRITTER: u32 = 8;
 /// `CREATURE_TYPE_TOTEM`.
@@ -2793,8 +2796,7 @@ impl Map {
     /// every other attacker reads the level maxima (creature
     /// `GetUnitMeleeSkill`; the attacker-side boss arm through
     /// `GetLevelForTarget` stays residual per JEF-503 scope).
-    /// Victim defense is NOT read here — it stays maxed until
-    /// the JEF-502 close.
+    /// Victim defense lives in `victim_defense_skill` (JEF-502).
     pub(crate) fn attacker_weapon_skill(&self, attacker: ObjectGuid, att: usize) -> i32 {
         if attacker.is_player() {
             #[allow(clippy::cast_possible_wrap)]
@@ -2807,6 +2809,37 @@ impl Map {
             }
         } else {
             self.skill_max_for_level(attacker)
+        }
+    }
+
+    /// Victim defense at a combat ROLL site (JEF-502, EXC-CBT-1
+    /// `GetDefenseSkillValue`, `SpellCaster.cpp:143-157`): player
+    /// victims read max in `PvP` (attacker is a player) else
+    /// current; `NO_DEFENSE` creatures read 0; every other
+    /// victim reads the boss-aware level maxima through
+    /// `GetUnitMeleeSkill` (`SpellCaster.h:322`, boss arm via
+    /// `level_for_target` exactly as JEF-503 landed it).
+    pub(crate) fn victim_defense_skill(&self, victim: ObjectGuid, attacker: ObjectGuid) -> i32 {
+        if victim.is_player() {
+            #[allow(clippy::cast_possible_wrap)]
+            {
+                self.players
+                    .get(&victim)
+                    .map_or(self.skill_max_for_level(victim), |entry| {
+                        entry.player.defense_skill_value(attacker.is_player()) as i32
+                    })
+            }
+        } else if self
+            .creatures
+            .get(&victim)
+            .is_some_and(|c| c.info.static_flags1 & STATIC_FLAG_NO_DEFENSE != 0)
+        {
+            0
+        } else {
+            #[allow(clippy::cast_possible_wrap)]
+            {
+                (self.level_for_target(victim, attacker) * 5) as i32
+            }
         }
     }
 
@@ -2835,8 +2868,8 @@ impl Map {
     }
 
     /// Melee miss chance with the attacker's current weapon
-    /// skill (JEF-519) against maxed victim defense (JEF-502
-    /// owns the defense arm). Dual-wield white
+    /// skill (JEF-519) against current victim defense
+    /// (`GetDefenseSkillValue`, JEF-502). Dual-wield white
     /// swings carry the +19% penalty (`Unit.cpp:2613`),
     /// suppressed while a next-swing spell is queued
     /// (`Unit.cpp:2633`
@@ -2862,15 +2895,13 @@ impl Map {
         victim: ObjectGuid,
         offhand: bool,
     ) -> f32 {
-        // Victim-side boss defense only (JEF-503 scope):
-        // attacker skill reads current (`GetWeaponSkillValue`,
-        // JEF-519); victim defense runs through
-        // `level_for_target` so a world-boss victim defends at
-        // attacker level +3 (defense current-value arm is
-        // JEF-502, still maxed here).
+        // Victim defense reads current (`GetDefenseSkillValue`,
+        // JEF-502): player victims max in PvP else current,
+        // `NO_DEFENSE` creatures 0; every other victim defends
+        // at the boss-aware level maxima through
+        // `level_for_target` (JEF-503 arm, unchanged).
         let attacker_skill = self.attacker_weapon_skill(attacker, usize::from(offhand));
-        #[allow(clippy::cast_possible_wrap)]
-        let victim_defense = (self.level_for_target(victim, attacker) * 5) as i32;
+        let victim_defense = self.victim_defense_skill(victim, attacker);
         let skill_diff = attacker_skill - victim_defense;
         let mut miss = if victim.is_player() {
             5.0 - skill_diff as f32 * 0.04
@@ -3112,7 +3143,8 @@ impl Map {
     /// fires here — it lives on the melee-spell path,
     /// JEF-507), plus the skill adjustment off the
     /// attacker's current weapon skill (JEF-519) against
-    /// maxed victim defense (JEF-502 owns the defense arm).
+    /// current victim defense (`GetDefenseSkillValue`,
+    /// JEF-502; attacker-maxima cap residual).
     #[allow(clippy::cast_precision_loss)]
     fn unit_crit_chance(&self, attacker: ObjectGuid, victim: ObjectGuid, offhand: bool) -> f32 {
         let mut crit = if attacker.is_player() {
@@ -3129,8 +3161,12 @@ impl Map {
             mangos_spells::defines::aura::MOD_ATTACKER_MELEE_CRIT_CHANCE,
             None,
         ) as f32;
+        // Victim defense reads current (JEF-502); the
+        // `cappedSkillDiff` min-cap stays collapsed (attacker
+        // maxima residual — coincides wherever weapon skill
+        // sits at or below max).
         let skill_diff = self.attacker_weapon_skill(attacker, usize::from(offhand))
-            - self.skill_max_for_level(victim);
+            - self.victim_defense_skill(victim, attacker);
         #[allow(clippy::cast_precision_loss)]
         {
             crit += if victim.is_player() || skill_diff > 0 {
@@ -3634,13 +3670,21 @@ impl Map {
         }
 
         let victim_level = self.unit_level(victim);
-        // Attacker weapon reads current (JEF-519); victim
-        // defense stays maxed (JEF-502 owns that arm). The
-        // glancing reduction below reuses this diff (C++
-        // `Unit.cpp:1482` negated), so it follows the same
-        // split.
-        let skill_diff = self.attacker_weapon_skill(attacker, usize::from(offhand))
-            - self.skill_max_for_level(victim);
+        // Attacker weapon reads current (JEF-519). The
+        // dodge/parry/block bands difference it against victim
+        // maxima (`Unit.cpp:2241-2243`, max-based); the glance
+        // band reads current victim defense (JEF-502,
+        // `GetDefenseSkillValue`, `Unit.cpp:2239`) uncapped on
+        // the weapon side (attacker-maxima residual); the crush
+        // band reads the attacker weapon against capped current
+        // defense (`min(victimDefense, victimMax)`,
+        // `Unit.cpp:2399-2403`, attacker-maxima residual).
+        let attacker_weapon = self.attacker_weapon_skill(attacker, usize::from(offhand));
+        let victim_max = self.skill_max_for_level(victim);
+        let skill_diff = attacker_weapon - victim_max;
+        let victim_defense = self.victim_defense_skill(victim, attacker);
+        let glancing_diff = victim_defense - attacker_weapon;
+        let crush_diff = attacker_weapon - victim_defense.min(victim_max);
         // Hundredths (the dual-wield penalty rides inside
         // `melee_miss_chance`).
         let miss_c = (self.melee_miss_chance(attacker, victim, offhand) * 100.0) as i32;
@@ -3703,8 +3747,10 @@ impl Map {
             && !victim_is_pet
             && !victim_is_totem
         {
-            // (10 + (defense - weapon) * 2) percent.
-            ((10 + (-skill_diff) * 2) * 100).clamp(0, 4000)
+            // (10 + (current defense - weapon) * 2) percent
+            // (JEF-502; the C++ weapon cap at max is an
+            // attacker-maxima residual).
+            ((10 + glancing_diff * 2) * 100).clamp(0, 4000)
         } else {
             0
         };
@@ -3714,16 +3760,15 @@ impl Map {
         // bit is clear. `ALWAYS_CRUSH` forces the crush outright
         // once the roll reaches the crush position, encoded here as
         // a `10000` band (every roll in `0..9999` wins past the
-        // earlier bands). Capped-defense adjudication: C++ diffs
-        // attacker weapon against `min(victimDefense, victimMax)`;
-        // victim defense still reads maxed (JEF-502 owns that
-        // arm), so `victimDefense = victimMax` and the cap is
-        // vacuous — the current-skill-against-maxima difference
-        // stands (no separate arm). Residuals, named not modeled:
-        // boss-aware maxima (`GetLevelForTarget`, boss attacker vs
-        // near-level victims diverges), `NO_DEFENSE` victims (defense
-        // zeroed), and `!SpellCasted` (vacuous on this autoattack
-        // path). Pets reuse the JEF-344 `attacker_is_pet` input.
+        // earlier bands). Capped-defense arm (JEF-502): the port
+        // differences the attacker weapon against
+        // `min(current victimDefense, victimMax)`; C++ differences
+        // attacker *max* against the same cap (attacker-maxima
+        // residual, named not modeled). Residuals, named not
+        // modeled: boss-aware attacker maxima (`GetLevelForTarget`,
+        // boss attacker vs near-level victims diverges) and
+        // `!SpellCasted` (vacuous on this autoattack path). Pets
+        // reuse the JEF-344 `attacker_is_pet` input.
         let attacker_always_crush = self
             .creatures
             .get(&attacker)
@@ -3736,8 +3781,8 @@ impl Map {
             0
         } else if attacker_always_crush {
             10_000
-        } else if skill_diff >= 15 {
-            skill_diff * 200 - 1500
+        } else if crush_diff >= 15 {
+            crush_diff * 200 - 1500
         } else {
             0
         };
@@ -4068,11 +4113,12 @@ impl Map {
     /// `SpellMissInfo` byte (`SpellDefines.h:162`).
     /// Caster weapon reads current through the
     /// combat-range/weapon-class gate (JEF-519;
-    /// non-weapon spells read maxima) against maxed victim
-    /// defense (JEF-502 owns the defense arm); player parry
-    /// rides the materialized percentage (zero without the
-    /// passive, so the band stays shut); player block rides
-    /// the gated field read (see
+    /// non-weapon spells read maxima); the avoidance bands
+    /// difference maxima while the miss band reads current
+    /// victim defense (`GetDefenseSkillValue`, JEF-502);
+    /// player parry rides the materialized percentage (zero
+    /// without the passive, so the band stays shut); player
+    /// block rides the gated field read (see
     /// `unit_block_chance`).
     #[allow(
         clippy::cast_precision_loss,
@@ -4107,8 +4153,10 @@ impl Map {
         // Caster weapon gate (`SpellCaster.cpp:381`, JEF-519):
         // combat-range or weapon-class spells read the current
         // weapon skill (ranged arm for ranged spells); every
-        // other spell reads the level maxima. Victim defense
-        // stays maxed (JEF-502 owns that arm).
+        // other spell reads the level maxima. This max-based
+        // diff feeds the dodge/parry/block bands (`:448-449/452`
+        // over victim max); the miss band reads current defense
+        // through `melee_spell_hit_chance` (JEF-502).
         let caster_weapon = if spell.range_index == SPELL_RANGE_IDX_COMBAT
             || spell.equipped_item_class == ITEM_CLASS_WEAPON as i32
         {
