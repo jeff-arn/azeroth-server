@@ -174,6 +174,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.scanOne_blessing_pins
 #print axioms AzerothSpec.StackGate.isBlessingOfLight_pins
 #print axioms AzerothSpec.StackGate.scanOne_bol_displaces_pin
+#print axioms AzerothSpec.StackGate.scanOne_same_spell_hot_displaces_pin
 #print axioms AzerothSpec.StackGate.scanOne_passive_cross_caster_pin
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_passive_pin
 #print axioms AzerothSpec.StackGate.scanOne_dot_carveout_pin

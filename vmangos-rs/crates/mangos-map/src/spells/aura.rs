@@ -4667,6 +4667,19 @@ impl Map {
                     remove.push((*held_id, *held_caster));
                     continue;
                 }
+                // Same-spell HoT cross-caster removal (C++
+                // `Unit::RemoveNoStackAurasDueToAuraHolder`,
+                // `Unit.cpp:3668-3672`, JEF-589): new-side
+                // PERIODIC_HEAL/OBS_MOD_HEALTH sets
+                // `firstInChain` (`:3594-3599`), so the
+                // same-spell holder leaves before the presence
+                // test below (`:3390-3415`) is consulted. The
+                // HoT per-target promotion (`:3713-3714`) is
+                // different-spell only and rides the spec arms.
+                if new_has_hot {
+                    remove.push((*held_id, *held_caster));
+                    continue;
+                }
                 let mut replace = false;
                 for (i, eff) in spell.effects.iter().enumerate() {
                     // Presence per effect index (C++
@@ -7137,6 +7150,7 @@ mod seal_exclusivity_tests {
     const SNARE_STRONG: u32 = 9411;
     const JUDGE_AURA_A: u32 = 9413;
     const JUDGE_AURA_B: u32 = 9414;
+    const HOT_SAME: u32 = 9415;
 
     const FAMILY_PALADIN: u32 = 10;
     const FAMILY_WARLOCK: u32 = 5;
@@ -7489,6 +7503,21 @@ mod seal_exclusivity_tests {
                 },
             );
         }
+        // Same-spell HoT stand-in (JEF-589): plain
+        // PERIODIC_HEAL, no chain rows, no custom bits.
+        stores.spells.spells.insert(
+            HOT_SAME,
+            SpellEntry {
+                id: HOT_SAME,
+                base_level: 1,
+                effects: [
+                    aura_effect(aura_type::PERIODIC_HEAL, 10),
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
         stores
     }
 
@@ -7845,6 +7874,30 @@ mod seal_exclusivity_tests {
             "oldest holder must lose the time tie"
         );
         assert!(holders.iter().any(|h| h.spell_id == 91_000));
+    }
+
+    // PARITY-PROBE JEF-589 (coordinator pre-fix red leg; fixer adopts):
+    // a same-spell HoT from another caster must displace the held
+    // holder (C++ `Unit::RemoveNoStackAurasDueToAuraHolder`,
+    // `Unit.cpp:3668-3672`: new-side PERIODIC_HEAL sets
+    // `firstInChain` at `:3594-3599`).
+    #[test]
+    fn probe_589_same_spell_hot() {
+        let (mut map, first, second, victim) = three_player_map();
+        apply(&mut map, first, HOT_SAME, victim);
+        assert_eq!(holder_ids(&map, victim), vec![HOT_SAME]);
+        apply(&mut map, second, HOT_SAME, victim);
+        let holders = map.aura_holders(victim);
+        assert_eq!(
+            holders.len(),
+            1,
+            "same-spell HoT cross-caster must displace to 1 holder, got {}",
+            holders.len()
+        );
+        assert_eq!(
+            holders[0].caster, second,
+            "the second caster must survive the displacement"
+        );
     }
 
     // JEF-539: the debuff limit honors `MapConfig`

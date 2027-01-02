@@ -955,8 +955,11 @@ def presentEffectSlots (spell : SpellInfo) : List Nat :=
 
 /-- Same-spell cross-caster stacking types (Rust same-spell
 arm match, aura.rs:4045-4064): an `APPLY_AURA` effect with one
-of these aura types never makes the new application replace
-the other caster's holder. PERIODIC_ENERGIZE is the eleventh
+of these aura types never makes `sameSpellReplaces` replace
+the other caster's holder. Same-spell HoTs (PERIODIC_HEAL,
+OBS_MOD_HEALTH) still displace ahead of that test via the
+`hasHot` arm in `scanOne` (C++ `Unit.cpp:3668-3672`,
+JEF-589). PERIODIC_ENERGIZE is the eleventh
 arm, gated on AttributesEx3 in `sameSpellReplaces`.
 PERIODIC_TRIGGER_SPELL is absent (JEF-575 closed EXC-AUR-28):
 C++ `Unit.cpp:3396-3415` never lists it, so trigger shapes
@@ -991,10 +994,12 @@ C++ `IsAreaAuraEffect` family (35/119/128/132/129), and the
 PARTY pair displaces. `PERSISTENT_AREA_AURA` (27) stays out
 of the guard: C++ `Unit.cpp:3339` skips the scan for
 persistent holders, and that skip is EXC-AUR-14's (JEF-536).
-EXC-AUR-9 (kept):
-PERIODIC_HEAL is on the stacking list, so a same-spell HoT
-from another caster coexists even though the 1.x
-HoT-per-target promotion (`hasHot`) governs chained
+EXC-AUR-9 (CLOSED by JEF-589): a same-spell HoT from
+another caster displaces via the `hasHot` arm in `scanOne`
+(C++ `Unit.cpp:3668-3672`) — PERIODIC_HEAL stays on the
+stacking list, so `sameSpellReplaces` still returns false
+for it and different-spell DoT pairs still stack. The 1.x
+HoT-per-target promotion (`hasHot`) still governs chained
 different-spell HoTs. EXC-AUR-17 (kept): the
 channel-death-item skip tests the NEW spell's effects only;
 there is no held-side skip for a held death-item aura. -/
@@ -2312,6 +2317,14 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
       -- Blessing-of-Light ranks displace same-spell
       -- cross-caster holders (C++ `Unit.cpp:3676-3680`,
       -- JEF-534 arm 3), bypassing `sameSpellReplaces`.
+      .allows [(newSpell.id, heldCaster)]
+    else if hasHot newSpell then
+      -- Same-spell HoT cross-caster removal (C++
+      -- `Unit.cpp:3668-3672`, JEF-589): new-side
+      -- PERIODIC_HEAL/OBS_MOD_HEALTH sets `firstInChain`
+      -- (`:3594-3599`), so the same-spell holder leaves
+      -- before `sameSpellReplaces` (the `:3390-3415`
+      -- presence test) is consulted.
       .allows [(newSpell.id, heldCaster)]
     else if sameSpellReplaces newSpell h.base.effects then
       .allows [(newSpell.id, heldCaster)]

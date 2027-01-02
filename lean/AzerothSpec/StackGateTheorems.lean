@@ -987,7 +987,9 @@ theorem rankShapePeriodicAuras_record :
   decide
 
 /-- The DoT stacking list: ten types. PERIODIC_HEAL is on it
-(EXC-AUR-9: a same-spell HoT from another caster coexists);
+(EXC-AUR-9 closed by JEF-589: the list still gates
+`sameSpellReplaces` to false; same-spell HoTs displace ahead
+of that test via the `hasHot` arm in `scanOne`);
 PERIODIC_TRIGGER_SPELL is off it (EXC-AUR-28 closed by
 JEF-575: trigger shapes replace); MOD_STAT is not. -/
 theorem dotStackAuras_record :
@@ -1807,13 +1809,16 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
     (hAttr : hasBit new.attributes
       (attrPassive ||| attrDoNotDisplay) = false)
     (hBol : isBlessingOfLight new.id = false)
+    (hHot : hasHot new = false)
     (hRep : sameSpellReplaces new h.base.effects = true) :
     scanOne store chains caster new h =
       .allows [(new.id, h.base.caster)] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hAttr, hBol, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hAttr, hBol, hHot,
+    hRep]
 
 /-- P-AUR-3/P-AUR-10: a stacking same-spell shape (a DoT) leaves
-the other caster's holder standing. -/
+the other caster's holder standing (non-HoT: same-spell HoTs
+displace via the JEF-589 `hasHot` arm). -/
 theorem scanOne_same_spell_stacks {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} (hId : h.base.spellId = new.id)
@@ -1824,9 +1829,10 @@ theorem scanOne_same_spell_stacks {store : List SpellInfo}
         customSeparateAuraPerCaster) = false)
     (hPass : passiveCrossCasterPass store new new.id = false)
     (hBol : isBlessingOfLight new.id = false)
+    (hHot : hasHot new = false)
     (hRep : sameSpellReplaces new h.base.effects = false) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hBol, hRep]
+  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hBol, hHot, hRep]
 
 /-- A held spell with no store row is invisible to the scan. -/
 theorem scanOne_diff_missing_proto {store : List SpellInfo}
@@ -1965,6 +1971,15 @@ rank displaces its same-spell cross-caster holder, bypassing
 theorem scanOne_bol_displaces_pin :
     scanOne gateStore [] 9 bolSpell (mkHeld 19977 7) =
       .allows [(19977, 7)] := by
+  decide
+
+/-- EXC-AUR-9 pin (JEF-589): a same-spell HoT from another
+caster displaces via the `hasHot` arm ahead of
+`sameSpellReplaces` (C++ `Unit.cpp:3668-3672`), which alone
+would stack it (`dotStackAuras` keeps PERIODIC_HEAL). -/
+theorem scanOne_same_spell_hot_displaces_pin :
+    scanOne [hotSpell] [] 9 hotSpell (mkHeld 600 7) =
+      .allows [(600, 7)] := by
   decide
 
 /-- JEF-536 arm-2 pin: a passive PARTY-free pair from another

@@ -856,8 +856,8 @@ def traces : List TraceDef :=
   , { name := "apply-hot-samespell", victim := VICTIM_PLAYER,
       steps :=
         [ step VICTIM_PLAYER .sync
-        -- EXC-AUR-9: same-spell HoT from another caster coexists
-        -- (PERIODIC_HEAL is on the DoT stacking list).
+        -- EXC-AUR-9 (CLOSED by JEF-589): same-spell HoT from
+        -- another caster displaces (C++ `Unit.cpp:3668-3672`).
         , ap VICTIM_PLAYER CASTER_C H1 3000
         , ap VICTIM_PLAYER CASTER_B H1 3000 ] }
   , { name := "apply-nonbuff-ranks", victim := VICTIM_PLAYER,
