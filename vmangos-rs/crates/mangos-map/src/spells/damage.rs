@@ -455,16 +455,20 @@ impl Map {
     }
 
     /// Weapon-fit gate (`Item.cpp:939`
-    /// `IsFitToSpellRequirements`): the equipped weapon
-    /// in `slot` satisfies the aura source's class /
-    /// subclass / inventory restrictions. Class -1 and
-    /// zero masks pass weaponless (the oracle's
-    /// short-circuits); anything restricted needs a
-    /// real equipped item. The inventory-type mask only
-    /// applies to item-target sources
-    /// (`TARGET_FLAG_ITEM`, `SpellDefines.h:101`); the
-    /// 13419 cloak exception is enchant-only and never
-    /// reaches these damage loops.
+    /// `IsFitToSpellRequirements`, reached for creatures
+    /// through `Creature::GetWeaponBasedAuraModifier`,
+    /// `StatSystem.cpp:949-968`): the weapon in `slot`
+    /// satisfies the aura source's class / subclass /
+    /// inventory restrictions. Class -1 and zero masks
+    /// pass weaponless (the oracle's short-circuits);
+    /// anything restricted needs a real weapon — the
+    /// equipped item for players, the virtual item for
+    /// the attack slot for creatures (a zero virtual
+    /// display skips, `Creature.cpp:4007-4032` layout).
+    /// The inventory-type mask only applies to
+    /// item-target sources (`TARGET_FLAG_ITEM`,
+    /// `SpellDefines.h:101`); the 13419 cloak exception
+    /// is enchant-only and never reaches these loops.
     pub(crate) fn equipped_weapon_fits(
         &self,
         caster: ObjectGuid,
@@ -478,24 +482,51 @@ impl Map {
         {
             return true;
         }
-        let Some(item_id) = self.equipped_weapon_item(caster, slot) else {
-            return false;
+        // Weapon class / subclass / inventory under test.
+        let (item_class, item_sub, item_inv) = if caster.is_player() {
+            let Some(item_id) = self.equipped_weapon_item(caster, slot) else {
+                return false;
+            };
+            let Some(proto) = self.stores.item_prototypes.get(item_id) else {
+                return false;
+            };
+            #[allow(clippy::cast_possible_wrap)]
+            {
+                (proto.class as i32, proto.subclass, proto.inventory_type)
+            }
+        } else {
+            // Attack slot (15/16/17) to virtual-item slot
+            // (0/1/2): off-range calls never arrive here.
+            let vs: u16 = match slot {
+                15 => 0,
+                16 => 1,
+                17 => 2,
+                _ => return false,
+            };
+            if self.unit_value_u32(caster, offsets::UNIT_VIRTUAL_ITEM_SLOT_DISPLAY + vs) == 0 {
+                return false;
+            }
+            let info = self.unit_value_u32(caster, offsets::UNIT_VIRTUAL_ITEM_INFO + vs * 2);
+            #[allow(clippy::cast_possible_wrap)]
+            {
+                (
+                    (info & 0xFF) as i32,
+                    (info >> 8) & 0xFF,
+                    (info >> 24) & 0xFF,
+                )
+            }
         };
-        let Some(proto) = self.stores.item_prototypes.get(item_id) else {
-            return false;
-        };
-        #[allow(clippy::cast_possible_wrap)]
-        if source.equipped_item_class != -1 && source.equipped_item_class != proto.class as i32 {
+        if source.equipped_item_class != -1 && source.equipped_item_class != item_class {
             return false;
         }
         if source.equipped_item_subclass_mask != 0
-            && source.equipped_item_subclass_mask & (1 << proto.subclass) == 0
+            && source.equipped_item_subclass_mask & (1 << item_sub) == 0
         {
             return false;
         }
         if source.equipped_item_inventory_mask != 0
             && source.targets & TARGET_FLAG_ITEM != 0
-            && source.equipped_item_inventory_mask & (1 << proto.inventory_type) == 0
+            && source.equipped_item_inventory_mask & (1 << item_inv) == 0
         {
             return false;
         }
@@ -593,8 +624,8 @@ impl Map {
     /// `Unit.cpp:2653`): the weapon-fit `MOD_HIT_CHANCE`
     /// sum for the swinging hand (main 15, off 16 —
     /// `GetWeaponForAttack(attType)`). Creature
-    /// class-restricted sources stay 0 here (no virtual
-    /// items, same record as the off-hand seam).
+    /// class-restricted sources fit against the swinging
+    /// hand's virtual item (`StatSystem.cpp:949-968`).
     pub(crate) fn white_swing_hit_chance(&self, attacker: ObjectGuid, offhand: bool) -> i32 {
         self.weapon_hit_chance_slot(attacker, if offhand { 16 } else { 15 })
     }

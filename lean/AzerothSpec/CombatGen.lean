@@ -248,29 +248,57 @@ structure FitCase where
   itemClass : Int
   itemSub : Nat
   itemInv : Nat
+  -- Creature virtual-item fields (`StatSystem.cpp:949-968`): display
+  -- plus class/subclass/inventory bytes. Ignored on player rows;
+  -- on creature rows they select the predicate inputs (a zero
+  -- display reads as absent, the C++ `!GetVirtualItemDisplayId`
+  -- skip). Player rows keep all four zero.
+  virtDisplay : Nat
+  virtClass : Int
+  virtSub : Nat
+  virtInv : Nat
   pins : List String
 
 def fitCases : List FitCase :=
-  [⟨true, -1, 0, 0, 0, 15, false, 0, 0, 0, ["fit-unrestricted"]⟩,
-    ⟨true, -1, 0, 5, 0, 15, false, 0, 0, 0,
+  [⟨true, -1, 0, 0, 0, 15, false, 0, 0, 0, 0, 0, 0, 0, ["fit-unrestricted"]⟩,
+    ⟨true, -1, 0, 5, 0, 15, false, 0, 0, 0, 0, 0, 0, 0,
       ["fit-inv-noitemtarget-pass"]⟩,
-    ⟨true, -1, 0, 5, 0x10, 15, false, 0, 0, 0, ["fit-inv-needs-item"]⟩,
-    ⟨true, 2, 0, 0, 0, 15, false, 0, 0, 0, ["fit-noitem"]⟩,
-    ⟨true, 2, 1, 0, 0, 15, true, 2, 0, 13, ["fit-all-pass"]⟩,
-    ⟨true, 2, 1, 0, 0, 15, true, 4, 0, 13, ["fit-class-mismatch"]⟩,
-    ⟨true, 2, 1, 0, 0, 15, true, 2, 1, 13, ["fit-sub-miss"]⟩,
-    ⟨true, -1, 8, 0, 0, 15, false, 0, 0, 0, ["fit-submask-restricts"]⟩,
-    ⟨true, -1, 0, 32, 0x10, 15, true, 2, 0, 5, ["fit-inv-hit"]⟩,
-    ⟨true, -1, 0, 32, 0x10, 15, true, 2, 0, 13, ["fit-inv-miss"]⟩,
-    ⟨true, 2, 1, 32, 0x10, 16, true, 2, 0, 5,
+    ⟨true, -1, 0, 5, 0x10, 15, false, 0, 0, 0, 0, 0, 0, 0,
+      ["fit-inv-needs-item"]⟩,
+    ⟨true, 2, 0, 0, 0, 15, false, 0, 0, 0, 0, 0, 0, 0, ["fit-noitem"]⟩,
+    ⟨true, 2, 1, 0, 0, 15, true, 2, 0, 13, 0, 0, 0, 0, ["fit-all-pass"]⟩,
+    ⟨true, 2, 1, 0, 0, 15, true, 4, 0, 13, 0, 0, 0, 0,
+      ["fit-class-mismatch"]⟩,
+    ⟨true, 2, 1, 0, 0, 15, true, 2, 1, 13, 0, 0, 0, 0, ["fit-sub-miss"]⟩,
+    ⟨true, -1, 8, 0, 0, 15, false, 0, 0, 0, 0, 0, 0, 0,
+      ["fit-submask-restricts"]⟩,
+    ⟨true, -1, 0, 32, 0x10, 15, true, 2, 0, 5, 0, 0, 0, 0,
+      ["fit-inv-hit"]⟩,
+    ⟨true, -1, 0, 32, 0x10, 15, true, 2, 0, 13, 0, 0, 0, 0,
+      ["fit-inv-miss"]⟩,
+    ⟨true, 2, 1, 32, 0x10, 16, true, 2, 0, 5, 0, 0, 0, 0,
       ["fit-all-pass", "fit-slot16"]⟩,
-    ⟨true, 2, 2, 0, 0, 17, true, 2, 1, 13, ["fit-sub-hit", "fit-slot17"]⟩,
-    ⟨false, 2, 0, 0, 0, 15, false, 0, 0, 0,
-      ["fit-noitem", "fit-creature"]⟩]
+    ⟨true, 2, 2, 0, 0, 17, true, 2, 1, 13, 0, 0, 0, 0,
+      ["fit-sub-hit", "fit-slot17"]⟩,
+    ⟨false, 2, 0, 0, 0, 15, false, 0, 0, 0, 0, 0, 0, 0,
+      ["fit-noitem", "fit-creature"]⟩,
+    ⟨false, 2, 1, 0, 0, 15, false, 0, 0, 0, 4242, 2, 0, 13,
+      ["fit-creature-virt-fit"]⟩,
+    ⟨false, 2, 1, 0, 0, 15, false, 0, 0, 0, 0, 2, 0, 13,
+      ["fit-creature-virt-nodisplay"]⟩,
+    ⟨false, 2, 1, 0, 0, 15, false, 0, 0, 0, 4242, 2, 1, 13,
+      ["fit-creature-virt-submiss"]⟩,
+    ⟨false, 2, 1, 0, 0, 16, false, 0, 0, 0, 4242, 2, 0, 13,
+      ["fit-creature-virt-offhand", "fit-slot16"]⟩]
 
 def fitPayload (c : FitCase) : (String × String × String × List String) :=
+  -- Creature casters test the virtual item for the attack slot
+  -- (`StatSystem.cpp:949-968`); player rows test the equipped item.
+  let (hasItem, itemClass, itemSub, itemInv) :=
+    if c.casterPlayer then (c.hasItem, c.itemClass, c.itemSub, c.itemInv)
+    else (c.virtDisplay != 0, c.virtClass, c.virtSub, c.virtInv)
   let fits := equippedWeaponFits c.eqClass c.subMask c.invMask c.targets
-    c.hasItem c.itemClass c.itemSub c.itemInv
+    hasItem itemClass itemSub itemInv
   ("weapon_fit",
     jObj [("caster_player", jBool c.casterPlayer),
       ("eq_class", toString c.eqClass),
@@ -278,7 +306,10 @@ def fitPayload (c : FitCase) : (String × String × String × List String) :=
       ("targets", toString c.targets), ("slot", toString c.slot),
       ("has_item", jBool c.hasItem),
       ("item_class", toString c.itemClass),
-      ("item_sub", toString c.itemSub), ("item_inv", toString c.itemInv)],
+      ("item_sub", toString c.itemSub), ("item_inv", toString c.itemInv),
+      ("virt_display", toString c.virtDisplay),
+      ("virt_class", toString c.virtClass),
+      ("virt_sub", toString c.virtSub), ("virt_inv", toString c.virtInv)],
     jObj [("fits", jBool fits)], c.pins)
 
 def fitPayloads : List (String × String × String × List String) :=
@@ -302,18 +333,27 @@ structure SwingCase where
   itemClass : Int
   itemSub : Nat
   itemInv : Nat
+  -- Creature virtual-item fields: same convention as `FitCase`.
+  virtDisplay : Nat
+  virtClass : Int
+  virtSub : Nat
+  virtInv : Nat
   pins : List String
 
 /-- The `HitAura` list one swing case feeds `weaponHitChance`: the
 aura-54 holders with their source's fit verdict. A holder whose
 source id is absent resolves to the unrestricted default (the
 post-generation verifier rejects such vectors, so the default never
-fires on checked-in goldens). -/
+fires on checked-in goldens). Creature rows test the virtual item
+(`StatSystem.cpp:949-968`); player rows test the equipped item. -/
 def swingAuras (c : SwingCase) : List HitAura :=
   (c.holders.filter (·.aura = 54)).map fun h =>
     let src := (c.sources.find? (·.id = h.src)).getD srcUnrestricted
+    let (hasItem, itemClass, itemSub, itemInv) :=
+      if c.casterPlayer then (c.hasItem, c.itemClass, c.itemSub, c.itemInv)
+      else (c.virtDisplay != 0, c.virtClass, c.virtSub, c.virtInv)
     let fits := equippedWeaponFits src.eqClass src.subMask src.invMask
-      src.targets c.hasItem c.itemClass c.itemSub c.itemInv
+      src.targets hasItem itemClass itemSub itemInv
     ⟨h.amount, src.eqClass, fits⟩
 
 def jHitAura (a : HitAura) : String :=
@@ -330,38 +370,46 @@ def swingPayload (c : SwingCase) : (String × String × String × List String) :
       ("sources", jArr (c.sources.map jSourceEcho)),
       ("has_item", jBool c.hasItem),
       ("item_class", toString c.itemClass),
-      ("item_sub", toString c.itemSub), ("item_inv", toString c.itemInv)],
+      ("item_sub", toString c.itemSub), ("item_inv", toString c.itemInv),
+      ("virt_display", toString c.virtDisplay),
+      ("virt_class", toString c.virtClass),
+      ("virt_sub", toString c.virtSub), ("virt_inv", toString c.virtInv)],
     jObj [("auras", jArr (auras.map jHitAura)),
       ("bonus", toString (weaponHitChance auras))],
     c.pins)
 
 def swingCases : List SwingCase :=
-  [⟨true, 15, [], [srcUnrestricted], false, 0, 0, 0, ["swing-empty"]⟩,
+  [⟨true, 15, [], [srcUnrestricted], false, 0, 0, 0, 0, 0, 0, 0,
+      ["swing-empty"]⟩,
     ⟨true, 15, [⟨72001, 54, 5, 0⟩], [srcUnrestricted], false, 0, 0, 0,
-      ["swing-unrestricted"]⟩,
+      0, 0, 0, 0, ["swing-unrestricted"]⟩,
     ⟨true, 15, [⟨72002, 54, 3, 0⟩], [srcAxe], true, 2, 0, 13,
-      ["swing-fits"]⟩,
+      0, 0, 0, 0, ["swing-fits"]⟩,
     ⟨true, 15, [⟨72002, 54, 3, 0⟩], [srcAxe], false, 0, 0, 0,
-      ["swing-unfits"]⟩,
+      0, 0, 0, 0, ["swing-unfits"]⟩,
     ⟨true, 15, [⟨72005, 54, 4, 0⟩], [srcMaskedFree], false, 0, 0, 0,
-      ["swing-submask-unchecked"]⟩,
+      0, 0, 0, 0, ["swing-submask-unchecked"]⟩,
     ⟨true, 15, [⟨72001, 55, 10, 0⟩], [srcUnrestricted], false, 0, 0, 0,
-      ["swing-decoy"]⟩,
+      0, 0, 0, 0, ["swing-decoy"]⟩,
     ⟨true, 15,
       [⟨72001, 54, 5, 0⟩, ⟨72002, 54, 3, 0⟩, ⟨72004, 54, 7, 0⟩,
         ⟨72001, 55, 2, 0⟩],
       [srcUnrestricted, srcAxe, srcSword], true, 2, 0, 13,
-      ["swing-multi"]⟩,
+      0, 0, 0, 0, ["swing-multi"]⟩,
     ⟨true, 16, [⟨72002, 54, 6, 0⟩], [srcAxe], true, 2, 0, 13,
-      ["swing-offhand-slot"]⟩,
+      0, 0, 0, 0, ["swing-offhand-slot"]⟩,
     ⟨true, 15, [⟨72002, 54, 6, 0⟩], [srcAxe], false, 0, 0, 0,
-      ["swing-wrong-slot"]⟩,
+      0, 0, 0, 0, ["swing-wrong-slot"]⟩,
     ⟨false, 15, [⟨72001, 54, 5, 0⟩], [srcUnrestricted], false, 0, 0, 0,
-      ["swing-creature-free"]⟩,
+      0, 0, 0, 0, ["swing-creature-free"]⟩,
     ⟨false, 15, [⟨72002, 54, 5, 0⟩], [srcAxe], false, 0, 0, 0,
-      ["swing-creature-zero"]⟩,
+      0, 0, 0, 0, ["swing-creature-zero"]⟩,
     ⟨true, 15, [⟨72001, 54, -3, 0⟩], [srcUnrestricted], false, 0, 0, 0,
-      ["swing-negative"]⟩]
+      0, 0, 0, 0, ["swing-negative"]⟩,
+    ⟨false, 15, [⟨72002, 54, 5, 0⟩], [srcAxe], false, 0, 0, 0,
+      4242, 2, 0, 13, ["swing-creature-virt"]⟩,
+    ⟨false, 15, [⟨72002, 54, 5, 0⟩], [srcAxe], false, 0, 0, 0,
+      0, 2, 0, 13, ["swing-creature-virt-nodisplay"]⟩]
 
 def swingPayloads : List (String × String × String × List String) :=
   swingCases.map swingPayload

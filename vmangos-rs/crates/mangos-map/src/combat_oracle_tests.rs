@@ -75,7 +75,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Expected golden-vector count. Bump together with the generator.
-const EXPECTED_VECTORS: u32 = 943;
+const EXPECTED_VECTORS: u32 = 949;
 
 /// Absolute tolerance for `f32`-composition outputs.
 const ABS_TOL: f64 = 1e-5;
@@ -840,6 +840,46 @@ fn install_item(stores: &mut WorldStores, entry: u32, class: u32, sub: u32, inv:
     stores.item_prototypes.insert_for_tests(proto);
 }
 
+/// Plant a virtual item on a creature fixture for an equipment
+/// slot (15/16/17 → virtual slot 0/1/2): display plus the packed
+/// INFO word (class | sub << 8 | inv << 24), mirroring
+/// `Creature::SetVirtualItem` (`Creature.cpp:4007-4032`).
+/// Unknown slots plant nothing (the Rust gate reads no virtual
+/// slot there either).
+fn plant_virtual_item(
+    fix: &mut Fixture,
+    caster: ObjectGuid,
+    slot: u32,
+    display: u32,
+    class: u32,
+    sub: u32,
+    inv: u32,
+) {
+    let vs: u16 = match slot {
+        15 => 0,
+        16 => 1,
+        17 => 2,
+        _ => return,
+    };
+    if display > 0 || class > 0 || sub > 0 || inv > 0 {
+        fix.map
+            .creature_mut(caster)
+            .expect("creature for virtual plant")
+            .unit
+            .values()
+            .set_u32(offsets::UNIT_VIRTUAL_ITEM_SLOT_DISPLAY + vs, display);
+        fix.map
+            .creature_mut(caster)
+            .expect("creature for virtual plant")
+            .unit
+            .values()
+            .set_u32(
+                offsets::UNIT_VIRTUAL_ITEM_INFO + vs * 2,
+                class | (sub << 8) | (inv << 24),
+            );
+    }
+}
+
 fn equip(fix: &mut Fixture, player: ObjectGuid, slot: u8, entry: u32) {
     let row = InventoryRow {
         item: ItemInstanceRow {
@@ -1061,6 +1101,10 @@ fn check_weapon_fit(
     let item_class: i32 = req!("item_class", as_i32);
     let item_sub: u32 = req!("item_sub", as_u32);
     let item_inv: u32 = req!("item_inv", as_u32);
+    let virt_display: u32 = req!("virt_display", as_u32);
+    let virt_class: u32 = req!("virt_class", as_u32);
+    let virt_sub: u32 = req!("virt_sub", as_u32);
+    let virt_inv: u32 = req!("virt_inv", as_u32);
     let want = match get(lean, "fits") {
         Ok(v) => match as_bool(v, "fits") {
             Ok(b) => b,
@@ -1103,6 +1147,17 @@ fn check_weapon_fit(
             return ctx.fail(vec_tag(id, "creature caster with item (extraction breach)"));
         }
         equip(&mut fix, caster, slot as u8, ITEM_ENTRY);
+    }
+    if !caster_player {
+        plant_virtual_item(
+            &mut fix,
+            caster,
+            slot,
+            virt_display,
+            virt_class,
+            virt_sub,
+            virt_inv,
+        );
     }
     let source = SpellEntry {
         id: 71001,
@@ -1190,6 +1245,34 @@ fn check_swing_hit(
         },
         Err(err) => return ctx.fail(vec_tag(id, &err)),
     };
+    let virt_display = match get(inj, "virt_display") {
+        Ok(v) => match as_u32(v, "virt_display") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let virt_class = match get(inj, "virt_class") {
+        Ok(v) => match as_u32(v, "virt_class") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let virt_sub = match get(inj, "virt_sub") {
+        Ok(v) => match as_u32(v, "virt_sub") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
+    let virt_inv = match get(inj, "virt_inv") {
+        Ok(v) => match as_u32(v, "virt_inv") {
+            Ok(n) => n,
+            Err(err) => return ctx.fail(vec_tag(id, &err)),
+        },
+        Err(err) => return ctx.fail(vec_tag(id, &err)),
+    };
     let want_auras = match get(lean, "auras") {
         Ok(v) => match as_arr(v, "auras") {
             Ok(items) => items.clone(),
@@ -1241,6 +1324,17 @@ fn check_swing_hit(
             return ctx.fail(vec_tag(id, "creature caster with item (extraction breach)"));
         }
         equip(&mut fix, caster, slot as u8, ITEM_ENTRY);
+    }
+    if !caster_player {
+        plant_virtual_item(
+            &mut fix,
+            caster,
+            slot,
+            virt_display,
+            virt_class,
+            virt_sub,
+            virt_inv,
+        );
     }
     // Per-holder fit cross-check: the golden verdicts must match Rust's
     // own gate before the sums compare.
@@ -9139,5 +9233,115 @@ fn probe_519_melee_spell_crit_below_max() {
             .melee_spell_crit_chance(caster, victim, &spell, None),
         5.0,
         "weapon-path melee crit must read current skill (JEF-519)"
+    );
+}
+
+/// JEF-520 scene: creature attacker holding a +5 `MOD_HIT_CHANCE`
+/// aura from an axe-restricted source, with an optional virtual
+/// main-hand item (display, class, subclass, invtype). The planted
+/// bytes mirror `Creature::SetVirtualItem`
+/// (`Creature.cpp:4007-4032`): class/sub/material/invtype packed in
+/// the INFO word, display in the DISPLAY word.
+fn probe_520_creature_scene(
+    seed: u64,
+    virt: Option<(u32, u32, u32, u32)>,
+) -> (Fixture, ObjectGuid) {
+    use mangos_spells::defines::aura as aura_type;
+    let mut stores = stores_with_creature(60, 1, 0);
+    install_sources(&mut stores, &[(71_520, 2, 1, 0, 0)]);
+    let mut fix = test_map(seed, stores);
+    let bystander = spawn_player(&mut fix, BYSTANDER, 60, PX, PY, PZ, 0.0);
+    let caster = spawn_creature(&mut fix, CREATURE_ENTRY, bystander, PX + 2.0, PY, PZ, 0.0);
+    install_holders(
+        &mut fix.map,
+        caster,
+        &[(71_520, aura_type::MOD_HIT_CHANCE, 5, 0)],
+    );
+    if let Some((display, class, sub, inv)) = virt {
+        fix.map
+            .creature_mut(caster)
+            .expect("caster")
+            .unit
+            .values()
+            .set_u32(offsets::UNIT_VIRTUAL_ITEM_SLOT_DISPLAY, display);
+        fix.map
+            .creature_mut(caster)
+            .expect("caster")
+            .unit
+            .values()
+            .set_u32(
+                offsets::UNIT_VIRTUAL_ITEM_INFO,
+                class | (sub << 8) | (inv << 24),
+            );
+    }
+    (fix, caster)
+}
+
+fn probe_520_axe_source() -> SpellEntry {
+    SpellEntry {
+        id: 71_520,
+        equipped_item_class: 2,
+        equipped_item_subclass_mask: 1,
+        ..Default::default()
+    }
+}
+
+// PARITY-PROBE JEF-520 (staged RED): creature virtual-item weapon
+// fit (`Creature::GetWeaponBasedAuraModifier`,
+// `StatSystem.cpp:949-968`, via `Item::IsFitToSpellRequirements`,
+// `Item.cpp:939-967`). An axe-restricted MOD_HIT_CHANCE source
+// fits a virtual axe in the swinging hand, so the white-swing
+// bonus includes it. Pre-fix the creature arm always misses
+// (Rust `equipped_weapon_item` is player-only).
+// RED pre-fix: fits=false, bonus=0; want fits=true, bonus=5.
+#[test]
+fn probe_520_creature_virtual_axe_fits() {
+    let (fix, caster) = probe_520_creature_scene(5200, Some((4242, 2, 0, 13)));
+    let source = probe_520_axe_source();
+    assert!(
+        fix.map.equipped_weapon_fits(caster, &source, 15),
+        "virtual axe must fit the axe-restricted source (JEF-520)"
+    );
+    assert_eq!(
+        fix.map.white_swing_hit_chance(caster, false),
+        5,
+        "virtual-axe MOD_HIT_CHANCE must land in the swing bonus (JEF-520)"
+    );
+}
+
+// PARITY-PROBE JEF-520 display gate: a restricted source on a
+// creature with no virtual display stays out, matching the C++
+// `!GetVirtualItemDisplayId(attType)` skip. Green before and
+// after; guards the gate arm.
+#[test]
+fn probe_520_creature_virtual_display_zero_skips() {
+    let (fix, caster) = probe_520_creature_scene(5201, Some((0, 2, 0, 13)));
+    let source = probe_520_axe_source();
+    assert!(
+        !fix.map.equipped_weapon_fits(caster, &source, 15),
+        "display-zero virtual item must not fit (JEF-520 gate)"
+    );
+    assert_eq!(
+        fix.map.white_swing_hit_chance(caster, false),
+        0,
+        "display-zero MOD_HIT_CHANCE must stay out (JEF-520 gate)"
+    );
+}
+
+// PARITY-PROBE JEF-520 subclass arm: a virtual sword does not fit
+// the axe-restricted source. Green before and after; pins the
+// predicate side of the mechanism.
+#[test]
+fn probe_520_creature_virtual_sub_mismatch_skips() {
+    let (fix, caster) = probe_520_creature_scene(5202, Some((4242, 2, 1, 13)));
+    let source = probe_520_axe_source();
+    assert!(
+        !fix.map.equipped_weapon_fits(caster, &source, 15),
+        "virtual sword must not fit the axe-restricted source (JEF-520)"
+    );
+    assert_eq!(
+        fix.map.white_swing_hit_chance(caster, false),
+        0,
+        "mismatched MOD_HIT_CHANCE must stay out (JEF-520)"
     );
 }

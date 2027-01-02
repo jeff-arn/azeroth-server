@@ -355,14 +355,18 @@ def isStandingUp (standState : Nat) : Bool :=
   standState = 0 || standState = 7
 
 /-- Weapon-fit gate, CBT-1 (Rust `equipped_weapon_fits`,
-`damage.rs:468-500`; C++ `Item::IsFitToSpellRequirements`,
-`Item.cpp:939-967`): fully unrestricted sources pass weaponless;
-the inventory-type mask only restricts item-target sources
-(`targets & 0x10`); anything else restricted needs an equipped
-item whose class matches (when the source class is not `-1`) and
-whose subclass/inventory bits fall in the source masks. Item
-fields arrive precomputed; `hasItem = false` covers both the
-empty slot and the missing prototype (both `false` in Rust). -/
+`damage.rs:472-530`; C++ `Item::IsFitToSpellRequirements`,
+`Item.cpp:939-967`, reached for creatures through
+`Creature::GetWeaponBasedAuraModifier`, `StatSystem.cpp:949-968`):
+fully unrestricted sources pass weaponless; the inventory-type
+mask only restricts item-target sources (`targets & 0x10`);
+anything else restricted needs a fitting weapon — the equipped
+item for players, the virtual item for the attack slot for
+creatures (a zero virtual display reads as absent, the C++
+`!GetVirtualItemDisplayId` skip). Item fields arrive
+precomputed (`CombatGen` selects equipped vs virtual by caster);
+`hasItem = false` covers the empty slot, the missing prototype,
+and the display-zero virtual item (all `false` in Rust). -/
 def equippedWeaponFits (equippedClass : Int)
     (subclassMask inventoryMask targets : Nat) (hasItem : Bool)
     (itemClass : Int) (itemSubclass itemInventoryType : Nat) : Bool :=
