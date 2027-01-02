@@ -4614,13 +4614,25 @@ impl Map {
                 if *held_caster == caster {
                     continue;
                 }
+                // ALLOW_STACK cross-caster replacement (C++
+                // `Unit::AddSpellAuraHolder`, `Unit.cpp:3347`,
+                // JEF-588, EXC-AUR-3): the :3347 branch fires when
+                // same-caster(+item) or ALLOW bit; refresh is impossible
+                // cross-caster (`SpellAuras.cpp:383-384`), stacking doses
+                // (same-caster dose arm above; cross-caster dose unbuilt —
+                // fixture is non-stacking), weapon-coexist continues (no
+                // fixture), else `RemoveSpellAuraHolder` + break (1 holder).
+                // SEPARATE (0x1000) coexists below (`:3382-3383`, P-AUR-2).
+                // ALLOW sits ahead of the channeled skip per oracle order
+                // (:3347 before :3379).
+                if spell.custom & CUSTOM_ALLOW_STACK_BETWEEN_CASTER != 0 {
+                    remove.push((*held_id, *held_caster));
+                    continue;
+                }
                 if spell.is_channeled() {
                     continue;
                 }
-                if spell.custom
-                    & (CUSTOM_ALLOW_STACK_BETWEEN_CASTER | CUSTOM_SEPARATE_AURA_PER_CASTER)
-                    != 0
-                {
+                if spell.custom & CUSTOM_SEPARATE_AURA_PER_CASTER != 0 {
                     continue;
                 }
                 // Passive cross-caster pass (C++
@@ -7151,6 +7163,8 @@ mod seal_exclusivity_tests {
     const JUDGE_AURA_A: u32 = 9413;
     const JUDGE_AURA_B: u32 = 9414;
     const HOT_SAME: u32 = 9415;
+    const ALLOW_SAME: u32 = 9416;
+    const SEPARATE_SAME: u32 = 9417;
 
     const FAMILY_PALADIN: u32 = 10;
     const FAMILY_WARLOCK: u32 = 5;
@@ -7512,6 +7526,38 @@ mod seal_exclusivity_tests {
                 base_level: 1,
                 effects: [
                     aura_effect(aura_type::PERIODIC_HEAL, 10),
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        // ALLOW vs SEPARATE stand-ins (JEF-588): same MOD_STAT
+        // shape, bit-swapped custom flags. ALLOW (0x001) must
+        // replace cross-caster to 1 holder (`Unit.cpp:3347`);
+        // SEPARATE (0x1000) coexists to 2 (`:3382-3383`, P-AUR-2).
+        stores.spells.spells.insert(
+            ALLOW_SAME,
+            SpellEntry {
+                id: ALLOW_SAME,
+                base_level: 1,
+                custom: 0x001,
+                effects: [
+                    aura_effect(aura_type::MOD_STAT, 10),
+                    SpellEffectData::default(),
+                    SpellEffectData::default(),
+                ],
+                ..Default::default()
+            },
+        );
+        stores.spells.spells.insert(
+            SEPARATE_SAME,
+            SpellEntry {
+                id: SEPARATE_SAME,
+                base_level: 1,
+                custom: 0x1000,
+                effects: [
+                    aura_effect(aura_type::MOD_STAT, 10),
                     SpellEffectData::default(),
                     SpellEffectData::default(),
                 ],
@@ -7897,6 +7943,39 @@ mod seal_exclusivity_tests {
         assert_eq!(
             holders[0].caster, second,
             "the second caster must survive the displacement"
+        );
+    }
+
+    // PARITY-PROBE JEF-588: ALLOW vs SEPARATE, same MOD_STAT
+    // shape bit-swapped. SEPARATE (0x1000) coexists to 2
+    // (`Unit.cpp:3382-3383`, P-AUR-2, GREEN control); ALLOW
+    // (0x001) replaces cross-caster to 1 (`Unit.cpp:3347`,
+    // refresh impossible cross-caster `SpellAuras.cpp:383-384`).
+    #[test]
+    fn probe_588_allow_vs_separate() {
+        let (mut map, first, second, victim) = three_player_map();
+        apply(&mut map, first, SEPARATE_SAME, victim);
+        assert_eq!(holder_ids(&map, victim), vec![SEPARATE_SAME]);
+        apply(&mut map, second, SEPARATE_SAME, victim);
+        assert_eq!(
+            map.aura_holders(victim).len(),
+            2,
+            "SEPARATE cross-caster must coexist to 2 holders"
+        );
+        let (mut map, first, second, victim) = three_player_map();
+        apply(&mut map, first, ALLOW_SAME, victim);
+        assert_eq!(holder_ids(&map, victim), vec![ALLOW_SAME]);
+        apply(&mut map, second, ALLOW_SAME, victim);
+        let holders = map.aura_holders(victim);
+        assert_eq!(
+            holders.len(),
+            1,
+            "ALLOW cross-caster same-spell must replace to 1 holder, got {}",
+            holders.len()
+        );
+        assert_eq!(
+            holders[0].caster, second,
+            "the second caster must survive the ALLOW displacement"
         );
     }
 

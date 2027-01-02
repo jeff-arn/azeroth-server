@@ -161,7 +161,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_same_caster
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_channeled
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_separate
-#print axioms AzerothSpec.StackGate.scanOne_same_spell_separate_bits
+#print axioms AzerothSpec.StackGate.scanOne_same_spell_allow_displaces
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_replaces
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_stacks
 #print axioms AzerothSpec.StackGate.scanOne_diff_missing_proto
@@ -175,6 +175,7 @@ from this list. This file is imported by the library root so
 #print axioms AzerothSpec.StackGate.isBlessingOfLight_pins
 #print axioms AzerothSpec.StackGate.scanOne_bol_displaces_pin
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_hot_displaces_pin
+#print axioms AzerothSpec.StackGate.scanOne_same_spell_allow_displaces_pin
 #print axioms AzerothSpec.StackGate.scanOne_passive_cross_caster_pin
 #print axioms AzerothSpec.StackGate.scanOne_same_spell_passive_pin
 #print axioms AzerothSpec.StackGate.scanOne_dot_carveout_pin

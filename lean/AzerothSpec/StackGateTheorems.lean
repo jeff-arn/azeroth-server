@@ -1758,42 +1758,40 @@ theorem scanOne_same_spell_same_caster {store : List SpellInfo}
   simp [scanOne, hId, hCaster]
 
 /-- P-AUR-1: a channeled new spell never displaces another
-caster's holder of the same spell. -/
+caster's holder of the same spell (ALLOW displaces ahead of
+this arm, JEF-588). -/
 theorem scanOne_same_spell_channeled {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} (hId : h.base.spellId = new.id)
     (hCaster : h.base.caster ≠ caster)
+    (hAllow : hasBit new.custom customAllowStackBetweenCaster = false)
     (hCh : isChanneled new = true) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hCaster, hCh]
+  simp [scanOne, hId, hCaster, hAllow, hCh]
 
-/-- P-AUR-2: with either separate-per-caster custom bit set,
+/-- P-AUR-2: with the separate-per-caster custom bit set,
 another caster's holder of the same spell is independent
-(EXC-AUR-3: the allow-stack bit takes the same skip). -/
+(EXC-AUR-3 CLOSED by JEF-588: the allow-stack bit displaces). -/
 theorem scanOne_same_spell_separate {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} (hId : h.base.spellId = new.id)
     (hCaster : h.base.caster ≠ caster)
-    (hCust : hasBit new.custom
-      (customAllowStackBetweenCaster |||
-        customSeparateAuraPerCaster) = true) :
+    (hAllow : hasBit new.custom customAllowStackBetweenCaster = false)
+    (hCust : hasBit new.custom customSeparateAuraPerCaster = true) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hCaster, hCust]
+  simp [scanOne, hId, hCaster, hAllow, hCust]
 
-/-- Each separate-per-caster bit alone suffices for the P-AUR-2
-skip. -/
-theorem scanOne_same_spell_separate_bits {store : List SpellInfo}
+/-- EXC-AUR-3 (CLOSED by JEF-588): with the allow-stack custom
+bit set, another caster's holder of the same spell is displaced
+(C++ `Unit.cpp:3347`). -/
+theorem scanOne_same_spell_allow_displaces {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} (hId : h.base.spellId = new.id)
     (hCaster : h.base.caster ≠ caster)
-    (hCust : hasBit new.custom customSeparateAuraPerCaster = true ∨
-      hasBit new.custom customAllowStackBetweenCaster = true) :
-    scanOne store chains caster new h = .allows [] := by
-  apply scanOne_same_spell_separate hId hCaster
-  rw [hasBit_or]
-  cases hCust with
-  | inl hh => simp [hh]
-  | inr hh => simp [hh]
+    (hCust : hasBit new.custom customAllowStackBetweenCaster = true) :
+    scanOne store chains caster new h =
+      .allows [(new.id, h.base.caster)] := by
+  simp [scanOne, hId, hCaster, hCust]
 
 /-- P-AUR-3: a replacing same-spell shape displaces the other
 caster's holder. -/
@@ -1801,10 +1799,9 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} (hId : h.base.spellId = new.id)
     (hCaster : h.base.caster ≠ caster)
+    (hAllow : hasBit new.custom customAllowStackBetweenCaster = false)
     (hCh : isChanneled new = false)
-    (hCust : hasBit new.custom
-      (customAllowStackBetweenCaster |||
-        customSeparateAuraPerCaster) = false)
+    (hCust : hasBit new.custom customSeparateAuraPerCaster = false)
     (hPass : passiveCrossCasterPass store new new.id = false)
     (hAttr : hasBit new.attributes
       (attrPassive ||| attrDoNotDisplay) = false)
@@ -1813,26 +1810,27 @@ theorem scanOne_same_spell_replaces {store : List SpellInfo}
     (hRep : sameSpellReplaces new h.base.effects = true) :
     scanOne store chains caster new h =
       .allows [(new.id, h.base.caster)] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hAttr, hBol, hHot,
-    hRep]
+  simp [scanOne, hId, hCaster, hAllow, hCh, hCust, hPass, hAttr, hBol,
+    hHot, hRep]
 
 /-- P-AUR-3/P-AUR-10: a stacking same-spell shape (a DoT) leaves
 the other caster's holder standing (non-HoT: same-spell HoTs
-displace via the JEF-589 `hasHot` arm). -/
+displace via the JEF-589 `hasHot` arm; ALLOW displaces via the
+JEF-588 arm). -/
 theorem scanOne_same_spell_stacks {store : List SpellInfo}
     {chains : List ChainNode} {caster : Nat} {new : SpellInfo}
     {h : Held} (hId : h.base.spellId = new.id)
     (hCaster : h.base.caster ≠ caster)
+    (hAllow : hasBit new.custom customAllowStackBetweenCaster = false)
     (hCh : isChanneled new = false)
-    (hCust : hasBit new.custom
-      (customAllowStackBetweenCaster |||
-        customSeparateAuraPerCaster) = false)
+    (hCust : hasBit new.custom customSeparateAuraPerCaster = false)
     (hPass : passiveCrossCasterPass store new new.id = false)
     (hBol : isBlessingOfLight new.id = false)
     (hHot : hasHot new = false)
     (hRep : sameSpellReplaces new h.base.effects = false) :
     scanOne store chains caster new h = .allows [] := by
-  simp [scanOne, hId, hCaster, hCh, hCust, hPass, hBol, hHot, hRep]
+  simp [scanOne, hId, hCaster, hAllow, hCh, hCust, hPass, hBol, hHot,
+    hRep]
 
 /-- A held spell with no store row is invisible to the scan. -/
 theorem scanOne_diff_missing_proto {store : List SpellInfo}
@@ -1980,6 +1978,19 @@ would stack it (`dotStackAuras` keeps PERIODIC_HEAL). -/
 theorem scanOne_same_spell_hot_displaces_pin :
     scanOne [hotSpell] [] 9 hotSpell (mkHeld 600 7) =
       .allows [(600, 7)] := by
+  decide
+
+/-- Fixture: a same-spell ALLOW buff (MOD_STAT with the 0x001
+custom bit, JEF-588 shape). -/
+def allowSpell : SpellInfo :=
+  { buffR1 with custom := customAllowStackBetweenCaster }
+
+/-- EXC-AUR-3 pin (JEF-588): a same-spell ALLOW pair from another
+caster displaces (C++ `Unit.cpp:3347`), where the SEPARATE bit
+would coexist it. -/
+theorem scanOne_same_spell_allow_displaces_pin :
+    scanOne [] [] 9 allowSpell (mkHeld 100 7) =
+      .allows [(100, 7)] := by
   decide
 
 /-- JEF-536 arm-2 pin: a passive PARTY-free pair from another
@@ -2292,6 +2303,10 @@ set_option linter.flexible false in
 -- proof below reverts the holder to split it; that sequence
 -- trips the flexible-tactic linter, silenced for this theorem
 -- only.
+set_option maxHeartbeats 800000 in
+-- Heartbeat budget: JEF-588 adds one more same-spell branch
+-- (ALLOW displaces ahead of channeled), so the split needs
+-- more heartbeats — no theorem split, no further raise.
 /-- Scan shape: an allowing `scanOne` displaces nothing or
 exactly the scanned holder's own pair. This is what makes the
 holder-set exclusivity corollaries below go through: a holder

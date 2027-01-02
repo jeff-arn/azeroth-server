@@ -300,12 +300,12 @@ def attrEx3AllowAuraWhileDead : Nat := 0x100000
 def deathOnlySpellId : Nat := 2584
 
 /-- `SPELL_CUSTOM_ALLOW_STACK_BETWEEN_CASTER` (customFlags
-bit 0, aura.rs:2177). EXC-AUR-3 (kept): Rust treats this like
-the separate-per-caster bit below — each caster's application
-is an independent holder — where C++ ALLOW_STACK stacks doses
-on one holder. Cross-caster ALLOW_STACK dosing is still
-unbuilt (JEF-533; the dose arm is same-caster only), so
-both bits take the same skip in `exclusivityScan`. -/
+bit 0, aura.rs:2177). EXC-AUR-3 (CLOSED by JEF-588):
+cross-caster same-spell ALLOW pairs replace to 1 holder
+(C++ `Unit.cpp:3347`; refresh impossible cross-caster).
+Cross-caster ALLOW_STACK dosing is still
+unbuilt (JEF-533; the dose arm is same-caster only) — the
+staged shape is non-stacking, so the scan displaces. -/
 def customAllowStackBetweenCaster : Nat := 0x1
 
 /-- `SPELL_CUSTOM_SEPARATE_AURA_PER_CASTER` (customFlags
@@ -2254,10 +2254,11 @@ def isBlessingOfLight (spellId : Nat) : Bool :=
 block, or allows with at most one displaced pair.
 
 Same spell (another caster — same-caster refreshed earlier):
-P-AUR-1 a channeled new spell never displaces (C++
-Unit.cpp:3378-3380); P-AUR-2 the separate-per-caster custom
-bits skip (Unit.cpp:3382-3383, EXC-AUR-3 for the allow-stack
-bit); EXC-AUR-10 a Blessing-of-Light rank always displaces
+EXC-AUR-3 an ALLOW_STACK new spell displaces (C++
+Unit.cpp:3347, JEF-588); P-AUR-1 a channeled new spell never
+displaces (C++ Unit.cpp:3378-3380); P-AUR-2 the
+separate-per-caster custom bit skips (Unit.cpp:3382-3383);
+EXC-AUR-10 a Blessing-of-Light rank always displaces
 (Unit.cpp:3676-3680, JEF-534 arm 3); P-AUR-3 otherwise
 `sameSpellReplaces` decides.
 
@@ -2299,10 +2300,15 @@ def scanOne (store : List SpellInfo) (chains : List ChainNode)
   let heldCaster := h.base.caster
   if heldId = newSpell.id then
     if heldCaster = caster then .allows []
+    else if hasBit newSpell.custom customAllowStackBetweenCaster then
+      -- ALLOW_STACK cross-caster replacement (C++
+      -- `Unit::AddSpellAuraHolder`, `Unit.cpp:3347`, JEF-588,
+      -- EXC-AUR-3): replaces to 1 holder. Ahead of the
+      -- channeled skip per oracle order (:3347 before :3379).
+      .allows [(newSpell.id, heldCaster)]
     else if isChanneled newSpell then .allows []
-    else if hasBit newSpell.custom
-        (customAllowStackBetweenCaster
-          ||| customSeparateAuraPerCaster) then .allows []
+    else if hasBit newSpell.custom customSeparateAuraPerCaster then
+      .allows []
     else if passiveCrossCasterPass store newSpell heldId then
       .allows []
     else if hasBit newSpell.attributes
